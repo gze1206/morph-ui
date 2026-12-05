@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="hud-before.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 

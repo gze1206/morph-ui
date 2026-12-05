@@ -33,6 +33,7 @@ module UI =
     let useImage (asset: Assets.ImageAsset) node =
         let node = image asset.Path node
         match asset.Slice with
+        | Some (0, 0, 0, 0) -> { node with style = { node.style with imageSlice = null } }
         | Some (l, t, r, b) -> slice (float l, float t, float r, float b) node
         | None -> { node with style = { node.style with imageSlice = null } }
     let aspectFit (maxWidth, maxHeight, asset: Assets.ImageAsset) =

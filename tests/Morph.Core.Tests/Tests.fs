@@ -249,3 +249,19 @@ let ``inventory UIL matches rewrite main baseline`` count columns filename =
     let fixture = System.IO.Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", filename)
     let expected = System.IO.File.ReadAllText(fixture)
     Assert.Equal(expected, json (Inventory.inventory columns count))
+
+
+[<Fact>]
+let ``hud matches previous JSON except taller inventory button`` () =
+    let expected = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "hud-before.json")))
+    let actual = System.Text.Json.Nodes.JsonNode.Parse(Morph.Core.UI.json (Hud.create ()))
+    let button = ((expected["root"]["children"]).AsArray()) |> Seq.find (fun n -> (n["id"]).GetValue<string>().EndsWith("/ninventory"))
+    button["layout"]["height"] <- System.Text.Json.Nodes.JsonValue.Create(166.)
+    Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected, actual), sprintf "Expected: %s\nActual: %s" (expected.ToJsonString()) (actual.ToJsonString()))
+
+[<Fact>]
+let ``prefixed image omits empty slices`` () =
+    let asset: Morph.Core.Assets.ImageAsset = { Path = "ui/test.png"; Width = 20; Height = 20; Slice = Some (0, 0, 0, 0) }
+    let node = Morph.Core.Widgets.Panel [Morph.Core.Widgets.imageOfAt "../games/assets/" asset] []
+    Assert.Equal("../games/assets/ui/test.png", node.style.image)
+    Assert.Null(node.style.imageSlice)

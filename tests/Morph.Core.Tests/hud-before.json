@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "name": "hud",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "root": {
+    "id": "hud/i0",
+    "kind": "panel",
+    "layout": {
+      "x": 0,
+      "y": 0,
+      "width": 1912,
+      "height": 1072
+    },
+    "style": {},
+    "children": [
+      {
+        "id": "hud/i0/nportrait",
+        "kind": "panel",
+        "layout": {
+          "x": 20,
+          "y": 23.47222222222222,
+          "width": 125,
+          "height": 118.05555555555556
+        },
+        "style": {
+          "image": "../games/assets/ui/hero-portrait.png"
+        },
+        "children": []
+      },
+      {
+        "id": "hud/i0/nhealth",
+        "kind": "panel",
+        "layout": {
+          "x": 140,
+          "y": 12,
+          "width": 520,
+          "height": 180
+        },
+        "style": {},
+        "children": [
+          {
+            "id": "hud/i0/nhealth/nhealth-frame",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 500,
+              "height": 160
+            },
+            "style": {
+              "image": "../games/assets/ui/health-bar.png",
+              "imageSlice": [
+                70,
+                75,
+                70,
+                75
+              ]
+            },
+            "children": []
+          },
+          {
+            "id": "hud/i0/nhealth/nhealth-fill",
+            "kind": "panel",
+            "layout": {
+              "x": 78,
+              "y": 62,
+              "width": 345,
+              "height": 28
+            },
+            "style": {
+              "image": "../games/assets/ui/health-fill.png",
+              "imageSlice": [
+                10,
+                9,
+                10,
+                9
+              ]
+            },
+            "bind": {
+              "width": "hpRatio"
+            },
+            "children": []
+          },
+          {
+            "id": "hud/i0/nhealth/nhp",
+            "kind": "label",
+            "layout": {
+              "x": 140,
+              "y": 16,
+              "width": 210,
+              "height": 32
+            },
+            "style": {
+              "color": "#FFFFFF",
+              "fontSize": 30
+            },
+            "text": "HP",
+            "bind": {
+              "text": "HP {hp} / 100"
+            },
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "hud/i0/nresources",
+        "kind": "panel",
+        "layout": {
+          "x": 1460,
+          "y": 24,
+          "width": 430,
+          "height": 125
+        },
+        "style": {
+          "background": "#172321E8"
+        },
+        "children": [
+          {
+            "id": "hud/i0/nresources/ngold-icon",
+            "kind": "panel",
+            "layout": {
+              "x": 16,
+              "y": 13.600000000000001,
+              "width": 60,
+              "height": 52.8
+            },
+            "style": {
+              "image": "../games/assets/ui/gold.png"
+            },
+            "children": []
+          },
+          {
+            "id": "hud/i0/nresources/ngold",
+            "kind": "label",
+            "layout": {
+              "x": 86,
+              "y": 10,
+              "width": 300,
+              "height": 45
+            },
+            "style": {
+              "color": "#FFE59A",
+              "fontSize": 34
+            },
+            "text": "\uACE8\uB4DC",
+            "bind": {
+              "text": "\uACE8\uB4DC {gold} G"
+            },
+            "children": []
+          },
+          {
+            "id": "hud/i0/nresources/nstage",
+            "kind": "label",
+            "layout": {
+              "x": 86,
+              "y": 60,
+              "width": 300,
+              "height": 40
+            },
+            "style": {
+              "color": "#FFFFFF",
+              "fontSize": 30
+            },
+            "text": "\uC2A4\uD14C\uC774\uC9C0",
+            "bind": {
+              "text": "\uC2A4\uD14C\uC774\uC9C0 {stage}"
+            },
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "hud/i0/ninventory",
+        "kind": "button",
+        "layout": {
+          "x": 1580,
+          "y": 890,
+          "width": 300,
+          "height": 150
+        },
+        "style": {
+          "color": "#FFFFFF",
+          "fontSize": 30,
+          "image": "../games/assets/ui/button.png",
+          "imageSlice": [
+            75,
+            65,
+            75,
+            65
+          ]
+        },
+        "text": "\uC778\uBCA4\uD1A0\uB9AC [I]",
+        "events": {
+          "click": "toggleInventory"
+        },
+        "bind": {
+          "visible": "inventoryButtonVisible"
+        },
+        "children": []
+      },
+      {
+        "id": "hud/i0/ncorner",
+        "kind": "panel",
+        "layout": {
+          "x": 1860,
+          "y": 1020,
+          "width": 52,
+          "height": 52
+        },
+        "style": {
+          "image": "../games/assets/ui/corner.png"
+        },
+        "children": []
+      }
+    ]
+  }
+}

@@ -20,6 +20,11 @@ module Widgets =
     let fontSize x = FontSize x
     let image x = Image x
     let imageOf x = ImageAsset x
+    let imageOfAt prefix (asset: Assets.ImageAsset) = ImageAsset { asset with Path = prefix + asset.Path }
+    let Positioned left top node = UI.position left top node
+    let AlignTopRight containerWidth right top (node: Node) = Positioned (containerWidth - right - node.layout.width) top node
+    let AlignBottomRight containerWidth containerHeight right bottom (node: Node) =
+        Positioned (containerWidth - right - node.layout.width) (containerHeight - bottom - node.layout.height) node
     let slice (l,t,r,b) = Slice(l,t,r,b)
     let tint x = Tint x
     let id x = Id x
