@@ -90,8 +90,8 @@ func _ready() -> void:
 
 func sync_state() -> void:
  var state := {"hp": hp, "hpRatio": float(hp) / 100.0, "gold": gold, "stage": stage, "inventoryButtonVisible": true}
- var sort_names := {"name": "이름순", "quantity": "수량순", "rarity": "등급별 정리"}
- state["sortLabel"] = "%s %s" % [sort_names.get(sort_key, "정렬 전"), "▲" if sort_ascending else "▼"]
+ var sort_names := {"name": "이름", "quantity": "수량", "rarity": "등급"}
+ state["sortLabel"] = "정렬: %s %s" % [sort_names[sort_key], "▲" if sort_ascending else "▼"] if sort_names.has(sort_key) else "정렬 기준을 선택한다"
  for i in range(100):
   var item: Dictionary = items[i] if i < items.size() else {}
   state["slotIcon%d" % i] = "../games/assets/items/%s.png" % item.id if not item.is_empty() else ""
