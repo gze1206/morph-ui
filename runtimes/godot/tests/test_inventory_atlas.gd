@@ -1,6 +1,9 @@
 extends SceneTree
 
 const PACKER = "res://atlas/inventory_atlas_packer.gd"
+const Loader = preload("res://uil_loader.gd")
+const FRAME = "ui/panel-frame-small.png"
+const SWORD = "items/sword.png"
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -18,6 +21,10 @@ func _run() -> void:
 	var result: Dictionary = packer.pack(asset_root, first)
 	var repeated: Dictionary = packer.pack(asset_root, second)
 	var passed = _compare_packs(asset_root, first, second, result, repeated)
+	if passed:
+		passed = _compare_runtime(asset_root, first)
+	if passed:
+		passed = _check_diagnostics(asset_root, work, packer)
 	_remove_output(first)
 	_remove_output(second)
 	DirAccess.remove_absolute(work)
@@ -66,8 +73,131 @@ func _compare_packs(asset_root: String, first: String, second: String, result: D
 	print("GH-8 AC-1: %d regions match their sources and repeat byte-for-byte" % expected.size())
 	return true
 
-func _fail(message: String) -> bool:
-	push_error("GH-8 AC-1: " + message)
+func _compare_runtime(asset_root: String, directory: String) -> bool:
+	var packed = Loader.new()
+	if not packed.has_method("configure_atlas"):
+		return _fail("Godot atlas resolver is unavailable", 2)
+	if not packed.call("configure_atlas", asset_root, directory):
+		return _fail("Godot atlas configuration failed", 2)
+	var originals = Loader.new()
+	originals.asset_base = asset_root
+	var document = {
+		"version": 1, "name": "inventory images", "viewport": {"width": 400, "height": 360},
+		"root": {
+			"id": "frame", "kind": "panel", "layout": {"x": 0, "y": 0, "width": 400, "height": 360},
+			"style": {"image": FRAME, "imageSlice": [43, 60, 43, 55]},
+			"children": [{
+				"id": "slot", "kind": "panel", "layout": {"x": 48, "y": 66, "width": 44, "height": 44},
+				"style": {"image": SWORD, "background": "#202934"}, "bind": {"image": "icon"},
+			}],
+		},
+	}
+	var baseline = originals.load_document(document)
+	var atlas = packed.load_document(document)
+	if baseline == null or atlas == null:
+		return _fail("comparison document failed to load", 2)
+	var base_frame = baseline.get_node_or_null("UILImage")
+	var atlas_frame = atlas.get_node_or_null("UILImage")
+	var base_slot = _find_control(baseline, "slot")
+	var atlas_slot = _find_control(atlas, "slot")
+	var valid = base_frame is NinePatchRect and atlas_frame is NinePatchRect \
+		and atlas_frame.region_rect.size == Vector2(255, 375) and atlas_frame.region_rect.position != Vector2.ZERO \
+		and _slice_margins(base_frame) == _slice_margins(atlas_frame) \
+		and _same_image(base_frame, atlas_frame) and base_slot != null and atlas_slot != null
+	# Canonical, legacy, unpacked, cleared and rejected bindings all use the same target path.
+	for next_id in ["items/potion.png", "../games/assets/items/armor.png", "ui/health-bar.png", "", "../items/axe.png", "items/unregistered.png"]:
+		if not valid:
+			break
+		var base_id = next_id.trim_prefix("../games/assets/")
+		if next_id in ["../items/axe.png", "items/unregistered.png"]:
+			base_id = ""
+		packed.set_state({"icon": next_id})
+		originals.set_state({"icon": base_id})
+		var base_icon = base_slot.get_node_or_null("UILImage")
+		var atlas_icon = atlas_slot.get_node_or_null("UILImage")
+		valid = base_icon is TextureRect and atlas_icon is TextureRect and _same_image(base_icon, atlas_icon)
+		if valid:
+			valid = (atlas_icon.texture is AtlasTexture) == (next_id != "ui/health-bar.png")
+			valid = valid and atlas_icon.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST
+	baseline.free()
+	atlas.free()
+	if not valid:
+		return _fail("Godot regions, nine-slice or binding fallbacks differ", 2)
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(directory.path_join("atlas.json")))
+	DirAccess.remove_absolute(directory.path_join(manifest.entries[FRAME].page))
+	var fallback = Loader.new()
+	fallback.call("configure_atlas", asset_root, directory)
+	var fallback_tree = fallback.load_document(document)
+	var fallback_frame = fallback_tree.get_node_or_null("UILImage")
+	valid = fallback_frame is NinePatchRect and fallback_frame.region_rect == Rect2() \
+		and fallback_frame.texture.get_size() == Vector2(255, 375)
+	fallback_tree.free()
+	if not valid:
+		return _fail("missing page did not fall back to the original", 2)
+	print("GH-8 AC-2: Godot regions, nine-slice, binding and fallback match originals")
+	return true
+
+func _find_control(tree: Control, id: String) -> Control:
+	for child in tree.get_children():
+		if child.get_meta("uil_id", "") == id:
+			return child
+	return null
+
+func _slice_margins(patch: NinePatchRect) -> Vector4i:
+	return Vector4i(patch.patch_margin_left, patch.patch_margin_top, patch.patch_margin_right, patch.patch_margin_bottom)
+
+func _same_image(source: Control, candidate: Control) -> bool:
+	var texture: Texture2D = candidate.texture
+	var image: Image
+	if texture is AtlasTexture:
+		image = texture.atlas.get_image().get_region(Rect2i(texture.region))
+	elif candidate is NinePatchRect and candidate.region_rect.has_area():
+		image = texture.get_image().get_region(Rect2i(candidate.region_rect))
+	else:
+		image = texture.get_image()
+	return image.get_data() == source.texture.get_image().get_data()
+
+func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
+	var fixture = work.path_join("invalid-assets")
+	DirAccess.make_dir_recursive_absolute(fixture.path_join("items"))
+	var file = FileAccess.open(fixture.path_join("manifest.json"), FileAccess.WRITE)
+	file.store_string(JSON.stringify({
+		"images": [
+			{"path": SWORD, "width": 64, "height": 64},
+			{"path": "items/missing.png", "width": 64, "height": 64},
+			{"path": "items/oversize.png", "width": 1023, "height": 1},
+			{"path": "items/profile.png", "width": 64, "height": 64},
+		],
+		"items": [{"id": "sword"}, {"id": "missing"}, {"id": "oversize"}, {"id": "profile"}],
+	}))
+	file.close()
+	var sword = FileAccess.get_file_as_bytes(asset_root.path_join(SWORD))
+	var copy = FileAccess.open(fixture.path_join(SWORD), FileAccess.WRITE)
+	copy.store_buffer(sword)
+	copy.close()
+	Image.create_empty(1023, 1, false, Image.FORMAT_RGBA8).save_png(fixture.path_join("items/oversize.png"))
+	var profile = FileAccess.open(fixture.path_join("items/profile.png"), FileAccess.WRITE)
+	profile.store_buffer(sword.slice(0, 33))
+	profile.store_buffer(PackedByteArray([0, 0, 0, 4, 103, 65, 77, 65, 0, 0, 177, 143, 11, 252, 97, 5]))
+	profile.store_buffer(sword.slice(33))
+	profile.close()
+	var output = work.path_join("diagnostics")
+	var report: Dictionary = packer.pack(fixture, output)
+	var by_id = {}
+	for diagnostic in report.diagnostics:
+		by_id[diagnostic.id] = diagnostic.reason
+	_remove_output(output)
+	_remove_output(fixture.path_join("items"))
+	_remove_output(fixture)
+	if not report.ok or by_id.get("items/missing.png") != "missing PNG" \
+		or by_id.get("items/oversize.png") != "image exceeds page limits" \
+		or by_id.get("items/profile.png") != "unsupported PNG color metadata: gAMA":
+		return _fail("missing or incompatible source diagnostics differ: %s" % by_id, 2)
+	print("GH-8 AC-2: missing, oversized and incompatible PNGs diagnosed")
+	return true
+
+func _fail(message: String, criterion: int = 1) -> bool:
+	push_error("GH-8 AC-%d: %s" % [criterion, message])
 	return false
 
 func _remove_output(path: String) -> void:
