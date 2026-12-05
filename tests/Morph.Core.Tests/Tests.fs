@@ -158,10 +158,13 @@ let ``inventory icons remain centered inside slots for supported sizes`` () =
             let grid = flatten doc.root |> Seq.find (fun n -> n.kind = "grid")
             Assert.Equal(columns, grid.grid.columns)
             for slot in grid.children do
-                let icon = slot.children[0]
-                let frame = slot.children[1]
-                Assert.Equal(size, frame.layout.width)
-                Assert.Equal(size, frame.layout.height)
+                let icon = slot.children |> List.find (fun n -> n.id.EndsWith("/nicon"))
+                let frame = slot.children |> List.find (fun n -> n.id.EndsWith("/nframe"))
+                Assert.Equal(size + 2. * Inventory.frameOutset, frame.layout.width)
+                Assert.Equal(size + 2. * Inventory.frameOutset, frame.layout.height)
+                Assert.Equal(-Inventory.frameOutset, frame.layout.x)
+                Assert.Equal(-Inventory.frameOutset, frame.layout.y)
+                Assert.True(Inventory.spacing >= 2. * Inventory.frameOutset)
                 Assert.True(icon.layout.x >= 0. && icon.layout.y >= 0.)
                 Assert.True(icon.layout.x + icon.layout.width <= size && icon.layout.y + icon.layout.height <= size)
                 Assert.Equal(size / 2., icon.layout.x + icon.layout.width / 2.)

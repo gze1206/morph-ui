@@ -8,7 +8,8 @@ open Morph.Core.Builders
 
 let columns = 10
 let slotSize = 44.
-let spacing = 6.
+let frameOutset = 3.
+let spacing = frameOutset * 2.
 let frameSide = 43.
 let frameTop = 60.
 let frameBottom = 55.
@@ -35,11 +36,14 @@ let inventoryWithSize slotSize columns count =
 
     let slots =
         [ for i in 0 .. count - 1 do
+            let outerSize = slotSize + 2. * frameOutset
+            let neutral = Morph.Core.UI.panel outerSize outerSize [] |> named "empty-frame" |> background "#465463" |> position (-frameOutset) (-frameOutset)
+            let tile = Morph.Core.UI.panel slotSize slotSize [] |> named "tile" |> background slotColor
             let icon = Morph.Core.UI.panel iconSize iconSize [] |> named "icon" |> bindImage ("slotIcon" + string i) |> position iconInset iconInset
-            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> slice (16., 16., 16., 16.) |> bindImage ("slotFrame" + string i)
-            yield { button slotSize slotSize "" ("inventory.select." + string i) with children = [icon; frame] }
+            let frame = Morph.Core.UI.panel outerSize outerSize [] |> named "frame" |> slice (16., 16., 16., 16.) |> bindImage ("slotFrame" + string i) |> position (-frameOutset) (-frameOutset)
+            yield { button slotSize slotSize "" ("inventory.select." + string i) with children = [neutral; tile; icon; frame] }
                   |> named ("slot-" + string i)
-                  |> background slotColor ]
+                  |> background "#00000000" ]
     let slotGrid = grid columns slotSize slotSize spacing spacing slots
     let contentWidth = max 342. slotGrid.layout.width
     let centeredGrid =
