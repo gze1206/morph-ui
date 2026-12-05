@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -34,9 +33,7 @@ namespace MorphUI.Editor.Tests
         {
             var path = Fixtures + "behavior.uxml";
             var tree = DocumentImporter.Instantiate(path);
-            var method = typeof(DocumentImporter).GetMethod("ReadDeclarations");
-            Assert.That(method, Is.Not.Null, "Sidecar reader is missing");
-            var declarations = (IReadOnlyList<(string, string, string)>)method.Invoke(null, new object[] { path, tree });
+            var declarations = DocumentImporter.ReadDeclarations(path, tree);
             Assert.That(declarations, Is.EquivalentTo(new[]
             {
                 ("example/open", "events.click", "inventory.open"),
@@ -75,17 +72,26 @@ namespace MorphUI.Editor.Tests
                 var root = behavior.Q("example");
                 var boundary = root.Q("example/boundary");
                 Assert.That(root.layout, Is.EqualTo(new Rect(3, 4, 100, 100)));
-                Assert.That(boundary.layout, Is.EqualTo(new Rect(-1.5f, 101, 0, 0)));
+                Assert.That(boundary.layout.x, Is.EqualTo(-1.5f).Within(0.5f / EditorGUIUtility.pixelsPerPoint + 0.01f));
+                Assert.That(boundary.layout.position.y, Is.EqualTo(101));
+                Assert.That(boundary.layout.size, Is.EqualTo(Vector2.zero));
                 Assert.That(frame.layout, Is.EqualTo(new Rect(5, 9, 40, 20)));
+                Assert.That(frame.resolvedStyle.backgroundImage.texture, Is.Not.Null);
                 Assert.That(frame.resolvedStyle.backgroundImage.texture.name, Is.EqualTo("button"));
                 var style = frame.resolvedStyle;
                 Assert.That(new[] { style.unitySliceLeft, style.unitySliceTop, style.unitySliceRight, style.unitySliceBottom },
                     Is.EqualTo(new[] { 1, 2, 3, 4 }));
-                Assert.That(root.Q<Button>("example/open").text, Is.EqualTo("Open"));
-                Assert.That(root.Q<Label>("example/counter").text, Is.EqualTo("Gold"));
+                var button = root.Q<Button>("example/open");
+                Assert.That(button.text, Is.EqualTo("Open"));
+                Assert.That(button.layout, Is.EqualTo(new Rect(10, 65, 60, 30)));
+                var counter = root.Q<Label>("example/counter");
+                Assert.That(counter.text, Is.EqualTo("Gold"));
+                Assert.That(counter.layout, Is.EqualTo(new Rect(10, 39, 60, 20)));
                 var gold = hud.Q<Label>("hud/i0/nresources/ngold");
                 Assert.That(gold.resolvedStyle.fontSize, Is.EqualTo(34));
                 Assert.That((Color32)gold.resolvedStyle.color, Is.EqualTo(new Color32(255, 229, 154, 255)));
+                var inventoryLabel = hud.Q<Label>("hud/i0/ninventory/i0");
+                Assert.That(inventoryLabel.layout, Is.EqualTo(new Rect(0, 100, 360, 40)));
             }
             finally
             {

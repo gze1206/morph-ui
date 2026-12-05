@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -21,6 +24,22 @@ namespace MorphUI.Editor
                 throw new InvalidDataException($"Expected one root element in {uxmlPath}.");
 
             tree.styleSheets.Add(styleSheet);
+            tree.Query<VisualElement>().ForEach(element =>
+            {
+                if (string.IsNullOrEmpty(element.name) || !(element is Label || element is Button)) return;
+
+                // Unity's editor theme adds offsets to native controls. UIL already sets their coordinates.
+                element.style.marginLeft = 0;
+                element.style.marginTop = 0;
+                element.style.marginRight = 0;
+                element.style.marginBottom = 0;
+                if (element.childCount == 0) return;
+
+                element.style.borderLeftWidth = 0;
+                element.style.borderTopWidth = 0;
+                element.style.borderRightWidth = 0;
+                element.style.borderBottomWidth = 0;
+            });
             return tree;
         }
 
@@ -29,38 +48,66 @@ namespace MorphUI.Editor
             return AssetDatabase.LoadAssetAtPath<T>(path)
                 ?? throw new InvalidDataException($"Could not load {typeof(T).Name} at {path}.");
         }
-    }
 
-    internal sealed class PreviewWindow : EditorWindow
-    {
-        [SerializeField] private VisualTreeAsset document;
-
-        [MenuItem("Assets/MorphUI/Open Preview", true)]
-        private static bool CanOpen() => Selection.activeObject is VisualTreeAsset;
-
-        [MenuItem("Assets/MorphUI/Open Preview")]
-        private static void Open()
+        public static IReadOnlyList<(string NodeId, string Field, string Value)> ReadDeclarations(
+            string uxmlPath, TemplateContainer tree)
         {
-            var window = GetWindow<PreviewWindow>("MorphUI Preview");
-            window.document = (VisualTreeAsset)Selection.activeObject;
-            window.RefreshPreview();
+            var eventsPath = Path.ChangeExtension(uxmlPath, ".events.json");
+            var bindingsPath = Path.ChangeExtension(uxmlPath, ".bindings.json");
+            var declarations = new List<(string, string, string)>();
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            tree.Query<VisualElement>().ForEach(element =>
+            {
+                if (!string.IsNullOrEmpty(element.name)) ids.Add(element.name);
+            });
+            foreach (var entry in ReadObject(eventsPath).Properties())
+            {
+                RequireNode(ids, entry.Name, eventsPath);
+                declarations.Add((entry.Name, "events.click", ReadString(entry.Value, eventsPath)));
+            }
+            foreach (var entry in ReadObject(bindingsPath).Properties())
+            {
+                RequireNode(ids, entry.Name, bindingsPath);
+                if (!(entry.Value is JObject fields))
+                    throw new InvalidDataException($"Expected a binding object for {entry.Name} in {bindingsPath}.");
+
+                foreach (var field in fields.Properties())
+                    declarations.Add((entry.Name, "bind." + field.Name, ReadString(field.Value, bindingsPath)));
+            }
+            return declarations;
         }
 
-        private void CreateGUI() => RefreshPreview();
-
-        private void RefreshPreview()
+        private static void RequireNode(HashSet<string> ids, string id, string path)
         {
-            rootVisualElement.Clear();
-            if (document == null) return;
+            if (!ids.Contains(id))
+                throw new InvalidDataException($"Unknown element ID '{id}' in {path}.");
+        }
 
+        private static JObject ReadObject(string path)
+        {
+            if (ReadJson(Load<TextAsset>(path), path) is JObject obj) return obj;
+            throw new InvalidDataException($"Expected a JSON object in {path}.");
+        }
+
+        private static JToken ReadJson(TextAsset asset, string path)
+        {
             try
             {
-                rootVisualElement.Add(DocumentImporter.Instantiate(AssetDatabase.GetAssetPath(document)));
+                using var reader = new JsonTextReader(new StringReader(asset.text)) { DateParseHandling = DateParseHandling.None };
+                var token = JToken.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+                if (reader.Read()) throw new JsonReaderException("Unexpected content after JSON value.");
+                return token;
             }
-            catch (Exception error) when (error is ArgumentException || error is InvalidDataException)
+            catch (JsonException error)
             {
-                rootVisualElement.Add(new HelpBox(error.Message, HelpBoxMessageType.Error));
+                throw new InvalidDataException($"Invalid JSON in {path}. {error.Message}", error);
             }
+        }
+
+        private static string ReadString(JToken token, string path)
+        {
+            if (token.Type == JTokenType.String) return token.Value<string>();
+            throw new InvalidDataException($"Expected a string for '{token.Path}' in {path}.");
         }
     }
 }
