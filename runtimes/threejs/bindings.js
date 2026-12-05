@@ -3,6 +3,7 @@ export function bindingKeys(bind = {}) {
   for (const match of (bind.text || '').matchAll(/\{([^{}]+)\}/g)) keys.add(match[1]);
   if (bind.width) keys.add(bind.width);
   if (bind.visible) keys.add(bind.visible);
+  if (bind.image) keys.add(bind.image);
   return keys;
 }
 
@@ -35,6 +36,7 @@ export function resolveBinding(node, state) {
   return {
     text: bind.text == null ? (node.text ?? (node.kind === 'icon' && !node.style?.image ? node.icon : null)) : bind.text.replace(/\{([^{}]+)\}/g, (_, key) => state[key] == null ? '' : String(state[key])),
     width: node.layout.width * ratio,
-    visible: visibleValue == null ? true : Boolean(visibleValue)
+    visible: visibleValue == null ? true : Boolean(visibleValue),
+    image: bind.image == null ? (node.style?.image ?? null) : (typeof state[bind.image] === 'string' && state[bind.image] ? state[bind.image] : (node.style?.image ?? null))
   };
 }

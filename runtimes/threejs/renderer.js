@@ -40,27 +40,46 @@ export function mountUil(container, options = {}) {
       const item = {node, mesh, parent, children: [], label: null, ownVisible: true};
       if (parent) parent.children.push(item);
       for (const key of bindingKeys(node.bind)) { if (!nextDependencies.has(key)) nextDependencies.set(key, new Set()); nextDependencies.get(key).add(item); }
-      if (node.style?.image) {
+      if (node.style?.image || node.bind?.image) {
         const imageOrder = order++;
-        const base = new URL(options.assetBase || '.', document.baseURI);
-        const url = new URL(node.style.image, base.href.endsWith('/') ? base : new URL(base.href + '/'));
-        new THREE.TextureLoader().load(url.href, texture => {
-          if (next.userData.released || disposed) { texture.dispose(); return; }
-          texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter; texture.colorSpace = THREE.SRGBColorSpace;
-          const tint = parseColor(node.style.imageTint, '#ffffff');
-          const imageMaterial = new THREE.MeshBasicMaterial({map:texture,color:new THREE.Color(tint.rgb),opacity:tint.opacity,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide});
-          const imageGeometry = new THREE.BufferGeometry();
-          const image = new THREE.Mesh(imageGeometry,imageMaterial); image.renderOrder = imageOrder; image.visible = mesh.visible; next.add(image); item.image = image;
-          item.updateImage = imageWidth => {
-            const [l,t,r,b] = node.style.imageSlice || [0,0,0,0];
-            const sx = sliceAxis(imageWidth,texture.image.width,l,r), sy = sliceAxis(h,texture.image.height,t,b);
-            const vertices = [], uvs = [], indices = [];
-            for (let row=0; row<4; row++) for (let col=0; col<4; col++) { vertices.push(left+sx.positions[col],top+sy.positions[row],0); uvs.push(sx.uv[col],1-sy.uv[row]); }
-            for (let row=0; row<3; row++) for (let col=0; col<3; col++) { const i=row*4+col; indices.push(i,i+4,i+1,i+1,i+4,i+5); }
-            imageGeometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3)); imageGeometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2)); imageGeometry.setIndex(indices); imageGeometry.computeBoundingSphere();
+        let imageVersion = 0, lastPath;
+        const removeImage = () => {
+          if (!item.image) return;
+          next.remove(item.image); item.image.material.map?.dispose(); item.image.material.dispose(); item.image.geometry.dispose();
+          item.image = null; item.updateImage = null;
+        };
+        item.setImage = path => {
+          if (path === lastPath) return;
+          lastPath = path; const version = ++imageVersion;
+          removeImage();
+          if (!path) return;
+          const base = new URL(options.assetBase || '.', document.baseURI);
+          const loadPath = (candidate, fallback) => {
+          const url = new URL(candidate, base.href.endsWith('/') ? base : new URL(base.href + '/'));
+          new THREE.TextureLoader().load(url.href, texture => {
+            if (next.userData.released || disposed || version !== imageVersion) { texture.dispose(); return; }
+            texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter; texture.colorSpace = THREE.SRGBColorSpace;
+            const tint = parseColor(node.style?.imageTint, '#ffffff');
+            const imageMaterial = new THREE.MeshBasicMaterial({map:texture,color:new THREE.Color(tint.rgb),opacity:tint.opacity,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide});
+            const imageGeometry = new THREE.BufferGeometry();
+            const image = new THREE.Mesh(imageGeometry,imageMaterial); image.renderOrder = imageOrder; image.visible = mesh.visible; next.add(image); item.image = image;
+            item.updateImage = imageWidth => {
+              const [l,t,r,b] = node.style?.imageSlice || [0,0,0,0];
+              const sx = sliceAxis(imageWidth,texture.image.width,l,r), sy = sliceAxis(h,texture.image.height,t,b);
+              const vertices = [], uvs = [], indices = [];
+              for (let row=0; row<4; row++) for (let col=0; col<4; col++) { vertices.push(left+sx.positions[col],top+sy.positions[row],0); uvs.push(sx.uv[col],1-sy.uv[row]); }
+              for (let row=0; row<3; row++) for (let col=0; col<3; col++) { const i=row*4+col; indices.push(i,i+4,i+1,i+1,i+4,i+5); }
+              imageGeometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3)); imageGeometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2)); imageGeometry.setIndex(indices); imageGeometry.computeBoundingSphere();
+            };
+            item.updateImage(resolveBinding(node,state).width); if (scene === next) resize();
+          }, undefined, error => {
+            if (next.userData.released || disposed || version !== imageVersion) return;
+            console.warn('UIL 이미지 로드 실패:',url.href,error);
+            if (fallback && fallback !== candidate) loadPath(fallback, null);
+          });
           };
-          item.updateImage(resolveBinding(node,state).width); if (scene === next) resize();
-        }, undefined, error => console.warn('UIL 이미지 로드 실패:',url.href,error));
+          loadPath(path, node.style?.image);
+        };
       }
       const text = resolveBinding(node,state).text;
       if (text != null && w > 0 && h > 0 && left < width+256 && top < height+256 && left+w > -256 && top+h > -256) {
@@ -74,6 +93,7 @@ export function mountUil(container, options = {}) {
       item.update = () => {
         const value = resolveBinding(node,state);
         mesh.scale.x = value.width; mesh.position.x = left + value.width / 2;
+        item.setImage?.(value.image);
         item.updateImage?.(value.width);
         item.ownVisible = value.visible;
         if (item.label) {
