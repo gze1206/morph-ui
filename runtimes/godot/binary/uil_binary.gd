@@ -15,6 +15,7 @@ const MAX_BYTES = 8 * 1024 * 1024
 const MAX_NODES = 4096
 const MAX_DEPTH = 64
 const MAX_BINDING_BYTES = 4096
+const MAX_RENDERED_BINDING_CHARACTERS = 4096
 const MAX_EXPANDED_STYLE_BYTES = 2 * 1024 * 1024
 const MAX_RUNTIME_TEXT_BYTES = 1024 * 1024
 const MAX_COORDINATE = 16777216
@@ -192,7 +193,7 @@ func build(bytes: PackedByteArray, loader, asset_root: String, atlas_root := "")
 	if not loader.configure_atlas(asset_root, atlas_root):
 		error = "Could not configure registered image resolver"
 		return null
-	var control: Control = loader.load_document(document)
+	var control: Control = loader.load_binary_document(document, MAX_RENDERED_BINDING_CHARACTERS)
 	error = loader.error
 	return control
 
@@ -226,6 +227,8 @@ func _read_styles(wire, reader, assets: Array[String]) -> Array:
 
 func _read_nodes(wire, reader, binding_reader, styles: Array) -> Dictionary:
 	var count = reader.count(MAX_NODES, 10)
+	if not reader.error.is_empty():
+		return {}
 	var metadata = wire.read_value(reader)
 	if count == 0 or not metadata is Dictionary or metadata.has("root") or metadata.has("version"):
 		reader.error = "Invalid document metadata or node count"

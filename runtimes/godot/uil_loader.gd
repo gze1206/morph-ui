@@ -39,15 +39,7 @@ func _apply_binding(entry: Dictionary) -> void:
  if control == null: return
  var binding: Dictionary = entry.bind
  if binding.has("text"):
-  var template: String = binding.text
-  var result = ""
-  var offset = 0
-  for match_result in _pattern.search_all(template):
-   result += template.substr(offset, match_result.get_start() - offset)
-   var value = _state.get(match_result.get_string(1), "")
-   result += str(value) if value != null else ""
-   offset = match_result.get_end()
-  control.text = result + template.substr(offset)
+  control.text = _render_bound_text(binding.text, entry.text_character_limit)
   var overlay = control.get_node_or_null("UILText/Label")
   if overlay != null: overlay.text = control.text
   call_deferred("_warn_text_overflow", control, overlay if overlay != null else control)
@@ -70,6 +62,23 @@ func _apply_binding(entry: Dictionary) -> void:
   else:
    control.visible = false
 
+func _render_bound_text(template: String, character_limit: int) -> String:
+ var maximum = character_limit if character_limit > 0 else 0x7fffffff
+ var result = ""
+ var offset = 0
+ for match_result in _pattern.search_all(template):
+  var literal_count = mini(match_result.get_start() - offset, maximum - result.length())
+  result += template.substr(offset, literal_count)
+  if result.length() == maximum: return result
+  var value = _state.get(match_result.get_string(1), "")
+  if value != null:
+   var display = str(value)
+   result += display.substr(0, mini(display.length(), maximum - result.length()))
+  if result.length() == maximum: return result
+  offset = match_result.get_end()
+ var tail_count = mini(template.length() - offset, maximum - result.length())
+ return result + template.substr(offset, tail_count)
+
 func _apply_image_binding(control: Control, entry: Dictionary) -> void:
  var value = _state.get(entry.bind.image, "")
  var style: Dictionary = entry.style
@@ -88,13 +97,14 @@ func _apply_image_binding(control: Control, entry: Dictionary) -> void:
  elif style.has("image") and not style.image.is_empty():
   _add_image(control, style)
 
-func _register_binding(declaration: Dictionary, control: Control) -> void:
+func _register_binding(declaration: Dictionary, control: Control, text_character_limit := 0) -> void:
  var binding: Dictionary = declaration.get("bind", {})
  if binding.is_empty(): return
  var entry := declaration.duplicate()
  entry.control = weakref(control)
  var keys = {}
  if binding.has("text"):
+  entry.text_character_limit = text_character_limit
   for result in _pattern.search_all(binding.text): keys[result.get_string(1)] = true
  for field in ["width", "visible", "image"]:
   if binding.has(field): keys[binding[field]] = true
@@ -178,19 +188,25 @@ func validate_document(data: Variant) -> bool:
  return true
 
 func load_document(data: Variant, for_scene: bool = false) -> Control:
+ return _load_document(data, for_scene, 0)
+
+func load_binary_document(data: Variant, text_character_limit: int) -> Control:
+ return _load_document(data, false, text_character_limit)
+
+func _load_document(data: Variant, for_scene: bool, text_character_limit: int) -> Control:
  if _scene_root != null and _scene_root.get_ref() != null:
   error = "This loader is already attached to a UIL scene instance"
   return null
  if not validate_document(data):
   return null
  _bindings.clear()
- var root: Control = _make(data.root, for_scene)
+ var root: Control = _make(data.root, for_scene, text_character_limit)
  if for_scene: root.set_meta("uil_scene", true)
  var pending = [[data.root, root]]
  while not pending.is_empty():
   var pair = pending.pop_back()
   for child in pair[0].get("children", []):
-   var control: Control = _make(child, for_scene)
+   var control: Control = _make(child, for_scene, text_character_limit)
    pair[1].add_child(control)
    pending.push_back([child, control])
  return root
@@ -268,7 +284,7 @@ func _validate_style(style: Dictionary) -> bool:
   return false
  return true
 
-func _make(item: Dictionary, for_scene: bool) -> Control:
+func _make(item: Dictionary, for_scene: bool, text_character_limit: int) -> Control:
  var control: Control
  match item.kind:
   "label":
@@ -325,7 +341,7 @@ func _make(item: Dictionary, for_scene: bool) -> Control:
     "bind": binding, "width": item.layout.width, "style": image_style,
    })
  else:
-  _register_binding({"bind": item.get("bind", {}), "width": item.layout.width, "style": style}, control)
+  _register_binding({"bind": item.get("bind", {}), "width": item.layout.width, "style": style}, control, text_character_limit)
  return control
 
 func _add_button_text(button: Button, style: Dictionary) -> void:

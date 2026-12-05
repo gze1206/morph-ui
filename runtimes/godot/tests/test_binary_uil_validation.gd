@@ -7,9 +7,9 @@ const HEADER = 88
 class ObservedLoader extends Loader:
 	var builds := 0
 
-	func load_document(data: Variant, for_scene: bool = false) -> Control:
+	func load_binary_document(data: Variant, text_character_limit: int) -> Control:
 		builds += 1
-		return super.load_document(data, for_scene)
+		return super.load_binary_document(data, text_character_limit)
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -78,6 +78,9 @@ func _run() -> void:
 		if result != null or loader.builds != 0 or codec.error.is_empty():
 			_fail("GH-9 AC-2: malformed %s reached object creation or returned no diagnostic" % label)
 			return
+		if label == "node count" and codec.error != "nodes: Section count exceeds its limit or range":
+			_fail("GH-9 AC-2: reader did not report the node count guard: " + codec.error)
+			return
 	var tree = codec.build(valid, loader, assets)
 	if tree == null or loader.builds != 1:
 		_fail("GH-9 AC-2: valid artifact did not reach object creation: " + codec.error)
@@ -134,6 +137,13 @@ func _bounded_text(codec, assets: String) -> bool:
 	loader.set_state({"value": "ok"})
 	matches = matches and label.text == "headok:ok:tail"
 	tree.free()
+	var json_loader = Loader.new()
+	json_loader.set_state({"value": value})
+	var json_tree = json_loader.load_document(document)
+	if json_tree == null:
+		return false
+	matches = matches and json_tree.get_child(0).text == "head" + value + ":" + value + ":tail"
+	json_tree.free()
 	return matches
 
 func _oversize() -> PackedByteArray:
