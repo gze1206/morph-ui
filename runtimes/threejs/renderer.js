@@ -71,7 +71,7 @@ export function mountUil(container, options = {}) {
               for (let row=0; row<3; row++) for (let col=0; col<3; col++) { const i=row*4+col; indices.push(i,i+4,i+1,i+1,i+4,i+5); }
               imageGeometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3)); imageGeometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2)); imageGeometry.setIndex(indices); imageGeometry.computeBoundingSphere();
             };
-            item.updateImage(resolveBinding(node,state).width); if (scene === next) resize();
+            item.updateImage(resolveBinding(node,state).width); if (item.drawText) { item.drawText(resolveBinding(node,state).text); item.label.material.map.needsUpdate=true; } if (scene === next) resize();
           }, undefined, error => {
             if (next.userData.released || disposed || version !== imageVersion) return;
             console.warn('UIL 이미지 로드 실패:',url.href,error);
@@ -86,13 +86,17 @@ export function mountUil(container, options = {}) {
         const canvas = document.createElement('canvas'); canvas.width = Math.max(1,Math.min(2048,Math.ceil(w))); canvas.height = Math.max(1,Math.min(2048,Math.ceil(h)));
         const ctx = canvas.getContext('2d'); ctx.fillStyle = node.style?.color?.slice(0,7) || '#ffffff'; ctx.globalAlpha = node.style?.color?.length === 9 ? parseInt(node.style.color.slice(7),16)/255 : 1;
         ctx.font = `${node.style?.fontSize || 16}px ${options.fontFamily || 'sans-serif'}`;
+        let warnedText = null;
         const drawText = value => {
           ctx.clearRect(0,0,canvas.width,canvas.height);
-          const box=textLayout(node,w,h), size=node.style?.fontSize || 16;
+          const source=item.image?.material.map?.image;
+          const box=textLayout(node,w,h,source?.width,source?.height), size=node.style?.fontSize || 16;
           ctx.save();ctx.beginPath();ctx.rect(box.left,box.top,box.width,box.height);ctx.clip();
           ctx.textAlign=box.align;ctx.textBaseline=box.valign==='middle'?'middle':box.valign==='bottom'?'bottom':'top';
           const measured=ctx.measureText(value ?? '');
-          if ((measured.width>box.width || size>box.height) && value) console.warn('UIL 텍스트가 영역을 벗어나 잘린다:',node.id);
+          const clipped=Boolean(value) && (measured.width>box.width || size>box.height);
+          if (clipped && warnedText!==value) console.warn('UIL 텍스트가 영역을 벗어나 잘린다:',node.id);
+          warnedText=clipped?value:null;
           ctx.fillText(value ?? '',box.x,box.y);ctx.restore();
         };
         drawText(text);

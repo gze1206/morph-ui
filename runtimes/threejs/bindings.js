@@ -41,11 +41,11 @@ export function resolveBinding(node, state) {
   };
 }
 
-export function textLayout(node, width, height) {
+export function textLayout(node, width, height, sourceWidth=Infinity, sourceHeight=Infinity) {
   const style=node.style || {}, button=node.kind==='button';
   const slice=button && (style.image || node.bind?.image) ? (style.imageSlice || [0,0,0,0]) : [0,0,0,0];
-  const horizontal=sliceAxis(width,Infinity,slice[0],slice[2]).positions;
-  const vertical=sliceAxis(height,Infinity,slice[1],slice[3]).positions;
+  const horizontal=sliceAxis(width,sourceWidth,slice[0],slice[2]).positions;
+  const vertical=sliceAxis(height,sourceHeight,slice[1],slice[3]).positions;
   const left=horizontal[1], right=horizontal[2], top=vertical[1], bottom=vertical[2];
   const align=style.textAlign || (button?'center':'left');
   const valign=style.verticalAlign || (button?'middle':'top');

@@ -19,6 +19,7 @@ test('text defaults and nine-slice content alignment', () => {
  const label=textLayout({kind:'label'},100,40);assert.deepEqual([label.x,label.y,label.align,label.valign],[0,0,'left','top']);
  const button=textLayout({kind:'button',style:{image:'button.png',imageSlice:[10,8,20,12]}},100,40);
  assert.deepEqual([button.left,button.top,button.width,button.height,button.x,button.y],[10,8,70,20,45,18]);
+ const clamped=textLayout({kind:'button',style:{image:'x',imageSlice:[20,20,20,20]}},100,100,20,20);assert.deepEqual([clamped.left,clamped.top,clamped.width,clamped.height],[10,10,80,80]);
  const custom=textLayout({kind:'button',style:{textAlign:'right',verticalAlign:'bottom'}},100,40);assert.deepEqual([custom.x,custom.y],[100,40]);
  const d=document();d.root.style={textAlign:'middle'};assert.throws(()=>validateUil(d));d.root.style={verticalAlign:'center'};assert.throws(()=>validateUil(d));
 });
