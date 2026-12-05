@@ -44,6 +44,29 @@ test('GH-5 AC-1 reports the UTF-16 offset and line and column of an invalid prop
   assert.deepEqual(result.diagnostics[0].position, { offset: source.indexOf('"bad"'), line: 3, column: 16 });
 });
 
+test('GH-5 AC-1 reports an earlier syntax error before an unrelated lexical error', () => {
+  const source = 'ui demo 1 1 { panel { size 1 1; unknown 1; @ } }';
+  const result = compileDsl(source);
+  const offset = source.indexOf('unknown');
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostics[0].code, 'invalid-property');
+  assert.deepEqual(result.diagnostics[0].position, { offset, line: 1, column: offset + 1 });
+});
+
+test('GH-5 AC-1 keeps the first grid cell at zero when unused spacing is large', () => {
+  const result = compileDsl(ui('grid { cells 1 1e308 1e308 1e308 1e308; ' + panel('') + ' }'));
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  const [grid] = result.document.root.children;
+  assert.deepEqual(grid.children[0].layout, { x: 0, y: 0, width: 1, height: 1 });
+  assert.deepEqual(grid.layout, { x: 0, y: 0, width: 1e308, height: 1e308 });
+
+  const source = ui('grid { cells 2 1e308 1 1e308 0; }');
+  const overflow = compileDsl(source);
+  assert.equal(overflow.ok, false);
+  assert.equal(overflow.diagnostics[0].code, 'invalid-layout');
+  assert.equal(overflow.diagnostics[0].position.offset, source.indexOf('cells'));
+});
+
 const fixtures = new URL('../tests/fixtures/', import.meta.url);
 const cases = JSON.parse(readFileSync(new URL('uil-v1/cases.json', fixtures), 'utf8'));
 for (const id of ['inventory', 'hud']) {
@@ -73,7 +96,7 @@ test('GH-5 AC-3 rejects syntax and values outside the public grammar', () => {
     [null, 'invalid-source'],
     [ui('import "node:fs";'), 'invalid-property'],
     [ui('for item { panel { size 1 1; } }'), 'invalid-property'],
-    [ui('text process.exit();'), 'unexpected-character'],
+    [ui('label { size 1 1; text ("call"); }'), 'unexpected-character'],
     [ui('image "../private.png";'), 'invalid-value'],
     [ui('image "https://example.com/a.png";'), 'invalid-value'],
     [ui('image "toString";'), 'invalid-value'],
@@ -88,6 +111,17 @@ test('GH-5 AC-3 rejects syntax and values outside the public grammar', () => {
     [ui('label { size 1 1; }'), 'missing-property'],
     [ui('label { size 1 1; text "\u0000"; }'), 'unexpected-character'],
   ]) assertRejected(source, code);
+});
+
+test('GH-5 AC-3 rejects a rounded fraction or non-integer spelling in integer fields', () => {
+  for (const number of ['1.0000000000000001', '1.0', '1e0']) {
+    assertRejected(ui('grid { cells ' + number + ' 1 1 0 0; }'), 'invalid-value');
+    assertRejected(ui('image "button"; imageSlice 0 ' + number + ' 1 1;'), 'invalid-value');
+  }
+  assert.equal(compileDsl(ui('grid { cells 2147483647 1 1 0 0; }')).ok, true);
+  assert.equal(compileDsl(ui('image "button"; imageSlice 0 2147483647 1 1;')).ok, true);
+  assertRejected(ui('grid { cells 2147483648 1 1 0 0; }'), 'invalid-value');
+  assertRejected(ui('image "button"; imageSlice 0 2147483648 1 1;'), 'invalid-value');
 });
 
 test('GH-5 AC-3 bounds the UTF-8 source size before tokenization', () => {
