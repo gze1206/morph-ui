@@ -190,6 +190,7 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 	var fixture = work.path_join("invalid-assets")
 	DirAccess.make_dir_recursive_absolute(fixture.path_join("items"))
 	var file = FileAccess.open(fixture.path_join("manifest.json"), FileAccess.WRITE)
+	var linked = OS.get_name() == "Linux"
 	file.store_string(JSON.stringify({
 		"images": [
 			{"path": SWORD, "width": 64, "height": 64},
@@ -197,8 +198,13 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 			{"path": "items/oversize.png", "width": 1023, "height": 1},
 			{"path": "items/profile.png", "width": 64, "height": 64},
 			{"path": "items/bad-width.png", "width": [64], "height": 64},
+			{"path": "items/bad-slice.png", "width": 64, "height": 64, "slice": {"left": 64, "top": 0, "right": 0, "bottom": 0}},
+			{"path": "items/bad-decode.png", "width": 64, "height": 64},
+			{"path": "items/runtime-oversize.png", "width": 2049, "height": 1},
+			{"path": "items/linked.png", "width": 64, "height": 64},
 		],
-		"items": [{"id": "sword"}, {"id": "missing"}, {"id": "oversize"}, {"id": "profile"}, {"id": "bad-width"}],
+		"items": [{"id": "sword"}, {"id": "missing"}, {"id": "oversize"}, {"id": "profile"}, {"id": "bad-width"},
+			{"id": "bad-slice"}, {"id": "bad-decode"}, {"id": "runtime-oversize"}, {"id": "linked"}],
 	}))
 	file.close()
 	var sword = FileAccess.get_file_as_bytes(asset_root.path_join(SWORD))
@@ -206,7 +212,23 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 	copy.store_buffer(sword)
 	copy.close()
 	DirAccess.copy_absolute(fixture.path_join(SWORD), fixture.path_join("items/bad-width.png"))
+	DirAccess.copy_absolute(fixture.path_join(SWORD), fixture.path_join("items/bad-slice.png"))
 	Image.create_empty(1023, 1, false, Image.FORMAT_RGBA8).save_png(fixture.path_join("items/oversize.png"))
+	Image.create_empty(2049, 1, false, Image.FORMAT_RGBA8).save_png(fixture.path_join("items/runtime-oversize.png"))
+	var broken = sword.duplicate()
+	for i in range(33, broken.size() - 4):
+		if broken.slice(i, i + 4) == PackedByteArray([73, 68, 65, 84]):
+			broken[i + 4] = broken[i + 4] ^ 255
+			break
+	var corrupt = FileAccess.open(fixture.path_join("items/bad-decode.png"), FileAccess.WRITE)
+	corrupt.store_buffer(broken)
+	corrupt.close()
+	var outside = work.path_join("outside.png")
+	if linked:
+		DirAccess.copy_absolute(fixture.path_join(SWORD), outside)
+		var items_dir = DirAccess.open(fixture.path_join("items"))
+		if items_dir.create_link(ProjectSettings.globalize_path(outside), "linked.png") != OK:
+			return _fail("could not create external PNG link fixture", 2)
 	var profile = FileAccess.open(fixture.path_join("items/profile.png"), FileAccess.WRITE)
 	profile.store_buffer(sword.slice(0, 33))
 	profile.store_buffer(PackedByteArray([0, 0, 0, 4, 103, 65, 77, 65, 0, 0, 177, 143, 11, 252, 97, 5]))
@@ -217,16 +239,45 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 	var by_id = {}
 	for diagnostic in report.diagnostics:
 		by_id[diagnostic.id] = diagnostic.reason
+	var background_only = _check_background_fallback(fixture)
 	_remove_output(output)
 	_remove_output(fixture.path_join("items"))
 	_remove_output(fixture)
+	if linked:
+		DirAccess.remove_absolute(outside)
 	if not report.ok or by_id.get("items/missing.png") != "missing PNG" \
 		or by_id.get("items/oversize.png") != "image exceeds page limits" \
 		or by_id.get("items/profile.png") != "unsupported PNG color metadata: gAMA" \
-		or by_id.get("items/bad-width.png") != "invalid catalog dimensions":
+		or by_id.get("items/bad-width.png") != "invalid catalog dimensions" \
+		or by_id.get("items/bad-slice.png") != "nine-slice margins exceed image" \
+		or by_id.get("items/bad-decode.png") != "PNG decode failed" \
+		or (linked and by_id.get("items/linked.png") != "linked PNG path is unsupported"):
 		return _fail("missing or incompatible source diagnostics differ: %s" % by_id, 2)
+	if not background_only:
+		return _fail("unavailable or oversized images did not preserve the background", 2)
 	print("GH-8 AC-2: missing, oversized and incompatible PNGs diagnosed")
 	return true
+
+func _check_background_fallback(fixture: String) -> bool:
+	var loader = Loader.new()
+	if not loader.configure_atlas(fixture, ""):
+		return false
+	var document = {
+		"version": 1, "name": "background fallback", "viewport": {"width": 32, "height": 32},
+		"root": {
+			"kind": "panel", "id": "root", "layout": {"x": 0, "y": 0, "width": 32, "height": 32},
+			"style": {"image": "items/missing.png", "background": "#202934"}, "bind": {"image": "icon"},
+		},
+	}
+	var tree = loader.load_document(document)
+	if not tree is ColorRect:
+		return false
+	loader.set_state({"icon": "items/runtime-oversize.png"})
+	var unchanged = tree.color == Color("#202934") and tree.get_node_or_null("UILImage") == null
+	loader.set_state({"icon": "items/linked.png"})
+	unchanged = unchanged and tree.get_node_or_null("UILImage") == null
+	tree.free()
+	return unchanged
 
 func _check_benchmark(asset_root: String, atlas_dir: String) -> bool:
 	var script = "res://atlas/benchmark_inventory.gd"
