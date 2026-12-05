@@ -10,6 +10,8 @@ dotnet watch run --project demo/inventory -- 20 out/inventory.json
 python3 -m http.server 8765
 ```
 
+저장된 UIL을 최신 정의로 갱신하려면 `dotnet run --project demo/hud -- out/hud.json`과 `dotnet run --project demo/inventory -- 20 out/inventory.json`을 실행한다.
+
 `http://localhost:8765/games/idle-rpg-three/`를 연다. I 키나 HUD의 인벤토리 버튼으로 열고 I, Escape 또는 닫기 버튼으로 닫는다. 인벤토리에서 정렬하고 슬롯을 선택해 상세를 확인한다. 체력이 부족할 때 포션을 사용하면 수량이 줄고 체력이 회복된다. 적을 처치할 때마다 아이템과 골드를 얻는다. 아이템 이름과 기본 등급은 `games/assets/items/index.json`에서 읽으며, 드롭에는 희귀도를 부여한다. 시연은 메타데이터 앞의 16종을 순환해 드롭하며 각 아이템의 희귀도를 정한다. 시작 아이템의 기본 등급과 합쳐 최대 19개 묶음이 생겨 20개 보관 슬롯에 들어간다.
 
 같은 정렬 버튼을 다시 누르면 정렬 방향이 바뀐다. 등급 정렬은 높은 등급부터 시작하며, 시연 전에는 등급 정렬 버튼이 없다.

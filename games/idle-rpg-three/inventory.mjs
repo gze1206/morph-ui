@@ -40,3 +40,13 @@ export function slotCountFromUil(document) {
   visit(document?.root);
   return max+1;
 }
+
+export function slotImageBindings(items, slotCount) {
+  const bindings={};
+  for(let i=0;i<slotCount;i++) {
+    const slot=items[i];
+    bindings[`slotIcon${i}`]=slot ? `../games/assets/items/${slot.id}.png` : '';
+    bindings[`slotFrame${i}`]=slot ? `../games/assets/ui/rarity/${slot.rarity}.png` : '';
+  }
+  return bindings;
+}

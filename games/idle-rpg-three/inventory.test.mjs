@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
-import { initialInventory, addDrop, sortInventory, useItem, itemKey, nextSort, slotCountFromUil } from './inventory.mjs';
+import { initialInventory, addDrop, sortInventory, useItem, itemKey, nextSort, slotCountFromUil, slotImageBindings } from './inventory.mjs';
 const catalog=JSON.parse(await readFile(new URL('../assets/items/index.json',import.meta.url),'utf8'));
 test('드롭이 메타데이터 이름과 등급을 사용하고 보유 수량을 늘린다', () => {
   let items=initialInventory(catalog); items=addDrop(items,1,catalog);
@@ -31,4 +31,11 @@ test('같은 정렬을 다시 선택하면 방향이 바뀌고 등급은 높은 
 test('UIL 트리에서 슬롯 이벤트 수를 읽어 새 문서에 맞게 상태를 갱신한다', () => {
   const doc={root:{children:[{events:{click:'inventory.select.0'}},{children:[{events:{click:'inventory.select.5'}}]}]}};
   assert.equal(slotCountFromUil(doc),6);assert.equal(slotCountFromUil({root:{children:[]}}),0);
+});
+
+test('빈 슬롯은 아이콘과 등급 프레임을 비운다', () => {
+  const slots=slotImageBindings([{id:'potion',rarity:'rare'}],2);
+  assert.equal(slots.slotIcon0,'../games/assets/items/potion.png');
+  assert.equal(slots.slotFrame0,'../games/assets/ui/rarity/rare.png');
+  assert.equal(slots.slotIcon1,''); assert.equal(slots.slotFrame1,'');
 });

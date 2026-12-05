@@ -256,13 +256,19 @@ let ``inventory UIL matches viewport snapshot`` count columns filename =
 
 
 [<Fact>]
-let ``hud matches previous JSON except resized inventory button`` () =
+let ``hud preserves layout and centers inventory text inside its frame`` () =
     let expected = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "hud-before.json")))
     let actual = System.Text.Json.Nodes.JsonNode.Parse(Morph.Core.UI.json (Hud.create ()))
-    let button = ((expected["root"]["children"]).AsArray()) |> Seq.find (fun n -> (n["id"]).GetValue<string>().EndsWith("/ninventory"))
-    button["layout"]["height"] <- System.Text.Json.Nodes.JsonValue.Create(166.)
-    button["layout"]["width"] <- System.Text.Json.Nodes.JsonValue.Create(360.)
-    button["layout"]["x"] <- System.Text.Json.Nodes.JsonValue.Create(1520.)
+    let findButton (doc: System.Text.Json.Nodes.JsonNode) = ((doc["root"]["children"]).AsArray()) |> Seq.find (fun n -> (n["id"]).GetValue<string>().EndsWith("/ninventory"))
+    let button = findButton actual
+    Assert.Equal(360., (button["layout"]["width"]).GetValue<float>())
+    Assert.Equal(200., (button["layout"]["height"]).GetValue<float>())
+    Assert.Equal("toggleInventory", (button["events"]["click"]).GetValue<string>())
+    let label = button["children"][0]
+    Assert.Equal("인벤토리 [I]", (label["text"]).GetValue<string>())
+    Assert.Equal("center", (label["style"]["textAlign"]).GetValue<string>())
+    Assert.Equal("middle", (label["style"]["verticalAlign"]).GetValue<string>())
+    (findButton expected).ReplaceWith(button.DeepClone())
     Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected, actual), sprintf "Expected: %s\nActual: %s" (expected.ToJsonString()) (actual.ToJsonString()))
 
 [<Fact>]

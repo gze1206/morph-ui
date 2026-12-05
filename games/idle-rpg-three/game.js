@@ -2,7 +2,7 @@ import * as THREE from '../../runtimes/threejs/vendor/three.module.min.js';
 import { mountUil } from '../../runtimes/threejs/renderer.js';
 import { validateUil } from '../../runtimes/threejs/uil-loader.js';
 import { initialState, hit, hurt, respawn } from './logic.mjs';
-import { initialInventory, addDrop, sortInventory, useItem, itemKey, rarityNames, nextSort, slotCountFromUil } from './inventory.mjs';
+import { initialInventory, addDrop, sortInventory, useItem, itemKey, rarityNames, nextSort, slotCountFromUil, slotImageBindings } from './inventory.mjs';
 
 const game = document.querySelector('#game');
 const scene = new THREE.Scene();
@@ -69,11 +69,7 @@ function syncInventory() {
   const details=item ? `${item.name} · ${rarityNames[item.rarity]} · ${item.quantity}개 · ${['potion','healthsmall','healthmedium','healthlarge'].includes(item.id)?'체력 30 회복':'모험에서 얻은 아이템'}` : '아이템을 선택한다';
   const names={name:'이름',quantity:'수량',grade:'등급'};
   const bindings={detail:details, sortLabel:sortMode ? `정렬: ${names[sortMode]} ${sortDirection==='asc'?'▲':'▼'}` : '정렬 기준을 선택한다'};
-  for(let i=0;i<slotCount;i++) {
-    const slot=items[i];
-    bindings[`slotIcon${i}`]=slot ? `../games/assets/items/${slot.id}.png` : '';
-    bindings[`slotFrame${i}`]=slot ? `../games/assets/ui/rarity/${slot.rarity}.png` : '../games/assets/ui/rarity/common.png';
-  }
+  Object.assign(bindings, slotImageBindings(items, slotCount));
   inventory.setState(bindings);
 }
 async function readInventorySlots() {

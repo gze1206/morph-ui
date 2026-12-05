@@ -26,7 +26,9 @@ let create () =
                 Text "골드" [width 300.; height 45.; id "gold"; color "#FFE59A"; fontSize 34.; bindText "골드 {gold} G"] |> Positioned 86. 10.
                 Text "스테이지" [width 300.; height 40.; id "stage"; color "#FFFFFF"; fontSize 30.; bindText "스테이지 {stage}"] |> Positioned 86. 60.
             ] |> AlignTopRight 1920. 30. 24.
-            Button "인벤토리 [I]" [width 360.; height 166.; onClick "toggleInventory"; id "inventory"; artwork GameAssets.Ui.button; color "#FFFFFF"; fontSize 30.; bindVisible "inventoryButtonVisible"] |> AlignBottomRight 1920. 1080. 40. 24.
+            { Button "" [width 360.; height 200.; onClick "toggleInventory"; id "inventory"; artwork GameAssets.Ui.button; bindVisible "inventoryButtonVisible"] with
+                children = [Text "인벤토리 [I]" [width 360.; height 40.; color "#FFFFFF"; fontSize 30.; textAlign "center"; verticalAlign "middle"] |> Positioned 0. 100.] }
+            |> AlignBottomRight 1920. 1080. 40. 24.
             picture GameAssets.Ui.corner 52. 52. [id "corner"] |> AlignBottomRight 1920. 1080. 8. 8.
         ]
     UI.document "hud" 1920. 1080. root
