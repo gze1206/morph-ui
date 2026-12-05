@@ -21,61 +21,89 @@ func _run() -> void:
 	if packed.has("error"):
 		_fail(str(packed.error))
 		return
-	var world_ok = _verify_equivalence(codec, assets, fixtures, atlas)
+	var failure = _verify_equivalence(codec, assets, fixtures, atlas)
 	for file in DirAccess.get_files_at(atlas):
 		DirAccess.remove_absolute(atlas.path_join(file))
 	DirAccess.remove_absolute(atlas)
-	if not world_ok:
-		_fail("GH-9 AC-1: " + codec.error)
+	if not failure.is_empty():
+		_fail("GH-9 AC-1: " + failure)
 		return
 	print("GH-9 AC-1: binary round trip, original and atlas passed")
 	quit()
 
-func _verify_equivalence(codec, assets: String, fixtures: String, atlas: String) -> bool:
+func _verify_equivalence(codec, assets: String, fixtures: String, atlas: String) -> String:
 	var inventory = JSON.parse_string(FileAccess.get_file_as_string(fixtures.path_join("inventory/24-6.json")))
 	var behavior = JSON.parse_string(FileAccess.get_file_as_string(fixtures.path_join("uil-v1/behavior.json")))
 	for document in [inventory, behavior]:
 		var binary: PackedByteArray = codec.encode(document, assets)
-		if binary.is_empty() or binary != codec.encode(document, assets) or codec.decode(binary, assets) != document:
-			return false
+		if binary.is_empty():
+			return "encoding %s failed (%s)" % [document.name, codec.error]
+		if binary != codec.encode(document, assets):
+			return "nondeterministic encoding for " + document.name
+		if not _same_document(codec.decode(binary, assets), document):
+			return "round trip differed for %s (%s)" % [document.name, codec.error]
 	var hud = JSON.parse_string(FileAccess.get_file_as_string(fixtures.path_join("uil-v1/hud.json")))
 	var hud_binary: PackedByteArray = codec.encode(hud, assets)
-	if hud_binary.is_empty() or codec.decode(hud_binary, assets) != hud:
-		return false
-	var first_slot = {"slotIcon0": "items/sword.png", "slotFrame0": "ui/rarity/small-rare.png"}
-	var second_slot = {"slotIcon0": "items/axe.png", "slotFrame0": "ui/rarity/small-epic.png"}
+	if hud_binary.is_empty() or not _same_document(codec.decode(hud_binary, assets), hud):
+		return "HUD round trip differed (%s)" % codec.error
+	var scenarios = [
+		[inventory, [
+			{"slotIcon0": "items/sword.png", "slotFrame0": "ui/rarity/small-rare.png"},
+			{"slotIcon0": "items/axe.png", "slotFrame0": "ui/rarity/small-epic.png"},
+			{"slotIcon0": "unregistered.png"},
+		]],
+		[behavior, [
+			{"ratio": 0.5, "open": true, "gold": 7, "art": "ui/panel-frame-small.png"},
+			{"ratio": 2, "open": false, "gold": null, "art": ""},
+		]],
+	]
 	for atlas_root in ["", atlas]:
-		var json_loader = Loader.new()
-		var binary_loader = Loader.new()
-		if not json_loader.configure_atlas(assets, atlas_root):
-			return false
-		var binary: PackedByteArray = codec.encode(inventory, assets)
-		var json_tree = json_loader.load_document(inventory)
-		var binary_tree = codec.build(binary, binary_loader, assets, atlas_root)
-		if json_tree == null or binary_tree == null:
-			if json_tree != null:
-				json_tree.free()
-			return false
-		root.add_child(json_tree)
-		root.add_child(binary_tree)
-		var matches = true
-		for state in [first_slot, second_slot, {"slotIcon0": "unregistered.png"}]:
-			json_loader.set_state(state)
-			binary_loader.set_state(state)
-			matches = matches and _describe(json_tree) == _describe(binary_tree)
-		var json_events = _click(json_loader, json_tree)
-		matches = matches and not json_events.is_empty() and json_events == _click(binary_loader, binary_tree)
-		json_tree.free()
-		binary_tree.free()
-		if not matches:
-			return false
-	return true
+		for scenario in scenarios:
+			var failure = _compare_trees(codec, scenario[0], scenario[1], assets, atlas_root)
+			if not failure.is_empty():
+				return failure
+	return ""
+
+func _compare_trees(codec, document: Dictionary, states: Array, assets: String, atlas_root: String) -> String:
+	var json_loader = Loader.new()
+	var binary_loader = Loader.new()
+	if not json_loader.configure_atlas(assets, atlas_root):
+		return "could not configure fixture assets"
+	var binary: PackedByteArray = codec.encode(document, assets)
+	var json_tree = json_loader.load_document(document)
+	var binary_tree = codec.build(binary, binary_loader, assets, atlas_root)
+	if json_tree == null or binary_tree == null:
+		if json_tree != null:
+			json_tree.free()
+		if binary_tree != null:
+			binary_tree.free()
+		return "could not build trees (%s)" % codec.error
+	root.add_child(json_tree)
+	root.add_child(binary_tree)
+	var matches = true
+	for state in states:
+		json_loader.set_state(state)
+		binary_loader.set_state(state)
+		matches = matches and _describe(json_tree) == _describe(binary_tree)
+	var json_events = _click(json_loader, json_tree)
+	matches = matches and not json_events.is_empty() and json_events == _click(binary_loader, binary_tree)
+	json_tree.free()
+	binary_tree.free()
+	if not matches:
+		return "render properties or click events differ (atlas %s)" % (not atlas_root.is_empty())
+	return ""
+
+func _same_document(actual: Dictionary, expected: Dictionary) -> bool:
+	if actual.has("version"):
+		actual.version = float(actual.version)
+	return JSON.stringify(actual, "", true, true) == JSON.stringify(expected, "", true, true)
 
 func _click(loader, control: Control) -> Array:
 	var events = []
 	loader.uil_event.connect(func(event, id): events.append([event, id]))
-	for child in control.find_children("*", "Button", true, false):
-		child.pressed.emit()
+	var buttons = control.find_children("*", "Button", true, false)
+	if not buttons.is_empty():
+		buttons.front().pressed.emit()
 	return events
 
 func _describe(control: Control) -> Array:

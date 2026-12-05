@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Loader = preload("res://uil_loader.gd")
+const Wire = preload("res://binary/uil_wire.gd")
 const HEADER = 88
 
 class ObservedLoader extends Loader:
@@ -30,6 +31,7 @@ func _run() -> void:
 	if valid.size() <= HEADER:
 		_fail("GH-9 AC-2: could not encode validation fixture: " + codec.error)
 		return
+	var node_start = _first_node_offset(valid)
 	var malformed = {
 		"truncated": valid.slice(0, -1),
 		"oversize": _oversize(),
@@ -41,6 +43,8 @@ func _run() -> void:
 		"overlap": _changed(valid, 56, HEADER),
 		"string count": _changed(valid, HEADER, 32769, true),
 		"asset reference": _changed(valid, valid.decode_u32(56) + 4, 0xffffffff, true),
+		"root parent": _changed(valid, node_start, 0, true),
+		"style reference": _changed(valid, node_start + 5, 0xffffffff, true),
 		"binding key": _changed(valid, valid.size() - 4, 0xffffffff, true),
 	}
 	var opcode = valid.duplicate()
@@ -60,6 +64,11 @@ func _run() -> void:
 		_fail("GH-9 AC-2: valid artifact did not reach object creation: " + codec.error)
 		return
 	tree.free()
+	document.root.style.image = "outside.png"
+	if not codec.encode(document, assets).is_empty():
+		_fail("GH-9 AC-2: unregistered static PNG encoded successfully")
+		return
+	document.root.style.image = "items/sword.png"
 	var tail = document.root
 	for i in 64:
 		var child = {"id": "node-%d" % i, "kind": "panel", "layout": tail.layout, "children": []}
@@ -70,6 +79,14 @@ func _run() -> void:
 		return
 	print("GH-9 AC-2: %d malformed artifacts rejected before object creation" % malformed.size())
 	quit()
+
+func _first_node_offset(data: PackedByteArray) -> int:
+	var wire = Wire.new()
+	wire.read_strings(Wire.Reader.new(data, data.decode_u32(48), data.decode_u32(52)))
+	var nodes = Wire.Reader.new(data, data.decode_u32(72), data.decode_u32(76))
+	nodes.u32()
+	wire.read_value(nodes)
+	return nodes.pos
 
 func _oversize() -> PackedByteArray:
 	var bytes = PackedByteArray()

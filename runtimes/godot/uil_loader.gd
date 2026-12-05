@@ -94,26 +94,31 @@ func _register_binding(item: Dictionary, control: Control) -> void:
  _apply_binding(entry)
 
 
-func load_document(data: Variant) -> Control:
+func validate_document(data: Variant) -> bool:
  error = ""
  if not data is Dictionary or not data.has_all(["version", "name", "viewport", "root"]) or data.version != 1 or not data.name is String or not data.viewport is Dictionary or not data.viewport.has_all(["width", "height"]) or not _number(data.viewport.width) or not _number(data.viewport.height):
   error = "Invalid document"
-  return null
+  return false
  if not is_finite(data.viewport.width) or not is_finite(data.viewport.height) or data.viewport.width <= 0 or data.viewport.height <= 0:
   error = "Invalid viewport size"
-  return null
+  return false
  if not data.root is Dictionary or data.root.get("kind") != "panel":
   error = "Root must be a panel"
-  return null
+  return false
  var ids = {}
  var stack = [data.root]
  while not stack.is_empty():
   var item = stack.pop_back()
   if not _validate(item, ids):
-   return null
+   return false
   var children = item.get("children", [])
   for child in children:
    stack.push_back(child)
+ return true
+
+func load_document(data: Variant) -> Control:
+ if not validate_document(data):
+  return null
  _bindings.clear()
  var root: Control = _make(data.root)
  var pending = [[data.root, root]]
