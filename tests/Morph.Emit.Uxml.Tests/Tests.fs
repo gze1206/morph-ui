@@ -10,6 +10,42 @@ open Xunit
 let fixturePath name = Path.Combine(AppContext.BaseDirectory, "fixtures", name)
 let fixture name = File.ReadAllText(fixturePath name)
 
+[<Theory>]
+[<InlineData("behavior")>]
+[<InlineData("hud")>]
+[<InlineData("wire")>]
+[<InlineData("3")>]
+let ``GH-7 AC-3 optional diagnostics preserve the original outputs`` name =
+    let input =
+        if name = "3" then fixturePath "3.json"
+        else Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", name + ".json")
+    let directory = Directory.CreateTempSubdirectory()
+    try
+        let outputs =
+            [| ".uxml"; ".uss"; ".events.json"; ".bindings.json" |]
+            |> Array.map (fun suffix -> Path.Combine(directory.FullName, "document" + suffix))
+        let diagnostics = Path.Combine(directory.FullName, "document.diagnostics.json")
+        let args = Array.append [| input |] outputs
+        Assert.Equal(0, Program.main args)
+        let original = outputs |> Array.map File.ReadAllBytes
+        Assert.False(File.Exists diagnostics)
+        Assert.Equal(0, Program.main (Array.append args [| diagnostics |]))
+        Array.iter2 (fun path (bytes: byte array) -> Assert.Equal<byte>(bytes, File.ReadAllBytes path)) outputs original
+        use json = JsonDocument.Parse(File.ReadAllText diagnostics)
+        let observed =
+            [ for entry in json.RootElement.EnumerateArray() do
+                Assert.False(String.IsNullOrWhiteSpace(entry.GetProperty("reason").GetString()))
+                yield entry.GetProperty("id").GetString(), entry.GetProperty("field").GetString() ]
+        let expected =
+            match name with
+            | "behavior" -> ["example", "style.clip"; "example/frame", "bind.image"; "example/panel-click", "events.click"]
+            | "hud" -> ["hud/i0/ninventory/i0", "style.textAlign"; "hud/i0/ninventory/i0", "style.verticalAlign"]
+            | "3" -> ["c", "icon"]
+            | _ -> []
+        Assert.Equal<(string * string) list>(expected, observed)
+    finally
+        directory.Delete(true)
+
 [<Fact>]
 let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
     let fixtures = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
