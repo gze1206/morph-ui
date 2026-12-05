@@ -2,8 +2,8 @@
   "version": 1,
   "name": "inventory",
   "viewport": {
-    "width": 438,
-    "height": 486
+    "width": 1280,
+    "height": 720
   },
   "root": {
     "id": "inventory/i0",
@@ -11,222 +11,204 @@
     "layout": {
       "x": 0,
       "y": 0,
-      "width": 438,
-      "height": 486
+      "width": 1280,
+      "height": 720
     },
-    "style": {
-      "image": "../games/assets/ui/panel-frame-small.png",
-      "imageSlice": [
-        43,
-        60,
-        43,
-        55
-      ]
-    },
+    "style": {},
     "children": [
       {
-        "id": "inventory/i0/nframe-header-space",
+        "id": "inventory/i0/npopup",
         "kind": "panel",
         "layout": {
-          "x": 48,
-          "y": 48,
-          "width": 1,
-          "height": 17
-        },
-        "style": {},
-        "children": []
-      },
-      {
-        "id": "inventory/i0/ntitle",
-        "kind": "label",
-        "layout": {
-          "x": 48,
-          "y": 73,
-          "width": 250,
-          "height": 32
+          "x": 421,
+          "y": 107,
+          "width": 438,
+          "height": 506
         },
         "style": {
-          "color": "#FFE5A0",
-          "fontSize": 24
+          "image": "../games/assets/ui/panel-frame-small.png",
+          "imageSlice": [
+            43,
+            60,
+            43,
+            55
+          ]
         },
-        "text": "\uC778\uBCA4\uD1A0\uB9AC",
-        "children": []
-      },
-      {
-        "id": "inventory/i0/nsort-options",
-        "kind": "panel",
-        "layout": {
-          "x": 48,
-          "y": 113,
-          "width": 226,
-          "height": 32
-        },
-        "style": {},
         "children": [
           {
-            "id": "inventory/i0/nsort-options/nsort-0",
-            "kind": "button",
-            "layout": {
-              "x": 0,
-              "y": 0,
-              "width": 110,
-              "height": 32
-            },
-            "style": {
-              "background": "#42516A",
-              "color": "#FFFFFF"
-            },
-            "text": "\uC774\uB984\uC21C",
-            "events": {
-              "click": "sort:name"
-            },
-            "children": []
-          },
-          {
-            "id": "inventory/i0/nsort-options/nsort-1",
-            "kind": "button",
-            "layout": {
-              "x": 116,
-              "y": 0,
-              "width": 110,
-              "height": 32
-            },
-            "style": {
-              "background": "#42516A",
-              "color": "#FFFFFF"
-            },
-            "text": "\uC218\uB7C9\uC21C",
-            "events": {
-              "click": "sort:quantity"
-            },
-            "children": []
-          }
-        ]
-      },
-      {
-        "id": "inventory/i0/nsort-direction",
-        "kind": "label",
-        "layout": {
-          "x": 48,
-          "y": 153,
-          "width": 250,
-          "height": 25
-        },
-        "style": {},
-        "text": "",
-        "bind": {
-          "text": "{sortLabel}"
-        },
-        "children": []
-      },
-      {
-        "id": "inventory/i0/ndetails",
-        "kind": "panel",
-        "layout": {
-          "x": 48,
-          "y": 186,
-          "width": 342,
-          "height": 30
-        },
-        "style": {},
-        "children": [
-          {
-            "id": "inventory/i0/ndetails/ndetail",
+            "id": "inventory/i0/npopup/ntitle",
             "kind": "label",
             "layout": {
-              "x": 0,
-              "y": 0,
-              "width": 240,
-              "height": 30
+              "x": 94,
+              "y": 60,
+              "width": 250,
+              "height": 32
+            },
+            "style": {
+              "color": "#FFE5A0",
+              "fontSize": 24
+            },
+            "text": "\uC778\uBCA4\uD1A0\uB9AC",
+            "children": []
+          },
+          {
+            "id": "inventory/i0/npopup/nsort-options",
+            "kind": "panel",
+            "layout": {
+              "x": 106,
+              "y": 110,
+              "width": 226,
+              "height": 32
             },
             "style": {},
-            "text": "\uC544\uC774\uD15C\uC744 \uC120\uD0DD\uD55C\uB2E4",
+            "children": [
+              {
+                "id": "inventory/i0/npopup/nsort-options/nsort-0",
+                "kind": "button",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 110,
+                  "height": 32
+                },
+                "style": {
+                  "background": "#42516A",
+                  "color": "#FFFFFF"
+                },
+                "text": "\uC774\uB984\uC21C",
+                "events": {
+                  "click": "sort:name"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/npopup/nsort-options/nsort-1",
+                "kind": "button",
+                "layout": {
+                  "x": 116,
+                  "y": 0,
+                  "width": 110,
+                  "height": 32
+                },
+                "style": {
+                  "background": "#42516A",
+                  "color": "#FFFFFF"
+                },
+                "text": "\uC218\uB7C9\uC21C",
+                "events": {
+                  "click": "sort:quantity"
+                },
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/npopup/nsort-direction",
+            "kind": "label",
+            "layout": {
+              "x": 94,
+              "y": 160,
+              "width": 250,
+              "height": 25
+            },
+            "style": {},
+            "text": "",
             "bind": {
-              "text": "{detail}"
+              "text": "{sortLabel}"
             },
             "children": []
           },
           {
-            "id": "inventory/i0/ndetails/nuse",
-            "kind": "button",
+            "id": "inventory/i0/npopup/ndetails",
+            "kind": "panel",
             "layout": {
-              "x": 252,
-              "y": 0,
-              "width": 90,
+              "x": 48,
+              "y": 203,
+              "width": 342,
               "height": 30
             },
             "style": {},
-            "text": "\uC0AC\uC6A9",
-            "events": {
-              "click": "inventory.use"
-            },
-            "children": []
-          }
-        ]
-      },
-      {
-        "id": "inventory/i0/ngrid-container",
-        "kind": "panel",
-        "layout": {
-          "x": 48,
-          "y": 224,
-          "width": 342,
-          "height": 194
-        },
-        "style": {},
-        "children": [
+            "children": [
+              {
+                "id": "inventory/i0/npopup/ndetails/ndetail",
+                "kind": "label",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 240,
+                  "height": 30
+                },
+                "style": {},
+                "text": "\uC544\uC774\uD15C\uC744 \uC120\uD0DD\uD55C\uB2E4",
+                "bind": {
+                  "text": "{detail}"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/npopup/ndetails/i1",
+                "kind": "panel",
+                "layout": {
+                  "x": 246,
+                  "y": 0,
+                  "width": 0,
+                  "height": 1
+                },
+                "style": {},
+                "children": []
+              },
+              {
+                "id": "inventory/i0/npopup/ndetails/nuse",
+                "kind": "button",
+                "layout": {
+                  "x": 252,
+                  "y": 0,
+                  "width": 90,
+                  "height": 30
+                },
+                "style": {},
+                "text": "\uC0AC\uC6A9",
+                "events": {
+                  "click": "inventory.use"
+                },
+                "children": []
+              }
+            ]
+          },
           {
-            "id": "inventory/i0/ngrid-container/nslots",
-            "kind": "grid",
+            "id": "inventory/i0/npopup/ngrid-viewport",
+            "kind": "panel",
             "layout": {
-              "x": 24,
-              "y": 0,
-              "width": 294,
-              "height": 194
+              "x": 69,
+              "y": 251,
+              "width": 300,
+              "height": 200
             },
-            "style": {},
-            "grid": {
-              "columns": 6,
-              "cellWidth": 44,
-              "cellHeight": 44,
-              "gapX": 6,
-              "gapY": 6
+            "style": {
+              "clip": true
             },
             "children": [
               {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-0",
-                "kind": "button",
+                "id": "inventory/i0/npopup/ngrid-viewport/nslots",
+                "kind": "grid",
                 "layout": {
-                  "x": 0,
-                  "y": 0,
-                  "width": 44,
-                  "height": 44
+                  "x": 3,
+                  "y": 3,
+                  "width": 294,
+                  "height": 194
                 },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.0"
+                "style": {},
+                "grid": {
+                  "columns": 6,
+                  "cellWidth": 44,
+                  "cellHeight": 44,
+                  "gapX": 6,
+                  "gapY": 6
                 },
                 "children": [
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-0/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-0/ntile",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0",
+                    "kind": "button",
                     "layout": {
                       "x": 0,
                       "y": 0,
@@ -234,1996 +216,2017 @@
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.0"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon0"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame0"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-0/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-1",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon0"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-0/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame0"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-1",
-                "kind": "button",
-                "layout": {
-                  "x": 50,
-                  "y": 0,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.1"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-1/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-1/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
+                      "x": 50,
                       "y": 0,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.1"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-1/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-1/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-1/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon1"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-1/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame1"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-1/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-2",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon1"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-1/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame1"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-2",
-                "kind": "button",
-                "layout": {
-                  "x": 100,
-                  "y": 0,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.2"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-2/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-2/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
+                      "x": 100,
                       "y": 0,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.2"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-2/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-2/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-2/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon2"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-2/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame2"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-2/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-3",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon2"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-2/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame2"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-3",
-                "kind": "button",
-                "layout": {
-                  "x": 150,
-                  "y": 0,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.3"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-3/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-3/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
+                      "x": 150,
                       "y": 0,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.3"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-3/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-3/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-3/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon3"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-3/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame3"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-3/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-4",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon3"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-3/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame3"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-4",
-                "kind": "button",
-                "layout": {
-                  "x": 200,
-                  "y": 0,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.4"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-4/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-4/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
+                      "x": 200,
                       "y": 0,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.4"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-4/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-4/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-4/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon4"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-4/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame4"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-4/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-5",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon4"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-4/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame4"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-5",
-                "kind": "button",
-                "layout": {
-                  "x": 250,
-                  "y": 0,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.5"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-5/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-5/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
+                      "x": 250,
                       "y": 0,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.5"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-5/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-5/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-5/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon5"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-5/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame5"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-5/nicon",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon5"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-5/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame5"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-6",
-                "kind": "button",
-                "layout": {
-                  "x": 0,
-                  "y": 50,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.6"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-6/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-6/ntile",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-6",
+                    "kind": "button",
                     "layout": {
                       "x": 0,
-                      "y": 0,
+                      "y": 50,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.6"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-6/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-6/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-6/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon6"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-6/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame6"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-6/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-7",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon6"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-6/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame6"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-7",
-                "kind": "button",
-                "layout": {
-                  "x": 50,
-                  "y": 50,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.7"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-7/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-7/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 50,
+                      "y": 50,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.7"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-7/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-7/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-7/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon7"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-7/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame7"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-7/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-8",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon7"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-7/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame7"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-8",
-                "kind": "button",
-                "layout": {
-                  "x": 100,
-                  "y": 50,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.8"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-8/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-8/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 100,
+                      "y": 50,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.8"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-8/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-8/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-8/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon8"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-8/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame8"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-8/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-9",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon8"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-8/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame8"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-9",
-                "kind": "button",
-                "layout": {
-                  "x": 150,
-                  "y": 50,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.9"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-9/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-9/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 150,
+                      "y": 50,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.9"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-9/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-9/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-9/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon9"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-9/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame9"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-9/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-10",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon9"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-9/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame9"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-10",
-                "kind": "button",
-                "layout": {
-                  "x": 200,
-                  "y": 50,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.10"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-10/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-10/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 200,
+                      "y": 50,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.10"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-10/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-10/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-10/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon10"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-10/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame10"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-10/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-11",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon10"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-10/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame10"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-11",
-                "kind": "button",
-                "layout": {
-                  "x": 250,
-                  "y": 50,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.11"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-11/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-11/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 250,
+                      "y": 50,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.11"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-11/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-11/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-11/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon11"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-11/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame11"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-11/nicon",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon11"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-11/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame11"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-12",
-                "kind": "button",
-                "layout": {
-                  "x": 0,
-                  "y": 100,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.12"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-12/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-12/ntile",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-12",
+                    "kind": "button",
                     "layout": {
                       "x": 0,
-                      "y": 0,
+                      "y": 100,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.12"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-12/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-12/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-12/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon12"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-12/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame12"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-12/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-13",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon12"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-12/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame12"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-13",
-                "kind": "button",
-                "layout": {
-                  "x": 50,
-                  "y": 100,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.13"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-13/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-13/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 50,
+                      "y": 100,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.13"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-13/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-13/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-13/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon13"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-13/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame13"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-13/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-14",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon13"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-13/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame13"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-14",
-                "kind": "button",
-                "layout": {
-                  "x": 100,
-                  "y": 100,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.14"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-14/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-14/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 100,
+                      "y": 100,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.14"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-14/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-14/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-14/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon14"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-14/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame14"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-14/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-15",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon14"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-14/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame14"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-15",
-                "kind": "button",
-                "layout": {
-                  "x": 150,
-                  "y": 100,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.15"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-15/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-15/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 150,
+                      "y": 100,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.15"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-15/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-15/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-15/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon15"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-15/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame15"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-15/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-16",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon15"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-15/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame15"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-16",
-                "kind": "button",
-                "layout": {
-                  "x": 200,
-                  "y": 100,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.16"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-16/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-16/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 200,
+                      "y": 100,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.16"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-16/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-16/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-16/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon16"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-16/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame16"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-16/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-17",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon16"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-16/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame16"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-17",
-                "kind": "button",
-                "layout": {
-                  "x": 250,
-                  "y": 100,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.17"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-17/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-17/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 250,
+                      "y": 100,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.17"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-17/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-17/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-17/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon17"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-17/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame17"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-17/nicon",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon17"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-17/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame17"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-18",
-                "kind": "button",
-                "layout": {
-                  "x": 0,
-                  "y": 150,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.18"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-18/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-18/ntile",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-18",
+                    "kind": "button",
                     "layout": {
                       "x": 0,
-                      "y": 0,
+                      "y": 150,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.18"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-18/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-18/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-18/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon18"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-18/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame18"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-18/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-19",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon18"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-18/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame18"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-19",
-                "kind": "button",
-                "layout": {
-                  "x": 50,
-                  "y": 150,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.19"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-19/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-19/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 50,
+                      "y": 150,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.19"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-19/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-19/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-19/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon19"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-19/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame19"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-19/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-20",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon19"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-19/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame19"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-20",
-                "kind": "button",
-                "layout": {
-                  "x": 100,
-                  "y": 150,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.20"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-20/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-20/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 100,
+                      "y": 150,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.20"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-20/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-20/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-20/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon20"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-20/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame20"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-20/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-21",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon20"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-20/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame20"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-21",
-                "kind": "button",
-                "layout": {
-                  "x": 150,
-                  "y": 150,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.21"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-21/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-21/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 150,
+                      "y": 150,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.21"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-21/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-21/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-21/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon21"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-21/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame21"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-21/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-22",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon21"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-21/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame21"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-22",
-                "kind": "button",
-                "layout": {
-                  "x": 200,
-                  "y": 150,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.22"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-22/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-22/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 200,
+                      "y": 150,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.22"
+                    },
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-22/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-22/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-22/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon22"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-22/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame22"
+                        },
+                        "children": []
+                      }
+                    ]
                   },
                   {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-22/nicon",
-                    "kind": "panel",
+                    "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-23",
+                    "kind": "button",
                     "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
-                    },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon22"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-22/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame22"
-                    },
-                    "children": []
-                  }
-                ]
-              },
-              {
-                "id": "inventory/i0/ngrid-container/nslots/nslot-23",
-                "kind": "button",
-                "layout": {
-                  "x": 250,
-                  "y": 150,
-                  "width": 44,
-                  "height": 44
-                },
-                "style": {
-                  "background": "#00000000"
-                },
-                "text": "",
-                "events": {
-                  "click": "inventory.select.23"
-                },
-                "children": [
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-23/nempty-frame",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "background": "#465463"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-23/ntile",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 0,
-                      "y": 0,
+                      "x": 250,
+                      "y": 150,
                       "width": 44,
                       "height": 44
                     },
                     "style": {
-                      "background": "#202934"
+                      "background": "#00000000"
                     },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-23/nicon",
-                    "kind": "panel",
-                    "layout": {
-                      "x": 6,
-                      "y": 6,
-                      "width": 32,
-                      "height": 32
+                    "text": "",
+                    "events": {
+                      "click": "inventory.select.23"
                     },
-                    "style": {},
-                    "bind": {
-                      "image": "slotIcon23"
-                    },
-                    "children": []
-                  },
-                  {
-                    "id": "inventory/i0/ngrid-container/nslots/nslot-23/nframe",
-                    "kind": "panel",
-                    "layout": {
-                      "x": -3,
-                      "y": -3,
-                      "width": 50,
-                      "height": 50
-                    },
-                    "style": {
-                      "imageSlice": [
-                        16,
-                        16,
-                        16,
-                        16
-                      ]
-                    },
-                    "bind": {
-                      "image": "slotFrame23"
-                    },
-                    "children": []
+                    "children": [
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-23/nempty-frame",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "background": "#465463"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-23/ntile",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 0,
+                          "y": 0,
+                          "width": 44,
+                          "height": 44
+                        },
+                        "style": {
+                          "background": "#202934"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-23/nicon",
+                        "kind": "panel",
+                        "layout": {
+                          "x": 6,
+                          "y": 6,
+                          "width": 32,
+                          "height": 32
+                        },
+                        "style": {},
+                        "bind": {
+                          "image": "slotIcon23"
+                        },
+                        "children": []
+                      },
+                      {
+                        "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-23/nframe",
+                        "kind": "panel",
+                        "layout": {
+                          "x": -3,
+                          "y": -3,
+                          "width": 50,
+                          "height": 50
+                        },
+                        "style": {
+                          "imageSlice": [
+                            16,
+                            16,
+                            16,
+                            16
+                          ]
+                        },
+                        "bind": {
+                          "image": "slotFrame23"
+                        },
+                        "children": []
+                      }
+                    ]
                   }
                 ]
               }
             ]
           }
         ]
-      },
-      {
-        "id": "inventory/i0/nframe-footer-space",
-        "kind": "panel",
-        "layout": {
-          "x": 48,
-          "y": 426,
-          "width": 1,
-          "height": 12
-        },
-        "style": {},
-        "children": []
       }
     ]
   }

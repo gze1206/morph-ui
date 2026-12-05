@@ -4,6 +4,7 @@ import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sli
 
 export function mountUil(container, options = {}) {
   const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+  renderer.localClippingEnabled = true;
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.domElement.style.cssText = 'width:100%;height:100%;display:block';
   container.appendChild(renderer.domElement);
@@ -29,14 +30,16 @@ export function mountUil(container, options = {}) {
     const {width, height} = doc.viewport;
     const viewCamera = new THREE.OrthographicCamera(0,width,0,height,-100,100);
     viewCamera.position.z = 10;
-    function add(node, px, py, parent = null) {
+    function add(node, px, py, parent = null, clips = []) {
       const {x:left,y:top,width:w,height:h} = absoluteLayout(node.layout,px,py);
+      const planes = clips.flatMap(r => [new THREE.Plane(new THREE.Vector3(1,0,0),-r.left), new THREE.Plane(new THREE.Vector3(-1,0,0),r.right), new THREE.Plane(new THREE.Vector3(0,1,0),-r.top), new THREE.Plane(new THREE.Vector3(0,-1,0),r.bottom)]);
       const fill = color(node.style?.background, '#00000000');
       const material = new THREE.MeshBasicMaterial({color:fill.color, transparent:true, opacity:fill.opacity, depthTest:false, depthWrite:false,side:THREE.DoubleSide});
+      material.clippingPlanes = planes;
       const mesh = new THREE.Mesh(geometry,material);
       mesh.position.set(left+w/2,top+h/2,0); mesh.scale.set(w,h,1); mesh.renderOrder = order++;
       next.add(mesh);
-      const event = clickEvent(node); if (event) { mesh.userData.uil = event; targets.push(mesh); }
+      const event = clickEvent(node); if (event) { mesh.userData.uil = event; mesh.userData.clips = clips; targets.push(mesh); }
       const item = {node, mesh, parent, children: [], label: null, ownVisible: true};
       if (parent) parent.children.push(item);
       for (const key of bindingKeys(node.bind)) { if (!nextDependencies.has(key)) nextDependencies.set(key, new Set()); nextDependencies.get(key).add(item); }
@@ -61,6 +64,7 @@ export function mountUil(container, options = {}) {
             texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter; texture.colorSpace = THREE.SRGBColorSpace;
             const tint = parseColor(node.style?.imageTint, '#ffffff');
             const imageMaterial = new THREE.MeshBasicMaterial({map:texture,color:new THREE.Color(tint.rgb),opacity:tint.opacity,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide});
+            imageMaterial.clippingPlanes = planes;
             const imageGeometry = new THREE.BufferGeometry();
             const image = new THREE.Mesh(imageGeometry,imageMaterial); image.renderOrder = imageOrder; image.visible = mesh.visible; next.add(image); item.image = image;
             item.updateImage = imageWidth => {
@@ -102,6 +106,7 @@ export function mountUil(container, options = {}) {
         drawText(text);
         const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.flipY = false;
         const label = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
+        label.material.clippingPlanes = planes;
         label.position.copy(mesh.position); label.scale.copy(mesh.scale); label.renderOrder = order++; next.add(label); item.label = label; item.canvas = canvas; item.context = ctx; item.drawText = drawText;
       }
       item.update = () => {
@@ -118,7 +123,8 @@ export function mountUil(container, options = {}) {
       item.update();
       item.updateVisibility = () => { mesh.visible = item.ownVisible && (!parent || parent.mesh.visible); if (item.label) item.label.visible = mesh.visible; if (item.image) item.image.visible = mesh.visible; for (const child of item.children) child.updateVisibility(); };
       item.updateVisibility();
-      (node.children || []).forEach(child => add(child,left,top,item));
+      const childClips = node.style?.clip ? [...clips, {left, top, right:left+w, bottom:top+h}] : clips;
+      (node.children || []).forEach(child => add(child,left,top,item,childClips));
     }
     try { add(doc.root,0,0); } catch (error) { release(next); throw error; }
     const old = scene; scene = next; camera = viewCamera; clicks = targets; current = doc; dependencies = nextDependencies; release(old);
@@ -142,7 +148,7 @@ export function mountUil(container, options = {}) {
     const x = e.clientX-rect.left-(rect.width-vw)/2, y = e.clientY-rect.top-(rect.height-vh)/2;
     if (x < 0 || y < 0 || x > vw || y > vh) return;
     const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x/vw*2-1,1-y/vh*2),camera);
-    const hits = ray.intersectObjects(clicks.filter(mesh => mesh.visible)).sort((a,b) => b.object.renderOrder-a.object.renderOrder);
+    const hits = ray.intersectObjects(clicks.filter(mesh => mesh.visible)).filter(hit => hit.object.userData.clips.every(r => hit.point.x >= r.left && hit.point.x <= r.right && hit.point.y >= r.top && hit.point.y <= r.bottom)).sort((a,b) => b.object.renderOrder-a.object.renderOrder);
     if (hits.length) { const detail = hits[0].object.userData.uil; console.log('uil-event',detail); window.dispatchEvent(new CustomEvent('uil-event',{detail})); }
   }
   renderer.domElement.addEventListener('click',onClick);

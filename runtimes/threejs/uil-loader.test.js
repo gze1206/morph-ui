@@ -23,3 +23,4 @@ test('text defaults and nine-slice content alignment', () => {
  const custom=textLayout({kind:'button',style:{textAlign:'right',verticalAlign:'bottom'}},100,40);assert.deepEqual([custom.x,custom.y],[100,40]);
  const d=document();d.root.style={textAlign:'middle'};assert.throws(()=>validateUil(d));d.root.style={verticalAlign:'center'};assert.throws(()=>validateUil(d));
 });
+test('validates clip flag', () => { const d = document(); d.root.style = {clip:true}; assert.equal(validateUil(d).root.style.clip,true); d.root.style.clip = 'yes'; assert.throws(() => validateUil(d)); });

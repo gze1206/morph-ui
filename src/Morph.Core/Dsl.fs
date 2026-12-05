@@ -1,9 +1,10 @@
 namespace Morph.Core
 
 module UI =
-    let private emptyStyle = { background = null; color = null; fontSize = System.Nullable(); image = null; imageSlice = null; imageTint = null; textAlign = null; verticalAlign = null }
+    let private zeroEdges = { top = 0.; right = 0.; bottom = 0.; left = 0. }
+    let private emptyStyle = { clip = false; background = null; color = null; fontSize = System.Nullable(); image = null; imageSlice = null; imageTint = null; textAlign = null; verticalAlign = null }
     let private make kind width height children =
-        { spec = { width = Fixed width; height = Fixed height; padding = 0.; flow = Absolute }
+        { spec = { width = Fixed width; height = Fixed height; padding = 0.; paddingEdges = None; margin = zeroEdges; justify = Start; align = CrossStart; minWidth = 0.; maxWidth = System.Double.PositiveInfinity; minHeight = 0.; maxHeight = System.Double.PositiveInfinity; flow = Absolute }
           id = ""
           kind = kind
           layout = { x = 0.; y = 0.; width = width; height = height }
@@ -57,9 +58,21 @@ module UI =
     let bindVisible value node = { node with bind = { binding node with visible = value } }
     let size width height node = { node with layout = { node.layout with width = width; height = height }; spec = { node.spec with width = Fixed width; height = Fixed height } }
     let sizing width height node = { node with spec = { node.spec with width = width; height = height } }
-    let inset amount node = { node with spec = { node.spec with padding = amount } }
-    let rowPanel gap children = { panel 0. 0. children with spec = { width = Hug; height = Hug; padding = 0.; flow = Row gap } }
-    let columnPanel gap children = { panel 0. 0. children with spec = { width = Hug; height = Hug; padding = 0.; flow = Column gap } }
+    let inset amount node = { node with spec = { node.spec with padding = amount; paddingEdges = None } }
+    let padding4 (top, right, bottom, left) node = { node with spec = { node.spec with paddingEdges = Some { top = top; right = right; bottom = bottom; left = left } } }
+    let margin (top, right, bottom, left) node = { node with spec = { node.spec with margin = { top = top; right = right; bottom = bottom; left = left } } }
+    let minWidth value node = { node with spec = { node.spec with minWidth = value } }
+    let maxWidth value node = { node with spec = { node.spec with maxWidth = value } }
+    let minHeight value node = { node with spec = { node.spec with minHeight = value } }
+    let maxHeight value node = { node with spec = { node.spec with maxHeight = value } }
+    let clip node = { node with style = { node.style with clip = true } }
+    let justify value node = { node with spec = { node.spec with justify = value } }
+    let align value node = { node with spec = { node.spec with align = value } }
+    let gap value node =
+        let flow = match node.spec.flow with Row _ -> Row value | Column _ -> Column value | Absolute -> Absolute
+        { node with spec = { node.spec with flow = flow } }
+    let rowPanel gap children = { panel 0. 0. children with spec = { width = Hug; height = Hug; padding = 0.; paddingEdges = None; margin = zeroEdges; justify = Start; align = CrossStart; minWidth = 0.; maxWidth = System.Double.PositiveInfinity; minHeight = 0.; maxHeight = System.Double.PositiveInfinity; flow = Row gap } }
+    let columnPanel gap children = { panel 0. 0. children with spec = { width = Hug; height = Hug; padding = 0.; paddingEdges = None; margin = zeroEdges; justify = Start; align = CrossStart; minWidth = 0.; maxWidth = System.Double.PositiveInfinity; minHeight = 0.; maxHeight = System.Double.PositiveInfinity; flow = Column gap } }
     let position = LayoutCombinators.position
     let row = LayoutCombinators.row
     let column = LayoutCombinators.column
@@ -92,6 +105,30 @@ module Builders =
     type PanelBuilder() =
         member _.Yield(()) = UI.panel 0. 0. []
         member _.Zero() = UI.panel 0. 0. []
+        [<CustomOperation("padding4")>]
+        member _.Padding4(node, value) = UI.padding4 value node
+        [<CustomOperation("margin")>]
+        member _.Margin(node, value) = UI.margin value node
+        [<CustomOperation("inset")>]
+        member _.Inset(node, value) = UI.inset value node
+        [<CustomOperation("sizing")>]
+        member _.Sizing(node, width, height) = UI.sizing width height node
+        [<CustomOperation("gap")>]
+        member _.Gap(node, value) = UI.gap value node
+        [<CustomOperation("justify")>]
+        member _.Justify(node, value) = UI.justify value node
+        [<CustomOperation("align")>]
+        member _.Align(node, value) = UI.align value node
+        [<CustomOperation("minWidth")>]
+        member _.MinWidth(node, value) = UI.minWidth value node
+        [<CustomOperation("maxWidth")>]
+        member _.MaxWidth(node, value) = UI.maxWidth value node
+        [<CustomOperation("minHeight")>]
+        member _.MinHeight(node, value) = UI.minHeight value node
+        [<CustomOperation("maxHeight")>]
+        member _.MaxHeight(node, value) = UI.maxHeight value node
+        [<CustomOperation("clip")>]
+        member _.Clip(node) = UI.clip node
         [<CustomOperation("size")>]
         member _.Size(node, width, height) = UI.size width height node
         [<CustomOperation("child")>]
@@ -120,5 +157,31 @@ module Builders =
         member _.BindVisible(node, value) = UI.bindVisible value node
     type UiBuilder() =
         member _.Yield(node: Node) = node
+        member _.Yield(()) = UI.panel 0. 0. []
+        member _.Zero() = UI.panel 0. 0. []
+        [<CustomOperation("padding4")>]
+        member _.Padding4(node, value) = UI.padding4 value node
+        [<CustomOperation("margin")>]
+        member _.Margin(node, value) = UI.margin value node
+        [<CustomOperation("inset")>]
+        member _.Inset(node, value) = UI.inset value node
+        [<CustomOperation("sizing")>]
+        member _.Sizing(node, width, height) = UI.sizing width height node
+        [<CustomOperation("gap")>]
+        member _.Gap(node, value) = UI.gap value node
+        [<CustomOperation("justify")>]
+        member _.Justify(node, value) = UI.justify value node
+        [<CustomOperation("align")>]
+        member _.Align(node, value) = UI.align value node
+        [<CustomOperation("minWidth")>]
+        member _.MinWidth(node, value) = UI.minWidth value node
+        [<CustomOperation("maxWidth")>]
+        member _.MaxWidth(node, value) = UI.maxWidth value node
+        [<CustomOperation("minHeight")>]
+        member _.MinHeight(node, value) = UI.minHeight value node
+        [<CustomOperation("maxHeight")>]
+        member _.MaxHeight(node, value) = UI.maxHeight value node
+        [<CustomOperation("clip")>]
+        member _.Clip(node) = UI.clip node
     let panel = PanelBuilder()
     let ui = UiBuilder()

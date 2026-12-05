@@ -144,6 +144,9 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
   error = "Text binding requires label or button"
   return false
  var style = item.get("style", {})
+ if style.has("clip") and not style.clip is bool:
+  error = "Invalid clip"
+  return false
  for key in ["background", "color", "imageTint"]:
   if style.has(key) and (not style[key] is String or not (style[key].length() == 7 or style[key].length() == 9) or not style[key].begins_with("#") or not Color.html_is_valid(style[key])):
    error = "Invalid color"
@@ -190,7 +193,7 @@ func _make(item: Dictionary) -> Control:
    control.color = Color.TRANSPARENT
  control.name = item.id.validate_node_name()
  control.set_meta("uil_id", item.id)
- control.clip_contents = false
+ control.clip_contents = item.get("style", {}).get("clip", false)
  if not control is Button:
   control.mouse_filter = Control.MOUSE_FILTER_IGNORE
  control.position = Vector2(item.layout.x, item.layout.y)

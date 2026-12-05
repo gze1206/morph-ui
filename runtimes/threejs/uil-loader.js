@@ -11,6 +11,7 @@ export function validateUil(doc) {
     if (['label','button'].includes(n.kind) && typeof n.text !== 'string') fail('text');
     if (n.kind === 'icon' && typeof n.icon !== 'string') fail('icon');
     if (n.style != null && (typeof n.style !== 'object' || ['background','color','imageTint'].some(k => n.style[k] != null && !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(n.style[k])) || (n.style.textAlign != null && !['left','center','right'].includes(n.style.textAlign)) || (n.style.verticalAlign != null && !['top','middle','bottom'].includes(n.style.verticalAlign)) || (n.style.fontSize != null && (!number(n.style.fontSize) || n.style.fontSize <= 0)) || (n.style.image != null && typeof n.style.image !== 'string') || (n.style.imageSlice != null && (!Array.isArray(n.style.imageSlice) || n.style.imageSlice.length !== 4 || !n.style.imageSlice.every(x => number(x) && x >= 0))))) fail('style');
+    if (n.style?.clip != null && typeof n.style.clip !== 'boolean') fail('clip');
     if (n.events != null && (typeof n.events !== 'object' || (n.events.click != null && typeof n.events.click !== 'string'))) fail('events');
     if (n.bind != null && (typeof n.bind !== 'object' || Array.isArray(n.bind) || ['text','width','visible','image'].some(k => n.bind[k] != null && typeof n.bind[k] !== 'string'))) fail('bind');
     if (n.kind === 'grid' && (!n.grid || !['columns','cellWidth','cellHeight','gapX','gapY'].every(k => number(n.grid[k])))) fail('grid');

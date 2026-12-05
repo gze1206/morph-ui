@@ -11,7 +11,9 @@ type Layout =
 
 [<CLIMutable>]
 type Style =
-    { [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
+    { [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)>]
+      clip: bool
+      [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
       background: string
       [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
       color: string
@@ -54,7 +56,12 @@ type Size = Fixed of float | Hug | Fill of float | Percent of float
 
 type Flow = Absolute | Row of float | Column of float
 
-type LayoutSpec = { width: Size; height: Size; padding: float; flow: Flow }
+type Edges = { top: float; right: float; bottom: float; left: float }
+
+type Justify = Start | Center | End | SpaceBetween
+type Align = CrossStart | CrossCenter | CrossEnd | Stretch
+
+type LayoutSpec = { width: Size; height: Size; padding: float; paddingEdges: Edges option; margin: Edges; justify: Justify; align: Align; minWidth: float; maxWidth: float; minHeight: float; maxHeight: float; flow: Flow }
 
 [<CLIMutable>]
 type Node =

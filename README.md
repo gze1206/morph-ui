@@ -10,7 +10,7 @@
 
 ## 현재 상태
 
-소스 코드와 실행 환경은 아직 구성되지 않았다. 대화의 앞부분과 최종 결정은 확인되지 않아 구현 범위, 도구 버전, 백엔드 우선순위 및 성능 목표가 미정이다. 실제 구현을 시작할 때 이 내용을 확인하고 실행 및 검증 방법을 추가한다.
+F# 코어와 UIL JSON, 인벤토리와 HUD 데모, Three.js 및 Godot 런타임이 있다. 엔진 중립적인 레이아웃과 렌더링 기능은 계속 검증 중이다.
 
 ## 개발 및 발표 준비
 
@@ -28,6 +28,14 @@ dotnet watch run --project demo/inventory -- 100 out/inventory.json
 ```
 
 조합자는 부모 기준 픽셀 좌표를 만든다. 노드 ID는 문서 이름과 트리 위치로 결정한다. 출력 파일은 임시 파일을 작성한 뒤 교체한다.
+
+### 레이아웃 계약
+
+`rowPanel`과 `columnPanel`은 자식을 측정한 뒤 배치한다. `inset`은 균일 padding, `padding4 (top, right, bottom, left)`와 `margin (top, right, bottom, left)`은 면별 여백이다. Hug 부모는 자식의 margin을 포함하며 인접 margin을 병합하지 않는다. 음수 margin은 같은 방식으로 합산되어 형제 간격과 Hug 크기를 줄이며 자식이 부모 밖으로 나갈 수 있다. `clip`을 지정한 부모는 이렇게 확장된 영역도 경계에서 자른다. `gap`, `justify`(`Start`, `Center`, `End`, `SpaceBetween`), `align`(`CrossStart`, `CrossCenter`, `CrossEnd`, `Stretch`)은 행과 열에 적용한다. `minWidth`, `maxWidth`, `minHeight`, `maxHeight`는 Hug, Fixed, Fill, Percent 결과를 제한한다. 제한값이 부족하면 자식이 부모를 넘을 수 있다.
+
+패널에 `slice (left, top, right, bottom)`을 지정하면 각 안쪽 여백은 명시된 padding과 이미지 경계 중 큰 값이다. `clip`은 UIL `style.clip: true`로 직렬화하며 Three.js와 Godot에서 자손을 패널 경계로 자른다. 스크롤 입력과 스크롤바는 제공하지 않는다. 인벤토리는 화면에 맞게 열을 줄이고 그리드 영역을 잘라 표시한다.
+
+Hug 라벨은 기본 글꼴 크기 16을 사용하며, 한글·CJK 및 일부 전각 문자는 글꼴 크기만큼, 그 밖의 UTF-16 문자는 크기의 0.6배로 폭을 추정한다. 줄 높이는 글꼴 크기의 1.2배이며 개행과 `maxWidth`에서 글자 단위로 줄을 나눈다. 실제 글꼴의 글리프 폭, 결합 문자와 런타임의 줄바꿈 렌더링은 반영하지 않는 근사치다.
 
 `Morph.Core.Builders`의 `ui`와 `panel` 계산 표현식으로 화면을 중첩해 작성한다. `named`는 부모 안에서 이름을 이용해 ID를 만들며, 이름이 없는 노드는 형제 인덱스를 이용한다. 같은 부모에서 이름이 중복되면 오류가 발생한다. `bindText`, `bindWidth`, `bindVisible`은 런타임이 사용할 상태 바인딩을 선언하며, 상태 계산은 호스트가 담당한다.
 

@@ -23,6 +23,12 @@ func _initialize() -> void:
  assert(root.get_child(0).get_child(0).text == "골드 42 G ")
  assert(root.get_child(0).visible and root.get_child(0).size.x == 100)
  root.free()
+ document.root.children = [{"id": "clip", "kind": "panel", "style": {"clip": true}, "layout": {"x": 0, "y": 0, "width": 10, "height": 10}}]
+ root = loader.load_document(document)
+ assert(root.get_child(0).clip_contents)
+ root.free()
+ document.root.children[0].style.clip = "yes"
+ assert(loader.load_document(document) == null)
  document.root.children = [{"id": "bad", "kind": "label", "text": "x", "layout": {"x": 0, "y": 0, "width": 1, "height": 1}}]
  document.root.children[0].erase("text")
  assert(loader.load_document(document) == null)

@@ -177,17 +177,18 @@ let ``inventory grid is centered inside ornament padding`` () =
         let doc = Inventory.inventory columns 100
         let rec flatten n = seq { yield n; for child in n.children do yield! flatten child }
         let grid = flatten doc.root |> Seq.find (fun n -> n.kind = "grid")
-        let wrapper = flatten doc.root |> Seq.find (fun n -> n.id.EndsWith("/ngrid-container"))
-        Assert.Equal(wrapper.layout.width / 2., grid.layout.x + grid.layout.width / 2.)
-        Assert.True(doc.root.spec.padding >= InventoryTheme.frameSide)
-        Assert.True(wrapper.layout.width >= 342.)
+        let wrapper = flatten doc.root |> Seq.find (fun n -> n.id.EndsWith("/ngrid-viewport"))
+        let popup = doc.root.children[0]
+        Assert.Equal(popup.layout.width / 2., wrapper.layout.x + grid.layout.x + grid.layout.width / 2.)
+        Assert.True(popup.spec.padding >= InventoryTheme.frameSide)
+        Assert.True(wrapper.layout.x >= InventoryTheme.frameSide)
 
 [<Fact>]
 let ``demo inventory of 24 items fits the 1280x720 viewport`` () =
     for columns in [3; 6; 10] do
         let doc = Inventory.inventory columns 24
         Assert.True(doc.root.layout.width <= 1280.)
-        Assert.True(doc.root.layout.height <= 688.)
+        Assert.True(doc.root.children[0].layout.height <= 688.)
 
 [<Fact>]
 let ``inventory detail action is right aligned`` () =
@@ -209,23 +210,27 @@ let ``declarative inventory matches existing UIL`` () =
             W.Button text [ W.width 110.; W.height 32.; W.onClick ("sort:" + key); W.id ("sort-" + string i); W.background "#42516A"; W.color "#FFFFFF" ])
     let slots =
         [ for i in 0 .. count - 1 do
+            let outerSize = slotSize + 2. * InventoryTheme.frameOutset
             yield W.Button "" [ W.width slotSize; W.height slotSize; W.onClick ("inventory.select." + string i); W.id ("slot-" + string i); W.background "#00000000";
-                          W.children [ W.Panel [W.width 86.; W.height 86.; W.id "empty-frame"; W.background "#465463"; W.x -3.; W.y -3.] []
+                          W.children [ W.Panel [W.width outerSize; W.height outerSize; W.id "empty-frame"; W.background "#465463"; W.x (-InventoryTheme.frameOutset); W.y (-InventoryTheme.frameOutset)] []
                                        W.Panel [W.width slotSize; W.height slotSize; W.id "tile"; W.background InventoryTheme.slotColor] []
                                        W.Panel [W.width 64.; W.height 64.; W.id "icon"; W.bindImage ("slotIcon" + string i); W.x 8.; W.y 8.] []
-                                       W.Panel [W.width 86.; W.height 86.; W.id "frame"; W.slice (16.,16.,16.,16.); W.bindImage ("slotFrame" + string i); W.x -3.; W.y -3.] [] ] ] ]
+                                       W.Panel [W.width outerSize; W.height outerSize; W.id "frame"; W.slice (16.,16.,16.,16.); W.bindImage ("slotFrame" + string i); W.x (-InventoryTheme.frameOutset); W.y (-InventoryTheme.frameOutset)] [] ] ] ]
     let grid = W.Grid [W.columns cols; W.cellWidth slotSize; W.cellHeight slotSize; W.gap spacing; W.id "slots"] slots
-    let contentWidth = max 342. grid.layout.width
-    let root = W.Column [W.gap 8.; W.padding InventoryTheme.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (InventoryTheme.frameSide, InventoryTheme.frameTop, InventoryTheme.frameSide, InventoryTheme.frameBottom)] [
-        W.Panel [W.width 1.; W.height (InventoryTheme.frameTop - InventoryTheme.framePadding + 5.); W.id "frame-header-space"] []
+    let innerWidth = 1920. - 32. - 2. * InventoryTheme.framePadding
+    let gridHeight = 1080. - 32. - InventoryTheme.frameTop - InventoryTheme.frameBottom - 32. - 32. - 25. - 30. - 4. * 18.
+    let gridViewport = W.Column [W.gap 0.; W.padding InventoryTheme.frameOutset; W.id "grid-viewport"] [grid] |> maxHeight gridHeight |> clip
+    let details = W.Row [W.gap spacing; W.sizing (Morph.Core.Fill 1.) Morph.Core.Hug; W.id "details"] [
+        W.Text "아이템을 선택한다" [W.width 240.; W.height 30.; W.id "detail"; W.bindText "{detail}"]
+        W.Spacer [W.sizing (Morph.Core.Fill 1.) (Morph.Core.Fixed 1.)]
+        W.Button "사용" [W.width 90.; W.height 30.; W.onClick "inventory.use"; W.id "use"] ]
+    let popup = W.Column [W.gap 18.; W.padding InventoryTheme.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (InventoryTheme.frameSide, InventoryTheme.frameTop, InventoryTheme.frameSide, InventoryTheme.frameBottom); W.id "popup"] [
         W.Text "인벤토리" [W.width 250.; W.height 32.; W.id "title"; W.color "#FFE5A0"; W.fontSize 24.]
-        W.Wrap [W.width contentWidth; W.gap spacing; W.sizing Morph.Core.Hug Morph.Core.Hug; W.id "sort-options"] buttons
+        W.Wrap [W.width innerWidth; W.gap spacing; W.sizing Morph.Core.Hug Morph.Core.Hug; W.id "sort-options"] buttons
         W.Text "" [W.width 250.; W.height 25.; W.id "sort-direction"; W.bindText "{sortLabel}"]
-        W.Panel [W.width contentWidth; W.height 30.; W.id "details"] [W.Text "아이템을 선택한다" [W.width 240.; W.height 30.; W.id "detail"; W.bindText "{detail}"]; W.Button "사용" [W.width 90.; W.height 30.; W.onClick "inventory.use"; W.id "use"; W.x (contentWidth - 90.)]]
-        W.Panel [W.width contentWidth; W.height grid.layout.height; W.id "grid-container"] [{ grid with layout = { grid.layout with x = (contentWidth - grid.layout.width) / 2. } }]
-        W.Panel [W.width 1.; W.height (max 0. (InventoryTheme.frameBottom - InventoryTheme.framePadding + 5.)); W.id "frame-footer-space"] [] ]
-    let measured = document "inventory" 10000. 10000. root
-    let actual = { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
+        details; gridViewport ] |> align Morph.Core.CrossCenter |> minWidth (342. + 2. * InventoryTheme.framePadding) |> maxWidth 1888. |> maxHeight 1048.
+    let root = W.Column [W.sizing (Morph.Core.Fixed 1920.) (Morph.Core.Fixed 1080.)] [popup] |> justify Morph.Core.Center |> align Morph.Core.CrossCenter
+    let actual = document "inventory" 1920. 1080. root
     Assert.Equal(json (Inventory.inventoryWithSize slotSize cols count), json actual)
 
 [<Fact>]
@@ -286,3 +291,105 @@ let ``widget text alignment is optional and validates values`` () =
     Assert.Null(plain.style.textAlign)
     Assert.Null(plain.style.verticalAlign)
     Assert.Throws<ArgumentException>(fun () -> verticalAlign "bad" plain |> ignore) |> ignore
+
+[<Fact>]
+let ``hug includes per side padding and margins`` () =
+    let a = panel 10. 5. [] |> margin (1., 2., 3., 4.)
+    let b = panel 20. 7. [] |> margin (2., 3., 4., 5.)
+    let root = rowPanel 6. [a; b] |> padding4 (7., 8., 9., 10.)
+    let n = (document "box" 500. 500. root).root
+    Assert.Equal(68., n.layout.width)
+    Assert.Equal(29., n.layout.height)
+    Assert.Equal(14., n.children[0].layout.x)
+    Assert.Equal(8., n.children[0].layout.y)
+    Assert.Equal(37., n.children[1].layout.x)
+
+[<Fact>]
+let ``row distributes and aligns children`` () =
+    let root = rowPanel 10. [panel 20. 10. []; panel 20. 20. []] |> sizing (Morph.Core.Fixed 100.) (Morph.Core.Fixed 50.) |> justify Morph.Core.SpaceBetween |> align Morph.Core.CrossCenter
+    let n = (document "align" 100. 50. root).root
+    Assert.Equal(80., n.children[1].layout.x)
+    Assert.Equal(20., n.children[0].layout.y)
+
+[<Fact>]
+let ``constraints clamp hug and fill and serialize clip`` () =
+    let root = rowPanel 0. [panel 0. 10. [] |> sizing (Morph.Core.Fill 1.) (Morph.Core.Fixed 10.) |> maxWidth 40.] |> sizing (Morph.Core.Fixed 100.) Morph.Core.Hug |> minHeight 20. |> clip
+    let d = document "limits" 100. 100. root
+    Assert.Equal(40., d.root.children[0].layout.width)
+    Assert.Equal(20., d.root.layout.height)
+    use j = JsonDocument.Parse(json d)
+    Assert.True(j.RootElement.GetProperty("root").GetProperty("style").GetProperty("clip").GetBoolean())
+
+[<Fact>]
+let ``sliced panel reserves frame for its content`` () =
+    let n = columnPanel 0. [panel 10. 20. []] |> inset 2. |> slice (5., 6., 7., 8.) |> document "frame" 100. 100.
+    Assert.Equal(22., n.root.layout.width)
+    Assert.Equal(34., n.root.layout.height)
+    Assert.Equal(5., n.root.children[0].layout.x)
+    Assert.Equal(6., n.root.children[0].layout.y)
+
+[<Fact>]
+let ``inventory remains in viewport across columns items and buttons`` () =
+    for width, height in [1280., 720.; 1920., 1080.; 390., 844.] do
+        for columns in 1..12 do
+            for count in 0..200 do
+                for buttonCount in 2..8 do
+                    let labels = [ for i in 1..buttonCount -> String.replicate i "정렬" ]
+                    let d = Inventory.inventoryViewportWithButtons 80. columns count width height labels
+                    let popup = d.root.children[0]
+                    let within w h (n: Morph.Core.Node) = n.layout.x >= 0. && n.layout.y >= 0. && n.layout.x + n.layout.width <= w + 0.001 && n.layout.y + n.layout.height <= h + 0.001
+                    Assert.True(within width height popup, sprintf "viewport %g %g columns %d count %d buttons %d" width height columns count buttonCount)
+                    for child in popup.children do
+                        Assert.True(within popup.layout.width popup.layout.height child, sprintf "popup child %s viewport %g %g columns %d count %d buttons %d" child.id width height columns count buttonCount)
+
+[<Fact>]
+let ``ui builder exposes layout operations`` () =
+    let n = Morph.Core.Builders.ui {
+        padding4 (1., 2., 3., 4.)
+        margin (0., 1., 0., 1.)
+        gap 5.
+        justify Morph.Core.Center
+        align Morph.Core.CrossEnd
+        minWidth 30.
+        maxHeight 50.
+        clip
+    }
+    let d = document "builder" 100. 100. n
+    Assert.Equal(30., d.root.layout.width)
+    Assert.True(d.root.style.clip)
+
+[<Fact>]
+let ``hug measures korean text and wrapped height`` () =
+    let n = label 0. 0. "가나다A" |> fontSize 10. |> sizing Morph.Core.Hug Morph.Core.Hug |> maxWidth 20.
+    let d = document "text" 100. 100. (columnPanel 0. [n])
+    let l = d.root.children[0]
+    Assert.Equal(20., l.layout.width)
+    Assert.Equal(24., l.layout.height)
+
+[<Fact>]
+let ``stretch respects constraints and arranges grandchildren`` () =
+    let child = columnPanel 0. [panel 0. 10. [] |> sizing (Morph.Core.Fill 1.) (Morph.Core.Fixed 10.)] |> maxWidth 80.
+    let root = columnPanel 0. [child] |> sizing (Morph.Core.Fixed 100.) Morph.Core.Hug |> align Morph.Core.Stretch
+    let n = (document "stretch" 100. 100. root).root.children[0]
+    Assert.Equal(80., n.layout.width)
+    Assert.Equal(80., n.children[0].layout.width)
+
+[<Fact>]
+let ``negative margins reduce stack spacing and hug size`` () =
+    let root = rowPanel 5. [panel 10. 10. [] |> margin (0., -2., 0., 0.); panel 10. 10. [] |> margin (0., 0., 0., -2.)]
+    let n = (document "negative" 100. 100. root).root
+    Assert.Equal(21., n.layout.width)
+    Assert.Equal(11., n.children[1].layout.x)
+
+[<Fact>]
+let ``inventory clip retains expanded frames when grid fits`` () =
+    let doc = Inventory.inventoryViewport 48. 6 24 1280. 720.
+    let rec flatten n = seq { yield n; for c in n.children do yield! flatten c }
+    let viewport = flatten doc.root |> Seq.find (fun n -> n.id.EndsWith("/ngrid-viewport"))
+    let grid = viewport.children[0]
+    Assert.True(viewport.style.clip)
+    for slot in grid.children do
+        let frame = slot.children |> List.find (fun n -> n.id.EndsWith("/nframe"))
+        let x = grid.layout.x + slot.layout.x + frame.layout.x
+        let y = grid.layout.y + slot.layout.y + frame.layout.y
+        Assert.True(x >= 0. && y >= 0. && x + frame.layout.width <= viewport.layout.width && y + frame.layout.height <= viewport.layout.height)

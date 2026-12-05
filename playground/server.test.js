@@ -33,7 +33,7 @@ test('initial render works and invalid source leaves the original unchanged', {t
   } finally { server.kill(); }
 });
 
-// Baseline generated from origin/rewrite/main (d239046), 24 slots and 10 columns.
+// Baseline for the viewport layout, 24 slots and 10 columns.
 test('inventory output matches the baseline JSON', {timeout:120000}, async () => {
   const output=join(tmpdir(), `morph-inventory-${process.pid}.json`);
   try {

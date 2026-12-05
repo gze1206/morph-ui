@@ -45,6 +45,19 @@ let itemGrid slotSize columns count =
         ] |> named "grid-container"
     contentWidth, centeredGrid
 
+let viewportGrid slotSize columns count =
+    let iconSize = if slotSize >= 80. then 64. elif slotSize >= 40. then 32. else 16.
+    let iconInset = (slotSize - iconSize) / 2.
+    let slots = [ for i in 0 .. count - 1 -> itemSlot slotSize iconSize iconInset i ]
+    grid columns slotSize slotSize spacing spacing slots |> named "slots"
+
+let viewportDetail innerWidth =
+    rowPanel spacing [
+        label (max 0. (min detailWidth (innerWidth - useWidth - spacing))) detailHeight "아이템을 선택한다" |> named "detail" |> bindText "{detail}"
+        Morph.Core.UI.panel 0. 0. [] |> sizing (Fill 1.) (Fixed 1.)
+        button useWidth detailHeight "사용" "inventory.use" |> named "use"
+    ] |> sizing (Fill 1.) Hug |> named "details"
+
 let detailPanel contentWidth =
     Morph.Core.UI.panel contentWidth detailHeight [
         label detailWidth detailHeight "아이템을 선택한다" |> named "detail" |> bindText "{detail}"
