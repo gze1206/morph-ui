@@ -1,2 +1,3 @@
 tests/fixtures/inventory/*.json text eol=lf
 tests/Morph.Emit.Uxml.Tests/fixtures/* text eol=lf
+runtimes/godot/binary/benchmark_native.gd text eol=lf
