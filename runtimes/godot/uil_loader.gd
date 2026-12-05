@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 
 signal uil_event(event_name: String, node_id: String)
