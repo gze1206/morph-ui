@@ -221,7 +221,7 @@ async function mountInventoryAndHud() {
 
 async function replacementConformance() {
   const fixture = await readFixture('uil-v1/replacement.json');
-  const {before, after, invalid, updates, merged, expected} = fixture;
+  const {before, after, invalid, invalidEvents, updates, merged, expected} = fixture;
   const container = document.createElement('div');
   container.style.cssText = 'width:160px;height:100px';
   document.body.append(container);
@@ -280,13 +280,23 @@ async function replacementConformance() {
     click(expected.inside);
     equal(events.splice(0), [], 'replacement retains hidden state');
 
-    let message;
-    try {
-      mount.setDocument(invalid);
-    } catch (error) {
-      message = error.message;
+    function rejectCandidate(candidate, diagnostic, name) {
+      let message;
+      try {
+        mount.setDocument(candidate);
+      } catch (error) {
+        message = error.message;
+      }
+      equal(message, diagnostic, `${name} replacement diagnostic`);
+      equal(groups.length, 2, `${name} creates no replacement tree`);
+      equal(mount.getState(), merged, `${name} preserves state`);
     }
-    equal(message, 'Invalid UIL: root', 'invalid replacement diagnostic');
+    rejectCandidate(invalid, 'Invalid UIL: root', 'invalid root');
+    for (const {name, events: invalidValue} of invalidEvents) {
+      const candidate = structuredClone(before);
+      candidate.root.children[1].events = invalidValue;
+      rejectCandidate(candidate, 'Invalid UIL: events', name);
+    }
     mount.setState({open: true});
     click(expected.inside);
     equal(events.splice(0), [expected.newClick], 'previous tree still receives input after failure');

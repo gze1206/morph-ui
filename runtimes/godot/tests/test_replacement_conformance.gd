@@ -110,6 +110,13 @@ func _run() -> void:
  assert(not runtime.reload(), "Invalid candidate is rejected")
  assert(not runtime.loader.error.is_empty(), "Invalid candidate produces a diagnostic")
  assert(runtime.current == active)
+ for test_case: Dictionary in fixture.invalidEvents:
+  var candidate: Dictionary = fixture.before.duplicate(true)
+  candidate.root.children[1].events = test_case.events
+  _write_document(path, candidate)
+  assert(not runtime.reload(), "Invalid candidate is rejected: " + test_case.name)
+  assert(runtime.loader.error == test_case.godotError)
+  assert(runtime.current == active and runtime.loader.get_state() == fixture.merged)
  runtime.loader.set_state({"open": true, "gold": 13, "art": expected.missingArt})
  _click(expected.inside)
  assert(events == [expected.newClick], "Previous tree still receives input after failure")

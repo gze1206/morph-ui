@@ -62,6 +62,11 @@
     }
   },
   "invalid": {"version": 1, "name": "Invalid replacement", "viewport": {"width": 160, "height": 100}, "root": {}},
+  "invalidEvents": [
+    {"name": "array of events", "events": [], "godotError": "Invalid node fields"},
+    {"name": "null events", "events": null, "godotError": "Invalid node fields"},
+    {"name": "null click", "events": {"click": null}, "godotError": "Invalid event"}
+  ],
   "updates": [{"gold": "7", "open": false}, {"gold": "11"}],
   "merged": {"gold": "11", "open": false},
   "expected": {
