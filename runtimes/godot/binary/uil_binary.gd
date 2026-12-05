@@ -190,10 +190,7 @@ func build(bytes: PackedByteArray, loader, asset_root: String, atlas_root := "")
 	var document = decode(bytes, asset_root)
 	if document.is_empty():
 		return null
-	if not loader.configure_atlas(asset_root, atlas_root):
-		error = "Could not configure registered image resolver"
-		return null
-	var control: Control = loader.load_binary_document(document, MAX_RENDERED_BINDING_CHARACTERS)
+	var control: Control = loader.load_binary_document(document, MAX_RENDERED_BINDING_CHARACTERS, asset_root, atlas_root)
 	error = loader.error
 	return control
 

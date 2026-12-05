@@ -7,9 +7,9 @@ const HEADER = 88
 class ObservedLoader extends Loader:
 	var builds := 0
 
-	func load_binary_document(data: Variant, text_character_limit: int) -> Control:
+	func load_binary_document(data: Variant, text_character_limit: int, asset_root: String, atlas_root: String) -> Control:
 		builds += 1
-		return super.load_binary_document(data, text_character_limit)
+		return super.load_binary_document(data, text_character_limit, asset_root, atlas_root)
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -144,7 +144,9 @@ func _preserves_scene_resolver(codec, assets: String, binary: PackedByteArray) -
 		rejected.free()
 	loader.set_state({"icon": "axe.png"})
 	var current = scene.get_node_or_null("UILImage")
-	var preserved = had_image and current != null and current.texture != null and loader.get_state().icon == "axe.png"
+	var expected = Image.load_from_file(assets.path_join("items/axe.png"))
+	var preserved = had_image and current != null and current.texture != null and expected != null
+	preserved = preserved and current.texture.get_image().get_data() == expected.get_data()
 	scene.free()
 	return refused and preserved
 
@@ -166,6 +168,9 @@ func _bounded_text(codec, assets: String) -> bool:
 	var matches = label.text == "head" + value + ":" + value.substr(0, 1591)
 	loader.set_state({"value": "ok"})
 	matches = matches and label.text == "headok:ok:tail"
+	for scalar in [42, 0.25, false]:
+		loader.set_state({"value": scalar})
+		matches = matches and label.text == "head%s:%s:tail" % [str(scalar), str(scalar)]
 	for unsupported_value in [[1, 2], {"key": "value"}]:
 		loader.set_state({"value": unsupported_value})
 		matches = matches and label.text == "head::tail"
@@ -176,6 +181,10 @@ func _bounded_text(codec, assets: String) -> bool:
 	if json_tree == null:
 		return false
 	matches = matches and json_tree.get_child(0).text == "head" + value + ":" + value + ":tail"
+	for composite in [[1, 2], {"key": "value"}]:
+		json_loader.set_state({"value": composite})
+		var expected = "head%s:%s:tail" % [str(composite), str(composite)]
+		matches = matches and json_tree.get_child(0).text == expected
 	json_tree.free()
 	return matches
 

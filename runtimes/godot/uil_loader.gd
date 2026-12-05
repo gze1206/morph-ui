@@ -1,6 +1,8 @@
 @tool
 extends RefCounted
 
+const BOUNDED_TEXT_TYPES = [TYPE_STRING, TYPE_BOOL, TYPE_INT, TYPE_FLOAT]
+
 signal uil_event(event_name: String, node_id: String)
 var error: String = ""
 var asset_base: String = "res://"
@@ -71,8 +73,8 @@ func _render_bound_text(template: String, character_limit: int) -> String:
   result += template.substr(offset, literal_count)
   if result.length() == maximum: return result
   var value = _state.get(match_result.get_string(1), "")
-  if value != null:
-   var display = str(value)
+  if value != null and (character_limit <= 0 or typeof(value) in BOUNDED_TEXT_TYPES):
+   var display: String = value if value is String else str(value)
    result += display.substr(0, mini(display.length(), maximum - result.length()))
   if result.length() == maximum: return result
   offset = match_result.get_end()
@@ -190,14 +192,17 @@ func validate_document(data: Variant) -> bool:
 func load_document(data: Variant, for_scene: bool = false) -> Control:
  return _load_document(data, for_scene, 0)
 
-func load_binary_document(data: Variant, text_character_limit: int) -> Control:
- return _load_document(data, false, text_character_limit)
+func load_binary_document(data: Variant, text_character_limit: int, asset_root: String, atlas_root: String) -> Control:
+ return _load_document(data, false, text_character_limit, asset_root, atlas_root)
 
-func _load_document(data: Variant, for_scene: bool, text_character_limit: int) -> Control:
+func _load_document(data: Variant, for_scene: bool, text_character_limit: int, asset_root: Variant = null, atlas_root := "") -> Control:
  if _scene_root != null and _scene_root.get_ref() != null:
   error = "This loader is already attached to a UIL scene instance"
   return null
  if not validate_document(data):
+  return null
+ if asset_root != null and not configure_atlas(asset_root, atlas_root):
+  error = "Could not configure registered image resolver"
   return null
  _bindings.clear()
  var root: Control = _make(data.root, for_scene, text_character_limit)
