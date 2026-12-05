@@ -318,6 +318,75 @@ async function replacementConformance() {
   }
 }
 
+async function replacementDisposal() {
+  const {before, after, expected} = await readFixture('uil-v1/replacement.json');
+  const container = document.createElement('div');
+  container.style.cssText = 'width:160px;height:100px';
+  document.body.append(container);
+  const groups = [];
+  const requests = [];
+  const add = THREE.Scene.prototype.add;
+  const load = THREE.TextureLoader.prototype.load;
+  THREE.Scene.prototype.add = function (object) {
+    if (object.isGroup) groups.push(object);
+    return add.call(this, object);
+  };
+  THREE.TextureLoader.prototype.load = function (path, onLoad) {
+    const texture = new THREE.Texture(document.createElement('canvas'));
+    const request = {path, texture, releases: 0, finish: () => onLoad(texture)};
+    texture.addEventListener('dispose', () => request.releases++);
+    requests.push(request);
+    return texture;
+  };
+  let mount;
+  try {
+    mount = mountUil(container, {
+      document: before, resolveAsset: path => path === expected.missingArt ? null : path, onDiagnostic() {},
+    });
+    const canvas = container.querySelector('canvas');
+    const removeListener = canvas.removeEventListener;
+    let removedClicks = 0;
+    canvas.removeEventListener = function (type, listener, options) {
+      if (type === 'click') removedClicks++;
+      return removeListener.call(this, type, listener, options);
+    };
+    const initial = requests[0];
+    equal(initial.path, expected.fallbackArt, 'initial image request');
+    initial.finish();
+    const retired = groups[0];
+    equal(retired.children.some(mesh => mesh.material.map === initial.texture), true, 'initial texture attaches');
+    const background = retired.children.find(mesh => mesh.userData.uilId === 'art');
+    let materials = 0;
+    let geometry = 0;
+    background.material.addEventListener('dispose', () => materials++);
+    background.geometry.addEventListener('dispose', () => geometry++);
+    mount.setState({art: expected.lateArt});
+    const oldPending = requests[1];
+    equal(oldPending.path, expected.lateArt, 'old pending request');
+    mount.setDocument(after);
+    equal([retired.parent, retired.children.length, materials, geometry, initial.releases],
+      [null, 0, 1, 1, 1], 'replacement releases retired tree resources');
+    const active = groups[1];
+    const activeChildCount = active.children.length;
+    oldPending.finish();
+    equal([oldPending.releases, retired.children.length, active.children.length],
+      [1, 0, activeChildCount], 'late request cannot attach to either tree');
+
+    const activePending = requests[2];
+    equal(activePending.path, expected.lateArt, 'new tree requests the merged image state');
+    mount.dispose();
+    mount.dispose();
+    activePending.finish();
+    equal([removedClicks, activePending.releases, active.parent, active.children.length, canvas.parentElement],
+      [1, 1, null, 0, null], 'teardown removes the listener and ignores late image completion');
+  } finally {
+    mount?.dispose();
+    THREE.Scene.prototype.add = add;
+    THREE.TextureLoader.prototype.load = load;
+    container.remove();
+  }
+}
+
 function flatteningPixels() {
   const {document, outer, inner, lower, upper} = flatteningFixture();
   const manual = structuredClone(document);
@@ -455,6 +524,7 @@ for (const [name, run] of [
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
   ['GH-4 AC-1 keeps replacement state and preserves the active tree on failure', replacementConformance],
+  ['GH-4 AC-2 releases retired trees and ignores late image completion', replacementDisposal],
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
 ]) {

@@ -59,8 +59,14 @@ func _run() -> void:
   runtime.loader.set_state(patch)
  _write_document(path, fixture.after)
  var old: Control = runtime.current
+ var old_button := _find(old, "open") as Button
+ var old_texture: WeakRef = weakref(_find(old, "art").get_node("UILImage").texture)
  assert(runtime.reload(), "Replacement succeeds")
  assert(runtime.current != old and old.get_parent() == null)
+ # GH-4 AC-2
+ assert(old_button.pressed.get_connections().is_empty(), "Retired button listener survives until queued deletion")
+ await process_frame
+ assert(not is_instance_valid(old) and old_texture.get_ref() == null, "Retired tree and texture are released")
  assert(runtime.loader.get_state() == fixture.merged)
  _assert_caption(runtime.current, expected)
  _click(expected.inside)
@@ -75,9 +81,12 @@ func _run() -> void:
  _click(expected.inside)
  assert(events == [expected.newClick], "Previous tree still receives input after failure")
  assert(_find(active, "caption").text == "New 13", "Previous tree still binds after failure")
+ var active_texture: WeakRef = weakref(_find(active, "art").get_node("UILImage").texture)
  runtime.free()
+ assert(not is_instance_valid(active) and active_texture.get_ref() == null, "Runtime teardown releases the active tree")
  viewport.free()
  print("GH-4 AC-1: saved scene, replacement, merged state and rejected candidate passed")
+ print("GH-4 AC-2: listeners, trees and textures released")
  quit()
 
 func _write_document(path: String, document: Dictionary) -> void:

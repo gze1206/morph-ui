@@ -74,6 +74,7 @@
     "newClick": {"id": "open", "event": "new.open"},
     "missingArt": "uil-fixture-missing.png",
     "fallbackArt": "ui/button.png",
+    "lateArt": "ui/health-bar.png",
     "background": "#2255aa"
   }
 }
