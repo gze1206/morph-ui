@@ -1,0 +1,36 @@
+ui hud 1920 1080 {
+  panel {
+    size 1912 1072;
+    panel portrait { at 20 23.47222222222222; size 125 118.05555555555556; image "hero-portrait"; }
+    panel health {
+      at 140 12; size 520 180;
+      panel health-frame { size 500 160; image "health-bar"; imageSlice 70 75 70 75; }
+      panel health-fill { at 78 62; size 345 28; image "health-fill"; imageSlice 10 9 10 9; bindWidth "hpRatio"; }
+      label hp { at 140 16; size 210 32; text "HP"; color "#FFFFFF"; fontSize 30; bindText "HP {hp} / 100"; }
+    }
+    panel resources {
+      at 1460 24; size 430 125;
+      background "#172321E8";
+      panel gold-icon { at 16 13.600000000000001; size 60 52.8; image "gold"; }
+      label gold { at 86 10; size 300 45; text "골드"; color "#FFE59A"; fontSize 34; bindText "골드 {gold} G"; }
+      label stage { at 86 60; size 300 40; text "스테이지"; color "#FFFFFF"; fontSize 30; bindText "스테이지 {stage}"; }
+    }
+    button inventory {
+      at 1520 856; size 360 200;
+      text "";
+      image "button";
+      imageSlice 75 65 75 65;
+      click "toggleInventory";
+      bindVisible "inventoryButtonVisible";
+      label {
+        at 0 100; size 360 40;
+        text "인벤토리 [I]";
+        color "#FFFFFF";
+        fontSize 30;
+        textAlign center;
+        verticalAlign middle;
+      }
+    }
+    panel corner { at 1860 1020; size 52 52; image "corner"; }
+  }
+}
