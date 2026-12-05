@@ -89,8 +89,8 @@ func _apply_image_binding(control: Control, entry: Dictionary) -> void:
   image = _load_image(value)
   if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
  var existing = _find_uil_image(control)
- if image.is_empty() and entry.has("packed_image"):
-  image = entry.packed_image
+ if image.is_empty():
+  image = control.get_meta(&"_uil_packed_image", {})
   if existing != null and not image.is_empty() and existing.texture == image.texture:
    return
  if existing != null: existing.free()
@@ -149,7 +149,10 @@ func bind_scene(root: Control) -> bool:
      packed_image = {"texture": original.texture, "region": original.region_rect}
     elif original is TextureRect:
      packed_image = {"texture": original.texture}
-    declaration.packed_image = packed_image
+    # The scene retains its fallback even while a bound image is displayed.
+    # Keeping it on the node releases it with the scene, independent of the loader lifetime.
+    if not packed_image.is_empty():
+     control.set_meta(&"_uil_packed_image", packed_image)
    _register_binding(declaration, control)
  return true
 
@@ -291,6 +294,10 @@ func _validate_style(style: Dictionary) -> bool:
 
 func _make(item: Dictionary, for_scene: bool, text_character_limit: int) -> Control:
  var control: Control
+ var events: Dictionary = item.get("events", {})
+ for event_name in events:
+  if event_name != "click" or item.kind != "button":
+   push_warning("UIL event '%s' is unsupported on node '%s'" % [event_name, item.id])
  match item.kind:
   "label":
    control = Label.new()
@@ -298,11 +305,11 @@ func _make(item: Dictionary, for_scene: bool, text_character_limit: int) -> Cont
   "button":
    control = Button.new()
    control.text = item.text
-   if item.get("events", {}).has("click"):
+   if events.has("click"):
     if for_scene:
-     control.set_meta("uil_click", item.events.click)
+     control.set_meta("uil_click", events.click)
     else:
-     control.pressed.connect(_clicked.bind(item.events.click, item.id))
+     control.pressed.connect(_clicked.bind(events.click, item.id))
   _:
    control = ColorRect.new()
    control.color = Color.TRANSPARENT
@@ -447,6 +454,13 @@ func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> vo
  control.add_child(image_control)
  control.move_child(image_control, 0)
  image_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func _disconnect_clicks(root: Control) -> void:
+ for button: Button in root.find_children("*", "Button", true, false):
+  for connection: Dictionary in button.pressed.get_connections():
+   var callback: Callable = connection.callable
+   if callback.get_object() == self and callback.get_method() == &"_clicked":
+    button.pressed.disconnect(callback)
 
 func _clicked(event_name: String, node_id: String) -> void:
  print("UIL event: ", event_name, " (", node_id, ")")

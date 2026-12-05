@@ -6,6 +6,10 @@
 
 반환 객체의 `setState({gold: 10, hpRatio: 0.5})`는 상태를 병합하고 영향을 받는 바인딩만 갱신한다. `getState()`는 현재 상태의 복사본을 반환한다. `bind.text`는 `{gold}`를 상태 값으로 치환하고, `bind.width`는 상태 비율로 너비를 조절하며, `bind.visible`은 노드와 자식의 표시 여부를 정한다. `bind.image`는 상태 키가 가리키는 경로로 이미지를 바꾸며 값이 없거나 로드에 실패하면 `style.image` 또는 배경색으로 대체한다. 경로는 `assetBase` 기준이며 `imageSlice`와 `imageTint`가 적용된다. 상태는 문서가 갱신되어도 유지한다. 기본 실행 화면에서는 `window.uilRuntime`으로 같은 API를 제공한다.
 
+`setDocument(document)`가 성공하면 그 전에 시작한 URL 갱신 응답을 폐기한다. 이후 시작한 URL 갱신은 다시 문서를 교체할 수 있다. 검증에 실패한 교체는 활성 트리와 그 상태를 유지한다.
+
+`events`를 선언하면 객체여야 하고, `events.click`을 선언하면 문자열이어야 한다. 이전에 수용하던 `events: []`, `events: null`, `events: {click: null}`은 이제 `Invalid UIL: events` 오류로 거부한다. `events` 생략은 허용하며, 빈 클릭 문자열은 클릭 대상을 만들지 않는다.
+
 `style.image`는 `assetBase` 옵션 기준의 이미지 경로다. `style.imageSlice`에 원본 픽셀 단위 `[left, top, right, bottom]`을 지정하면 9-slice로 표시하며, `style.imageTint`는 색을 곱한다. 이미지 로드가 실패하면 배경색을 유지한다. 이미지에는 최근접 필터를 적용한다.
 
 ## 호스트 씬에 UIL 객체 붙이기
@@ -38,7 +42,7 @@ ui.dispose();
 
 상태는 호스트가 관리한다. `updateState(snapshot, keys)`에는 현재 상태 전체와 선택적으로 변경 키를 전달한다. 이전 키를 지웠으면 변경 키에도 넣는다. 변경 키를 생략하면 모든 바인딩을 다시 확인한다.
 
-`resolveAsset(path, id)`는 정적 이미지와 이미지 바인딩에 모두 적용한다. URL 또는 URL 문자열을 반환하고, 에셋을 허용하지 않으면 `null`을 반환한다. 생략할 경우 기존 `assetBase` 경로 해석을 쓴다. `onDiagnostic`에는 이미지 실패(`kind: 'image'`, `id`, `url`, `error`)와 텍스트 잘림(`kind: 'text-clip'`, `id`)이 전달된다. 비동기 이미지가 표시되면 `onChange()`를 호출한다.
+`resolveAsset(path, id)`는 정적 이미지와 이미지 바인딩에 모두 적용한다. URL 또는 URL 문자열을 반환하고, 에셋을 허용하지 않으면 `null`을 반환한다. 생략할 경우 기존 `assetBase` 경로 해석을 쓴다. `onDiagnostic`에는 이미지 실패(`kind: 'image'`, `id`, `url`, `error`), 텍스트 잘림(`kind: 'text-clip'`, `id`), 미지원 이벤트(`kind: 'unsupported-event'`, `id`, 이벤트 선언 키 `event`)가 전달된다. 비동기 이미지가 표시되면 `onChange()`를 호출한다.
 
 `dispose()`는 루트를 부모에서 떼고 빌더가 만든 메시, 머티리얼, 지오메트리와 텍스처를 정리한다. 반환된 메시의 리소스 수명은 빌더가 관리한다.
 

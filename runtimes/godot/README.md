@@ -6,6 +6,14 @@ Godot 4에서 실행한다. 캐시가 없는 최초 실행 시 `godot --headless
 
 `load_document`를 호출하는 동일한 로더 인스턴스에서 `set_state({"gold": 42, "hpRatio": 0.5})`로 상태를 병합한다. `get_state()`는 현재 상태의 복사본을 반환한다. 재로드할 때도 같은 로더 인스턴스를 사용하면 상태가 유지된다. `uil_event`에 연결한 호스트가 이벤트에 응답해 상태를 갱신한다.
 
+샘플 런타임의 재로드는 후보를 검증한 뒤 활성 트리를 교체한다. 교체 시 이전 버튼의 UIL 시그널 연결을 먼저 끊고, 트리와 트리가 소유한 자원은 현재 프레임 끝에 해제한다.
+
+저장 씬의 정적 폴백 텍스처는 씬 노드가 소유한다. 이미지 바인딩이 다른 텍스처를 표시하는 동안에도 폴백을 유지하고, 씬을 해제하면 로더의 수명과 관계없이 씬이 가진 참조를 해제한다.
+
+UIL의 클릭 이벤트는 버튼에 연결한다. 지원하지 않는 이벤트 선언은 런타임 빌드와 씬 생성 중에 이벤트 키와 UIL ID를 포함한 경고로 남긴다.
+
+공유 UIL 교체 적합성 시험은 Godot 4.5.1 stable에서 실행한다. 저장소 루트에서 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`를 실행한다.
+
 이미지의 상대 경로는 로더의 `asset_base`를 기준으로 해석한다. 실행 프로그램에서는 `--asset-base=/에셋/경로`로 지정하며 기본값은 `res://`다. 이미지가 없으면 배경색을 유지하고 경고한다. `imageSlice`는 왼쪽, 위, 오른쪽, 아래 순서의 원본 픽셀 경계다. 이미지 점검은 `godot --headless --path runtimes/godot --script res://tests/test_images.gd`로 실행한다.
 
 ## 에디터에서 씬 생성

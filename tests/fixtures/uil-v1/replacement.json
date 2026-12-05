@@ -1,0 +1,98 @@
+{
+  "before": {
+    "version": 1,
+    "name": "Replacement before",
+    "viewport": {"width": 160, "height": 100},
+    "root": {
+      "id": "screen", "kind": "panel",
+      "layout": {"x": 4, "y": 5, "width": 100, "height": 90},
+      "style": {"clip": true},
+      "children": [
+        {
+          "id": "caption", "kind": "label", "text": "",
+          "layout": {"x": 8, "y": 8, "width": 80, "height": 24},
+          "bind": {"text": "Old {gold}"}, "children": []
+        },
+        {
+          "id": "open", "kind": "button", "text": "Open",
+          "layout": {"x": 8, "y": 42, "width": 44, "height": 30},
+          "events": {"click": "old.open"}, "children": []
+        },
+        {
+          "id": "art", "kind": "panel",
+          "layout": {"x": 57, "y": 42, "width": 30, "height": 24},
+          "style": {"image": "ui/button.png"},
+          "bind": {"image": "art"}, "children": []
+        }
+      ]
+    }
+  },
+  "after": {
+    "version": 1,
+    "name": "Replacement after",
+    "viewport": {"width": 160, "height": 100},
+    "root": {
+      "id": "screen", "kind": "panel",
+      "layout": {"x": 4, "y": 5, "width": 100, "height": 90},
+      "style": {"clip": true},
+      "bind": {"width": "clipWidth"},
+      "children": [
+        {
+          "id": "caption", "kind": "label", "text": "",
+          "layout": {"x": 12, "y": 9, "width": 80, "height": 24},
+          "bind": {"text": "New {gold}"}, "children": []
+        },
+        {
+          "id": "open-clip", "kind": "panel",
+          "layout": {"x": 72, "y": 38, "width": 54, "height": 40},
+          "style": {"clip": true},
+          "children": [
+            {
+              "id": "open", "kind": "button", "text": "Open",
+              "layout": {"x": 4, "y": 4, "width": 48, "height": 30},
+              "style": {"background": "#449933"},
+              "events": {"click": "new.open"}, "bind": {"visible": "open"}, "children": []
+            }
+          ]
+        },
+        {
+          "id": "art", "kind": "panel",
+          "layout": {"x": 12, "y": 43, "width": 30, "height": 24},
+          "style": {"image": "ui/button.png"},
+          "bind": {"image": "art"}, "children": []
+        },
+        {
+          "id": "missing", "kind": "panel",
+          "layout": {"x": 46, "y": 43, "width": 20, "height": 24},
+          "style": {"background": "#2255aa", "image": "uil-fixture-missing.png"},
+          "events": {"hover": "unsupported.hover"}, "children": []
+        }
+      ]
+    }
+  },
+  "invalid": {"version": 1, "name": "Invalid replacement", "viewport": {"width": 160, "height": 100}, "root": {}},
+  "invalidEvents": [
+    {"name": "array of events", "events": [], "godotError": "Invalid node fields"},
+    {"name": "null events", "events": null, "godotError": "Invalid node fields"},
+    {"name": "null click", "events": {"click": null}, "godotError": "Invalid event"}
+  ],
+  "updates": [{"gold": "7", "open": false}, {"gold": "11"}],
+  "merged": {"gold": "11", "open": false},
+  "expected": {
+    "caption": "New 11",
+    "captionRect": [16, 14, 80, 24],
+    "oldPoint": [30, 60],
+    "inside": [103, 60],
+    "narrowInside": [93, 60],
+    "narrowWidth": 0.9,
+    "edge": [104, 60],
+    "outside": [105, 60],
+    "oldClick": {"id": "open", "event": "old.open"},
+    "newClick": {"id": "open", "event": "new.open"},
+    "unsupported": {"id": "missing", "event": "hover"},
+    "missingArt": "uil-fixture-missing.png",
+    "fallbackArt": "ui/button.png",
+    "lateArt": "ui/health-bar.png",
+    "background": "#2255aa"
+  }
+}

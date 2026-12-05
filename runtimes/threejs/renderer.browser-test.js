@@ -219,6 +219,289 @@ async function mountInventoryAndHud() {
   }
 }
 
+async function replacementConformance() {
+  const fixture = await readFixture('uil-v1/replacement.json');
+  const {before, after, invalid, invalidEvents, updates, merged, expected} = fixture;
+  const container = document.createElement('div');
+  container.style.cssText = 'width:160px;height:100px';
+  document.body.append(container);
+  const groups = [];
+  const labels = [];
+  const events = [];
+  const receive = event => events.push(event.detail);
+  const add = THREE.Scene.prototype.add;
+  const fillText = CanvasRenderingContext2D.prototype.fillText;
+  const fetchOriginal = window.fetch;
+  let resolveFetch;
+  const response = new Promise(resolve => { resolveFetch = resolve; });
+  window.fetch = async () => (await response).clone();
+  THREE.Scene.prototype.add = function (object) {
+    if (object.isGroup) groups.push(object);
+    return add.call(this, object);
+  };
+  CanvasRenderingContext2D.prototype.fillText = function (value, ...args) {
+    labels.push(value);
+    return fillText.call(this, value, ...args);
+  };
+  const options = {resolveAsset: () => null, onDiagnostic() {}};
+  let mount;
+  let built;
+  function captionRect(mesh) {
+    return [mesh.position.x - mesh.scale.x / 2, mesh.position.y - mesh.scale.y / 2,
+      mesh.scale.x, mesh.scale.y];
+  }
+  window.addEventListener('uil-event', receive);
+  try {
+    built = buildUil(after, {...options, state: {...merged, open: true}});
+    new THREE.Group().add(built.root);
+    const [x, y] = expected.inside;
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1));
+    equal(built.pick(ray), expected.newClick, 'detached build click after attaching to host');
+    equal(captionRect(built.getObjectByUilId('caption')), expected.captionRect, 'detached caption rectangle');
+    equal(labels.splice(0).includes(expected.caption), true, 'detached caption binding');
+
+    mount = mountUil(container, {...options, document: before, url: '/replacement-test'});
+    const canvas = container.querySelector('canvas');
+    function click([x, y]) {
+      const {left, top} = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+    }
+    click(expected.oldPoint);
+    equal(events.splice(0), [expected.oldClick], 'initial click');
+    for (const patch of updates) mount.setState(patch);
+    const pending = mount.refresh();
+    mount.setDocument(after);
+    equal(groups[0].parent, null, 'old tree detached');
+    equal(mount.getState(), merged, 'state before and after replacement');
+    const active = groups[1];
+    const caption = active.children.find(mesh => mesh.userData.uilId === 'caption');
+    equal(captionRect(caption), expected.captionRect, 'mounted caption rectangle');
+    equal(labels.splice(0).includes(expected.caption), true, 'mounted caption binding');
+    click(expected.inside);
+    equal(events.splice(0), [], 'replacement retains hidden state');
+
+    function rejectCandidate(candidate, diagnostic, name) {
+      let message;
+      try {
+        mount.setDocument(candidate);
+      } catch (error) {
+        message = error.message;
+      }
+      equal(message, diagnostic, `${name} replacement diagnostic`);
+      equal(groups.length, 2, `${name} creates no replacement tree`);
+      equal(mount.getState(), merged, `${name} preserves state`);
+    }
+    rejectCandidate(invalid, 'Invalid UIL: root', 'invalid root');
+    for (const {name, events: invalidValue} of invalidEvents) {
+      const candidate = structuredClone(before);
+      candidate.root.children[1].events = invalidValue;
+      rejectCandidate(candidate, 'Invalid UIL: events', name);
+    }
+    mount.setState({open: true});
+    click(expected.inside);
+    equal(events.splice(0), [expected.newClick], 'previous tree still receives input after failure');
+    mount.setState({gold: 13});
+    equal(labels.splice(0).includes('New 13'), true, 'previous tree still binds after failure');
+
+    resolveFetch(new Response(JSON.stringify(before)));
+    await pending;
+    click(expected.inside);
+    equal(events.splice(0), [expected.newClick], 'stale refresh cannot overwrite explicit replacement');
+    equal(groups.length, 2, 'stale refresh creates no tree');
+
+    await mount.refresh();
+    click(expected.oldPoint);
+    equal(events.splice(0), [expected.oldClick], 'a new refresh can replace the document');
+    mount.setDocument(after);
+    await mount.refresh();
+    click(expected.oldPoint);
+    equal(events.splice(0), [expected.oldClick], 'last URL response is eligible after explicit replacement');
+  } finally {
+    resolveFetch(new Response(JSON.stringify(before)));
+    built?.dispose();
+    mount?.dispose();
+    window.removeEventListener('uil-event', receive);
+    window.fetch = fetchOriginal;
+    THREE.Scene.prototype.add = add;
+    CanvasRenderingContext2D.prototype.fillText = fillText;
+    container.remove();
+  }
+}
+
+async function replacementDisposal() {
+  const {before, after, expected} = await readFixture('uil-v1/replacement.json');
+  const container = document.createElement('div');
+  container.style.cssText = 'width:160px;height:100px';
+  document.body.append(container);
+  const groups = [];
+  const requests = [];
+  const add = THREE.Scene.prototype.add;
+  const load = THREE.TextureLoader.prototype.load;
+  THREE.Scene.prototype.add = function (object) {
+    if (object.isGroup) groups.push(object);
+    return add.call(this, object);
+  };
+  THREE.TextureLoader.prototype.load = function (path, onLoad) {
+    const texture = new THREE.Texture(document.createElement('canvas'));
+    const request = {path, texture, releases: 0, finish: () => onLoad(texture)};
+    texture.addEventListener('dispose', () => request.releases++);
+    requests.push(request);
+    return texture;
+  };
+  let mount;
+  try {
+    mount = mountUil(container, {
+      document: before, resolveAsset: path => path === expected.missingArt ? null : path, onDiagnostic() {},
+    });
+    const canvas = container.querySelector('canvas');
+    const removeListener = canvas.removeEventListener;
+    let removedClicks = 0;
+    canvas.removeEventListener = function (type, listener, options) {
+      if (type === 'click') removedClicks++;
+      return removeListener.call(this, type, listener, options);
+    };
+    const initial = requests[0];
+    equal(initial.path, expected.fallbackArt, 'initial image request');
+    initial.finish();
+    const retired = groups[0];
+    equal(retired.children.some(mesh => mesh.material.map === initial.texture), true, 'initial texture attaches');
+    const background = retired.children.find(mesh => mesh.userData.uilId === 'art');
+    let materials = 0;
+    let geometry = 0;
+    background.material.addEventListener('dispose', () => materials++);
+    background.geometry.addEventListener('dispose', () => geometry++);
+    mount.setState({art: expected.lateArt});
+    const oldPending = requests[1];
+    equal(oldPending.path, expected.lateArt, 'old pending request');
+    mount.setDocument(after);
+    equal([retired.parent, retired.children.length, materials, geometry, initial.releases],
+      [null, 0, 1, 1, 1], 'replacement releases retired tree resources');
+    const active = groups[1];
+    const activeChildCount = active.children.length;
+    oldPending.finish();
+    equal([oldPending.releases, retired.children.length, active.children.length],
+      [1, 0, activeChildCount], 'late request cannot attach to either tree');
+
+    const activePending = requests[2];
+    equal(activePending.path, expected.lateArt, 'new tree requests the merged image state');
+    mount.dispose();
+    mount.dispose();
+    activePending.finish();
+    equal([removedClicks, activePending.releases, active.parent, active.children.length, canvas.parentElement],
+      [1, 1, null, 0, null], 'teardown removes the listener and ignores late image completion');
+  } finally {
+    mount?.dispose();
+    THREE.Scene.prototype.add = add;
+    THREE.TextureLoader.prototype.load = load;
+    container.remove();
+  }
+}
+
+async function replacementFallbackAndClip() {
+  const {after, expected} = await readFixture('uil-v1/replacement.json');
+  const container = document.createElement('div');
+  container.style.cssText = 'width:160px;height:100px';
+  document.body.append(container);
+  const groups = [];
+  const diagnostics = [];
+  const events = [];
+  const receive = event => events.push(event.detail);
+  const add = THREE.Scene.prototype.add;
+  THREE.Scene.prototype.add = function (object) {
+    if (object.isGroup) groups.push(object);
+    return add.call(this, object);
+  };
+  const options = {
+    resolveAsset: path => new URL(`../../games/assets/${path}`, import.meta.url),
+    onDiagnostic: diagnostic => diagnostics.push(diagnostic),
+  };
+  async function assertFallback(root, mode) {
+    const deadline = performance.now() + 5000;
+    const maps = () => root.children.flatMap(mesh => mesh.material.map?.image instanceof HTMLImageElement
+      ? [new URL(mesh.material.map.image.src).pathname] : []);
+    const failures = () => diagnostics.filter(({kind}) => kind === 'image').map(({id}) => id).sort();
+    while ((!maps().length || failures().length < 2) && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    equal(maps(), [`/games/assets/${expected.fallbackArt}`], `${mode} fallback image`);
+    const background = root.children.find(mesh => mesh.userData.uilId === expected.unsupported.id);
+    equal(`#${background.material.color.getHexString()}`, expected.background, `${mode} retains background color`);
+    equal([background.visible, background.material.opacity], [true, 1], `${mode} background stays visible`);
+    equal(failures(), ['art', expected.unsupported.id], `${mode} bound and static image diagnostics`);
+    equal(diagnostics.filter(({kind}) => kind === 'unsupported-event').map(({id, event}) => ({id, event})),
+      [expected.unsupported], `${mode} unsupported event diagnostic`);
+  }
+  let built;
+  let mount;
+  window.addEventListener('uil-event', receive);
+  try {
+    const narrow = {clipWidth: expected.narrowWidth, art: expected.missingArt};
+    const wide = {...narrow, clipWidth: 1};
+    built = buildUil(after, {...options, state: narrow});
+    const host = new THREE.Group();
+    host.add(built.root);
+    function pick([x, y]) {
+      const origin = host.localToWorld(new THREE.Vector3(x, y, 10));
+      return built.pick(new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1)));
+    }
+    equal(pick(expected.inside), null, 'detached build uses the initial bound clip width');
+    equal(pick(expected.narrowInside), expected.newClick, 'detached build accepts input inside the narrow clip');
+    built.updateState(wide, ['clipWidth']);
+    equal(pick(expected.inside), expected.newClick, 'detached build accepts input inside the clip');
+    equal(pick(expected.edge), null, "detached build rejects input on the clip's right edge");
+    equal(pick(expected.outside), null, 'detached build rejects input outside the clip');
+    host.scale.set(5, 5, 1);
+    equal(pick(expected.inside), expected.newClick, 'host scaling preserves input inside the clip');
+    equal(pick(expected.edge), null, "host scaling preserves rejection on the clip's right edge");
+    equal(pick(expected.outside), null, 'host scaling preserves rejection outside the clip');
+    built.updateState(narrow, ['clipWidth']);
+    equal(pick(expected.inside), null, 'width updates reach the child of a nested clip');
+    equal(pick(expected.narrowInside), expected.newClick, 'the narrowed clip still accepts input inside');
+    await assertFallback(built.root, 'detached build');
+
+    diagnostics.length = 0;
+    mount = mountUil(container, options);
+    mount.setState({art: expected.missingArt});
+    mount.setDocument(after);
+    const canvas = container.querySelector('canvas');
+    function click([x, y]) {
+      const {left, top} = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+      return events.splice(0);
+    }
+    for (const {point, clicks, location} of [
+      {point: expected.inside, clicks: [expected.newClick], location: 'inside'},
+      {point: expected.edge, clicks: [], location: 'on the right edge'},
+      {point: expected.outside, clicks: [], location: 'outside'},
+    ]) {
+      equal(click(point), clicks, `mounted input ${location} of the clip`);
+    }
+    const gl = canvas.getContext('webgl2');
+    function pixelAlpha([x, y]) {
+      const pixel = new Uint8Array(4);
+      const px = Math.floor(x * gl.drawingBufferWidth / after.viewport.width);
+      const py = gl.drawingBufferHeight - 1 - Math.floor(y * gl.drawingBufferHeight / after.viewport.height);
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[3];
+    }
+    mount.setState({clipWidth: expected.narrowWidth});
+    equal(click(expected.inside), [], 'mounted input follows the narrowed clip');
+    equal(click(expected.narrowInside), [expected.newClick], 'mounted input inside the narrowed clip');
+    equal(pixelAlpha(expected.inside), 0, 'rendering follows the narrowed clip');
+    equal(pixelAlpha(expected.narrowInside), 255, 'rendering inside the narrowed clip stays visible');
+    mount.setState({clipWidth: 1});
+    equal(click(expected.inside), [expected.newClick], 'mounted input follows the expanded clip');
+    equal(pixelAlpha(expected.inside), 255, 'rendering follows the expanded clip');
+    await assertFallback(groups[0], 'mount');
+  } finally {
+    built?.dispose();
+    mount?.dispose();
+    window.removeEventListener('uil-event', receive);
+    THREE.Scene.prototype.add = add;
+    container.remove();
+  }
+}
+
 function flatteningPixels() {
   const {document, outer, inner, lower, upper} = flatteningFixture();
   const manual = structuredClone(document);
@@ -355,6 +638,9 @@ for (const [name, run] of [
   ['GH-3 AC-1 shows text placed outside the UIL viewport after host translation', hostText],
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
+  ['GH-4 AC-1 keeps replacement state and preserves the active tree on failure', replacementConformance],
+  ['GH-4 AC-2 releases retired trees and ignores late image completion', replacementDisposal],
+  ['GH-4 AC-3 applies fallbacks, clipping and unsupported event diagnostics', replacementFallbackAndClip],
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
 ]) {

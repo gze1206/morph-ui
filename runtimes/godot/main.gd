@@ -57,6 +57,7 @@ func reload() -> bool:
   push_error("UIL error: " + loader.error)
   return false
  if current != null:
+  loader._disconnect_clicks(current)
   remove_child(current)
   current.queue_free()
  current = tree
