@@ -2,8 +2,9 @@ import * as THREE from './vendor/three.module.min.js';
 import {validateUil} from './uil-loader.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 
-function reportDiagnostic({kind, id, url, error}) {
+function reportDiagnostic({kind, id, url, error, event}) {
   if (kind === 'image') console.warn('UIL 이미지 로드 실패:', url, error);
+  else if (kind === 'unsupported-event') console.warn('UIL에서 지원하지 않는 이벤트:', event, id);
   else console.warn('UIL 텍스트가 영역을 벗어나 잘린다:', id);
 }
 
@@ -147,6 +148,9 @@ export function buildUil(doc, options = {}) {
     const mesh = makeBackground(node.id, left, top, w, h, fill, backgroundOrder, clip);
     root.add(mesh);
 
+    for (const name of Object.keys(node.events ?? {})) {
+      if (name !== 'click') diagnostic({kind: 'unsupported-event', id: node.id, event: name});
+    }
     const event = clickEvent(node);
     if (event) targets.push({mesh, event, planes: clip?.local ?? []});
     const item = {mesh, children: [], ownVisible: true};

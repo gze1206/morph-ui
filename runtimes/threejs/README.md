@@ -40,7 +40,7 @@ ui.dispose();
 
 상태는 호스트가 관리한다. `updateState(snapshot, keys)`에는 현재 상태 전체와 선택적으로 변경 키를 전달한다. 이전 키를 지웠으면 변경 키에도 넣는다. 변경 키를 생략하면 모든 바인딩을 다시 확인한다.
 
-`resolveAsset(path, id)`는 정적 이미지와 이미지 바인딩에 모두 적용한다. URL 또는 URL 문자열을 반환하고, 에셋을 허용하지 않으면 `null`을 반환한다. 생략할 경우 기존 `assetBase` 경로 해석을 쓴다. `onDiagnostic`에는 이미지 실패(`kind: 'image'`, `id`, `url`, `error`)와 텍스트 잘림(`kind: 'text-clip'`, `id`)이 전달된다. 비동기 이미지가 표시되면 `onChange()`를 호출한다.
+`resolveAsset(path, id)`는 정적 이미지와 이미지 바인딩에 모두 적용한다. URL 또는 URL 문자열을 반환하고, 에셋을 허용하지 않으면 `null`을 반환한다. 생략할 경우 기존 `assetBase` 경로 해석을 쓴다. `onDiagnostic`에는 이미지 실패(`kind: 'image'`, `id`, `url`, `error`), 텍스트 잘림(`kind: 'text-clip'`, `id`), 미지원 이벤트(`kind: 'unsupported-event'`, `id`, 이벤트 선언 키 `event`)가 전달된다. 비동기 이미지가 표시되면 `onChange()`를 호출한다.
 
 `dispose()`는 루트를 부모에서 떼고 빌더가 만든 메시, 머티리얼, 지오메트리와 텍스처를 정리한다. 반환된 메시의 리소스 수명은 빌더가 관리한다.
 

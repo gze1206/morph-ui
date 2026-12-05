@@ -31,7 +31,7 @@
 | 런타임 어셈블리 · [Three.js](../runtimes/threejs/README.md) | 호스트 씬에 붙이는 `buildUil` 객체, 절대 위치로 합산한 좌표, 문서 순서, 이미지·9-slice, 클리핑, 클릭 조회, 텍스트·너비·표시·이미지 바인딩 | `mountUil`은 WebGL 캔버스와 `uil-event` DOM 이벤트를 제공한다. 호스트는 에셋과 상태를 제공한다. |
 | 네이티브 익스포트 · [Unity UXML/USS](../README.md#uxml-출력) | UXML의 ID·트리·확정 좌표, USS의 이미지·9-slice, 클릭과 텍스트·너비·표시 바인딩 사이드카 | `icon`은 `VisualElement`와 툴팁으로 대체한다. `style.clip`, 텍스트 정렬, `bind.image`는 출력에서 생략한다. 호스트가 USS를 연결하고 사이드카를 적용한다. |
 | 툴 타임 임포트 · [Unity UI Toolkit](../runtimes/unity/README.md) | 에디터에서 UXML·USS를 임포트해 트리를 생성하고 사이드카와 진단을 확인한다. | 에디터에서 클릭과 바인딩을 실행하려면 별도 호스트 구현이 필요하다. |
-| 툴 타임 임포트 · Godot | 후속 구현·검증 대상 | 에디터에서 생성한 씬의 저장·재개방은 별도 검증이 필요하다. |
+| 툴 타임 씬 생성 · [Godot](../runtimes/godot/README.md) | UIL을 네이티브 `Control` 씬으로 저장한다. 다시 연 씬은 논리 ID와 배치, 이벤트·바인딩 선언을 유지한다. | 호스트가 인스턴스를 마운트하고 `bind_scene`을 호출한다. |
 
 ## 진단과 허용 차이
 
@@ -45,7 +45,8 @@
 | 소수 9-slice 경계 | 경계 오류 | 수용 | 정수 경계 오류 |
 | 정수값의 소수점·지수 표기 | 수용 | 수용 | 정수 경계 오류 |
 | `Int32` 최댓값을 넘는 정수 9-slice 경계 | 입력 검증에서 수용 | 수용 | 정수 경계 오류 |
-| 패널의 이름 있는 `events.click` | 연결 생략 | 클릭 대상으로 수집 | 사이드카에서 생략 |
+| 패널의 이름 있는 `events.click` | 경고를 내고 연결 생략 | 클릭 대상으로 수집 | 사이드카에서 생략 |
+| 그 외 이벤트 키(예: `events.hover`) | 노드 ID와 이벤트 키를 경고에 기록 | 노드 ID와 이벤트 키를 `unsupported-event` 진단에 기록 | 사이드카에서 생략 |
 | 버튼의 빈 `events.click` | 빈 이름으로 시그널 연결 | 클릭 대상에서 제외 | 빈 문자열을 사이드카에 기록 |
 
 호환 가능한 출력은 자식 배열과 정수 9-slice 경계, 0 이상의 너비를 기록한다. 음수 위치, 소수 위치, 0 크기, 뷰포트 밖 위치는 공유 사례에 포함한다. 로컬 플레이그라운드는 Three.js 검증 뒤 가로 범위 초과를 오류로, 세로 범위 초과를 경고로 표시한다. 공개 입력의 한도와 기능 지원을 판단하는 공통 API는 후속 이슈에서 정한다.
@@ -70,3 +71,5 @@ godot --headless --path runtimes/godot --script res://tests/test_uil_v1.gd
 ```
 
 코어 검사는 인벤토리와 HUD 출력이 공유 입력과 일치하는지 비교한다. Godot은 생성된 객체의 속성과 클릭 시그널을 확인하고, Three.js는 검증기와 좌표·이벤트·바인딩·9-slice 계산을 검사한다. UXML은 텍스트 출력과 사이드카를 비교한다. Unity EditMode 테스트는 공통 fixture를 변환한 뒤 임포트된 트리와 배치·스타일, 사이드카 선언과 진단을 확인한다. 브라우저 픽셀 비교는 후속 검증 범위다.
+
+[교체 fixture](../tests/fixtures/uil-v1/replacement.json)는 사전 빌드와 런타임에서 같은 문서를 실행한다. 좌표, 상태 병합, 이전 트리 유지, 리스너·자원 해제, 이미지 폴백, 클립 안팎의 입력과 미지원 이벤트 진단을 비교한다. Godot은 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`로 실행한다. Three.js는 [브라우저 검증 절차](../runtimes/threejs/README.md#검증)에 따라 실행하고 GH-4 항목 세 개의 `PASS`를 확인한다.

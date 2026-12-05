@@ -265,6 +265,10 @@ func _validate_style(style: Dictionary) -> bool:
 
 func _make(item: Dictionary, for_scene: bool) -> Control:
  var control: Control
+ var events: Dictionary = item.get("events", {})
+ for event_name in events:
+  if event_name != "click" or item.kind != "button":
+   push_warning("UIL event '%s' is unsupported on node '%s'" % [event_name, item.id])
  match item.kind:
   "label":
    control = Label.new()
@@ -272,11 +276,11 @@ func _make(item: Dictionary, for_scene: bool) -> Control:
   "button":
    control = Button.new()
    control.text = item.text
-   if item.get("events", {}).has("click"):
+   if events.has("click"):
     if for_scene:
-     control.set_meta("uil_click", item.events.click)
+     control.set_meta("uil_click", events.click)
     else:
-     control.pressed.connect(_clicked.bind(item.events.click, item.id))
+     control.pressed.connect(_clicked.bind(events.click, item.id))
   _:
    control = ColorRect.new()
    control.color = Color.TRANSPARENT
