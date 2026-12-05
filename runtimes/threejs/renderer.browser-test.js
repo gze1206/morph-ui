@@ -436,13 +436,19 @@ async function replacementFallbackAndClip() {
   window.addEventListener('uil-event', receive);
   try {
     built = buildUil(after, {...options, state: {art: expected.missingArt}});
-    new THREE.Group().add(built.root);
+    const host = new THREE.Group();
+    host.add(built.root);
     function pick([x, y]) {
-      return built.pick(new THREE.Raycaster(new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1)));
+      const origin = host.localToWorld(new THREE.Vector3(x, y, 10));
+      return built.pick(new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1)));
     }
     equal(pick(expected.inside), expected.newClick, 'detached build accepts input inside the clip');
     equal(pick(expected.edge), null, "detached build rejects input on the clip's right edge");
     equal(pick(expected.outside), null, 'detached build rejects input outside the clip');
+    host.scale.set(5, 5, 1);
+    equal(pick(expected.inside), expected.newClick, 'host scaling preserves input inside the clip');
+    equal(pick(expected.edge), null, "host scaling preserves rejection on the clip's right edge");
+    equal(pick(expected.outside), null, 'host scaling preserves rejection outside the clip');
     await assertFallback(built.root, 'detached build');
 
     diagnostics.length = 0;
