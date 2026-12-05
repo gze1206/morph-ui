@@ -45,12 +45,14 @@ node --test public-playground/*.test.mjs
 
 Ubuntu CI는 Chromium 설치에 `--with-deps`를 사용한다. 설치한 Chrome 또는 Edge를 사용할 때는 `MORPH_CHROMIUM_PATH`에 실행 파일 경로를 지정한다. 브라우저 검증은 임시 디렉터리에 생성한 산출물로 정적 서버를 실행한다. 두 예제의 실제 WebGL 프레임과 UIL 다운로드, 로컬 API 경로의 404 응답, CSP의 연결 차단, 등록 PNG 요청, 잘못된 입력과 취소 및 기한 초과 뒤 복구를 확인한다.
 
-`MORPH_MEASURE_MEMORY=1`을 설정한 뒤 같은 테스트 명령을 실행하면 선택 메모리 검사를 포함한다. Windows NT 10.0.26300, Ryzen 7 3700X, Headless Edge 158.0.4370.45에서 1,366×768 CSS 픽셀과 장치 배율 2로 측정했다. ANGLE SwiftShader와 `ForceEagerMeasureMemory`를 켰다. 각 회차에 새 탐색으로 전투 HUD를 열고 인벤토리와 상한 입력으로 바꿨다. 각 입력의 컴파일 성공과 네트워크 유휴 확인 뒤 `measureUserAgentSpecificMemory()`의 바이트 값을 한 번씩 기록했다.
+`MORPH_MEASURE_MEMORY=1`을 설정한 뒤 같은 테스트 명령을 실행하면 선택 메모리 검사를 포함한다. 이 검사에는 격리된 페이지에서 `measureUserAgentSpecificMemory()` 호출을 허용하는 Chromium 계열 브라우저가 필요하다. 기본 Playwright Chromium 셸 141.0.7390.37에서 `SecurityError`가 발생하면, 검증한 Edge 158.0.4370.45처럼 호출을 지원하는 브라우저의 실행 파일을 `MORPH_CHROMIUM_PATH`에 지정한다.
+
+Windows NT 10.0.26300, Ryzen 7 3700X, Headless Edge 158.0.4370.45에서 1,366×768 CSS 픽셀과 장치 배율 2로 측정했다. ANGLE SwiftShader와 `ForceEagerMeasureMemory`를 켰다. 각 회차에 새 탐색으로 전투 HUD를 열고 인벤토리와 상한 입력으로 바꿨다. 각 입력의 컴파일 성공과 네트워크 유휴 확인 뒤 `measureUserAgentSpecificMemory()`의 바이트 값을 한 번씩 기록했다.
 
 | 입력 | 표본 수 | 범위(바이트) | 최대 표본(바이트) |
 | --- | ---: | ---: | ---: |
-| 초기 전투 HUD | 5 | 11,392,490~12,272,111 | 12,272,111 |
-| 인벤토리 | 5 | 13,054,211~13,135,367 | 13,135,367 |
-| 텍스트 캔버스 2,097,152픽셀 상한 | 5 | 19,705,599~20,230,373 | 20,230,373 |
+| 초기 전투 HUD | 5 | 11,483,988~12,254,650 | 12,254,650 |
+| 인벤토리 | 5 | 12,602,294~13,515,949 | 13,515,949 |
+| 텍스트 캔버스 2,097,152픽셀 상한 | 5 | 19,785,691~19,861,261 | 19,861,261 |
 
 이 수치는 브라우저가 추정한 페이지 메모리의 최대 표본이다. 표본 간 순간 피크, Worker 컴파일 중 피크와 GPU 메모리 전체는 측정 범위 밖이다. 백그라운드 부하는 통제하지 않았다. [측정 API와 Chromium의 표본 수집 방식](https://web.dev/articles/monitor-total-page-memory-usage)

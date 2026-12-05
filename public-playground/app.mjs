@@ -19,6 +19,7 @@ function invalidate(message) {
   worker = undefined;
   clearTimeout(timeout);
   latest = undefined;
+  if (document.activeElement === cancelButton) compileButton.focus();
   cancelButton.disabled = true;
   downloadButton.disabled = true;
   status.textContent = message;
