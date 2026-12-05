@@ -31,7 +31,44 @@ func _run() -> void:
 	assert(control is ColorRect and control.name == "screen" and control.size == Vector2(128, 96))
 	control.free()
 	print("GH-2 AC-1: editor tool, save, and reopen passed")
+	if not _verify_declarations(exporter, target):
+		quit(1)
+		return
 	quit()
+
+# GH-2 AC-2
+func _verify_declarations(exporter, target: String) -> bool:
+	var bindings := {"text": "Gold {amount}", "width": "ratio", "visible": "shown", "image": "icon"}
+	var children := [
+		{"id": "bag/item", "kind": "button", "text": "Item", "layout": _layout(),
+		 "events": {"click": "equip"}, "bind": bindings,
+		 "style": {"image": "sword.png", "imageSlice": [2, 3, 4, 5]}},
+		{"id": "bag:item", "kind": "label", "text": "Second", "layout": _layout()},
+	]
+	var assets := ProjectSettings.globalize_path("res://../../games/assets/items")
+	var result: String = exporter.save_scene(JSON.stringify(_document(children)), target, assets)
+	assert(result.is_empty(), result)
+	var scene := ResourceLoader.load(target, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	DirAccess.remove_absolute(target)
+	var control := scene.instantiate()
+	var button := control.get_child(0) as Button
+	var label := control.get_child(1) as Label
+	var patch := button.get_node("UILImage") as NinePatchRect
+	assert(button.get_meta("uil_id") == "bag/item" and label.get_meta("uil_id") == "bag:item")
+	var source := Image.load_from_file(assets.path_join("sword.png"))
+	assert(patch.texture.get_image().get_data() == source.get_data())
+	assert([patch.patch_margin_left, patch.patch_margin_top, patch.patch_margin_right, patch.patch_margin_bottom] == [2, 3, 4, 5])
+	assert(button.get_node("UILText/Label") is Label)
+	var declarations_match: bool = (
+		button.get_meta("uil_click", "") == "equip"
+		and button.get_meta("uil_binding", {}).get("bind") == bindings
+	)
+	control.free()
+	if not declarations_match:
+		push_error("GH-2 AC-2: saved click and binding declarations are missing or differ")
+		return false
+	print("GH-2 AC-2: order, IDs, assets, and declarations survived reopening")
+	return true
 
 func _document(children: Array) -> Dictionary:
 	return {
