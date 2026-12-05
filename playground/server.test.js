@@ -49,8 +49,8 @@ test('initial render works and invalid source leaves the original unchanged', {t
   } finally { server.kill(); }
 });
 
-// Baseline for the viewport layout, 24 slots and 10 columns.
-test('inventory output matches the baseline JSON', {timeout:120000}, async () => {
+// Snapshot for the viewport layout, 24 slots and 10 columns.
+test('inventory output matches the viewport snapshot', {timeout:120000}, async () => {
   const output=join(tmpdir(), `morph-inventory-${process.pid}.json`);
   try {
     execFileSync('dotnet',['run','--project',join(dir,'../demo/inventory'),'--','24',output,'10']);

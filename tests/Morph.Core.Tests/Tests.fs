@@ -220,14 +220,13 @@ let ``declarative inventory matches existing UIL`` () =
     let innerWidth = 1920. - 32. - 2. * InventoryTheme.framePadding
     let gridHeight = 1080. - 32. - InventoryTheme.frameTop - InventoryTheme.frameBottom - 32. - 32. - 25. - 30. - 4. * 18.
     let gridViewport = W.Column [W.gap 0.; W.padding InventoryTheme.frameOutset; W.id "grid-viewport"] [grid] |> maxHeight gridHeight |> clip
-    let details = W.Row [W.gap spacing; W.sizing (Morph.Core.Fill 1.) Morph.Core.Hug; W.id "details"] [
-        W.Text "아이템을 선택한다" [W.width 240.; W.height 30.; W.id "detail"; W.bindText "{detail}"]
-        W.Spacer [W.sizing (Morph.Core.Fill 1.) (Morph.Core.Fixed 1.)]
-        W.Button "사용" [W.width 90.; W.height 30.; W.onClick "inventory.use"; W.id "use"] ]
+    let details = W.Row [W.gap spacing; W.id "details"] [
+        W.Text "아이템을 선택한다" [W.width 200.; W.height 30.; W.id "detail"; W.bindText "{detail}"]
+        W.Button "사용" [W.width 90.; W.height 30.; W.onClick "inventory.use"; W.id "use"; W.background "#42516A"; W.textAlign "center"] ]
     let popup = W.Column [W.gap 18.; W.padding InventoryTheme.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (InventoryTheme.frameSide, InventoryTheme.frameTop, InventoryTheme.frameSide, InventoryTheme.frameBottom); W.id "popup"] [
-        W.Text "인벤토리" [W.width 250.; W.height 32.; W.id "title"; W.color "#FFE5A0"; W.fontSize 24.]
+        W.Text "인벤토리" [W.width 250.; W.height 32.; W.id "title"; W.color "#FFE5A0"; W.fontSize 24.; W.textAlign "center"]
         W.Wrap [W.width innerWidth; W.gap spacing; W.sizing Morph.Core.Hug Morph.Core.Hug; W.id "sort-options"] buttons
-        W.Text "" [W.width 250.; W.height 25.; W.id "sort-direction"; W.bindText "{sortLabel}"]
+        W.Text "" [W.width 250.; W.height 25.; W.id "sort-direction"; W.bindText "{sortLabel}"; W.textAlign "center"]
         details; gridViewport ] |> align Morph.Core.CrossCenter |> minWidth (342. + 2. * InventoryTheme.framePadding) |> maxWidth 1888. |> maxHeight 1048.
     let root = W.Column [W.sizing (Morph.Core.Fixed 1920.) (Morph.Core.Fixed 1080.)] [popup] |> justify Morph.Core.Center |> align Morph.Core.CrossCenter
     let actual = document "inventory" 1920. 1080. root
@@ -250,7 +249,7 @@ let ``widget image asset applies its path and slice`` () =
 [<Theory>]
 [<InlineData(24, 6, "24-6.json")>]
 [<InlineData(100, 10, "100-10.json")>]
-let ``inventory UIL matches rewrite main baseline`` count columns filename =
+let ``inventory UIL matches viewport snapshot`` count columns filename =
     let fixture = System.IO.Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", filename)
     let expected = System.IO.File.ReadAllText(fixture)
     Assert.Equal(expected, json (Inventory.inventory columns count))

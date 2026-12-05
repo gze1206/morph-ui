@@ -10,6 +10,7 @@
     <Compile Include="Theme.fs" />
     <Compile Include="Components.fs" />
     <Compile Include="InventoryPanel.fs" />
+    <Compile Include="InventoryRuntime.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

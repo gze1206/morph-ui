@@ -64,3 +64,23 @@ let detailPanel contentWidth =
         button useWidth detailHeight "사용" "inventory.use" |> named "use" |> position (contentWidth - useWidth) 0.
     ] |> named "details"
 
+
+type Viewport = { Width: float; Height: float; InnerWidth: float; TitleWidth: float; DetailWidth: float; Grid: Morph.Core.Node }
+
+let viewport slotSize columns count width height buttonCount =
+    if slotSize < 24. then invalidArg "slotSize" "24 이상이어야 한다"
+    let innerWidth = max slotSize (width - 32. - 2. * framePadding)
+    let actualColumns = max 1 (min columns (int ((innerWidth - 2. * frameOutset + spacing) / (slotSize + spacing))))
+    let buttonsPerRow = max 1 (int ((innerWidth + spacing) / (sortButtonWidth + spacing)))
+    let buttonRows = (buttonCount + buttonsPerRow - 1) / buttonsPerRow
+    let buttonsHeight = float buttonRows * sortButtonHeight + float (max 0 (buttonRows - 1)) * spacing
+    let gridHeight = max 0. (height - 32. - frameTop - frameBottom - 32. - buttonsHeight - 25. - 30. - 4. * 18.)
+    let grid = columnPanel 0. [viewportGrid slotSize actualColumns count] |> inset frameOutset |> maxHeight gridHeight |> clip |> named "grid-viewport"
+    { Width = width; Height = height; InnerWidth = innerWidth; TitleWidth = min 250. innerWidth; DetailWidth = max 0. (min 200. (innerWidth - 90. - spacing)); Grid = grid }
+
+let framedPopup context children =
+    columnPanel 18. children |> inset framePadding |> align CrossCenter |> image frameImage |> slice (frameSide, frameTop, frameSide, frameBottom) |> minWidth (min (context.Width - 32.) (minimumContentWidth + 2. * framePadding)) |> maxWidth (context.Width - 32.) |> maxHeight (context.Height - 32.) |> named "popup"
+
+let viewportDocument context popup =
+    let root = columnPanel 0. [popup] |> sizing (Fixed context.Width) (Fixed context.Height) |> justify Center |> align CrossCenter
+    document "inventory" context.Width context.Height root

@@ -46,7 +46,8 @@
             },
             "style": {
               "color": "#FFE5A0",
-              "fontSize": 24
+              "fontSize": 24,
+              "textAlign": "center"
             },
             "text": "\uC778\uBCA4\uD1A0\uB9AC",
             "children": []
@@ -111,7 +112,9 @@
               "width": 250,
               "height": 25
             },
-            "style": {},
+            "style": {
+              "textAlign": "center"
+            },
             "text": "",
             "bind": {
               "text": "{sortLabel}"
@@ -122,9 +125,9 @@
             "id": "inventory/i0/npopup/ndetails",
             "kind": "panel",
             "layout": {
-              "x": 48,
+              "x": 150,
               "y": 203,
-              "width": 500,
+              "width": 296,
               "height": 30
             },
             "style": {},
@@ -135,7 +138,7 @@
                 "layout": {
                   "x": 0,
                   "y": 0,
-                  "width": 240,
+                  "width": 200,
                   "height": 30
                 },
                 "style": {},
@@ -146,27 +149,18 @@
                 "children": []
               },
               {
-                "id": "inventory/i0/npopup/ndetails/i1",
-                "kind": "panel",
-                "layout": {
-                  "x": 246,
-                  "y": 0,
-                  "width": 158,
-                  "height": 1
-                },
-                "style": {},
-                "children": []
-              },
-              {
                 "id": "inventory/i0/npopup/ndetails/nuse",
                 "kind": "button",
                 "layout": {
-                  "x": 410,
+                  "x": 206,
                   "y": 0,
                   "width": 90,
                   "height": 30
                 },
-                "style": {},
+                "style": {
+                  "background": "#42516A",
+                  "textAlign": "center"
+                },
                 "text": "\uC0AC\uC6A9",
                 "events": {
                   "click": "inventory.use"
