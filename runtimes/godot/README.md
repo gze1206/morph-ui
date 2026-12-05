@@ -7,3 +7,39 @@ Godot 4에서 실행한다. 캐시가 없는 최초 실행 시 `godot --headless
 `load_document`를 호출하는 동일한 로더 인스턴스에서 `set_state({"gold": 42, "hpRatio": 0.5})`로 상태를 병합한다. `get_state()`는 현재 상태의 복사본을 반환한다. 재로드할 때도 같은 로더 인스턴스를 사용하면 상태가 유지된다. `uil_event`에 연결한 호스트가 이벤트에 응답해 상태를 갱신한다.
 
 이미지의 상대 경로는 로더의 `asset_base`를 기준으로 해석한다. 실행 프로그램에서는 `--asset-base=/에셋/경로`로 지정하며 기본값은 `res://`다. 이미지가 없으면 배경색을 유지하고 경고한다. `imageSlice`는 왼쪽, 위, 오른쪽, 아래 순서의 원본 픽셀 경계다. 이미지 점검은 `godot --headless --path runtimes/godot --script res://tests/test_images.gd`로 실행한다.
+
+## 인벤토리 아틀라스
+
+Godot 4.5.1에서 `games/assets/manifest.json`에 등록된 인벤토리 패널, 버튼, 아이템 아이콘, 등급 배경을 패킹한다. 높이와 너비의 내림차순으로 정렬하고, 크기가 같으면 논리 ID 순으로 배치한다. 최대 1024×1024 페이지에 회전 없이 행 단위로 배치한다. 각 영역 둘레에는 원본 가장자리 픽셀을 1픽셀 복제한다. sRGB로 해석하는 RGBA8 페이지를 최근접 필터로 샘플링하며 밉맵은 사용하지 않는다. 지원하지 않는 PNG는 ID와 이유를 출력하고 팩에서 제외한다.
+
+저장소 루트에서 Godot으로 새 팩을 만든다. 아래 명령은 PowerShell 기준이며 `$atlas`는 아직 존재하지 않는 절대 경로여야 한다.
+
+```powershell
+$assets = (Resolve-Path games/assets).Path
+$fixture = (Resolve-Path tests/fixtures/inventory/24-6.json).Path
+$atlas = Join-Path ([System.IO.Path]::GetTempPath()) ('morph-inventory-atlas-' + [guid]::NewGuid())
+godot --headless --path runtimes/godot --script res://atlas/pack_inventory.gd -- $assets $atlas
+godot --path runtimes/godot -- "--uil=$fixture" "--atlas=$atlas" "--atlas-asset-root=$assets"
+```
+
+호스트는 로더의 `configure_atlas(asset_root, atlas_dir)`를 첫 로드 전에 호출해 같은 경로를 사용한다. 등록표에서 `items/sword.png`처럼 에셋 루트 기준으로 지정한 경로가 논리 ID다. 기존 인벤토리의 `../games/assets/` 접두어도 인식한다. 등록된 이미지가 팩에서 빠졌거나 페이지를 읽지 못하면 원본을 조회한다. 등록되지 않은 바인딩은 정적 이미지로 돌아가며, 정적 이미지도 찾지 못하면 배경을 표시한다. `atlas.json`은 Godot 로컬 실험 형식이다. [#9 바이너리 UIL·리소스 출력](https://github.com/gze1206/morph-ui/issues/9)과 연계하면 바뀔 수 있다.
+
+### 팩 크기와 CPU 로딩 비용
+
+같은 `$assets`, `$fixture`, `$atlas`로 아래 명령을 실행한다. 테스트는 아틀라스 재생성, Godot 표시 영역·9-slice·바인딩·폴백, 측정 보고를 검사한다. `--headless`를 빼면 원본과 아틀라스를 그린 400×360 프레임의 픽셀도 비교한다.
+
+```powershell
+godot --headless --path runtimes/godot --script res://atlas/benchmark_inventory.gd -- $assets $atlas $fixture 40
+godot --headless --path runtimes/godot --script res://tests/test_inventory_atlas.gd
+```
+
+Windows NT 빌드 26300, AMD Ryzen 7 3700X, Godot 4.5.1 stable 헤드리스에서 측정했다. 1280×720의 24칸 인벤토리에 등록 순서대로 아이템 24개와 다섯 등급 배경을 채웠다. 두 경로에서 각각 49개 이미지 컨트롤을 만들었다. 파일 캐시는 5회 예열하고, 경로별로 새 로더를 생성하는 측정을 40회씩 순서를 교대로 바꿔 반복했다. 측정 시간에는 등록표·팩 인덱스 읽기, PNG 디코딩, 텍스처와 UIL 객체 준비가 포함된다. UIL JSON 파싱과 GPU 업로드, 첫 화면 표시는 측정 범위 밖이다.
+
+| 항목 | 원본 PNG | 아틀라스 |
+| --- | ---: | ---: |
+| 패킹한 이미지 53개의 배포 크기 | 633,315 B | 682,254 B |
+| 24칸 인벤토리에서 참조한 이미지 파일의 크기 | 193,094 B (30개) | 682,254 B (2페이지와 인덱스) |
+| CPU 준비 시간 중앙값 | 34.561 ms | 30.264 ms |
+| CPU 준비 시간 95백분위수 | 59.443 ms | 45.694 ms |
+
+아틀라스 682,254바이트에는 990×1000, 990×132 PNG 페이지와 11,733바이트 JSON 인덱스가 포함된다. 이 화면은 두 페이지를 모두 참조했다. 같은 장치에서 아틀라스 경로의 CPU 준비 시간 중앙값은 짧았고, 화면에 필요한 파일의 총 크기는 늘었다.
