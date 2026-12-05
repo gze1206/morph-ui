@@ -1,7 +1,7 @@
 ---
 issue: GH-4
 title: Godot·Three.js 런타임 교체 적합성 검증
-status: in-progress
+status: done
 decisions: []
 ---
 
