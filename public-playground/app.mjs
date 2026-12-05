@@ -1,9 +1,5 @@
 import { createPreview } from './preview.mjs';
-
-const examples = new Map([
-  ['hud', new URL('../public-dsl/examples/hud.morph', import.meta.url)],
-  ['inventory', new URL('../public-dsl/examples/inventory.morph', import.meta.url)],
-]);
+import examples from './examples.mjs';
 const source = document.querySelector('#source');
 const example = document.querySelector('#example');
 const compileButton = document.querySelector('#compile');
@@ -62,23 +58,10 @@ function compile() {
   worker.postMessage(source.value);
 }
 
-async function loadExample() {
-  invalidate('예제 불러오는 중');
-  const active = generation;
-  compileButton.disabled = true;
-  try {
-    const response = await fetch(examples.get(example.value), { redirect: 'error' });
-    if (!response.ok) throw new Error('Example unavailable');
-    const text = await response.text();
-    if (generation !== active) return;
-    source.value = text;
-    compileButton.disabled = false;
-    compile();
-  } catch {
-    if (generation !== active) return;
-    compileButton.disabled = false;
-    status.textContent = '예제를 불러올 수 없습니다.';
-  }
+function loadExample() {
+  source.value = examples.get(example.value);
+  compileButton.disabled = false;
+  compile();
 }
 
 source.addEventListener('input', () => {

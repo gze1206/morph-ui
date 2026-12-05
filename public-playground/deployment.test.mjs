@@ -26,7 +26,7 @@ test('GH-6 AC-2 serves only deployable files with the same policy as the host he
     assert.match(response.headers.get('content-type'), /javascript/);
     assert.equal(response.headers.get('content-security-policy'), home.headers.get('content-security-policy'));
   }
-  for (const path of ['api/compile', 'api/source', 'playground/server.js', 'demo/hud/Program.fs', '_headers']) {
+  for (const path of ['api/state', 'api/render', 'api/save', 'playground/server.js', 'demo/hud/Program.fs', '_headers']) {
     assert.equal((await fetch(server.url + path)).status, 404, path);
     assert.equal((await fetch(server.url + path, { method: 'POST', body: 'example' })).status, 404, path);
   }
