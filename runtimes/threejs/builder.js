@@ -12,6 +12,24 @@ function resolveAsset(path, basePath) {
   return new URL(path, base.href.endsWith('/') ? base : new URL(base.href + '/')).href;
 }
 
+const wrapperFields = new Set(['id', 'kind', 'layout', 'style', 'children']);
+const layoutFields = new Set(['x', 'y', 'width', 'height']);
+const emptyStyleFields = new Set();
+
+function hasOnlyPlainFields(value, allowed) {
+  const prototype = Object.getPrototypeOf(value);
+  return (prototype === Object.prototype || prototype === null)
+    && Reflect.ownKeys(value).every(key => allowed.has(key));
+}
+
+function isStaticWrapper(node) {
+  return node.kind === 'panel'
+    && node.children?.length > 0
+    && hasOnlyPlainFields(node, wrapperFields)
+    && hasOnlyPlainFields(node.layout, layoutFields)
+    && (node.style == null || hasOnlyPlainFields(node.style, emptyStyleFields));
+}
+
 export function buildUil(doc, options = {}) {
   validateUil(doc);
   const {width, height} = doc.viewport;
@@ -20,6 +38,7 @@ export function buildUil(doc, options = {}) {
   const resources = new Set([geometry]);
   const meshes = new Set();
   const objects = new Map();
+  const deferredWrappers = new Map();
   const dependencies = new Map();
   const targets = [];
   const loader = new THREE.TextureLoader();
@@ -36,6 +55,8 @@ export function buildUil(doc, options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    // Disposal listeners can still inspect existing meshes, but cannot create deferred wrappers.
+    deferredWrappers.clear();
     root.removeFromParent();
     for (const mesh of meshes) mesh.removeFromParent();
     for (const resource of resources) release(resource);
@@ -80,18 +101,51 @@ export function buildUil(doc, options = {}) {
     mesh.renderOrder = renderOrder;
     if (clip) mesh.onBeforeRender = clip.update;
     meshes.add(mesh);
-    root.add(mesh);
     return mesh;
+  }
+
+  function makeBackground(id, left, top, w, h, fill, renderOrder, clip) {
+    const mesh = makeMesh(geometry, {color: fill.rgb, opacity: fill.opacity}, renderOrder, clip);
+    mesh.position.set(left + w / 2, top + h / 2, 0);
+    mesh.scale.set(w, h, 1);
+    mesh.userData.uilId = id;
+    objects.set(id, mesh);
+    return mesh;
+  }
+
+  function visibleThrough(parent) {
+    return !parent || (parent.mesh?.visible ?? parent.visible);
   }
 
   function add(node, px, py, parent = null, clip = null) {
     const {x: left, y: top, width: w, height: h} = absoluteLayout(node.layout, px, py);
+    const backgroundOrder = order++;
+    if (options.flattenStaticWrappers === true && parent && isStaticWrapper(node)) {
+      // Keep the logical visibility chain and the original paint slot without allocating a render mesh.
+      const item = {
+        children: [],
+        updateVisibility() {
+          item.visible = visibleThrough(parent);
+          if (item.mesh) item.mesh.visible = item.visible;
+          for (const child of item.children) child.updateVisibility();
+        },
+      };
+      parent.children.push(item);
+      item.updateVisibility();
+      const id = node.id;
+      deferredWrappers.set(id, () => {
+        const mesh = makeBackground(id, left, top, w, h, parseColor(), backgroundOrder, clip);
+        item.mesh = mesh;
+        mesh.visible = item.visible;
+        root.add(mesh);
+      });
+      for (const child of node.children) add(child, left, top, item, clip);
+      return;
+    }
+
     const fill = parseColor(node.style?.background);
-    const mesh = makeMesh(geometry, {color: fill.rgb, opacity: fill.opacity}, order++, clip);
-    mesh.position.set(left + w / 2, top + h / 2, 0);
-    mesh.scale.set(w, h, 1);
-    mesh.userData.uilId = node.id;
-    objects.set(node.id, mesh);
+    const mesh = makeBackground(node.id, left, top, w, h, fill, backgroundOrder, clip);
+    root.add(mesh);
 
     const event = clickEvent(node);
     if (event) targets.push({mesh, event, planes: clip?.local ?? []});
@@ -149,6 +203,7 @@ export function buildUil(doc, options = {}) {
             const image = makeMesh(new THREE.BufferGeometry(), {
               map: texture, color: tint.rgb, opacity: tint.opacity,
             }, imageOrder, clip);
+            root.add(image);
             image.visible = mesh.visible;
             item.image = image;
             item.updateImage = imageWidth => {
@@ -202,6 +257,7 @@ export function buildUil(doc, options = {}) {
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.flipY = false;
       const label = makeMesh(geometry, {map: texture}, order++, clip);
+      root.add(label);
       label.position.copy(mesh.position);
       label.scale.copy(mesh.scale);
       item.label = label;
@@ -242,7 +298,7 @@ export function buildUil(doc, options = {}) {
       }
     };
     item.updateVisibility = () => {
-      mesh.visible = item.ownVisible && (!parent || parent.mesh.visible);
+      mesh.visible = item.ownVisible && visibleThrough(parent);
       if (item.label) item.label.visible = mesh.visible;
       if (item.image) item.image.visible = mesh.visible;
       for (const child of item.children) child.updateVisibility();
@@ -262,7 +318,14 @@ export function buildUil(doc, options = {}) {
 
   return {
     root,
-    getObjectByUilId: id => objects.get(id),
+    getObjectByUilId(id) {
+      const materialize = deferredWrappers.get(id);
+      if (materialize) {
+        deferredWrappers.delete(id);
+        materialize();
+      }
+      return objects.get(id);
+    },
     updateState(snapshot, keys = dependencies.keys()) {
       if (disposed) return;
       state = snapshot;
