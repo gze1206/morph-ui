@@ -209,9 +209,11 @@ let ``declarative inventory matches existing UIL`` () =
             W.Button text [ W.width 110.; W.height 32.; W.onClick ("sort:" + key); W.id ("sort-" + string i); W.background "#42516A"; W.color "#FFFFFF" ])
     let slots =
         [ for i in 0 .. count - 1 do
-            yield W.Button "" [ W.width slotSize; W.height slotSize; W.onClick ("inventory.select." + string i); W.id ("slot-" + string i); W.background Inventory.slotColor;
-                          W.children [ W.Panel [W.width 64.; W.height 64.; W.id "icon"; W.bindImage ("slotIcon" + string i); W.x 8.; W.y 8.] []
-                                       W.Panel [W.width slotSize; W.height slotSize; W.id "frame"; W.slice (16.,16.,16.,16.); W.bindImage ("slotFrame" + string i)] [] ] ] ]
+            yield W.Button "" [ W.width slotSize; W.height slotSize; W.onClick ("inventory.select." + string i); W.id ("slot-" + string i); W.background "#00000000";
+                          W.children [ W.Panel [W.width 86.; W.height 86.; W.id "empty-frame"; W.background "#465463"; W.x -3.; W.y -3.] []
+                                       W.Panel [W.width slotSize; W.height slotSize; W.id "tile"; W.background Inventory.slotColor] []
+                                       W.Panel [W.width 64.; W.height 64.; W.id "icon"; W.bindImage ("slotIcon" + string i); W.x 8.; W.y 8.] []
+                                       W.Panel [W.width 86.; W.height 86.; W.id "frame"; W.slice (16.,16.,16.,16.); W.bindImage ("slotFrame" + string i); W.x -3.; W.y -3.] [] ] ] ]
     let grid = W.Grid [W.columns cols; W.cellWidth slotSize; W.cellHeight slotSize; W.gap spacing; W.id "slots"] slots
     let contentWidth = max 342. grid.layout.width
     let root = W.Column [W.gap 8.; W.padding Inventory.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (Inventory.frameSide, Inventory.frameTop, Inventory.frameSide, Inventory.frameBottom)] [
@@ -240,3 +242,10 @@ let ``widget image asset applies its path and slice`` () =
     let node = Morph.Core.Widgets.Panel [Morph.Core.Widgets.imageOf asset] []
     Assert.Equal("ui/frame.png", node.style.image)
     Assert.Equal<float>([|1.; 2.; 3.; 4.|], node.style.imageSlice)
+[<Theory>]
+[<InlineData(24, 6, "24-6.json")>]
+[<InlineData(100, 10, "100-10.json")>]
+let ``inventory UIL matches rewrite main baseline`` count columns filename =
+    let fixture = System.IO.Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", filename)
+    let expected = System.IO.File.ReadAllText(fixture)
+    Assert.Equal(expected, json (Inventory.inventory columns count))
