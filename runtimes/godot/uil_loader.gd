@@ -77,7 +77,7 @@ func _apply_image_binding(control: Control, entry: Dictionary) -> void:
  if value is String and not value.is_empty():
   image = _load_image(value)
   if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
- var existing = control.get_node_or_null("UILImage")
+ var existing = _find_uil_image(control)
  if image.is_empty() and entry.has("packed_image"):
   image = entry.packed_image
   if existing != null and not image.is_empty() and existing.texture == image.texture:
@@ -123,7 +123,7 @@ func bind_scene(root: Control) -> bool:
    if node.has_meta("uil_binding"):
     var declaration: Dictionary = node.get_meta("uil_binding").duplicate()
     if declaration.bind.has("image"):
-     var original := node.get_node_or_null("UILImage")
+     var original := _find_uil_image(node)
      var packed_image := {}
      if original is NinePatchRect:
       packed_image = {"texture": original.texture, "region": original.region_rect}
@@ -348,6 +348,12 @@ func _add_image(control: Control, style: Dictionary) -> void:
   return
  _attach_image(control, style, image)
 
+func _find_uil_image(control: Control) -> Control:
+ for child in control.get_children():
+  if child.get_meta("uil_image", false):
+   return child
+ return null
+
 func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> void:
  var texture: Texture2D = image.texture
  var region: Rect2 = image.get("region", Rect2())
@@ -380,6 +386,7 @@ func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> vo
    for state in ["normal", "hover", "pressed", "focus", "disabled"]:
     control.add_theme_stylebox_override(state, empty)
  image_control.name = "UILImage"
+ image_control.set_meta("uil_image", true)
  image_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
  image_control.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
  if style.has("imageTint"):
