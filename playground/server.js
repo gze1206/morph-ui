@@ -8,7 +8,10 @@ import {randomBytes, createHash} from 'node:crypto';
 import {diagnostics} from './validate.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const program = join(root, 'demo/inventory/Program.fs');
+const program = join(root, 'demo/inventory/InventoryPanel.fs');
+const theme = join(root, 'demo/inventory/Theme.fs');
+const readSources = async () => ({source: await readFile(program,'utf8'), theme: await readFile(theme,'utf8')});
+const sourcesHash = x => hash(JSON.stringify(x));
 const port = Number(process.env.PORT || 4173);
 const token = randomBytes(24).toString('hex');
 const hash = s => createHash('sha256').update(s).digest('hex');
@@ -25,22 +28,23 @@ function run(file, args, cwd) {
   });
 }
 const cache = new Map();
-async function render(source, count = 24, columns = 6) {
-  const cacheKey = hash(source) + ':' + count + ':' + columns;
+async function render(source, themeSource, count = 24, columns = null) {
+  const cacheKey = hash(source + themeSource) + ':' + count + ':' + columns;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
-  const promise = renderUncached(source, count, columns);
+  const promise = renderUncached(source, themeSource, count, columns);
   cache.set(cacheKey, promise);
   try { return await promise; } catch (error) { cache.delete(cacheKey); throw error; }
 }
-async function renderUncached(source, count, columns) {
+async function renderUncached(source, themeSource, count, columns) {
   const dir = await mkdtemp(join(tmpdir(),'morph-playground-'));
   try {
     await cp(join(root,'src'),join(dir,'src'),{recursive:true,filter: p => !['bin','obj'].includes(p.split('/').at(-1))});
     await cp(join(root,'demo/inventory'),join(dir,'demo/inventory'),{recursive:true,filter: p => !['bin','obj'].includes(p.split('/').at(-1))});
     await cp(join(root,'demo/GameAssets.fs'),join(dir,'demo/GameAssets.fs'));
-    await writeFile(join(dir,'demo/inventory/Program.fs'),source);
+    await writeFile(join(dir,'demo/inventory/InventoryPanel.fs'),source);
+    await writeFile(join(dir,'demo/inventory/Theme.fs'),themeSource);
     const output = join(dir,'output.json');
-    await run('dotnet',['run','--project',join(dir,'demo/inventory'),'--',String(count),output,String(columns)],dir);
+    await run('dotnet',['run','--project',join(dir,'demo/inventory'),'--',String(count),output,...(columns === null ? [] : [String(columns)])],dir);
     const document = JSON.parse(await readFile(output,'utf8'));
     return {document,diagnostics:diagnostics(document)};
   } finally { await rm(dir,{recursive:true,force:true}); }
@@ -53,24 +57,25 @@ function json(res,status,data) { res.writeHead(status,{'Content-Type':'applicati
 const server = http.createServer(async (req,res) => {
   try {
     const url = new URL(req.url,`http://127.0.0.1:${port}`);
-    if (req.method === 'GET' && url.pathname === '/api/state') { const source=await readFile(program,'utf8'); return json(res,200,{source,hash:hash(source),token}); }
+    if (req.method === 'GET' && url.pathname === '/api/state') { const sources=await readSources(); return json(res,200,{...sources,hash:sourcesHash(sources),token}); }
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       if (req.headers.origin !== `http://127.0.0.1:${server.address().port}` || req.headers['x-morph-token'] !== token) return json(res,403,{error:'요청 출처를 확인할 수 없습니다.'});
       if (busy) return json(res,409,{error:'다른 작업이 진행 중입니다.'});
       busy=true;
       try {
-        const input=await body(req), current=await readFile(program,'utf8');
-        if (input.hash !== hash(current)) return json(res,409,{error:'파일이 변경되었습니다. 새로고침 후 다시 시도하세요.'});
+        const input=await body(req), current=await readSources();
+        if (input.hash !== sourcesHash(current)) return json(res,409,{error:'파일이 변경되었습니다. 새로고침 후 다시 시도하세요.'});
         if (url.pathname === '/api/render' || url.pathname === '/api/save') {
-          if (typeof input.source !== 'string') throw new Error('코드가 필요합니다.');
-          const count = Number(url.searchParams.get('count') ?? 24), columns = Number(url.searchParams.get('columns') ?? 6);
-          if (!Number.isSafeInteger(count) || count < 0 || count > 1000 || !Number.isSafeInteger(columns) || columns < 1 || columns > 100) throw new Error('슬롯 수 또는 열 수가 올바르지 않습니다.');
-          const result=await render(input.source,count,columns);
+          if (typeof input.source !== 'string' || typeof input.theme !== 'string') throw new Error('코드가 필요합니다.');
+          const count = Number(url.searchParams.get('count') ?? 24), columns = url.searchParams.has('columns') ? Number(url.searchParams.get('columns')) : null;
+          if (!Number.isSafeInteger(count) || count < 0 || count > 1000 || (columns !== null && (!Number.isSafeInteger(columns) || columns < 1 || columns > 100))) throw new Error('슬롯 수 또는 열 수가 올바르지 않습니다.');
+          const result=await render(input.source,input.theme,count,columns);
           if (url.pathname === '/api/save' && !result.diagnostics.some(x=>x.severity==='error')) {
-            if (hash(await readFile(program,'utf8')) !== input.hash) throw new Error('검증 중 파일이 변경되었습니다.');
+            if (sourcesHash(await readSources()) !== input.hash) throw new Error('검증 중 파일이 변경되었습니다.');
             const temp=program+'.'+randomBytes(8).toString('hex')+'.tmp';
             try { await writeFile(temp,input.source,{flag:'wx'}); await rename(temp,program); } finally { await rm(temp,{force:true}); }
-            result.hash=hash(input.source);
+            await writeFile(theme,input.theme);
+            result.hash=sourcesHash({source:input.source,theme:input.theme});
           }
           return json(res,200,result);
         }
@@ -86,4 +91,4 @@ const server = http.createServer(async (req,res) => {
     res.writeHead(200,{'Content-Type':type+'; charset=utf-8','X-Content-Type-Options':'nosniff'}); res.end(content);
   } catch (error) { json(res,500,{error:error.message}); }
 });
-server.listen(port,'127.0.0.1',()=>{ console.log(`Morph UI: http://127.0.0.1:${server.address().port}`); readFile(program,'utf8').then(source => render(source)).catch(error => console.error('초기 렌더 실패:', error.message)); });
+server.listen(port,'127.0.0.1',()=>{ console.log(`Morph UI: http://127.0.0.1:${server.address().port}`); readSources().then(({source,theme}) => render(source,theme)).catch(error => console.error('초기 렌더 실패:', error.message)); });

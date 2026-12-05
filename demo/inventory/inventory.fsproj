@@ -7,6 +7,9 @@
 
   <ItemGroup>
     <Compile Include="../GameAssets.fs" Link="GameAssets.fs" />
+    <Compile Include="Theme.fs" />
+    <Compile Include="Components.fs" />
+    <Compile Include="InventoryPanel.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, execFileSync} from 'node:child_process';
+import {gunzipSync} from 'node:zlib';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 const dir=fileURLToPath(new URL('.',import.meta.url));
@@ -13,15 +16,30 @@ test('initial render works and invalid source leaves the original unchanged', {t
     const address=await new Promise((resolve,reject)=>{server.stdout.once('data',chunk=>resolve(String(chunk).trim()));server.once('error',reject);server.once('exit',code=>reject(new Error(`server exited ${code}`)));});
     origin=address.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
     const state=await (await fetch(origin+'/api/state')).json();
-    const before=await readFile(new URL('../demo/inventory/Program.fs',import.meta.url),'utf8');
-    const rendered=await fetch(origin+'/api/render?count=24&columns=6',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:before})});
+    const before=await readFile(new URL('../demo/inventory/InventoryPanel.fs',import.meta.url),'utf8');
+    const rendered=await fetch(origin+'/api/render?count=24&columns=6',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:before,theme:state.theme})});
     assert.equal(rendered.status,200);
-    assert.ok((await rendered.json()).document.root);
+    const original=(await rendered.json()).document;
+    assert.ok(original.root);
+    const changed=await fetch(origin+'/api/render?count=24&columns=6',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:before,theme:state.theme.replace('#FFE5A0','#112233')})});
+    assert.equal(changed.status,200);
+    assert.notDeepEqual((await changed.json()).document,original);
     assert.equal((await fetch(origin+'/games/assets/ui/panel-frame-small.png')).status,200);
-    const result=await fetch(origin+'/api/save',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:'this is not valid F#'})});
+    const result=await fetch(origin+'/api/save',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:'this is not valid F#',theme:state.theme})});
     assert.equal(result.status,500);
-    assert.equal(await readFile(new URL('../demo/inventory/Program.fs',import.meta.url),'utf8'),before);
+    assert.equal(await readFile(new URL('../demo/inventory/InventoryPanel.fs',import.meta.url),'utf8'),before);
     const rejected=await fetch(origin+'/api/save',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://example.com','X-Morph-Token':state.token},body:'{}'});
     assert.equal(rejected.status,403);
   } finally { server.kill(); }
+});
+
+// Baseline generated from origin/rewrite/main (d239046), 24 slots and 10 columns.
+test('inventory output matches the baseline JSON', {timeout:120000}, async () => {
+  const output=join(tmpdir(), `morph-inventory-${process.pid}.json`);
+  try {
+    execFileSync('dotnet',['run','--project',join(dir,'../demo/inventory'),'--','24',output,'10']);
+    const actual=JSON.parse(await readFile(output,'utf8'));
+    const expected=JSON.parse(gunzipSync(await readFile(join(dir,'fixtures/inventory-before.json.gz'))).toString());
+    assert.deepEqual(actual,expected);
+  } finally { (await import('node:fs/promises')).rm(output,{force:true}); }
 });
