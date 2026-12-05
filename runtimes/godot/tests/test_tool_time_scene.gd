@@ -10,6 +10,9 @@ func _initialize() -> void:
 
 # GH-2 AC-1
 func _run() -> void:
+	if not _verify_editor():
+		quit(1)
+		return
 	var config := ConfigFile.new()
 	if config.load(PLUGIN) != OK:
 		push_error("GH-2 AC-1: the Godot editor tool is unavailable")
@@ -40,6 +43,43 @@ func _run() -> void:
 		quit(1)
 		return
 	quit()
+
+# GH-2 AC-1
+func _verify_editor() -> bool:
+	var temp := DirAccess.create_temp("morph-uil-editor")
+	if temp == null:
+		push_error("GH-2 AC-1: could not create an editor test project")
+		return false
+	var addon := "addons/morph_uil_scene"
+	assert(temp.make_dir_recursive(addon) == OK)
+	var files := {
+		"res://uil_loader.gd": "uil_loader.gd",
+		"res://tests/editor/scene_regeneration.gd": addon.path_join("scene_regeneration.gd"),
+		"res://".path_join(addon).path_join("editor_plugin.gd"): addon.path_join("editor_plugin.gd"),
+		EXPORTER: addon.path_join("scene_exporter.gd"),
+	}
+	for source: String in files:
+		assert(DirAccess.copy_absolute(source, temp.get_current_dir().path_join(files[source])) == OK)
+	var config := ConfigFile.new()
+	assert(config.load(PLUGIN) == OK)
+	config.set_value("plugin", "script", "scene_regeneration.gd")
+	assert(config.save(temp.get_current_dir().path_join(addon).path_join("plugin.cfg")) == OK)
+	var project := FileAccess.open(temp.get_current_dir().path_join("project.godot"), FileAccess.WRITE)
+	assert(project != null)
+	project.store_string('config_version=5\n[application]\nconfig/name="UIL Scene Regression"\n')
+	project.store_string('[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+	project.store_string('[editor_plugins]\nenabled=PackedStringArray("' + PLUGIN + '")\n')
+	project.close()
+	var output := []
+	var result := OS.execute(OS.get_executable_path(), [
+		"--headless", "--editor", "--path", temp.get_current_dir(), "--quit-after", "600", "--max-fps", "60",
+	], output, true)
+	var log_text: String = output[0] if not output.is_empty() else ""
+	if result != 0 or not log_text.contains("GH-2 AC-1: editor saved and refreshed a generated scene"):
+		push_error("GH-2 AC-1: editor regression failed\n" + log_text)
+		return false
+	print("GH-2 AC-1: editor saved and refreshed a generated scene")
+	return true
 
 # GH-2 AC-2
 func _verify_declarations(exporter, target: String) -> bool:
