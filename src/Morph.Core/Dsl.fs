@@ -1,7 +1,7 @@
 namespace Morph.Core
 
 module UI =
-    let private emptyStyle = { background = null; color = null; fontSize = System.Nullable(); image = null; imageSlice = null; imageTint = null }
+    let private emptyStyle = { background = null; color = null; fontSize = System.Nullable(); image = null; imageSlice = null; imageTint = null; textAlign = null; verticalAlign = null }
     let private make kind width height children =
         { spec = { width = Fixed width; height = Fixed height; padding = 0.; flow = Absolute }
           id = ""
@@ -25,6 +25,12 @@ module UI =
     let background value node = { node with style = { node.style with background = value } }
     let color value node = { node with style = { node.style with color = value } }
     let fontSize value node = { node with style = { node.style with fontSize = System.Nullable value } }
+    let textAlign value node =
+        if not (List.contains value ["left"; "center"; "right"]) then invalidArg "value" "Invalid text alignment"
+        { node with style = { node.style with textAlign = value } }
+    let verticalAlign value node =
+        if not (List.contains value ["top"; "middle"; "bottom"]) then invalidArg "value" "Invalid vertical alignment"
+        { node with style = { node.style with verticalAlign = value } }
     let image value node = { node with style = { node.style with image = value } }
     let slice (left, top, right, bottom) node =
         if [left; top; right; bottom] |> List.exists (fun x -> x < 0. || not (System.Double.IsFinite x)) then
@@ -100,6 +106,10 @@ module Builders =
         member _.Slice(node, value) = UI.slice value node
         [<CustomOperation("tint")>]
         member _.Tint(node, value) = UI.tint value node
+        [<CustomOperation("textAlign")>]
+        member _.TextAlign(node, value) = UI.textAlign value node
+        [<CustomOperation("verticalAlign")>]
+        member _.VerticalAlign(node, value) = UI.verticalAlign value node
         [<CustomOperation("bindText")>]
         member _.BindText(node, value) = UI.bindText value node
         [<CustomOperation("bindImage")>]

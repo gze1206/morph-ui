@@ -22,7 +22,11 @@ type Style =
       [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
       imageSlice: float array
       [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
-      imageTint: string }
+      imageTint: string
+      [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
+      textAlign: string
+      [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
+      verticalAlign: string }
 
 [<CLIMutable>]
 type GridInfo =

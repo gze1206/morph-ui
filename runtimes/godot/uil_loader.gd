@@ -36,6 +36,9 @@ func _apply_binding(entry: Dictionary) -> void:
    result += str(value) if value != null else ""
    offset = match_result.get_end()
   control.text = result + template.substr(offset)
+  var overlay = control.get_node_or_null("UILText/Label")
+  if overlay != null: overlay.text = control.text
+  call_deferred("_warn_text_overflow", control, overlay if overlay != null else control)
  if binding.has("width"):
   var value = _state.get(binding.width)
   var ratio = clampf(float(value), 0.0, 1.0) if _number(value) else 1.0
@@ -156,6 +159,12 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
    if not _number(margin) or margin < 0 or margin != floor(margin):
     error = "Invalid image slice margin"
     return false
+ if style.has("textAlign") and not style.textAlign in ["left", "center", "right"]:
+  error = "Invalid text alignment"
+  return false
+ if style.has("verticalAlign") and not style.verticalAlign in ["top", "middle", "bottom"]:
+  error = "Invalid vertical alignment"
+  return false
  if style.has("fontSize") and not _number(style.fontSize):
   error = "Invalid font size"
   return false
@@ -200,8 +209,54 @@ func _make(item: Dictionary) -> Control:
   control.add_theme_font_size_override("font_size", int(style.fontSize))
  if style.has("image"):
   _add_image(control, style)
+ if control is Label:
+  control.horizontal_alignment = {"left": HORIZONTAL_ALIGNMENT_LEFT, "center": HORIZONTAL_ALIGNMENT_CENTER, "right": HORIZONTAL_ALIGNMENT_RIGHT}.get(style.get("textAlign", "left"))
+  control.vertical_alignment = {"top": VERTICAL_ALIGNMENT_TOP, "middle": VERTICAL_ALIGNMENT_CENTER, "bottom": VERTICAL_ALIGNMENT_BOTTOM}.get(style.get("verticalAlign", "top"))
+  control.clip_text = true
+  control.clip_contents = true
+  call_deferred("_warn_text_overflow", control, control)
+ elif control is Button:
+  _add_button_text(control, style)
  _register_binding(item, control)
  return control
+
+func _add_button_text(button: Button, style: Dictionary) -> void:
+ var label := Label.new()
+ label.name = "Label"
+ label.text = button.text
+ label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ label.clip_text = true
+ label.clip_contents = true
+ label.horizontal_alignment = {"left": HORIZONTAL_ALIGNMENT_LEFT, "center": HORIZONTAL_ALIGNMENT_CENTER, "right": HORIZONTAL_ALIGNMENT_RIGHT}.get(style.get("textAlign", "center"))
+ label.vertical_alignment = {"top": VERTICAL_ALIGNMENT_TOP, "middle": VERTICAL_ALIGNMENT_CENTER, "bottom": VERTICAL_ALIGNMENT_BOTTOM}.get(style.get("verticalAlign", "middle"))
+ label.add_theme_color_override("font_color", Color(style.get("color", "#FFFFFF")))
+ if style.has("fontSize"): label.add_theme_font_size_override("font_size", int(style.fontSize))
+ for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
+  button.add_theme_color_override(state, Color.TRANSPARENT)
+ var box := Control.new()
+ box.name = "UILText"
+ box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ box.clip_contents = true
+ button.add_child(box)
+ box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+ box.add_child(label)
+ label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+ if style.has("image") and style.has("imageSlice"):
+  var m: Array = style.imageSlice
+  box.offset_left = minf(float(m[0]), button.size.x / 2.0)
+  box.offset_top = minf(float(m[1]), button.size.y / 2.0)
+  box.offset_right = -minf(float(m[2]), button.size.x / 2.0)
+  box.offset_bottom = -minf(float(m[3]), button.size.y / 2.0)
+ call_deferred("_warn_text_overflow", button, label)
+
+func _warn_text_overflow(control: Control, label: Control) -> void:
+ if not is_instance_valid(control) or not is_instance_valid(label) or not label is Label: return
+ var font := label.get_theme_font("font")
+ var font_size := label.get_theme_font_size("font_size")
+ var extent := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+ var area: Vector2 = label.get_parent().size if label.get_parent() != null and label.get_parent().name == "UILText" else label.size
+ if extent.x > area.x or extent.y > area.y:
+  push_warning("UIL text clipped: " + control.name)
 
 func _add_image(control: Control, style: Dictionary) -> void:
  var image_path: String = style.image

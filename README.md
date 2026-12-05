@@ -125,3 +125,5 @@ let width, height = aspectFit (100., 100., GameAssets.Items.sword)
 ```
 
 `useImage`는 경로와 9-slice 경계를 함께 적용한다. 없는 이름을 참조하면 F# 컴파일러가 오류를 내므로 경로 문자열 오타를 미리 발견할 수 있다. 기존 `image` 문자열 API도 사용할 수 있다. `node tools/assets/test.cjs`는 재생성 결과와 매니페스트에 기록된 이미지의 실제 파일 및 크기를 확인한다.
+
+UIL `style.textAlign`는 `left`, `center`, `right`, `style.verticalAlign`은 `top`, `middle`, `bottom`을 받는다. 생략하면 버튼은 가로·세로 가운데, 라벨은 왼쪽·위쪽으로 정렬한다. 9-slice 버튼은 장식 경계 안쪽에 텍스트를 배치한다. 텍스트가 영역을 넘으면 크기를 바꾸지 않고 잘라 내며 경고한다.

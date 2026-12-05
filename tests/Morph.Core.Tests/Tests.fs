@@ -252,11 +252,13 @@ let ``inventory UIL matches rewrite main baseline`` count columns filename =
 
 
 [<Fact>]
-let ``hud matches previous JSON except taller inventory button`` () =
+let ``hud matches previous JSON except resized inventory button`` () =
     let expected = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "hud-before.json")))
     let actual = System.Text.Json.Nodes.JsonNode.Parse(Morph.Core.UI.json (Hud.create ()))
     let button = ((expected["root"]["children"]).AsArray()) |> Seq.find (fun n -> (n["id"]).GetValue<string>().EndsWith("/ninventory"))
     button["layout"]["height"] <- System.Text.Json.Nodes.JsonValue.Create(166.)
+    button["layout"]["width"] <- System.Text.Json.Nodes.JsonValue.Create(360.)
+    button["layout"]["x"] <- System.Text.Json.Nodes.JsonValue.Create(1520.)
     Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected, actual), sprintf "Expected: %s\nActual: %s" (expected.ToJsonString()) (actual.ToJsonString()))
 
 [<Fact>]
@@ -265,3 +267,22 @@ let ``prefixed image omits empty slices`` () =
     let node = Morph.Core.Widgets.Panel [Morph.Core.Widgets.imageOfAt "../games/assets/" asset] []
     Assert.Equal("../games/assets/ui/test.png", node.style.image)
     Assert.Null(node.style.imageSlice)
+
+[<Fact>]
+let ``text alignment serializes only when configured`` () =
+    let node = button 100. 30. "OK" "ok" |> textAlign "right" |> verticalAlign "bottom"
+    use doc = JsonDocument.Parse(json (document "text" 100. 30. (panel 100. 30. [node])))
+    let style = (doc.RootElement.GetProperty("root").GetProperty("children")[0]).GetProperty("style")
+    Assert.Equal("right", style.GetProperty("textAlign").GetString())
+    Assert.Equal("bottom", style.GetProperty("verticalAlign").GetString())
+    Assert.Throws<ArgumentException>(fun () -> textAlign "bad" node |> ignore) |> ignore
+
+[<Fact>]
+let ``widget text alignment is optional and validates values`` () =
+    let node = Morph.Core.Widgets.Button "OK" [Morph.Core.Widgets.textAlign "center"; Morph.Core.Widgets.verticalAlign "middle"]
+    Assert.Equal("center", node.style.textAlign)
+    Assert.Equal("middle", node.style.verticalAlign)
+    let plain = button 20. 20. "" "click"
+    Assert.Null(plain.style.textAlign)
+    Assert.Null(plain.style.verticalAlign)
+    Assert.Throws<ArgumentException>(fun () -> verticalAlign "bad" plain |> ignore) |> ignore
