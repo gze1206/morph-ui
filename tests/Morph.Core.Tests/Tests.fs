@@ -167,3 +167,21 @@ let ``inventory icons remain centered inside slots for supported sizes`` () =
                 Assert.Equal(size / 2., icon.layout.x + icon.layout.width / 2.)
                 Assert.Equal(size / 2., icon.layout.y + icon.layout.height / 2.)
                 Assert.Contains(icon.layout.width, [|16.; 32.; 64.|])
+
+[<Fact>]
+let ``inventory grid is centered inside ornament padding`` () =
+    for columns in [3; 6; 10; 12] do
+        let doc = Inventory.inventory columns 100
+        let rec flatten n = seq { yield n; for child in n.children do yield! flatten child }
+        let grid = flatten doc.root |> Seq.find (fun n -> n.kind = "grid")
+        let wrapper = flatten doc.root |> Seq.find (fun n -> n.id.EndsWith("/ngrid-container"))
+        Assert.Equal(wrapper.layout.width / 2., grid.layout.x + grid.layout.width / 2.)
+        Assert.True(doc.root.spec.padding >= Inventory.frameSide)
+        Assert.True(wrapper.layout.width >= 342.)
+
+[<Fact>]
+let ``demo inventory of 24 items fits the 1280x720 viewport`` () =
+    for columns in [3; 6; 10] do
+        let doc = Inventory.inventory columns 24
+        Assert.True(doc.root.layout.width <= 1280.)
+        Assert.True(doc.root.layout.height <= 720.)

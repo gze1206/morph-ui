@@ -7,8 +7,12 @@ open Morph.Core.UI
 open Morph.Core.Builders
 
 let columns = 10
-let slotSize = 80.
+let slotSize = 48.
 let spacing = 6.
+let frameSide = 43.
+let frameTop = 60.
+let frameBottom = 55.
+let framePadding = frameSide + 5.
 // 정렬 버튼 이벤트는 sort:name, sort:quantity, sort:rarity 규약을 따른다.
 let sortOptions = ["이름순"; "수량순"]
 let backgroundColor = "#171B26"
@@ -32,23 +36,29 @@ let inventoryWithSize slotSize columns count =
     let slots =
         [ for i in 0 .. count - 1 do
             let icon = Morph.Core.UI.panel iconSize iconSize [] |> named "icon" |> bindImage ("slotIcon" + string i) |> position iconInset iconInset
-            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> slice (32., 32., 32., 32.) |> bindImage ("slotFrame" + string i)
+            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> slice (16., 16., 16., 16.) |> bindImage ("slotFrame" + string i)
             yield { button slotSize slotSize "" ("inventory.select." + string i) with children = [icon; frame] }
                   |> named ("slot-" + string i)
                   |> background slotColor ]
     let slotGrid = grid columns slotSize slotSize spacing spacing slots
+    let contentWidth = max 342. slotGrid.layout.width
+    let centeredGrid =
+        Morph.Core.UI.panel contentWidth slotGrid.layout.height [
+            slotGrid |> named "slots" |> position ((contentWidth - slotGrid.layout.width) / 2.) 0.
+        ] |> named "grid-container"
     let root =
-        columnPanel 18. [
-            Morph.Core.UI.panel 1. 75. [] |> named "frame-header-space"
+        columnPanel 8. [
+            Morph.Core.UI.panel 1. (frameTop - framePadding + 5.) [] |> named "frame-header-space"
             label 250. 32. "인벤토리" |> named "title" |> color "#FFE5A0" |> fontSize 24.
-            (Morph.Core.UI.panel 0. 0. (wrap (max 110. (float columns * (slotSize + spacing) - spacing)) spacing spacing buttons) |> sizing Hug Hug |> named "sort-options")
+            (Morph.Core.UI.panel 0. 0. (wrap contentWidth spacing spacing buttons) |> sizing Hug Hug |> named "sort-options")
             label 250. 25. "" |> named "sort-direction" |> bindText "{sortLabel}"
             rowPanel spacing [
                 label 240. 30. "아이템을 선택한다" |> named "detail" |> bindText "{detail}"
                 button 90. 30. "사용" "inventory.use" |> named "use"
             ] |> named "details"
-            slotGrid |> named "slots"
-        ] |> inset 20. |> background backgroundColor |> image "../games/assets/ui/inventory.png" |> slice (85., 120., 85., 110.)
+            centeredGrid
+            Morph.Core.UI.panel 1. (max 0. (frameBottom - framePadding + 5.)) [] |> named "frame-footer-space"
+        ] |> inset framePadding |> background backgroundColor |> image "../games/assets/ui/panel-frame-small.png" |> slice (frameSide, frameTop, frameSide, frameBottom)
     let measured = document "inventory" 10000. 10000. root
     { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
 
@@ -56,15 +66,16 @@ let inventory columns count = inventoryWithSize slotSize columns count
 
 [<EntryPoint>]
 let main args =
-    if args.Length <> 2 && args.Length <> 3 then
-        eprintfn "사용법: inventory <슬롯수> <출력경로> [열수]"
+    if args.Length < 2 || args.Length > 4 then
+        eprintfn "사용법: inventory <슬롯수> <출력경로> [열수] [최대높이(예약)]"
         1
     else
         try
             let count = Int32.Parse args[0]
             if count < 0 then invalidArg "슬롯수" "0 이상이어야 한다"
-            let columns = if args.Length = 3 then Int32.Parse args[2] else columns
+            let columns = if args.Length >= 3 then Int32.Parse args[2] else columns
             if columns < 1 then invalidArg "열수" "1 이상이어야 한다"
+            let _maxHeight = if args.Length = 4 then Some (Double.Parse args[3]) else None
             let output = json (inventory columns count)
             let path = Path.GetFullPath args[1]
             Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore

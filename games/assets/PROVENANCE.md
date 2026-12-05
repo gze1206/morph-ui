@@ -116,3 +116,9 @@ dry-run은 가격을 제공하지 않아 장당 0.15달러로 가정했다. 8장
 - 프롬프트: Five distinct square inventory slot frames arranged horizontally with ample spacing: common gray iron, uncommon green, rare blue, epic purple, legendary luminous ornate gold. Front view, empty transparent center and transparent background, perfectly straight edges, symmetrical corners, suitable for nine slice scaling. HD-2D fantasy pixel art, no text, no icons, no watermark.
 
 참조: 아이템 시트는 items/sword.png, 프레임 시트는 ui/inventory.png. 후처리: 아이템 4×4 분할 및 64×64 축소, 낮은 알파 제거. 프레임 5분할 및 96×96 축소, 중앙 잡티 제거. contact sheet는 합성 미리보기다.
+
+## 축소 인벤토리 프레임
+
+`ui/panel-frame-small.png`은 `ui/inventory.png`를 최근접 보간으로 절반 크기로 줄였다.
+
+`ui/rarity/small-*.png`은 각 등급 테두리 원본을 최근접 보간으로 절반 크기로 줄였다.
