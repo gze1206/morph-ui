@@ -1,0 +1,12 @@
+.morph-style-0 {
+  background-color: #12345678;
+  -unity-background-image-tint-color: #abcdef;
+  font-size: 12px;
+  background-image: url("ui/icon with space.png");
+  -unity-background-scale-mode: stretch-to-fill;
+  -unity-slice-left: 1;
+  -unity-slice-top: 2;
+  -unity-slice-right: 3;
+  -unity-slice-bottom: 4;
+}
+

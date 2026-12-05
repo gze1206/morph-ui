@@ -1,0 +1,1 @@
+{"version": 1, "name": "demo", "viewport": {"width": 100, "height": 80}, "root": {"id": "root", "kind": "panel", "layout": {"x": 0, "y": 0, "width": 100, "height": 80}, "children": [{"id": "b", "kind": "button", "layout": {"x": 0, "y": 0, "width": 100, "height": 80}, "text": "OK", "events": {"click": "submit"}, "children": []}]}}

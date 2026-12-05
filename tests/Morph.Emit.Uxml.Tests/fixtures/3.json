@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "demo",
+  "viewport": {
+    "width": 100,
+    "height": 80
+  },
+  "root": {
+    "id": "root",
+    "kind": "panel",
+    "layout": {
+      "x": 0,
+      "y": 0,
+      "width": 100,
+      "height": 80
+    },
+    "children": [
+      {
+        "id": "c",
+        "kind": "icon",
+        "layout": {
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 80
+        },
+        "icon": "star",
+        "style": {
+          "background": "#12345678",
+          "fontSize": 12,
+          "image": "ui/icon with space.png",
+          "imageSlice": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "imageTint": "#ABCDEF"
+        },
+        "children": []
+      }
+    ]
+  }
+}

@@ -32,3 +32,32 @@ dotnet watch run --project demo/inventory -- 100 out/inventory.json
 `Morph.Core.Builders`의 `ui`와 `panel` 계산 표현식으로 화면을 중첩해 작성한다. `named`는 부모 안에서 이름을 이용해 ID를 만들며, 이름이 없는 노드는 형제 인덱스를 이용한다. 같은 부모에서 이름이 중복되면 오류가 발생한다. `bindText`, `bindWidth`, `bindVisible`은 런타임이 사용할 상태 바인딩을 선언하며, 상태 계산은 호스트가 담당한다.
 
 핵심 테스트는 `dotnet test tests/Morph.Core.Tests`로 실행한다. watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다.
+## UXML 출력
+
+.NET 10 SDK로 `dotnet run --project src/Morph.Emit.Uxml -- input.json output.uxml output.uss events.json bindings.json`을 실행한다. 생성된 USS는 Unity에서 별도로 연결한다. 위치와 크기는 인라인 스타일에 기록하고 같은 색과 글자 크기 조합은 트리에서 처음 등장한 순서로 `morph-style-N` 클래스를 공유한다. 아이콘은 자리표시자다.
+
+`events.json`은 노드 이름을 클릭 이벤트 이름에 대응시킨다. `bindings.json`은 노드 이름을 `bind` 객체에 대응시킨다. 바인딩 값의 계산과 상태 갱신은 호스트가 구현하며 이 변환기는 선언만 보존한다. 예를 들어 JSON을 `Dictionary<string, string>`으로 읽은 다음 다음과 같이 클릭을 연결한다.
+
+`style.image`는 USS `background-image`, `style.imageSlice`는 네 방향의 `-unity-slice-*`, `style.imageTint`는 `-unity-background-image-tint-color`로 출력한다. 배경색도 함께 출력한다. 이미지 경로는 생성된 USS의 위치를 기준으로 Unity가 해석하므로 호스트가 이미지 자산과 USS를 알맞은 위치에 배치해야 한다. 이 에미터에는 런타임 `assetBase` 옵션이나 이미지 로딩 경고 기능이 없다. 픽셀아트는 Unity 텍스처 가져오기 설정에서 Filter Mode를 Point로 설정한다. 이미지 누락 시 폴백과 슬라이스 렌더링은 Unity에서 확인하지 못했다. [Unity USS 속성](https://docs.unity3d.com/kr/2023.2/Manual/UIE-USS-SupportedProperties.html)과 [배경 이미지 문서](https://docs.unity.com/en-us/engine/6000.6/manual/uitoolkits/uielements/uie-uss/properties/uib-styling-ui-backgrounds)를 참고한다.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using UnityEngine.UIElements;
+
+static void ConnectEvents(VisualElement root, Dictionary<string, string> events,
+    Action<string> dispatch)
+{
+    foreach (var entry in events)
+    {
+        var button = root.Q<Button>(name: entry.Key);
+        if (button == null) throw new InvalidOperationException($"Button not found: {entry.Key}");
+        string eventName = entry.Value;
+        button.clicked += () => dispatch(eventName);
+    }
+}
+```
+
+[Unity UXML 문서](https://docs.unity3d.com/es/current/Manual/UIE-WritingUXMLTemplate.html)는 `UnityEngine.UIElements`를 접두사에 연결해 `Button` 등 런타임 요소를 지정하는 방식을 설명한다. 출력의 `xmlns:ui="UnityEngine.UIElements"`와 `ui:Button`, `ui:Label`은 이 규칙을 따른다. [사용자 정의 속성 문서](https://docs.unity.com/en-us/engine/6000.6/manual/best-practice-guides/bpg-uiad-index/custom-controls)는 사용자 정의 컨트롤의 속성을 명시적으로 노출하는 방식을 설명하므로 임의의 `data-event` 속성 대신 사이드카를 사용한다. Unity에서 파일을 열거나 이벤트와 바인딩을 실행해 보지는 못했다.
+
+`dotnet test tests/Morph.Emit.Uxml.Tests`로 전체 골든 출력을 검증한다. 인벤토리 입력은 core의 `samples/inventory-100.json`에서 그리드 자식 20개만 남긴 샘플이다.

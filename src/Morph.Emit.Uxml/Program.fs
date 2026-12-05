@@ -1,0 +1,113 @@
+open System
+open System.IO
+open System.Text
+open System.Text.Json
+open System.Xml.Linq
+open System.Globalization
+
+let required (e: JsonElement) (name: string) =
+    match e.TryGetProperty name with
+    | true, v -> v
+    | _ -> failwithf "Missing required field: %s" name
+let str (e: JsonElement) (name: string) = (required e name).GetString() |> Option.ofObj |> Option.defaultWith (fun () -> failwithf "Invalid %s" name)
+let num (e: JsonElement) (name: string) = (required e name).GetDouble().ToString("G17", CultureInfo.InvariantCulture)
+let optional (e: JsonElement) (name: string) = match e.TryGetProperty name with true,v -> Some v | _ -> None
+let emit (json: string) =
+    use doc = JsonDocument.Parse json
+    let d = doc.RootElement
+    if (required d "version").GetInt32() <> 1 then failwith "Unsupported version"
+    str d "name" |> ignore
+    let viewport = required d "viewport"
+    num viewport "width" |> ignore
+    num viewport "height" |> ignore
+    let root = required d "root"
+    if str root "kind" <> "panel" then failwith "Root must be a panel"
+    let ids = Collections.Generic.HashSet<string>()
+    let css = StringBuilder()
+    let styles = Collections.Generic.Dictionary<string, string>()
+    let events = Collections.Generic.Dictionary<string, string>()
+    let bindings = Collections.Generic.Dictionary<string, Collections.Generic.Dictionary<string, string>>()
+    let ui = XNamespace.Get "UnityEngine.UIElements"
+    let rec node (n: JsonElement) =
+        let id = str n "id"
+        if not (ids.Add id) then failwithf "Duplicate id: %s" id
+        let kind = str n "kind"
+        match optional n "bind" with
+        | Some b ->
+            let fields = Collections.Generic.Dictionary<string, string>()
+            for name in ["text"; "width"; "visible"] do
+                match optional b name with Some _ -> fields.Add(name, str b name) | None -> ()
+            bindings.Add(id, fields)
+        | None -> ()
+        let tag = match kind with "panel" | "grid" | "icon" -> "VisualElement" | "label" -> "Label" | "button" -> "Button" | _ -> failwithf "Invalid kind: %s" kind
+        let el = XElement(ui + tag)
+        el.SetAttributeValue(XName.Get "name", id)
+        if kind = "label" || kind = "button" then el.SetAttributeValue(XName.Get "text", str n "text")
+        if kind = "icon" then el.SetAttributeValue(XName.Get "tooltip", str n "icon")
+        match optional n "events" with
+        | Some eventNode -> match optional eventNode "click" with Some _ when kind = "button" -> events.Add(id, str eventNode "click") | _ -> ()
+        | None -> ()
+        let layout = required n "layout"
+        let geometry = [yield "position: absolute"; for key,prop in ["x","left";"y","top";"width","width";"height","height"] do yield sprintf "%s: %spx" prop (num layout key)]
+        el.SetAttributeValue(XName.Get "style", String.concat "; " geometry + ";")
+        let declarations = ResizeArray<string>()
+        match optional n "style" with
+        | Some style ->
+            for key,prop in ["background","background-color";"color","color";"imageTint","-unity-background-image-tint-color"] do
+                match optional style key with
+                | Some value ->
+                    let s = value.GetString()
+                    if isNull s || not (System.Text.RegularExpressions.Regex.IsMatch(s, "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")) then failwithf "Invalid color: %s" key
+                    declarations.Add(sprintf "  %s: %s;" prop (s.ToLowerInvariant()))
+                | None -> ()
+            match optional style "fontSize" with Some _ -> declarations.Add(sprintf "  font-size: %spx;" (num style "fontSize")) | None -> ()
+            match optional style "image" with
+            | Some _ ->
+                let path = str style "image"
+                if String.IsNullOrWhiteSpace(path) || path |> Seq.exists Char.IsControl then failwith "Invalid image path"
+                let escaped = path.Replace("\\", "\\\\").Replace("\"", "\\\"")
+                declarations.Add(sprintf "  background-image: url(\"%s\");" escaped)
+                declarations.Add("  -unity-background-scale-mode: stretch-to-fill;")
+            | None -> ()
+            match optional style "imageSlice" with
+            | Some value ->
+                let values = value.EnumerateArray() |> Seq.toArray
+                if values.Length <> 4 then failwith "imageSlice must contain four integers"
+                for i, side in [0,"left"; 1,"top"; 2,"right"; 3,"bottom"] do
+                    let number = values[i].GetInt32()
+                    if number < 0 then failwith "imageSlice must be nonnegative"
+                    declarations.Add(sprintf "  -unity-slice-%s: %d;" side number)
+            | None -> ()
+        | None -> ()
+        let classes = ResizeArray<string>()
+        if kind = "icon" then classes.Add("morph-icon")
+        if declarations.Count > 0 then
+            let key = String.concat "\n" declarations
+            let cls =
+                match styles.TryGetValue key with
+                | true, existing -> existing
+                | _ ->
+                    let name = sprintf "morph-style-%d" styles.Count
+                    styles.Add(key, name)
+                    css.AppendLine(sprintf ".%s {" name).AppendLine(key).AppendLine("}").AppendLine() |> ignore
+                    name
+            classes.Add cls
+        if classes.Count > 0 then el.SetAttributeValue(XName.Get "class", String.concat " " classes)
+        for child in (required n "children").EnumerateArray() do el.Add(node child :> obj)
+        el
+    let container = XElement(ui + "UXML", XAttribute(XNamespace.Xmlns + "ui", ui.NamespaceName))
+    container.Add(node root :> obj)
+    let jsonOptions = JsonSerializerOptions(WriteIndented = true)
+    container.ToString() + "\n", css.ToString().Replace("\r\n", "\n"), JsonSerializer.Serialize(events, jsonOptions) + "\n", JsonSerializer.Serialize(bindings, jsonOptions) + "\n"
+
+[<EntryPoint>]
+let main args =
+    try
+        if args.Length <> 5 then failwith "Usage: Morph.Emit.Uxml <input.json> <output.uxml> <output.uss> <events.json> <bindings.json>"
+        let uxml, uss, eventJson, bindingJson = emit (File.ReadAllText args[0])
+        File.WriteAllText(args[1], uxml)
+        File.WriteAllText(args[2], uss)
+        File.WriteAllText(args[3], eventJson)
+        File.WriteAllText(args[4], bindingJson)
+        0
+    with e -> eprintfn "%s" e.Message; 1
