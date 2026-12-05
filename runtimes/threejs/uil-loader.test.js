@@ -198,6 +198,37 @@ test('GH-10 AC-1 flattens static wrappers without changing logical objects or wo
   assert.equal(after.root.children.length, 0);
 });
 
+test('GH-10 AC-1 does not materialize a wrapper from a disposal callback', () => {
+  const {document, outer} = flatteningFixture();
+  const ui = runtime.buildUil(document, {flattenStaticWrappers: true});
+  const rootMesh = ui.getObjectByUilId(document.root.id);
+  let observed;
+  rootMesh.material.addEventListener('dispose', () => {
+    observed = ui.getObjectByUilId(outer.id);
+  });
+  ui.dispose();
+  assert.equal(ui.root.children.length, 0);
+  assert.equal(observed, undefined);
+  assert.equal(ui.getObjectByUilId(outer.id), undefined);
+});
+
+test('GH-10 AC-1 does not return or reregister a lazy wrapper disposed by its childadded listener', () => {
+  const {document, outer} = flatteningFixture();
+  const ui = runtime.buildUil(document, {flattenStaticWrappers: true});
+  let added, observed;
+  ui.root.addEventListener('childadded', event => {
+    added = event.child;
+    observed = ui.getObjectByUilId(outer.id);
+    ui.dispose();
+  });
+  const result = ui.getObjectByUilId(outer.id);
+  assert.equal(result, undefined);
+  assert.equal(added.userData.uilId, outer.id);
+  assert.equal(observed, added);
+  assert.equal(ui.getObjectByUilId(outer.id), undefined);
+  assert.equal(ui.root.children.length, 0);
+});
+
 test('GH-10 AC-2 preserves hit targets through overlap, clipping and state changes', () => {
   const {document, lower, upper} = flatteningFixture();
   const before = runtime.buildUil(document);
