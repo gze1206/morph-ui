@@ -8,6 +8,7 @@ var _state: Dictionary = {}
 var _bindings: Dictionary = {}
 var _pattern := RegEx.new()
 var _asset_resolver
+var _scene_root: WeakRef
 
 func _init() -> void:
  _pattern.compile("\\{([^{}]+)\\}")
@@ -55,18 +56,7 @@ func _apply_binding(entry: Dictionary) -> void:
   var ratio = clampf(float(value), 0.0, 1.0) if _number(value) else 1.0
   control.size.x = entry.width * ratio
  if binding.has("image"):
-  var value = _state.get(binding.image, "")
-  var style: Dictionary = entry.style
-  var image := {}
-  if value is String and not value.is_empty():
-   image = _load_image(value)
-   if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
-  var existing = control.get_node_or_null("UILImage")
-  if existing != null: existing.free()
-  if not image.is_empty():
-   _attach_image(control, style, image)
-  elif style.has("image") and not style.image.is_empty():
-   _add_image(control, style)
+  _apply_image_binding(control, entry)
  if binding.has("visible"):
   var value = _state.get(binding.visible)
   if value == null:
@@ -80,10 +70,29 @@ func _apply_binding(entry: Dictionary) -> void:
   else:
    control.visible = false
 
-func _register_binding(item: Dictionary, control: Control) -> void:
- var binding: Dictionary = item.get("bind", {})
+func _apply_image_binding(control: Control, entry: Dictionary) -> void:
+ var value = _state.get(entry.bind.image, "")
+ var style: Dictionary = entry.style
+ var image := {}
+ if value is String and not value.is_empty():
+  image = _load_image(value)
+  if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
+ var existing = control.get_node_or_null("UILImage")
+ if image.is_empty() and entry.has("packed_image"):
+  image = entry.packed_image
+  if existing != null and not image.is_empty() and existing.texture == image.texture:
+   return
+ if existing != null: existing.free()
+ if not image.is_empty():
+  _attach_image(control, style, image)
+ elif style.has("image") and not style.image.is_empty():
+  _add_image(control, style)
+
+func _register_binding(declaration: Dictionary, control: Control) -> void:
+ var binding: Dictionary = declaration.get("bind", {})
  if binding.is_empty(): return
- var entry = {"control": weakref(control), "bind": binding, "width": item.layout.width, "style": item.get("style", {})}
+ var entry := declaration.duplicate()
+ entry.control = weakref(control)
  var keys = {}
  if binding.has("text"):
   for result in _pattern.search_all(binding.text): keys[result.get_string(1)] = true
@@ -94,9 +103,44 @@ func _register_binding(item: Dictionary, control: Control) -> void:
   _bindings[key].append(entry)
  _apply_binding(entry)
 
+func bind_scene(root: Control) -> bool:
+ error = ""
+ if not is_instance_valid(root) or not root.get_meta("uil_scene", false):
+  error = "Expected a generated UIL scene"
+  return false
+ if _scene_root != null and _scene_root.get_ref() != null:
+  if _scene_root.get_ref() == root: return true
+  error = "This loader is already attached to a UIL scene instance"
+  return false
+ _scene_root = weakref(root)
+ _bindings.clear()
+ var pending: Array[Node] = [root]
+ while not pending.is_empty():
+  var node: Node = pending.pop_back()
+  if node is Control and node.has_meta("uil_id"):
+   if node is Button and node.has_meta("uil_click"):
+    node.pressed.connect(_clicked.bind(node.get_meta("uil_click"), node.get_meta("uil_id")))
+   if node.has_meta("uil_binding"):
+    var declaration: Dictionary = node.get_meta("uil_binding").duplicate()
+    if declaration.bind.has("image"):
+     var original := node.get_node_or_null("UILImage")
+     var packed_image := {}
+     if original is NinePatchRect:
+      packed_image = {"texture": original.texture, "region": original.region_rect}
+     elif original is TextureRect:
+      packed_image = {"texture": original.texture}
+     declaration.packed_image = packed_image
+    _register_binding(declaration, node)
+  for child in node.get_children():
+   if child.owner == root: pending.push_back(child)
+ return true
+
 
 func load_document(data: Variant, for_scene: bool = false) -> Control:
  error = ""
+ if _scene_root != null and _scene_root.get_ref() != null:
+  error = "This loader is already attached to a UIL scene instance"
+  return null
  if not data is Dictionary or not data.has_all(["version", "name", "viewport", "root"]) or data.version != 1 or not data.name is String or not data.viewport is Dictionary or not data.viewport.has_all(["width", "height"]) or not _number(data.viewport.width) or not _number(data.viewport.height):
   error = "Invalid document"
   return null
@@ -249,7 +293,7 @@ func _make(item: Dictionary, for_scene: bool) -> Control:
     "bind": binding, "width": item.layout.width, "style": image_style,
    })
  else:
-  _register_binding(item, control)
+  _register_binding({"bind": item.get("bind", {}), "width": item.layout.width, "style": style}, control)
  return control
 
 func _add_button_text(button: Button, style: Dictionary) -> void:
