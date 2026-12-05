@@ -100,7 +100,6 @@ export function buildUil(doc, options = {}) {
     mesh.renderOrder = renderOrder;
     if (clip) mesh.onBeforeRender = clip.update;
     meshes.add(mesh);
-    root.add(mesh);
     return mesh;
   }
 
@@ -134,9 +133,10 @@ export function buildUil(doc, options = {}) {
       item.updateVisibility();
       const id = node.id;
       deferredWrappers.set(id, () => {
-        item.mesh = makeBackground(id, left, top, w, h, parseColor(), backgroundOrder, clip);
-        item.mesh.visible = item.visible;
-        return item.mesh;
+        const mesh = makeBackground(id, left, top, w, h, parseColor(), backgroundOrder, clip);
+        item.mesh = mesh;
+        mesh.visible = item.visible;
+        root.add(mesh);
       });
       for (const child of node.children) add(child, left, top, item, clip);
       return;
@@ -144,6 +144,7 @@ export function buildUil(doc, options = {}) {
 
     const fill = parseColor(node.style?.background);
     const mesh = makeBackground(node.id, left, top, w, h, fill, backgroundOrder, clip);
+    root.add(mesh);
 
     const event = clickEvent(node);
     if (event) targets.push({mesh, event, planes: clip?.local ?? []});
@@ -201,6 +202,7 @@ export function buildUil(doc, options = {}) {
             const image = makeMesh(new THREE.BufferGeometry(), {
               map: texture, color: tint.rgb, opacity: tint.opacity,
             }, imageOrder, clip);
+            root.add(image);
             image.visible = mesh.visible;
             item.image = image;
             item.updateImage = imageWidth => {
@@ -254,6 +256,7 @@ export function buildUil(doc, options = {}) {
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.flipY = false;
       const label = makeMesh(geometry, {map: texture}, order++, clip);
+      root.add(label);
       label.position.copy(mesh.position);
       label.scale.copy(mesh.scale);
       item.label = label;
@@ -315,10 +318,13 @@ export function buildUil(doc, options = {}) {
   return {
     root,
     getObjectByUilId(id) {
+      if (disposed) return undefined;
       const materialize = deferredWrappers.get(id);
-      if (!materialize) return objects.get(id);
-      deferredWrappers.delete(id);
-      return materialize();
+      if (materialize) {
+        deferredWrappers.delete(id);
+        materialize();
+      }
+      return objects.get(id);
     },
     updateState(snapshot, keys = dependencies.keys()) {
       if (disposed) return;
