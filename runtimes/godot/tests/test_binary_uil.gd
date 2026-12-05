@@ -85,6 +85,8 @@ func _compare_trees(codec, document: Dictionary, states: Array, assets: String, 
 		json_loader.set_state(state)
 		binary_loader.set_state(state)
 		matches = matches and _describe(json_tree) == _describe(binary_tree)
+	if document.name == "inventory":
+		matches = matches and _uses_atlas(binary_tree) == (not atlas_root.is_empty())
 	var json_events = _click(json_loader, json_tree)
 	matches = matches and not json_events.is_empty() and json_events == _click(binary_loader, binary_tree)
 	json_tree.free()
@@ -92,6 +94,15 @@ func _compare_trees(codec, document: Dictionary, states: Array, assets: String, 
 	if not matches:
 		return "render properties or click events differ (atlas %s)" % (not atlas_root.is_empty())
 	return ""
+
+func _uses_atlas(tree: Control) -> bool:
+	for patch in tree.find_children("UILImage", "NinePatchRect", true, false):
+		if patch.region_rect.has_area():
+			return true
+	for rect in tree.find_children("UILImage", "TextureRect", true, false):
+		if rect.texture is AtlasTexture:
+			return true
+	return false
 
 func _same_document(actual: Dictionary, expected: Dictionary) -> bool:
 	if actual.has("version"):

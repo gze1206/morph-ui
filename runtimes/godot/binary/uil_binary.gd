@@ -16,6 +16,7 @@ const MAX_NODES = 4096
 const MAX_DEPTH = 64
 const MAX_BINDING_BYTES = 4096
 const MAX_EXPANDED_STYLE_BYTES = 2 * 1024 * 1024
+const MAX_RUNTIME_TEXT_BYTES = 1024 * 1024
 const MAX_COORDINATE = 16777216
 const NO_PARENT = 0xffffffff
 const NO_BINDINGS = 255
@@ -60,6 +61,7 @@ func encode(document: Variant, asset_root: String) -> PackedByteArray:
 	var pending = [[document.root, NO_PARENT, 1]]
 	var node_count = 0
 	var expanded_style_bytes = 0
+	var runtime_text_bytes = 0
 	while not pending.is_empty():
 		var entry = pending.pop_back()
 		var item = entry[0]
@@ -87,6 +89,9 @@ func encode(document: Variant, asset_root: String) -> PackedByteArray:
 		Wire.u32(nodes, style_ids.get(style_record, 0))
 		if not _write_bindings(wire, bindings, item):
 			return _failed_bytes("Unsupported or invalid binding")
+		runtime_text_bytes += _runtime_text_bytes(item)
+		if runtime_text_bytes > MAX_RUNTIME_TEXT_BYTES:
+			return _failed_bytes("Runtime text exceeds limit")
 		var fields = item.duplicate()
 		for key in ["children", "style", "bind"]:
 			fields.erase(key)
@@ -164,12 +169,17 @@ func decode(bytes: PackedByteArray, asset_root: String) -> Dictionary:
 	var styles = _read_styles(wire, sections[2], assets)
 	if not _section_ok(sections, 2):
 		return {}
-	var document = _read_nodes(wire, sections[3], sections[4], styles)
+	var records = _read_nodes(wire, sections[3], sections[4], styles)
 	if sections[3].error.is_empty() and not sections[4].error.is_empty():
 		_section_ok(sections, 4)
 		return {}
 	if not _section_ok(sections, 3) or not _section_ok(sections, 4):
 		return {}
+	var document: Dictionary = records.metadata
+	document.version = SCHEMA_VERSION
+	document.root = records.nodes[0]
+	for i in range(1, records.nodes.size()):
+		records.nodes[records.parents[i]].children.append(records.nodes[i])
 	var validator = Loader.new()
 	if not validator.validate_document(document):
 		return _failed(validator.error)
@@ -222,7 +232,9 @@ func _read_nodes(wire, reader, binding_reader, styles: Array) -> Dictionary:
 		return {}
 	var nodes: Array[Dictionary] = []
 	var ancestors: Array[int] = []
+	var parents = PackedInt32Array()
 	var expanded_style_bytes = 0
+	var runtime_text_bytes = 0
 	for i in count:
 		var parent = reader.u32()
 		var has_children = reader.u8()
@@ -246,6 +258,10 @@ func _read_nodes(wire, reader, binding_reader, styles: Array) -> Dictionary:
 		if not _read_bindings(wire, binding_reader, fields):
 			binding_reader.error = "Invalid binding record or operand"
 			return {}
+		runtime_text_bytes += _runtime_text_bytes(fields)
+		if runtime_text_bytes > MAX_RUNTIME_TEXT_BYTES:
+			reader.error = "Runtime text exceeds limit"
+			return {}
 		if i == 0:
 			if parent != NO_PARENT or fields.get("kind") != "panel":
 				reader.error = "Invalid root record"
@@ -256,12 +272,10 @@ func _read_nodes(wire, reader, binding_reader, styles: Array) -> Dictionary:
 			if ancestors.is_empty() or ancestors.size() >= MAX_DEPTH or not nodes[parent].has("children"):
 				reader.error = "Invalid parent reference or tree depth"
 				return {}
-			nodes[parent].children.append(fields)
+		parents.append(-1 if i == 0 else parent)
 		ancestors.append(i)
 		nodes.append(fields)
-	metadata.version = SCHEMA_VERSION
-	metadata.root = nodes[0]
-	return metadata
+	return {"metadata": metadata, "nodes": nodes, "parents": parents}
 
 func _read_bindings(wire, reader, fields: Dictionary) -> bool:
 	var count = reader.u8()
@@ -281,6 +295,11 @@ func _read_bindings(wire, reader, fields: Dictionary) -> bool:
 
 func _valid_operand(opcode: int, value: Variant, kind: Variant) -> bool:
 	return value is String and value.to_utf8_buffer().size() <= MAX_BINDING_BYTES and (opcode != 0 or kind in ["label", "button"])
+
+func _runtime_text_bytes(fields: Dictionary) -> int:
+	var text = fields.get("text")
+	var binding: String = fields.get("bind", {}).get("text", "")
+	return (text.to_utf8_buffer().size() if text is String else 0) + binding.to_utf8_buffer().size()
 
 func _within_geometry_limits(fields: Dictionary) -> bool:
 	var layout = fields.get("layout")

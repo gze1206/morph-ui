@@ -24,13 +24,23 @@ func _initialize() -> void:
 	if bytes.is_empty():
 		_fail(codec.error)
 		return
-	var output = FileAccess.open(args[2], FileAccess.WRITE)
-	if output == null or not output.store_buffer(bytes):
-		_fail("Could not write binary UIL")
+	if not _publish(args[2], bytes):
+		_fail("Could not publish binary UIL to the new output path")
 		return
-	output.close()
 	print("Wrote %d bytes" % bytes.size())
 	quit()
+
+func _publish(path: String, bytes: PackedByteArray) -> bool:
+	var temporary = "%s.tmp-%d-%d" % [path, OS.get_process_id(), Time.get_ticks_usec()]
+	var output = FileAccess.open(temporary, FileAccess.WRITE)
+	if output == null:
+		return false
+	var wrote = output.store_buffer(bytes)
+	output.close()
+	if wrote and not FileAccess.file_exists(path) and DirAccess.rename_absolute(temporary, path) == OK:
+		return true
+	DirAccess.remove_absolute(temporary)
+	return false
 
 func _fail(reason: String) -> void:
 	printerr(reason)
