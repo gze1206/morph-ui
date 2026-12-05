@@ -27,5 +27,67 @@
       "koDocs"
     ],
     "maxRounds": 2
+  },
+  "issueFlow": {
+    "project": {
+      "owner": "gze1206",
+      "title": "gze1206 개발",
+      "statusField": "Status"
+    },
+    "statuses": {
+      "backlog": "Backlog",
+      "todo": "Todo",
+      "inProgress": "In Progress",
+      "inReview": "In Review",
+      "done": "Done"
+    },
+    "defaultStatus": "todo",
+    "branch": "{type}/gh-{n}-{slug}",
+    "requiredLabelGroups": [
+      "area",
+      "type"
+    ],
+    "labels": [
+      {
+        "name": "area/framework",
+        "color": "c5def5",
+        "description": "프레임워크"
+      },
+      {
+        "name": "area/runtime",
+        "color": "c5def5",
+        "description": "런타임"
+      },
+      {
+        "name": "area/demo",
+        "color": "c5def5",
+        "description": "데모"
+      },
+      {
+        "name": "area/docs",
+        "color": "c5def5",
+        "description": "문서"
+      },
+      {
+        "name": "area/repo",
+        "color": "c5def5",
+        "description": "저장소 공통"
+      },
+      {
+        "name": "type/feature",
+        "color": "a2eeef",
+        "description": "새 기능"
+      },
+      {
+        "name": "type/bug",
+        "color": "d73a4a",
+        "description": "버그 수정"
+      },
+      {
+        "name": "type/chore",
+        "color": "bfd4f2",
+        "description": "설정·문서·잡무"
+      }
+    ]
   }
 }

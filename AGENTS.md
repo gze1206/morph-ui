@@ -17,3 +17,7 @@
 ## 개발 하네스
 
 - 이 저장소는 noru-skills 개발 하네스를 따른다. 작업은 `dev-flow` 스킬로 시작한다(대상 판별 → 규모 → 단계). 설정 `.github/noru-harness.json`.
+
+## 이슈 워크플로
+
+- 일감은 GitHub 이슈 워크플로를 따른다: `gh-issue-flow` 스킬(noru-skills), 설정 `.github/noru-harness.json`.
