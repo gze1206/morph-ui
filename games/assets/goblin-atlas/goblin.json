@@ -1,0 +1,287 @@
+{
+  "frames": {
+    "goblin_r01_c01": {
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r01_c02": {
+      "frame": {
+        "x": 256,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r01_c03": {
+      "frame": {
+        "x": 512,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r01_c04": {
+      "frame": {
+        "x": 768,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r02_c01": {
+      "frame": {
+        "x": 0,
+        "y": 342,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r02_c02": {
+      "frame": {
+        "x": 256,
+        "y": 342,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r02_c03": {
+      "frame": {
+        "x": 512,
+        "y": 342,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r02_c04": {
+      "frame": {
+        "x": 768,
+        "y": 342,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r03_c01": {
+      "frame": {
+        "x": 0,
+        "y": 684,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r03_c02": {
+      "frame": {
+        "x": 256,
+        "y": 684,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r03_c03": {
+      "frame": {
+        "x": 512,
+        "y": 684,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    },
+    "goblin_r03_c04": {
+      "frame": {
+        "x": 768,
+        "y": 684,
+        "w": 256,
+        "h": 342
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 342
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 342
+      },
+      "duration": 100
+    }
+  },
+  "meta": {
+    "app": "gen-forge (Aseprite-compatible)",
+    "version": "1.0",
+    "image": "goblin.png",
+    "format": "RGBA8888",
+    "size": {
+      "w": 1024,
+      "h": 1026
+    },
+    "scale": "1",
+    "frameTags": [
+      {
+        "name": "idle",
+        "from": 0,
+        "to": 3,
+        "direction": "forward"
+      },
+      {
+        "name": "walk",
+        "from": 4,
+        "to": 7,
+        "direction": "forward"
+      },
+      {
+        "name": "hit",
+        "from": 8,
+        "to": 11,
+        "direction": "forward"
+      }
+    ]
+  }
+}

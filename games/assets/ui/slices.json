@@ -1,0 +1,36 @@
+{
+  "units": "pixels",
+  "meaning": "distance from each image edge; zero means no nine-slice stretch",
+  "images": {
+    "inventory.png": {
+      "left": 85,
+      "top": 120,
+      "right": 85,
+      "bottom": 110
+    },
+    "button.png": {
+      "left": 75,
+      "top": 65,
+      "right": 75,
+      "bottom": 65
+    },
+    "health-bar.png": {
+      "left": 70,
+      "top": 75,
+      "right": 70,
+      "bottom": 75
+    },
+    "health-fill.png": {
+      "left": 10,
+      "top": 9,
+      "right": 10,
+      "bottom": 9
+    },
+    "gold.png": {
+      "left": 0,
+      "top": 0,
+      "right": 0,
+      "bottom": 0
+    }
+  }
+}
