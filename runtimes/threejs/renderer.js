@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {validateUil, loadUil} from './uil-loader.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
+export {buildUil} from './builder.js';
 
 export function mountUil(container, options = {}) {
   const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
