@@ -74,7 +74,11 @@ static func _read_source(asset_root: String, id: String, metadata: Dictionary) -
 	var size = Vector2i(_u32(bytes, 16), _u32(bytes, 20))
 	if size.x <= 0 or size.y <= 0 or size.x > PAGE_LIMIT - 2 * PADDING or size.y > PAGE_LIMIT - 2 * PADDING:
 		return {"error": "image exceeds page limits"}
-	if metadata.get("width") != size.x or metadata.get("height") != size.y:
+	var width = metadata.get("width")
+	var height = metadata.get("height")
+	if not _positive_integer(width) or not _positive_integer(height):
+		return {"error": "invalid catalog dimensions"}
+	if width != size.x or height != size.y:
 		return {"error": "PNG dimensions differ from catalog"}
 	var slice = _slice(metadata.get("slice"), size)
 	if slice is String:
@@ -87,6 +91,9 @@ static func _read_source(asset_root: String, id: String, metadata: Dictionary) -
 		return {"error": "PNG decode failed"}
 	image.convert(Image.FORMAT_RGBA8)
 	return {"id": id, "image": image, "width": size.x, "height": size.y, "slice": slice}
+
+static func _positive_integer(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(value) and value > 0 and value == floor(value)
 
 static func _check_chunks(bytes: PackedByteArray) -> String:
 	var offset = 8
