@@ -196,14 +196,16 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 			{"path": "items/missing.png", "width": 64, "height": 64},
 			{"path": "items/oversize.png", "width": 1023, "height": 1},
 			{"path": "items/profile.png", "width": 64, "height": 64},
+			{"path": "items/bad-width.png", "width": [64], "height": 64},
 		],
-		"items": [{"id": "sword"}, {"id": "missing"}, {"id": "oversize"}, {"id": "profile"}],
+		"items": [{"id": "sword"}, {"id": "missing"}, {"id": "oversize"}, {"id": "profile"}, {"id": "bad-width"}],
 	}))
 	file.close()
 	var sword = FileAccess.get_file_as_bytes(asset_root.path_join(SWORD))
 	var copy = FileAccess.open(fixture.path_join(SWORD), FileAccess.WRITE)
 	copy.store_buffer(sword)
 	copy.close()
+	DirAccess.copy_absolute(fixture.path_join(SWORD), fixture.path_join("items/bad-width.png"))
 	Image.create_empty(1023, 1, false, Image.FORMAT_RGBA8).save_png(fixture.path_join("items/oversize.png"))
 	var profile = FileAccess.open(fixture.path_join("items/profile.png"), FileAccess.WRITE)
 	profile.store_buffer(sword.slice(0, 33))
@@ -220,7 +222,8 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 	_remove_output(fixture)
 	if not report.ok or by_id.get("items/missing.png") != "missing PNG" \
 		or by_id.get("items/oversize.png") != "image exceeds page limits" \
-		or by_id.get("items/profile.png") != "unsupported PNG color metadata: gAMA":
+		or by_id.get("items/profile.png") != "unsupported PNG color metadata: gAMA" \
+		or by_id.get("items/bad-width.png") != "invalid catalog dimensions":
 		return _fail("missing or incompatible source diagnostics differ: %s" % by_id, 2)
 	print("GH-8 AC-2: missing, oversized and incompatible PNGs diagnosed")
 	return true
