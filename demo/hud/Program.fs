@@ -9,14 +9,14 @@ let create () =
     let picture name w h = panel w h [] |> image (asset name)
     let root =
         panel 1920. 1080. [
-            picture "hero-portrait" 132.35 125. |> named "portrait" |> position 20. 20.
+            picture "hero-portrait" 125. (125. * 170. / 180.) |> named "portrait" |> position 20. (20. + (125. - 125. * 170. / 180.) / 2.)
             panel 520. 180. [
                 picture "health-bar" 500. 160. |> named "health-frame" |> slice (70., 75., 70., 75.)
                 picture "health-fill" 345. 28. |> named "health-fill" |> slice (10., 9., 10., 9.) |> bindWidth "hpRatio" |> position 78. 62.
                 label 210. 32. "HP" |> named "hp" |> color "#FFFFFF" |> fontSize 30. |> bindText "HP {hp} / 100" |> position 140. 16.
             ] |> named "health" |> position 140. 12.
             panel 430. 125. [
-                picture "gold" 60. 60. |> named "gold-icon" |> position 16. 10.
+                picture "gold" 60. (60. * 220. / 250.) |> named "gold-icon" |> position 16. (10. + (60. - 60. * 220. / 250.) / 2.)
                 label 300. 45. "골드" |> named "gold" |> color "#FFE59A" |> fontSize 34. |> bindText "골드 {gold} G" |> position 86. 10.
                 label 300. 40. "스테이지" |> named "stage" |> color "#FFFFFF" |> fontSize 30. |> bindText "스테이지 {stage}" |> position 86. 60.
             ] |> named "resources" |> background "#172321E8" |> position 1460. 24.
