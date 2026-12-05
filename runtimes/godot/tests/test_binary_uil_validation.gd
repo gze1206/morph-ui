@@ -31,7 +31,7 @@ func _run() -> void:
 	if valid.size() <= HEADER:
 		_fail("GH-9 AC-2: could not encode validation fixture: " + codec.error)
 		return
-	var node_start = _first_node_offset(valid)
+	var node_start = _node_offsets(valid)[0]
 	var malformed = {
 		"truncated": valid.slice(0, -1),
 		"oversize": _oversize(),
@@ -51,6 +51,25 @@ func _run() -> void:
 	opcode[valid.size() - 5] = 255
 	_rehash(opcode)
 	malformed["binding opcode"] = opcode
+	var wide: Dictionary = document.duplicate(true)
+	for i in 512:
+		wide.root.children.append({"id": "slot-%d" % i, "kind": "panel", "layout": document.root.layout, "children": []})
+	var wide_bytes: PackedByteArray = codec.encode(wide, assets)
+	if wide_bytes.is_empty() or wide_bytes.decode_u32(76) < 4097 * 10:
+		_fail("GH-9 AC-2: could not create a node section large enough to check the count limit")
+		return
+	var nodes_start = wide_bytes.decode_u32(72)
+	var offsets = _node_offsets(wide_bytes)
+	malformed["node count"] = _changed(wide_bytes, nodes_start, 4097, true)
+	malformed["non-root parent"] = _changed(wide_bytes, offsets[1], 2, true)
+	var chain = wide_bytes.duplicate()
+	for index in range(2, 64):
+		chain.encode_u32(offsets[index], index - 1)
+	_rehash(chain)
+	if codec.decode(chain, assets).is_empty():
+		_fail("GH-9 AC-2: valid 64-level tree was rejected: " + codec.error)
+		return
+	malformed["node depth"] = _changed(chain, offsets[64], 63, true)
 	var loader = ObservedLoader.new()
 	for label in malformed:
 		var result = codec.build(malformed[label], loader, assets)
@@ -77,16 +96,45 @@ func _run() -> void:
 	if not codec.encode(document, assets).is_empty():
 		_fail("GH-9 AC-2: over-depth tree encoded successfully")
 		return
+	if not _bounded_text(codec, assets):
+		_fail("GH-9 AC-2: rendered binding text exceeded the character budget")
+		return
 	print("GH-9 AC-2: %d malformed artifacts rejected before object creation" % malformed.size())
 	quit()
 
-func _first_node_offset(data: PackedByteArray) -> int:
+func _node_offsets(data: PackedByteArray) -> PackedInt32Array:
 	var wire = Wire.new()
 	wire.read_strings(Wire.Reader.new(data, data.decode_u32(48), data.decode_u32(52)))
 	var nodes = Wire.Reader.new(data, data.decode_u32(72), data.decode_u32(76))
-	nodes.u32()
+	var count = nodes.u32()
 	wire.read_value(nodes)
-	return nodes.pos
+	var offsets = PackedInt32Array()
+	for i in count:
+		offsets.append(nodes.pos)
+		nodes.take(9)
+		wire.read_value(nodes)
+	return offsets
+
+func _bounded_text(codec, assets: String) -> bool:
+	var layout = {"x": 0, "y": 0, "width": 200, "height": 32}
+	var document = {
+		"version": 1, "name": "text budget", "viewport": {"width": 200, "height": 32},
+		"root": {"id": "panel", "kind": "panel", "layout": layout, "children": [
+			{"id": "label", "kind": "label", "layout": layout, "text": "", "bind": {"text": "head{value}:{value}:tail"}},
+		]},
+	}
+	var loader = Loader.new()
+	var value = "한".repeat(2500)
+	loader.set_state({"value": value})
+	var tree = codec.build(codec.encode(document, assets), loader, assets)
+	if tree == null:
+		return false
+	var label: Label = tree.get_child(0)
+	var matches = label.text == "head" + value + ":" + value.substr(0, 1591)
+	loader.set_state({"value": "ok"})
+	matches = matches and label.text == "headok:ok:tail"
+	tree.free()
+	return matches
 
 func _oversize() -> PackedByteArray:
 	var bytes = PackedByteArray()
