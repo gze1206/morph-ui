@@ -39,7 +39,19 @@ Hug 라벨은 기본 글꼴 크기 16을 사용하며, 한글·CJK 및 일부 �
 
 `Morph.Core.Builders`의 `ui`와 `panel` 계산 표현식으로 화면을 중첩해 작성한다. `named`는 부모 안에서 이름을 이용해 ID를 만들며, 이름이 없는 노드는 형제 인덱스를 이용한다. 같은 부모에서 이름이 중복되면 오류가 발생한다. `bindText`, `bindWidth`, `bindVisible`은 런타임이 사용할 상태 바인딩을 선언하며, 상태 계산은 호스트가 담당한다.
 
-핵심 테스트는 `dotnet test tests/Morph.Core.Tests`로 실행한다. watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다. 배포 모드별 지원 범위와 공통 fixture 실행 방법은 [UIL v1 소비 계약](docs/uil-v1.md)에 있다.
+watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다. 배포 모드별 지원 범위와 공통 fixture 실행 방법은 [UIL v1 소비 계약](docs/uil-v1.md)에 있다.
+
+## 기준 검증
+
+.NET SDK는 `global.json`에 고정한 10.0.300을 사용한다. Node.js 22.14.0 이상에서 저장소 루트의 다음 명령을 실행한다.
+
+```sh
+node tools/verify.mjs
+```
+
+Core와 UXML의 .NET 테스트, Three.js 로더와 RPG 단위 테스트, Playground, 에셋 검사를 실행하고 마지막에 통과·실패·건너뜀을 요약한다. .NET SDK가 없으면 두 .NET 테스트와 Playground를 건너뛰고 종료 코드 1을 반환한다. 골든 파일은 Git에서 LF로 체크아웃한다. 기존 Windows 작업 트리에서 골든이 CRLF로 남아 있으면 새 체크아웃에서 실행한다.
+
+Godot 4.5.1 stable을 `PATH`의 `godot`으로 실행할 수 있거나 `GODOT_BIN`에 실행 파일 경로를 지정하면 런타임을 임포트하고 헤드리스 테스트를 실행한다. Windows에서는 Godot의 콘솔 실행 파일을 사용한다. Godot이 없거나 버전이 맞지 않으면 건너뛴 이유를 표시한다. Windows와 Ubuntu의 GitHub Actions에서는 실행마다 플랫폼별 70~77 MB 엔진을 내려받는 비용을 줄이기 위해 `--skip-godot`을 사용한다.
 
 ## UXML 출력
 
@@ -85,7 +97,7 @@ node playground/server.js
 
 기존 `panel`, `label`, `grid` API는 고정 픽셀 크기를 유지한다. `sizing width height`에 `Fixed px`, `Hug`, `Fill weight`, `Percent ratio`를 지정하고 `rowPanel gap`, `columnPanel gap`, `inset padding`으로 컨테이너를 구성한다. 내용의 크기를 안쪽부터 측정하고 부모가 할당한 공간을 바깥쪽부터 배치해 UIL에 좌표와 크기를 기록한다. Fill은 행 또는 열의 남는 주축 공간을 가중치로 나눈다. Percent는 부모 안쪽 크기에 대한 비율이다. grid는 고정 셀 크기와 열 수로 크기와 좌표를 계산한다.
 
-Hug 라벨은 UTF-16 코드 단위 수 × 글꼴 크기 × 0.6으로 폭을, 글꼴 크기 × 1.2로 높이를 추정한다(기본 글꼴 크기 16). 실제 글꼴 측정, 자동 줄바꿈과 말줄임은 지원하지 않는다. Hug 부모 안의 Fill과 Percent는 측정 시 0으로 취급하므로 이 조합은 순환 크기 계산을 하지 않는다. 고정 크기 자식이 할당 공간을 초과하면 축소하거나 클리핑하지 않는다. 스크롤 및 최대 크기 제한은 미구현이며 인벤토리 데모는 내용에 맞춰 UIL 뷰포트를 확장한다. 작은 실제 화면에서 확대된 뷰포트를 다루는 것은 런타임의 책임이다.
+Hug 라벨의 문자 폭과 줄 높이는 앞의 레이아웃 계약에 따라 추정한다. 말줄임은 지원하지 않는다. Hug 부모 안의 Fill과 Percent는 측정 시 0으로 취급하므로 이 조합은 순환 크기 계산을 하지 않는다. 배치에 지정한 최소·최대 크기는 각 노드의 할당 크기를 제한한다. 공간을 초과한 자식은 그대로 배치하며, 부모의 `clip` 설정에 따라 Three.js와 Godot에서 잘라 표시한다. 인벤토리 데모는 화면에 맞게 열 수를 줄이고 그리드 영역을 잘라 표시한다. 스크롤 입력과 스크롤바는 제공하지 않는다.
 
 인벤토리 실행: `dotnet run --project demo/inventory -- 20 output.json 6` (마지막 인자는 열 수이며 생략 시 10).
 
@@ -114,7 +126,7 @@ Panel [ width 400.; height 300.; background "#171B26" ] [
 | 버튼 | `Button` / `onClick` |
 | SizedBox | `Spacer` (`width`, `height`) |
 
-`Stack`, 최소·최대 크기, `Expanded`는 향후 지원 예정이다. `Wrap`은 기존 배치 함수처럼 자식의 현재 고정 크기를 기준으로 위치를 계산한다.
+`Stack`과 `Expanded`는 향후 지원 예정이다. `Wrap`은 기존 배치 함수처럼 자식의 현재 고정 크기를 기준으로 위치를 계산한다.
 
 ### 에셋 카탈로그
 

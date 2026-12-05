@@ -1,0 +1,113 @@
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const sdk = JSON.parse(readFileSync(new URL('../global.json', import.meta.url), 'utf8')).sdk.version;
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== '--skip-godot')) {
+  console.error('Usage: node tools/verify.mjs [--skip-godot]');
+  process.exit(1);
+}
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 14)) {
+  console.error(`Node.js 22.14.0 or later is required (found ${process.versions.node}).`);
+  process.exit(1);
+}
+
+const results = [];
+function record(name, status, detail = '') {
+  results.push({ name, status, detail });
+  return status === 'PASS';
+}
+
+function run(name, command, args, timeout) {
+  console.log(`\n== ${name} ==`);
+  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', timeout });
+  if (result.status === 0) return record(name, 'PASS');
+  const detail = result.error?.message || (result.signal ? `signal ${result.signal}` : `exit ${result.status}`);
+  return record(name, 'FAIL', detail);
+}
+
+function version(command) {
+  return spawnSync(command, ['--version'], { cwd: root, encoding: 'utf8', timeout: 10000 });
+}
+
+function testFiles(directory, suffix) {
+  return readdirSync(new URL(`../${directory}/`, import.meta.url))
+    .filter(name => name.endsWith(suffix))
+    .sort();
+}
+
+const dotnet = version('dotnet');
+const hasSdk = dotnet.status === 0 && dotnet.stdout.trim() === sdk;
+const sdkRequired = `.NET SDK ${sdk} is required`;
+if (!hasSdk) {
+  const reason = dotnet.error?.message || dotnet.stderr?.trim() || dotnet.stdout?.trim();
+  record('.NET SDK', 'FAIL', reason ? `${sdkRequired}\n    ${reason}` : sdkRequired);
+}
+
+for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
+  if (hasSdk) run(project, 'dotnet', ['test', `tests/${project}`, '--disable-build-servers']);
+  else record(project, 'SKIP', sdkRequired);
+}
+
+run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js']);
+run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
+if (hasSdk) {
+  const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);
+  run('Playground', process.execPath, ['--test', ...playgroundTests]);
+} else {
+  record('Playground', 'SKIP', `${sdkRequired} for test rendering`);
+}
+run('Assets', process.execPath, ['--test', 'tools/assets/test.cjs']);
+
+function verifyGodot() {
+  if (args.includes('--skip-godot')) return record('Godot', 'SKIP', '--skip-godot was specified');
+
+  const godot = process.env.GODOT_BIN || 'godot';
+  const result = version(godot);
+  if (result.error?.code === 'ENOENT') {
+    return record('Godot', 'SKIP', 'Godot 4.5.1 stable was not found. Set GODOT_BIN or add godot to PATH.');
+  }
+  if (result.status !== 0) {
+    return record('Godot version', 'FAIL', result.error?.message || result.stderr?.trim() || `exit ${result.status}`);
+  }
+  const found = result.stdout.trim();
+  if (!/^4\.5\.1\.stable(?:\.|$)/.test(found)) {
+    return record('Godot', 'SKIP', `Godot 4.5.1 stable is required (found ${found}).`);
+  }
+
+  const sandbox = mkdtempSync(join(tmpdir(), 'morph-godot-'));
+  try {
+    const projectPath = join(sandbox, 'runtimes/godot');
+    cpSync(join(root, 'runtimes/godot'), projectPath, {
+      recursive: true,
+      filter: path => basename(path) !== '.godot',
+    });
+    cpSync(join(root, 'games/assets'), join(sandbox, 'games/assets'), { recursive: true });
+    cpSync(join(root, 'tests/fixtures'), join(sandbox, 'tests/fixtures'), { recursive: true });
+
+    const projectArgs = ['--headless', '--path', projectPath];
+    if (!run('Godot import', godot, [...projectArgs, '--editor', '--import'], 120000)) {
+      return record('Godot tests', 'SKIP', 'Project import failed');
+    }
+    for (const file of testFiles('runtimes/godot/tests', '.gd')) {
+      run(`Godot ${file}`, godot, [...projectArgs, '--script', `res://tests/${file}`], 120000);
+    }
+  } catch (error) {
+    record('Godot', 'FAIL', error.message);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+}
+
+verifyGodot();
+
+console.log('\n== Verification summary ==');
+for (const { name, status, detail } of results) {
+  console.log(`${status} ${name}${detail ? ` — ${detail}` : ''}`);
+}
+if (results.some(({ status }) => status === 'FAIL')) process.exitCode = 1;

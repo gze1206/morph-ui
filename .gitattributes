@@ -1,0 +1,2 @@
+tests/fixtures/inventory/*.json text eol=lf
+tests/Morph.Emit.Uxml.Tests/fixtures/* text eol=lf

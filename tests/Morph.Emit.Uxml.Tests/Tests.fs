@@ -7,8 +7,8 @@ open System.Globalization
 open System.Xml.Linq
 open Xunit
 
-let normalizeLineEndings (text: string) = text.Replace("\r\n", "\n")
-let fixture name = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", name)) |> normalizeLineEndings
+let fixturePath name = Path.Combine(AppContext.BaseDirectory, "fixtures", name)
+let fixture name = File.ReadAllText(fixturePath name)
 
 [<Fact>]
 let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
@@ -70,13 +70,19 @@ let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
 [<InlineData("3")>]
 [<InlineData("inventory")>]
 let ``all output files match the golden files`` name =
-    let input = fixture (name + ".json")
-    let uxml, uss, events, bindings = Program.emit input
-    Assert.Equal(fixture (name + ".uxml"), normalizeLineEndings uxml)
-    Assert.Equal(fixture (name + ".uss"), normalizeLineEndings uss)
-    Assert.Equal(fixture (name + ".events.json"), normalizeLineEndings events)
-    Assert.Equal(fixture (name + ".bindings.json"), normalizeLineEndings bindings)
-    Assert.Equal((uxml, uss, events, bindings), Program.emit input)
+    let input = fixturePath (name + ".json")
+    let files = [| ".uxml"; ".uss"; ".events.json"; ".bindings.json" |] |> Array.map (fun suffix -> name + suffix)
+    let directory = Directory.CreateTempSubdirectory()
+    try
+        let outputs = files |> Array.map (fun file -> Path.Combine(directory.FullName, file))
+        let args = Array.append [| input |] outputs
+        Assert.Equal(0, Program.main args)
+        let actual = outputs |> Array.map File.ReadAllBytes
+        Array.iter2 (fun file bytes -> Assert.Equal<byte>(File.ReadAllBytes(fixturePath file), bytes)) files actual
+        Assert.Equal(0, Program.main args)
+        Array.iter2 (fun output (bytes: byte array) -> Assert.Equal<byte>(bytes, File.ReadAllBytes(output))) outputs actual
+    finally
+        directory.Delete(true)
 
 [<Fact>]
 let ``inventory uses native controls and shared styles`` () =
