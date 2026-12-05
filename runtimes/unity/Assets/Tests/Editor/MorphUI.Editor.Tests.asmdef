@@ -1,5 +1,6 @@
 {
   "name": "MorphUI.Editor.Tests",
+  "references": ["MorphUI.Editor"],
   "includePlatforms": ["Editor"],
   "optionalUnityReferences": ["TestAssemblies"]
 }

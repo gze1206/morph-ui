@@ -1,5 +1,3 @@
-using System;
-using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine.UIElements;
@@ -20,10 +18,7 @@ namespace MorphUI.Editor.Tests
             Assert.That(document, Is.Not.Null);
             Assert.That(sheet, Is.Not.Null);
 
-            var importer = Type.GetType("MorphUI.Editor.DocumentImporter, MorphUI.Editor");
-            Assert.That(importer, Is.Not.Null, "Unity document importer is missing");
-            var tree = (VisualElement)importer.GetMethod("Instantiate", BindingFlags.Public | BindingFlags.Static)
-                .Invoke(null, new object[] { path + ".uxml" });
+            var tree = DocumentImporter.Instantiate(path + ".uxml");
             Assert.That(tree.childCount, Is.EqualTo(1));
             Assert.That(tree[0].name, Is.EqualTo("example"));
             Assert.That(tree.styleSheets.Contains(sheet), Is.True);
