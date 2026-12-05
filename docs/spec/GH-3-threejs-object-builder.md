@@ -1,7 +1,7 @@
 ---
 issue: GH-3
 title: Three.js 객체 생성과 마운트 분리
-status: in-progress # draft | approved | in-progress | done
+status: done # draft | approved | in-progress | done
 decisions: [] # 관련 ADR 번호
 ---
 
