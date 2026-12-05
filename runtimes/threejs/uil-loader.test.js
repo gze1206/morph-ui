@@ -197,3 +197,35 @@ test('GH-10 AC-1 flattens static wrappers without changing logical objects or wo
   assert.equal(after.getObjectByUilId(outer.id), undefined);
   assert.equal(after.root.children.length, 0);
 });
+
+test('GH-10 AC-2 preserves hit targets through overlap, clipping and state changes', () => {
+  const {document, lower, upper} = flatteningFixture();
+  const before = runtime.buildUil(document);
+  const after = runtime.buildUil(document, {flattenStaticWrappers: true});
+  const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
+  function hits(ui) {
+    return points.map(([x, y]) => {
+      const from = ui.root.localToWorld(new THREE.Vector3(x, y, 5));
+      return ui.pick(new THREE.Raycaster(from, new THREE.Vector3(0, 0, -1)));
+    });
+  }
+  const lowerClick = lower.events.click;
+  const upperClick = upper.events.click;
+  try {
+    assert.equal(after.root.children.length, before.root.children.length - 2, 'exercise the flattened pick path');
+    assert.deepEqual(hits(before), [
+      {id: lower.id, event: lowerClick}, {id: upper.id, event: upperClick},
+      {id: upper.id, event: upperClick}, null, null,
+    ]);
+    assert.deepEqual(hits(after), hits(before));
+    for (const ui of [before, after]) {
+      ui.updateState({open: false}, ['open']);
+      assert.deepEqual(hits(ui), points.map(() => null));
+      ui.updateState({open: true}, ['open']);
+    }
+    assert.deepEqual(hits(after), hits(before));
+  } finally {
+    before.dispose();
+    after.dispose();
+  }
+});
