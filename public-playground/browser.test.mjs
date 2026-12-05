@@ -26,6 +26,57 @@ async function openPlayground(t, extraArgs = []) {
   return { browser, page, url: server.url };
 }
 
+function contrast(first, second) {
+  function luminance(color) {
+    const rgb = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    assert.ok(rgb, 'expected an opaque computed sRGB color: ' + color);
+    const [r, g, b] = rgb.slice(1).map(value => {
+      const channel = Number(value) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  const colors = [luminance(first), luminance(second)];
+  return (Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05);
+}
+
+test('GH-6 AC-1 keeps editor text, boundary, and focus contrast in both themes', async t => {
+  const { page, url } = await openPlayground(t);
+  await page.goto(url);
+  const source = page.getByRole('textbox', { name: 'DSL 소스' });
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme });
+    await source.evaluate(editor => editor.blur());
+    const colors = await source.evaluate(editor => {
+      const style = getComputedStyle(editor);
+      return {
+        scheme: style.colorScheme,
+        panel: getComputedStyle(editor.closest('.pane')).backgroundColor,
+        border: style.borderTopColor,
+        background: style.backgroundColor,
+        text: style.color,
+      };
+    });
+    await source.focus();
+    const focus = await source.evaluate(editor => {
+      const style = getComputedStyle(editor);
+      return { color: style.outlineColor, style: style.outlineStyle };
+    });
+    const ratios = {
+      borderPanel: contrast(colors.border, colors.panel),
+      borderEditor: contrast(colors.border, colors.background),
+      editorText: contrast(colors.text, colors.background),
+      focusPanel: contrast(focus.color, colors.panel),
+    };
+    t.diagnostic(JSON.stringify({ colorScheme, ...ratios }));
+    for (const [pair, min] of Object.entries({ borderPanel: 3, borderEditor: 3, editorText: 4.5, focusPanel: 3 })) {
+      assert.ok(ratios[pair] >= min, colorScheme + ' ' + pair + ' ' + ratios[pair].toFixed(2) + ':1');
+    }
+    assert.equal(colors.scheme, colorScheme);
+    assert.equal(focus.style, 'solid');
+  }
+});
+
 test('GH-6 AC-1 edits both examples, renders WebGL, and downloads current UIL', async t => {
   const { page, url } = await openPlayground(t);
   const errors = [];
@@ -35,30 +86,43 @@ test('GH-6 AC-1 edits both examples, renders WebGL, and downloads current UIL', 
   await worker;
   const source = page.getByRole('textbox', { name: 'DSL 소스' });
   const status = page.getByRole('status');
+  const compile = page.getByRole('button', { name: '컴파일', exact: true });
   const downloadButton = page.getByRole('button', { name: 'UIL 다운로드' });
-  await status.getByText('컴파일 완료 · hud').waitFor();
-  assert.ok(await page.locator('canvas').isVisible());
-  const hudFrame = await page.locator('canvas').screenshot();
+  const preview = page.locator('canvas');
 
+  async function editAndDownload(name, from, to) {
+    await status.getByText('컴파일 완료 · ' + name).waitFor();
+    await page.waitForLoadState('networkidle');
+    const baseline = await preview.screenshot();
+    const original = await source.inputValue();
+    assert.ok(original.includes(from));
+    await source.fill(original.replace(from, to));
+    assert.ok(await downloadButton.isDisabled());
+    await compile.click();
+    await status.getByText('컴파일 완료 · ' + name).waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.notDeepEqual(await preview.screenshot(), baseline);
+    const downloadPromise = page.waitForEvent('download');
+    await downloadButton.click();
+    const download = await downloadPromise;
+    assert.equal(download.suggestedFilename(), 'morph-ui.uil.json');
+    const doc = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.equal(doc.name, name);
+    assert.equal(doc.version, 1);
+    return doc.root.children;
+  }
+
+  const hud = await editAndDownload('hud', '골드 {gold} G', '보상 {gold} G');
+  const resources = hud.find(node => node.id.endsWith('/nresources'));
+  assert.equal(resources.children.find(node => node.id.endsWith('/ngold')).bind.text, '보상 {gold} G');
   await page.getByRole('combobox', { name: '예제' }).selectOption('inventory');
-  await status.getByText(/컴파일 완료 · inventory/).waitFor();
-  assert.notDeepEqual(await page.locator('canvas').screenshot(), hudFrame);
-  const original = await source.inputValue();
-  await source.fill(original.replace(/^ui \S+/, 'ui edited'));
-  assert.ok(await downloadButton.isDisabled());
-  await page.getByRole('button', { name: '컴파일', exact: true }).click();
-  await status.getByText('컴파일 완료 · edited').waitFor();
-  const downloadPromise = page.waitForEvent('download');
-  await downloadButton.click();
-  const download = await downloadPromise;
-  assert.equal(download.suggestedFilename(), 'morph-ui.uil.json');
-  const doc = JSON.parse(await readFile(await download.path(), 'utf8'));
-  assert.equal(doc.name, 'edited');
-  assert.equal(doc.version, 1);
-  assert.ok(doc.root.children.length);
+  const inventory = await editAndDownload('inventory', '#FFE5A0', '#FF77C8');
+  const popup = inventory.find(node => node.id.endsWith('/npopup'));
+  assert.equal(popup.children.find(node => node.id.endsWith('/ntitle')).style.color, '#FF77C8');
   await page.reload();
   await status.getByText('컴파일 완료 · hud').waitFor();
   assert.match(await source.inputValue(), /^ui hud /);
+  assert.match(await source.inputValue(), /골드 \{gold\} G/);
   await page.setViewportSize({ width: 320, height: 800 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(errors, []);
@@ -109,9 +173,13 @@ test('GH-6 AC-3 bounds resources, keeps the last good frame, and resumes without
 
   await page.evaluate(() => { window.holdWorkerMessage = true; });
   await source.fill(original);
-  await compile.click();
-  await page.getByRole('button', { name: '취소' }).click();
+  await compile.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'cancel');
+  await page.keyboard.press('Enter');
   await status.getByText('컴파일을 취소했습니다.').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'compile');
   await compile.click();
   await status.getByText(/제한 시간/).waitFor();
   assert.deepEqual(await preview.screenshot(), lastGood);
@@ -120,8 +188,12 @@ test('GH-6 AC-3 bounds resources, keeps the last good frame, and resumes without
   await status.getByText('컴파일 완료 · hud').waitFor();
   assert.ok(await download.isEnabled());
   const allocation = await preview.evaluate(canvas => [canvas.width, canvas.height]);
-  assert.ok(allocation.every(value => value <= 1280));
   assert.equal(allocation[0], await preview.evaluate(canvas => canvas.parentElement.clientWidth));
+  await page.locator('#preview').evaluate(container => {
+    container.style.width = '1600px';
+  });
+  assert.ok(await page.locator('#preview').evaluate(container => container.clientWidth > 1280));
+  await page.waitForFunction(() => document.querySelector('#preview canvas').width === 1280);
 
   assert.ok(requests.some(request => new URL(request).pathname.endsWith('/hero-portrait.png')));
   assert.ok(requests.every(request => new URL(request).origin === new URL(url).origin));
