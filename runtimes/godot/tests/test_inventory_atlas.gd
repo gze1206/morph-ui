@@ -25,6 +25,8 @@ func _run() -> void:
 		passed = await _compare_runtime(asset_root, first)
 	if passed:
 		passed = _check_diagnostics(asset_root, work, packer)
+	if passed:
+		passed = _check_benchmark(asset_root, second)
 	_remove_output(first)
 	_remove_output(second)
 	DirAccess.remove_absolute(work)
@@ -221,6 +223,28 @@ func _check_diagnostics(asset_root: String, work: String, packer) -> bool:
 		or by_id.get("items/profile.png") != "unsupported PNG color metadata: gAMA":
 		return _fail("missing or incompatible source diagnostics differ: %s" % by_id, 2)
 	print("GH-8 AC-2: missing, oversized and incompatible PNGs diagnosed")
+	return true
+
+func _check_benchmark(asset_root: String, atlas_dir: String) -> bool:
+	var script = "res://atlas/benchmark_inventory.gd"
+	if not ResourceLoader.exists(script):
+		return _fail("inventory benchmark is unavailable", 3)
+	var project = ProjectSettings.globalize_path("res://")
+	var fixture = ProjectSettings.globalize_path("res://../../tests/fixtures/inventory/24-6.json").simplify_path()
+	var output: Array = []
+	var exit_code = OS.execute(OS.get_executable_path(), ["--headless", "--path", project, "--script", script, "--",
+		asset_root, ProjectSettings.globalize_path(atlas_dir), fixture, "2"], output, true)
+	if exit_code != 0:
+		return _fail("benchmark exited %d: %s" % [exit_code, output], 3)
+	var report: Variant = null
+	for line in String(output[0]).split("\n"):
+		if line.begins_with("{"):
+			report = JSON.parse_string(line)
+	if not report is Dictionary or report.get("repetitions") != 2 or report.get("items") != 24 \
+		or report.get("imageControls") != 49 or report.get("originalPngBytes", 0) <= 0 or report.get("atlasBytes", 0) <= 0 \
+		or report.get("original", {}).get("medianMs", 0) <= 0 or report.get("atlas", {}).get("medianMs", 0) <= 0:
+		return _fail("benchmark did not report sizes and timings for both paths: %s" % output, 3)
+	print("GH-8 AC-3: inventory size and timing report verified")
 	return true
 
 func _fail(message: String, criterion: int = 1) -> bool:
