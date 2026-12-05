@@ -4,7 +4,7 @@ morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 �
 
 ## F#에서 UIL 빌드
 
-저장소 루트에서 `global.json`의 .NET SDK 10.0.300을 사용한다. 인벤토리 명령의 첫 인자는 슬롯 수, 마지막 인자는 열 수다. 열 수를 생략하면 10을 사용한다.
+저장소 루트에서 `global.json`의 .NET SDK 10.0.300을 사용한다. 인벤토리 명령의 첫 번째 인자는 슬롯 수이고, 두 번째는 출력 경로, 세 번째는 열 수다. 열 수를 생략하면 10을 사용한다.
 
 ```sh
 dotnet run --project demo/inventory -- 24 out/inventory.json 6
@@ -18,7 +18,7 @@ dotnet run --project demo/hud -- out/hud.json
 F# 코어는 자식의 크기를 측정한 뒤 부모가 할당한 공간에 배치한다. UIL에는 부모 기준 픽셀 좌표와 확정 크기를 기록한다. 다른 뷰포트에 맞춰 저작 제약을 다시 계산하려면 F# 입력에서 UIL을 다시 빌드한다.
 
 - `sizing`의 `Fixed`는 픽셀 크기, `Hug`는 내용 크기다. `Fill`은 행과 열의 남은 주축 공간을 가중치로 나누고, `Percent`는 부모 안쪽 크기에 비례한다. `Hug`의 최초 측정에서 `Fill`과 `Percent`의 크기는 0으로 잡는다. 최소·최대 크기는 각 노드의 크기를 제한한다.
-- `rowPanel`과 `columnPanel`은 `gap`, 주축의 `justify`, 교차축의 `align`을 적용한다. `inset`은 균일한 안쪽 여백이다. `padding4`와 `margin`의 인자 순서는 위·오른쪽·아래·왼쪽이다. 인접 margin은 합산하고, 음수 margin은 간격과 `Hug` 크기를 줄일 수 있다. 9-slice 패널의 면별 안쪽 여백은 padding과 이미지 경계 중 큰 값이다.
+- `rowPanel`과 `columnPanel`은 `gap`, 주축의 `justify`, 교차축의 `align`을 적용한다. `inset`은 균일한 안쪽 여백이다. `padding4`와 `margin`의 인자 순서는 위·오른쪽·아래·왼쪽이다. 인접한 바깥 여백은 합산한다. 음수 바깥 여백은 간격과 `Hug` 크기를 줄일 수 있다. 9-slice 패널의 각 면에는 지정한 안쪽 여백과 이미지 경계 중 큰 값을 쓴다.
 - `Hug` 라벨은 글자 폭과 줄 높이를 추정한다. 개행과 `maxWidth`를 측정에 반영하며 엔진의 글꼴 렌더링과 줄바꿈 결과는 달라질 수 있다.
 - 인벤토리 저작 코드는 뷰포트에 맞춰 열 수를 줄이고 그리드에 클리핑을 지정한다. Godot과 Three.js는 그 경계를 적용한다. 스크롤과 가상화는 미지원이다.
 
