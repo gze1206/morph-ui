@@ -147,7 +147,7 @@ function parse(tokens) {
     return token.value;
   }
 
-  function parseNode(parentKind, depth = 1) {
+  function parseNode(parentKind, depth = 1, siblingNames) {
     const token = expect('word');
     if (depth > limits.depth) fail(token, 'depth-limit', 'Node nesting is too deep.');
     if (++nodeCount > limits.nodes) fail(token, 'node-limit', 'Too many nodes.');
@@ -156,6 +156,10 @@ function parse(tokens) {
       fail(token, 'invalid-node', parentKind === undefined ? 'The root must be a panel.' : 'Unknown node kind.');
     }
     const name = peek().type === 'word' ? take() : undefined;
+    if (name && siblingNames) {
+      if (siblingNames.has(name.value)) fail(name, 'duplicate-name', 'Sibling names must be unique.');
+      siblingNames.add(name.value);
+    }
     expect('{');
     const node = { token, kind, name, x: 0, y: 0, gap: 0, style: {}, bind: {}, children: [] };
     const seen = new Map();
@@ -164,12 +168,7 @@ function parse(tokens) {
     while (peek().type !== '}') {
       if (peek().type === 'word' && kinds.has(peek().value)) {
         if (kind === 'label' || kind === 'icon') fail(peek(), 'invalid-node', 'This node cannot have children.');
-        const child = parseNode(kind, depth + 1);
-        if (child.name) {
-          if (childNames.has(child.name.value)) fail(child.name, 'duplicate-name', 'Sibling names must be unique.');
-          childNames.add(child.name.value);
-        }
-        node.children.push(child);
+        node.children.push(parseNode(kind, depth + 1, childNames));
         continue;
       }
       const property = expect('word');
