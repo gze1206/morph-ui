@@ -57,3 +57,91 @@ for (const id of ['inventory', 'hud']) {
     assert.deepEqual(validateUil(result.document), expected);
   });
 }
+
+const panel = contents => 'panel { size 1 1; ' + contents + ' }';
+const ui = contents => 'ui sample 1 1 { ' + panel(contents) + ' }';
+
+function assertRejected(source, code) {
+  const result = compileDsl(source);
+  assert.equal(result.ok, false, 'Expected rejection with ' + code);
+  assert.equal(result.diagnostics[0].code, code);
+  assert.ok(result.diagnostics[0].position.offset >= 0);
+}
+
+test('GH-5 AC-3 rejects syntax and values outside the public grammar', () => {
+  for (const [source, code] of [
+    [null, 'invalid-source'],
+    [ui('import "node:fs";'), 'invalid-property'],
+    [ui('for item { panel { size 1 1; } }'), 'invalid-property'],
+    [ui('text process.exit();'), 'unexpected-character'],
+    [ui('image "../private.png";'), 'invalid-value'],
+    [ui('image "https://example.com/a.png";'), 'invalid-value'],
+    [ui('image "toString";'), 'invalid-value'],
+    [ui('bindImage "__proto__";'), 'invalid-value'],
+    [ui('button { size 1 1; text ""; bindText "{constructor}"; }'), 'invalid-value'],
+    [ui('panel repeated { size 1 1; } panel repeated { size 1 1; }'), 'duplicate-name'],
+    [ui('at 0 0; at 1 1;'), 'duplicate-property'],
+    [ui('at 1e309 0;'), 'invalid-value'],
+    [ui('panel { size -1 0; }'), 'invalid-value'],
+    [ui('image "button"; imageSlice 0 1.25 1 1;'), 'invalid-value'],
+    [ui('panel { click "open"; size 1 1; }'), 'invalid-property'],
+    [ui('label { size 1 1; }'), 'missing-property'],
+    [ui('label { size 1 1; text "\u0000"; }'), 'unexpected-character'],
+  ]) assertRejected(source, code);
+});
+
+test('GH-5 AC-3 bounds the UTF-8 source size before tokenization', () => {
+  const base = ui('') + '//';
+  const remaining = 65536 - Buffer.byteLength(base);
+  const atLimit = base + '한'.repeat(Math.floor(remaining / 3)) + ' '.repeat(remaining % 3);
+  assert.equal(Buffer.byteLength(atLimit), 65536);
+  assert.equal(compileDsl(atLimit).ok, true);
+  assertRejected(atLimit + ' ', 'source-limit');
+  assertRejected(' '.repeat(65537), 'source-limit');
+});
+
+test('GH-5 AC-3 bounds the number of tokens', () => {
+  const label = name => 'label ' + name + ' { size 1 1; text ""; at 0 0; clip false; }';
+  const unnamed = label('').repeat(479);
+  const named = label('first') + label('second');
+  assert.equal(compileDsl(ui(unnamed + named)).ok, true);
+  assertRejected(ui(unnamed + named.replace('clip false;', 'clip false; fontSize 1;')), 'token-limit');
+});
+
+test('GH-5 AC-3 bounds decoded literals, names and numeric tokens', () => {
+  const labels = text => ui('label { size 1 1; text "' + text + '"; }');
+  const escaped = '\\uD55C'.repeat(1024);
+  assert.equal(compileDsl(labels(escaped)).ok, true);
+  assertRejected(labels(escaped + 'a'), 'literal-limit');
+  assertRejected(labels('한'.repeat(1025)), 'literal-limit');
+  assertRejected(ui('panel ' + 'a'.repeat(1025) + ' { size 1 1; }'), 'literal-limit');
+  assertRejected(ui('at 0.' + '1'.repeat(1024) + ' 0;'), 'literal-limit');
+});
+
+test('GH-5 AC-3 bounds both depth and node count', () => {
+  let nested = '';
+  for (let i = 0; i < 23; i++) nested = panel(nested);
+  assert.equal(compileDsl(ui(nested)).ok, true);
+  assertRejected(ui(panel(nested)), 'depth-limit');
+  assert.equal(compileDsl(ui(panel('').repeat(511))).ok, true);
+  assertRejected(ui(panel('').repeat(512)), 'node-limit');
+});
+
+test('GH-5 AC-3 bounds serialized UTF-8 output including repeated IDs', () => {
+  const prefix = 'ui sample 1 1 { panel ' + 'a'.repeat(1024) + ' { size 1 1; ';
+  const label = text => 'label { size 1 1; text "' + text + '"; }';
+  const base = compileDsl(prefix + label('').repeat(100) + ' } }');
+  assert.equal(base.ok, true);
+  let extra = 131072 - Buffer.byteLength(JSON.stringify(base.document));
+  let body = '';
+  for (let i = 0; i < 100; i++) {
+    const length = Math.min(1000, extra);
+    body += label('a'.repeat(length));
+    extra -= length;
+  }
+  assert.equal(extra, 0);
+  const atLimit = compileDsl(prefix + body + ' } }');
+  assert.equal(atLimit.ok, true);
+  assert.equal(Buffer.byteLength(JSON.stringify(atLimit.document)), 131072);
+  assertRejected(prefix + body.replace('text "a', 'text "한a') + ' } }', 'output-limit');
+});
