@@ -6,7 +6,7 @@ open Morph.Core.Builders
 
 let slotSize = 64.
 let spacing = 6.
-let sortOptions = ["이름순"; "수량순"]
+let sortOptions = ["이름순"; "수량순"; "등급별 정리"]
 let backgroundColor = "#171B26"
 let slotColor = "#30394A"
 let grades = [| "일반", "#CDD4DF"; "희귀", "#4AAEFF"; "영웅", "#C57CFF" |]
@@ -23,20 +23,18 @@ let inventory columns count =
 
     let slots =
         [ for i in 0 .. count - 1 do
-            let grade, gradeColor = grades[i % grades.Length]
-            yield
-                panel {
-                    size slotSize slotSize
-                    background slotColor
-                    child (Morph.Core.UI.panel slotSize 5. [] |> Morph.Core.UI.background gradeColor)
-                    child (label (slotSize - 8.) 20. itemNames[i % itemNames.Length] |> color gradeColor |> position 4. 10.)
-                    child (label (slotSize - 8.) 18. grade |> color gradeColor |> position 4. 36.)
-                }
-                |> named ("slot-" + string i) ]
+            yield button slotSize slotSize "" ("inventory.select." + string i)
+                  |> named ("slot-" + string i)
+                  |> background slotColor
+                  |> bindText ("{slot" + string i + "}") ]
     let slotGrid = grid columns slotSize slotSize spacing spacing slots
     let root =
         columnPanel 18. [
             rowPanel spacing buttons |> named "sort-options"
+            rowPanel spacing [
+                label 240. 30. "아이템을 선택한다" |> named "detail" |> bindText "{detail}"
+                button 90. 30. "사용" "inventory.use" |> named "use"
+            ] |> named "details"
             slotGrid |> named "slots"
         ] |> inset 20. |> background backgroundColor
     let measured = document "inventory" 10000. 10000. root
