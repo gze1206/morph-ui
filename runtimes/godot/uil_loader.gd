@@ -1,0 +1,181 @@
+extends RefCounted
+
+signal uil_event(event_name: String, node_id: String)
+var error: String = ""
+var _state: Dictionary = {}
+var _bindings: Dictionary = {}
+var _pattern := RegEx.new()
+
+func _init() -> void:
+ _pattern.compile("\\{([^{}]+)\\}")
+
+func get_state() -> Dictionary:
+ return _state.duplicate(true)
+
+func set_state(values: Dictionary) -> void:
+ var affected = {}
+ for key in values:
+  _state[key] = values[key]
+  for entry in _bindings.get(key, []):
+   affected[entry] = true
+ for entry in affected:
+  _apply_binding(entry)
+
+func _apply_binding(entry: Dictionary) -> void:
+ var control = entry.control.get_ref()
+ if control == null: return
+ var binding: Dictionary = entry.bind
+ if binding.has("text"):
+  var template: String = binding.text
+  var result = ""
+  var offset = 0
+  for match_result in _pattern.search_all(template):
+   result += template.substr(offset, match_result.get_start() - offset)
+   var value = _state.get(match_result.get_string(1), "")
+   result += str(value) if value != null else ""
+   offset = match_result.get_end()
+  control.text = result + template.substr(offset)
+ if binding.has("width"):
+  var value = _state.get(binding.width)
+  var ratio = clampf(float(value), 0.0, 1.0) if _number(value) else 1.0
+  control.size.x = entry.width * ratio
+ if binding.has("visible"):
+  var value = _state.get(binding.visible)
+  if value == null:
+   control.visible = true
+  elif value is bool:
+   control.visible = value
+  elif _number(value):
+   control.visible = value != 0
+  elif value is String:
+   control.visible = not value.is_empty()
+  else:
+   control.visible = false
+
+func _register_binding(item: Dictionary, control: Control) -> void:
+ var binding: Dictionary = item.get("bind", {})
+ if binding.is_empty(): return
+ var entry = {"control": weakref(control), "bind": binding, "width": item.layout.width}
+ var keys = {}
+ if binding.has("text"):
+  for result in _pattern.search_all(binding.text): keys[result.get_string(1)] = true
+ for field in ["width", "visible"]:
+  if binding.has(field): keys[binding[field]] = true
+ for key in keys:
+  if not _bindings.has(key): _bindings[key] = []
+  _bindings[key].append(entry)
+ _apply_binding(entry)
+
+
+func load_document(data: Variant) -> Control:
+ error = ""
+ if not data is Dictionary or not data.has_all(["version", "name", "viewport", "root"]) or data.version != 1 or not data.name is String or not data.viewport is Dictionary or not data.viewport.has_all(["width", "height"]) or not _number(data.viewport.width) or not _number(data.viewport.height):
+  error = "Invalid document"
+  return null
+ if not data.root is Dictionary or data.root.get("kind") != "panel":
+  error = "Root must be a panel"
+  return null
+ var ids = {}
+ var stack = [data.root]
+ while not stack.is_empty():
+  var item = stack.pop_back()
+  if not _validate(item, ids):
+   return null
+  var children = item.get("children", [])
+  for child in children:
+   stack.push_back(child)
+ _bindings.clear()
+ var root: Control = _make(data.root)
+ var pending = [[data.root, root]]
+ while not pending.is_empty():
+  var pair = pending.pop_back()
+  for child in pair[0].get("children", []):
+   var control: Control = _make(child)
+   pair[1].add_child(control)
+   pending.push_back([child, control])
+ return root
+
+func _number(value: Variant) -> bool:
+ return value is int or value is float
+
+func _validate(item: Variant, ids: Dictionary) -> bool:
+ if not item is Dictionary or not item.has_all(["id", "kind", "layout"]) or not item.id is String or item.id.is_empty() or ids.has(item.id) or not item.kind in ["panel", "grid", "label", "button", "icon"] or not item.layout is Dictionary or not item.layout.has_all(["x", "y", "width", "height"]):
+  error = "Invalid node"
+  return false
+ for key in ["x", "y", "width", "height"]:
+  if not _number(item.layout[key]):
+   error = "Invalid layout"
+   return false
+ if item.kind in ["label", "button"] and (not item.has("text") or not item.text is String):
+  error = "Missing text"
+  return false
+ if item.kind == "icon" and (not item.has("icon") or not item.icon is String):
+  error = "Missing icon"
+  return false
+ if not item.get("children", []) is Array or not item.get("style", {}) is Dictionary or not item.get("events", {}) is Dictionary:
+  error = "Invalid node fields"
+  return false
+ var binding = item.get("bind", {})
+ if not binding is Dictionary:
+  error = "Invalid binding"
+  return false
+ for field in ["text", "width", "visible"]:
+  if binding.has(field) and not binding[field] is String:
+   error = "Invalid binding field"
+   return false
+ if binding.has("text") and not item.kind in ["label", "button"]:
+  error = "Text binding requires label or button"
+  return false
+ var style = item.get("style", {})
+ for key in ["background", "color"]:
+  if style.has(key) and (not style[key] is String or not (style[key].length() == 7 or style[key].length() == 9) or not style[key].begins_with("#") or not Color.html_is_valid(style[key])):
+   error = "Invalid color"
+   return false
+ if style.has("fontSize") and not _number(style.fontSize):
+  error = "Invalid font size"
+  return false
+ if item.get("events", {}).has("click") and not item.events.click is String:
+  error = "Invalid event"
+  return false
+ ids[item.id] = true
+ return true
+
+func _make(item: Dictionary) -> Control:
+ var control: Control
+ match item.kind:
+  "label":
+   control = Label.new()
+   control.text = item.text
+  "button":
+   control = Button.new()
+   control.text = item.text
+   if item.get("events", {}).has("click"):
+    control.pressed.connect(_clicked.bind(item.events.click, item.id))
+  _:
+   control = ColorRect.new()
+   control.color = Color.TRANSPARENT
+ control.name = item.id.validate_node_name()
+ control.set_meta("uil_id", item.id)
+ control.clip_contents = false
+ if not control is Button:
+  control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ control.position = Vector2(item.layout.x, item.layout.y)
+ control.size = Vector2(item.layout.width, item.layout.height)
+ var style = item.get("style", {})
+ if control is ColorRect and style.has("background"):
+  control.color = Color(style.background)
+ if control is Button and style.has("background"):
+  var box = StyleBoxFlat.new()
+  box.bg_color = Color(style.background)
+  for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+   control.add_theme_stylebox_override(state, box)
+ if style.has("color"):
+  control.add_theme_color_override("font_color", Color(style.color))
+ if style.has("fontSize"):
+  control.add_theme_font_size_override("font_size", int(style.fontSize))
+ _register_binding(item, control)
+ return control
+
+func _clicked(event_name: String, node_id: String) -> void:
+ print("UIL event: ", event_name, " (", node_id, ")")
+ uil_event.emit(event_name, node_id)
