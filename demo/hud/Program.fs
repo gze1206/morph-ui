@@ -9,7 +9,7 @@ let create () =
     let picture name w h = panel w h [] |> image (asset name)
     let root =
         panel 1920. 1080. [
-            picture "hero-portrait" 125. 125. |> named "portrait" |> position 20. 20.
+            picture "hero-portrait" 132.35 125. |> named "portrait" |> position 20. 20.
             panel 520. 180. [
                 picture "health-bar" 500. 160. |> named "health-frame" |> slice (70., 75., 70., 75.)
                 picture "health-fill" 345. 28. |> named "health-fill" |> slice (10., 9., 10., 9.) |> bindWidth "hpRatio" |> position 78. 62.

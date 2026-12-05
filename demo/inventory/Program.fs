@@ -1,3 +1,5 @@
+module Inventory
+
 open System
 open System.IO
 open Morph.Core
@@ -5,7 +7,7 @@ open Morph.Core.UI
 open Morph.Core.Builders
 
 let columns = 10
-let slotSize = 64.
+let slotSize = 80.
 let spacing = 6.
 // 정렬 버튼 이벤트는 sort:name, sort:quantity, sort:rarity 규약을 따른다.
 let sortOptions = ["이름순"; "수량순"]
@@ -14,7 +16,10 @@ let slotColor = "#30394A"
 let grades = [| "일반", "#CDD4DF"; "희귀", "#4AAEFF"; "영웅", "#C57CFF" |]
 let itemNames = [| "철검"; "체력 물약"; "방패"; "마법 반지" |]
 
-let inventory columns count =
+let inventoryWithSize slotSize columns count =
+    if slotSize < 24. then invalidArg "slotSize" "24 이상이어야 한다"
+    let iconSize = if slotSize >= 80. then 64. elif slotSize >= 40. then 32. else 16.
+    let iconInset = (slotSize - iconSize) / 2.
     let buttons =
         sortOptions
         |> List.mapi (fun index text ->
@@ -26,14 +31,16 @@ let inventory columns count =
 
     let slots =
         [ for i in 0 .. count - 1 do
-            let icon = Morph.Core.UI.panel 46. 46. [] |> named "icon" |> bindImage ("slotIcon" + string i) |> position 9. 9.
-            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> slice (32., 32., 32., 32.) |> bindImage ("slotFrame" + string i)
+            let icon = Morph.Core.UI.panel iconSize iconSize [] |> named "icon" |> bindImage ("slotIcon" + string i) |> position iconInset iconInset
+            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> image "../games/assets/ui/rarity/common.png" |> slice (32., 32., 32., 32.) |> bindImage ("slotFrame" + string i)
             yield { button slotSize slotSize "" ("inventory.select." + string i) with children = [icon; frame] }
                   |> named ("slot-" + string i)
                   |> background slotColor ]
     let slotGrid = grid columns slotSize slotSize spacing spacing slots
     let root =
         columnPanel 18. [
+            Morph.Core.UI.panel 1. 75. [] |> named "frame-header-space"
+            label 250. 32. "인벤토리" |> named "title" |> color "#FFE5A0" |> fontSize 24.
             (Morph.Core.UI.panel 0. 0. (wrap (max 110. (float columns * (slotSize + spacing) - spacing)) spacing spacing buttons) |> sizing Hug Hug |> named "sort-options")
             label 250. 25. "" |> named "sort-direction" |> bindText "{sortLabel}"
             rowPanel spacing [
@@ -44,6 +51,8 @@ let inventory columns count =
         ] |> inset 20. |> background backgroundColor |> image "../games/assets/ui/inventory.png" |> slice (85., 120., 85., 110.)
     let measured = document "inventory" 10000. 10000. root
     { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
+
+let inventory columns count = inventoryWithSize slotSize columns count
 
 [<EntryPoint>]
 let main args =

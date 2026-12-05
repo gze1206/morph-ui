@@ -148,3 +148,22 @@ let ``fill weights and percent resolve from available parent size`` () =
     let resolved = document "percent" 200. 100. percent
     Assert.Equal(100., resolved.root.children[0].layout.width)
     Assert.Equal(25., resolved.root.children[0].layout.height)
+
+[<Fact>]
+let ``inventory icons remain centered inside slots for supported sizes`` () =
+    for columns in [3; 6; 10; 12] do
+        for size in [48.; 80.; 96.] do
+            let doc = Inventory.inventoryWithSize size columns 24
+            let rec flatten n = seq { yield n; for child in n.children do yield! flatten child }
+            let grid = flatten doc.root |> Seq.find (fun n -> n.kind = "grid")
+            Assert.Equal(columns, grid.grid.columns)
+            for slot in grid.children do
+                let icon = slot.children[0]
+                let frame = slot.children[1]
+                Assert.Equal(size, frame.layout.width)
+                Assert.Equal(size, frame.layout.height)
+                Assert.True(icon.layout.x >= 0. && icon.layout.y >= 0.)
+                Assert.True(icon.layout.x + icon.layout.width <= size && icon.layout.y + icon.layout.height <= size)
+                Assert.Equal(size / 2., icon.layout.x + icon.layout.width / 2.)
+                Assert.Equal(size / 2., icon.layout.y + icon.layout.height / 2.)
+                Assert.Contains(icon.layout.width, [|16.; 32.; 64.|])

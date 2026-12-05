@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\demo\hud\hud.fsproj" />
+    <ProjectReference Include="..\..\demo\inventory\inventory.fsproj" />
     <ProjectReference Include="..\..\src\Morph.Core\Morph.Core.fsproj" />
   </ItemGroup>
 
