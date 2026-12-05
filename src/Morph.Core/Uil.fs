@@ -42,7 +42,9 @@ type Binding =
       [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
       width: string
       [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
-      visible: string }
+      visible: string
+      [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
+      image: string }
 
 type Size = Fixed of float | Hug | Fill of float | Percent of float
 

@@ -32,9 +32,10 @@ module UI =
         { node with style = { node.style with imageSlice = [| left; top; right; bottom |] } }
     let tint value node = { node with style = { node.style with imageTint = value } }
     let private binding node =
-        if isNull (box node.bind) then { text = null; width = null; visible = null }
+        if isNull (box node.bind) then { text = null; width = null; visible = null; image = null }
         else node.bind
     let bindText value node = { node with bind = { binding node with text = value } }
+    let bindImage value node = { node with bind = { binding node with image = value } }
     let bindWidth value node = { node with bind = { binding node with width = value } }
     let bindVisible value node = { node with bind = { binding node with visible = value } }
     let size width height node = { node with layout = { node.layout with width = width; height = height }; spec = { node.spec with width = Fixed width; height = Fixed height } }
@@ -90,6 +91,8 @@ module Builders =
         member _.Tint(node, value) = UI.tint value node
         [<CustomOperation("bindText")>]
         member _.BindText(node, value) = UI.bindText value node
+        [<CustomOperation("bindImage")>]
+        member _.BindImage(node, value) = UI.bindImage value node
         [<CustomOperation("bindWidth")>]
         member _.BindWidth(node, value) = UI.bindWidth value node
         [<CustomOperation("bindVisible")>]

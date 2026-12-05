@@ -40,6 +40,19 @@ func _apply_binding(entry: Dictionary) -> void:
   var value = _state.get(binding.width)
   var ratio = clampf(float(value), 0.0, 1.0) if _number(value) else 1.0
   control.size.x = entry.width * ratio
+ if binding.has("image"):
+  var value = _state.get(binding.image, "")
+  var style: Dictionary = entry.style.duplicate()
+  if value is String and not value.is_empty():
+   var path: String = value if value.is_absolute_path() else asset_base.path_join(value)
+   var probe := Image.new()
+   if FileAccess.file_exists(path) and probe.load(path) == OK:
+    style["image"] = value
+   else:
+    push_warning("UIL bound image could not be loaded: " + path)
+  var existing = control.get_node_or_null("UILImage")
+  if existing != null: existing.free()
+  if style.has("image") and not style.image.is_empty(): _add_image(control, style)
  if binding.has("visible"):
   var value = _state.get(binding.visible)
   if value == null:
@@ -56,11 +69,11 @@ func _apply_binding(entry: Dictionary) -> void:
 func _register_binding(item: Dictionary, control: Control) -> void:
  var binding: Dictionary = item.get("bind", {})
  if binding.is_empty(): return
- var entry = {"control": weakref(control), "bind": binding, "width": item.layout.width}
+ var entry = {"control": weakref(control), "bind": binding, "width": item.layout.width, "style": item.get("style", {})}
  var keys = {}
  if binding.has("text"):
   for result in _pattern.search_all(binding.text): keys[result.get_string(1)] = true
- for field in ["width", "visible"]:
+ for field in ["width", "visible", "image"]:
   if binding.has(field): keys[binding[field]] = true
  for key in keys:
   if not _bindings.has(key): _bindings[key] = []
@@ -120,7 +133,7 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
  if not binding is Dictionary:
   error = "Invalid binding"
   return false
- for field in ["text", "width", "visible"]:
+ for field in ["text", "width", "visible", "image"]:
   if binding.has(field) and not binding[field] is String:
    error = "Invalid binding field"
    return false

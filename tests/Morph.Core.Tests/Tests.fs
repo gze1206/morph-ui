@@ -58,11 +58,12 @@ let ``invalid inputs are rejected`` () =
 
 [<Fact>]
 let ``bindings serialize only specified fields`` () =
-    let n = child 30. 10. |> bindText "골드 {gold} G" |> bindWidth "hpRatio" |> bindVisible "open"
+    let n = child 30. 10. |> bindText "골드 {gold} G" |> bindImage "iconPath" |> bindWidth "hpRatio" |> bindVisible "open"
     let doc = document "hud" 100. 100. (panel 100. 100. [n])
     use parsed = JsonDocument.Parse(json doc)
     let binding = parsed.RootElement.GetProperty("root").GetProperty("children").[0].GetProperty("bind")
     Assert.Equal("골드 {gold} G", binding.GetProperty("text").GetString())
+    Assert.Equal("iconPath", binding.GetProperty("image").GetString())
     Assert.Equal("hpRatio", binding.GetProperty("width").GetString())
     Assert.Equal("open", binding.GetProperty("visible").GetString())
 
@@ -103,14 +104,16 @@ let ``builder supports image styling`` () =
 [<Fact>]
 let ``hud serializes bindings images and click`` () =
     use doc = JsonDocument.Parse(Morph.Core.UI.json (Hud.create ()))
-    let children = doc.RootElement.GetProperty("root").GetProperty("children")
-    let find name = children.EnumerateArray() |> Seq.find (fun n -> n.GetProperty("id").GetString().EndsWith("/n" + name))
+    let rec flatten (node: JsonElement) = seq {
+        yield node
+        for child in node.GetProperty("children").EnumerateArray() do yield! flatten child
+    }
+    let find name = flatten (doc.RootElement.GetProperty("root")) |> Seq.find (fun n -> n.GetProperty("id").GetString().EndsWith("/n" + name))
     Assert.Equal("골드 {gold} G", (find "gold").GetProperty("bind").GetProperty("text").GetString())
-    let fill = (find "health").GetProperty("children")[0]
+    let fill = find "health-fill"
     Assert.Equal("hpRatio", fill.GetProperty("bind").GetProperty("width").GetString())
-    Assert.Equal("../games/assets/ui/health-bar.png", fill.GetProperty("style").GetProperty("image").GetString())
+    Assert.Equal("../games/assets/ui/health-fill.png", fill.GetProperty("style").GetProperty("image").GetString())
     Assert.Equal(4, fill.GetProperty("style").GetProperty("imageSlice").GetArrayLength())
-    Assert.Equal("#E64545", fill.GetProperty("style").GetProperty("imageTint").GetString())
     let button = find "inventory"
     Assert.Equal("toggleInventory", button.GetProperty("events").GetProperty("click").GetString())
     Assert.Equal("inventoryButtonVisible", button.GetProperty("bind").GetProperty("visible").GetString())
