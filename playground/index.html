@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Morph UI 플레이그라운드</title><link rel="stylesheet" href="/playground/style.css"></head>
+<body>
+<header><div><span class="eyebrow">MORPH UI / PLAYGROUND</span><h1>상상을 화면으로</h1><p>코드를 바꾸고, 게임 UI가 달라지는 모습을 확인해 보세요.</p></div><span class="badge">LIVE PREVIEW</span></header>
+<main>
+<section class="prompt card"><div><span class="step">01</span><strong>AI에게 변경 요청</strong><p id="ai-status">AI 연결 상태를 확인하고 있습니다.</p></div><div class="prompt-actions"><input id="instruction" placeholder="칸을 6열로 줄이고, 정렬 기준에 등급별 정리를 추가해줘"><button id="ask">변경안 만들기 <span>↗</span></button><button id="demo" class="secondary">시연용 고정 패치</button></div><small>고정 패치는 AI 결과가 아닌 미리 작성된 변경안입니다.</small></section>
+<div class="workspace"><section class="card editor"><div class="panel-head"><div><span class="step">02</span><strong>F# 코드</strong></div><button id="save" class="secondary">저장하고 반영</button></div><textarea id="source" spellcheck="false" aria-label="F# 코드 편집기"></textarea><div class="foot">Program.fs <span>편집 후 저장하면 미리보기에 반영됩니다</span></div></section>
+<section class="card preview"><div class="panel-head"><div><span class="step">03</span><strong>라이브 미리보기</strong></div><span class="live">● LIVE</span></div><div id="preview"><div class="loading">미리보기를 불러오는 중입니다.</div></div><div class="foot">THREE.JS <span>인벤토리 · 100칸</span></div></section></div>
+<section class="card diagnostics"><div class="panel-head"><div><span class="step">04</span><strong>진단</strong></div><span id="state">준비 중</span></div><pre id="diagnostics">렌더링을 준비하고 있습니다.</pre></section>
+</main>
+<dialog id="review"><div class="dialog-head"><div><span class="eyebrow">변경안 미리보기</span><h2 id="review-title">적용 전 변경 내용을 확인하세요</h2></div><button id="close" class="icon" aria-label="닫기">×</button></div><p>빨간색은 삭제, 초록색은 추가된 코드입니다.</p><pre id="diff"></pre><div class="dialog-actions"><button id="cancel" class="secondary">취소</button><button id="apply">편집기에 적용</button></div></dialog>
+<script type="module" src="/playground/app.js"></script></body></html>

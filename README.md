@@ -32,6 +32,7 @@ dotnet watch run --project demo/inventory -- 100 out/inventory.json
 `Morph.Core.Builders`의 `ui`와 `panel` 계산 표현식으로 화면을 중첩해 작성한다. `named`는 부모 안에서 이름을 이용해 ID를 만들며, 이름이 없는 노드는 형제 인덱스를 이용한다. 같은 부모에서 이름이 중복되면 오류가 발생한다. `bindText`, `bindWidth`, `bindVisible`은 런타임이 사용할 상태 바인딩을 선언하며, 상태 계산은 호스트가 담당한다.
 
 핵심 테스트는 `dotnet test tests/Morph.Core.Tests`로 실행한다. watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다.
+
 ## UXML 출력
 
 .NET 10 SDK로 `dotnet run --project src/Morph.Emit.Uxml -- input.json output.uxml output.uss events.json bindings.json`을 실행한다. 생성된 USS는 Unity에서 별도로 연결한다. 위치와 크기는 인라인 스타일에 기록하고 같은 색과 글자 크기 조합은 트리에서 처음 등장한 순서로 `morph-style-N` 클래스를 공유한다. 아이콘은 자리표시자다.
@@ -61,3 +62,14 @@ static void ConnectEvents(VisualElement root, Dictionary<string, string> events,
 [Unity UXML 문서](https://docs.unity3d.com/es/current/Manual/UIE-WritingUXMLTemplate.html)는 `UnityEngine.UIElements`를 접두사에 연결해 `Button` 등 런타임 요소를 지정하는 방식을 설명한다. 출력의 `xmlns:ui="UnityEngine.UIElements"`와 `ui:Button`, `ui:Label`은 이 규칙을 따른다. [사용자 정의 속성 문서](https://docs.unity.com/en-us/engine/6000.6/manual/best-practice-guides/bpg-uiad-index/custom-controls)는 사용자 정의 컨트롤의 속성을 명시적으로 노출하는 방식을 설명하므로 임의의 `data-event` 속성 대신 사이드카를 사용한다. Unity에서 파일을 열거나 이벤트와 바인딩을 실행해 보지는 못했다.
 
 `dotnet test tests/Morph.Emit.Uxml.Tests`로 전체 골든 출력을 검증한다. 인벤토리 입력은 core의 `samples/inventory-100.json`에서 그리드 자식 20개만 남긴 샘플이다.
+
+## 웹 플레이그라운드
+
+Node.js와 .NET 10 SDK가 설치된 환경에서 저장소 루트의 다음 명령으로 실행한다.
+
+```sh
+node playground/server.js
+```
+
+브라우저에서 http://127.0.0.1:4173 을 열어 F# 코드를 편집하고 저장하면 임시 사본을 컴파일해 UIL을 검증한 뒤 원본과 미리보기에 반영한다. 신뢰할 수 있는 코드만 실행한다. AI 편집을 사용하려면 서버를 실행하는 환경에 `OPENAI_API_KEY`를 설정한다. 선택적으로 `MORPH_AI_MODEL`로 모델을 지정하며 기본값은 `gpt-6.2-astra`다. AI가 없는 경우 시연용 고정 패치로 동일한 변경안을 확인할 수 있다. AI 변경안은 diff 확인 후 편집기에 적용되며 별도로 저장해야 한다. 시도 결과는 키와 코드 없이 `playground/attempts.jsonl`에 기록한다. 테스트는 `cd playground && npm test`로 실행한다.
+
