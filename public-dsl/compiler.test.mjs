@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { validateUil } from '../runtimes/threejs/uil-loader.js';
 import { compileDsl } from './compiler.mjs';
 
 test('GH-5 AC-1 emits UIL v1 with ordered children, layout, click and binding', () => {
@@ -41,3 +43,17 @@ test('GH-5 AC-1 reports the UTF-16 offset and line and column of an invalid prop
   assert.equal(result.diagnostics[0].code, 'invalid-value');
   assert.deepEqual(result.diagnostics[0].position, { offset: source.indexOf('"bad"'), line: 3, column: 16 });
 });
+
+const fixtures = new URL('../tests/fixtures/', import.meta.url);
+const cases = JSON.parse(readFileSync(new URL('uil-v1/cases.json', fixtures), 'utf8'));
+for (const id of ['inventory', 'hud']) {
+  test('GH-5 AC-2 matches the shared UIL v1 ' + id + ' fixture', () => {
+    const example = new URL('./examples/' + id + '.morph', import.meta.url);
+    assert.ok(existsSync(example), 'The ' + id + ' DSL example is required');
+    const fixture = cases.find(entry => entry.id === id);
+    const expected = JSON.parse(readFileSync(new URL(fixture.path, fixtures), 'utf8'));
+    const result = compileDsl(readFileSync(example, 'utf8'));
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.deepEqual(validateUil(result.document), expected);
+  });
+}
