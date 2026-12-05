@@ -1,0 +1,103 @@
+:root {
+  color-scheme: dark;
+  --page: #0e1618;
+  --pane: #182224;
+  --ink: #ecf2ee;
+  --muted: #b9c8c4;
+  --panel-border: #425651;
+  --control: #243331;
+  --control-border: #849a92;
+  --editor: #0f191b;
+  --editor-ink: #e1f4ea;
+  --focus: #ffc478;
+  color: var(--ink);
+  background: var(--page);
+  font: 100%/1.5 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #eef3f0;
+    --pane: #ffffff;
+    --ink: #142521;
+    --muted: #3d5850;
+    --panel-border: #a8bab1;
+    --control: #e2ece7;
+    --control-border: #617970;
+    --editor: #f6faf8;
+    --editor-ink: #18332a;
+    --focus: #984316;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 100rem; margin: auto; padding: clamp(1rem, 3vw, 3rem); }
+h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.4rem); }
+header p { margin: 0.4rem 0 1.5rem; color: var(--muted); }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+button, select {
+  min-height: 2.75rem;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--control-border);
+  border-radius: 0.4rem;
+  background: var(--control);
+  color: inherit;
+  font: inherit;
+}
+
+button:enabled, select { cursor: pointer; }
+button.primary { color: #081d17; background: #a2e0c4; }
+button:disabled { opacity: 0.55; cursor: default; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.workspace { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+  border: 1px solid var(--panel-border);
+  border-radius: 0.65rem;
+  background: var(--pane);
+}
+.pane label, .pane h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+
+textarea {
+  width: 100%;
+  min-height: 25rem;
+  flex: 1;
+  padding: 0.75rem;
+  resize: vertical;
+  border: 1px solid var(--control-border);
+  border-radius: 0.3rem;
+  background: var(--editor);
+  color: var(--editor-ink);
+  font: 0.9rem/1.6 ui-monospace, monospace;
+  tab-size: 2;
+}
+
+#preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #10191b;
+  border: 1px solid var(--panel-border);
+}
+#preview canvas { display: block; width: 100%; height: 100%; }
+.result { color: var(--muted); min-height: 1.5em; overflow-wrap: anywhere; }
+
+@media (max-width: 55rem) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  textarea { min-height: 18rem; }
+}
