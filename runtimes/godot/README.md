@@ -8,6 +8,37 @@ Godot 4에서 실행한다. 캐시가 없는 최초 실행 시 `godot --headless
 
 이미지의 상대 경로는 로더의 `asset_base`를 기준으로 해석한다. 실행 프로그램에서는 `--asset-base=/에셋/경로`로 지정하며 기본값은 `res://`다. 이미지가 없으면 배경색을 유지하고 경고한다. `imageSlice`는 왼쪽, 위, 오른쪽, 아래 순서의 원본 픽셀 경계다. 이미지 점검은 `godot --headless --path runtimes/godot --script res://tests/test_images.gd`로 실행한다.
 
+## 에디터에서 씬 생성
+
+Godot 에디터에서 `runtimes/godot` 프로젝트를 연다. 프로젝트 설정의 **플러그인**에서 **Morph UIL Scene**을 활성화한다. **프로젝트 → 도구 → Generate Scene from UIL…**에서 신뢰하는 로컬 UIL JSON을 선택하고 프로젝트 안에 `.tscn`으로 저장한다. 상대 이미지 경로는 선택한 JSON의 디렉터리를 기준으로 해석한다.
+
+씬이 에디터에서 열리면 각 Control의 배치와 속성을 편집할 수 있다. 열려 있는 씬을 같은 경로에 다시 생성하려면 미저장 편집을 버려도 되는지 확인한다. 실행 취소나 다시 실행 기록이 있는 씬은 열린 상태에서 교체할 수 없으므로, 다른 경로를 선택하거나 편집을 저장하고 씬을 닫은 뒤 다시 생성한다.
+
+생성한 씬은 정적 텍스처와 UIL 선언을 포함하므로 JSON 없이 다시 열 수 있다. 절대 이미지 경로는 JSON 디렉터리 밖의 로컬 파일도 가리킬 수 있으며, 로드한 픽셀은 `.tscn`에 포함된다. 생성한 씬을 공유할 때는 포함한 이미지도 함께 배포된다. 별도 프로젝트에서 에디터 도구를 사용하려면 `addons/morph_uil_scene`과 `uil_loader.gd`를 프로젝트 루트 아래 같은 위치에 둔다.
+
+클릭과 상태를 연결하려면 생성한 씬을 인스턴스화하고 인스턴스마다 새 로더를 만든다. 호스트는 씬을 사용하는 동안 해당 로더를 멤버 변수에 보관한다. 아래 예에서 `generated_uil.tscn`은 저장한 씬의 경로다.
+
+```gdscript
+const UilLoader = preload("res://uil_loader.gd")
+const GeneratedUi = preload("res://generated_uil.tscn")
+var ui_loader = UilLoader.new()
+
+func _ready() -> void:
+	var ui := GeneratedUi.instantiate() as Control
+	ui_loader.asset_base = "res://ui_assets"
+	add_child(ui)
+	if not ui_loader.bind_scene(ui):
+		push_error(ui_loader.error)
+		return
+	ui_loader.uil_event.connect(_on_uil_event)
+	ui_loader.set_state({"gold": 42, "hpRatio": 0.5})
+
+func _on_uil_event(event_name: String, node_id: String) -> void:
+	print(event_name, " ", node_id)
+```
+
+`asset_base`는 실행 중 상태로 공급하는 이미지 경로에 적용한다. 상태 이미지가 비어 있거나 로드에 실패하면 씬에 저장된 정적 이미지로 돌아간다. `uil_id` 메타데이터는 에디터의 노드 이름과 별개로 논리 ID를 보존한다. 저장·재개방 및 인스턴스 격리는 `godot --headless --path runtimes/godot --script res://tests/test_tool_time_scene.gd`로 점검한다.
+
 ## 인벤토리 아틀라스
 
 Godot 4.5.1에서 `games/assets/manifest.json`에 등록된 인벤토리 패널, 버튼, 아이템 아이콘, 등급 배경을 패킹한다. 높이와 너비의 내림차순으로 정렬하고, 크기가 같으면 논리 ID 순으로 배치한다. 최대 1024×1024 페이지에 회전 없이 행 단위로 배치한다. 각 영역 둘레에는 원본 가장자리 픽셀을 1픽셀 복제한다. sRGB로 해석하는 RGBA8 페이지를 최근접 필터로 샘플링하며 밉맵은 사용하지 않는다. 지원하지 않는 PNG는 ID와 이유를 출력하고 팩에서 제외한다.

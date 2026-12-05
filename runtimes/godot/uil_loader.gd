@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 
 signal uil_event(event_name: String, node_id: String)
@@ -7,6 +8,7 @@ var _state: Dictionary = {}
 var _bindings: Dictionary = {}
 var _pattern := RegEx.new()
 var _asset_resolver
+var _scene_root: WeakRef
 
 func _init() -> void:
  _pattern.compile("\\{([^{}]+)\\}")
@@ -54,18 +56,7 @@ func _apply_binding(entry: Dictionary) -> void:
   var ratio = clampf(float(value), 0.0, 1.0) if _number(value) else 1.0
   control.size.x = entry.width * ratio
  if binding.has("image"):
-  var value = _state.get(binding.image, "")
-  var style: Dictionary = entry.style
-  var image := {}
-  if value is String and not value.is_empty():
-   image = _load_image(value)
-   if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
-  var existing = control.get_node_or_null("UILImage")
-  if existing != null: existing.free()
-  if not image.is_empty():
-   _attach_image(control, style, image)
-  elif style.has("image") and not style.image.is_empty():
-   _add_image(control, style)
+  _apply_image_binding(control, entry)
  if binding.has("visible"):
   var value = _state.get(binding.visible)
   if value == null:
@@ -79,10 +70,29 @@ func _apply_binding(entry: Dictionary) -> void:
   else:
    control.visible = false
 
-func _register_binding(item: Dictionary, control: Control) -> void:
- var binding: Dictionary = item.get("bind", {})
+func _apply_image_binding(control: Control, entry: Dictionary) -> void:
+ var value = _state.get(entry.bind.image, "")
+ var style: Dictionary = entry.style
+ var image := {}
+ if value is String and not value.is_empty():
+  image = _load_image(value)
+  if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
+ var existing = _find_uil_image(control)
+ if image.is_empty() and entry.has("packed_image"):
+  image = entry.packed_image
+  if existing != null and not image.is_empty() and existing.texture == image.texture:
+   return
+ if existing != null: existing.free()
+ if not image.is_empty():
+  _attach_image(control, style, image)
+ elif style.has("image") and not style.image.is_empty():
+  _add_image(control, style)
+
+func _register_binding(declaration: Dictionary, control: Control) -> void:
+ var binding: Dictionary = declaration.get("bind", {})
  if binding.is_empty(): return
- var entry = {"control": weakref(control), "bind": binding, "width": item.layout.width, "style": item.get("style", {})}
+ var entry := declaration.duplicate()
+ entry.control = weakref(control)
  var keys = {}
  if binding.has("text"):
   for result in _pattern.search_all(binding.text): keys[result.get_string(1)] = true
@@ -93,9 +103,63 @@ func _register_binding(item: Dictionary, control: Control) -> void:
   _bindings[key].append(entry)
  _apply_binding(entry)
 
-
-func load_document(data: Variant) -> Control:
+func bind_scene(root: Control) -> bool:
  error = ""
+ if not is_instance_valid(root) or not root.get_meta("uil_scene", false):
+  error = "Expected a generated UIL scene"
+  return false
+ if _scene_root != null and _scene_root.get_ref() != null:
+  if _scene_root.get_ref() == root: return true
+  error = "This loader is already attached to a UIL scene instance"
+  return false
+ var controls: Array[Control] = []
+ var pending: Array[Node] = [root]
+ while not pending.is_empty():
+  var node: Node = pending.pop_back()
+  if node is Control and node.has_meta("uil_id"):
+   if not _validate_scene_declaration(node):
+    error = "Invalid saved UIL declaration on node " + String(node.name)
+    return false
+   controls.append(node)
+  for child in node.get_children():
+   if child.owner == root: pending.push_back(child)
+ _scene_root = weakref(root)
+ _bindings.clear()
+ for control in controls:
+  if control is Button and control.has_meta("uil_click"):
+   control.pressed.connect(_clicked.bind(control.get_meta("uil_click"), control.get_meta("uil_id")))
+  if control.has_meta("uil_binding"):
+   var declaration: Dictionary = control.get_meta("uil_binding").duplicate()
+   if declaration.bind.has("image"):
+    var original := _find_uil_image(control)
+    var packed_image := {}
+    if original is NinePatchRect:
+     packed_image = {"texture": original.texture, "region": original.region_rect}
+    elif original is TextureRect:
+     packed_image = {"texture": original.texture}
+    declaration.packed_image = packed_image
+   _register_binding(declaration, control)
+ return true
+
+func _validate_scene_declaration(control: Control) -> bool:
+ var id = control.get_meta("uil_id")
+ if not id is String or id.is_empty(): return false
+ if control.has_meta("uil_click") and (not control is Button or not control.get_meta("uil_click") is String):
+  return false
+ if not control.has_meta("uil_binding"): return true
+ var declaration = control.get_meta("uil_binding")
+ if not declaration is Dictionary or not declaration.has_all(["bind", "width", "style"]):
+  return false
+ if not _number(declaration.width) or not is_finite(declaration.width) or not declaration.style is Dictionary:
+  return false
+ return _validate_binding(declaration.bind, control is Label or control is Button) and _validate_style(declaration.style)
+
+
+func load_document(data: Variant, for_scene: bool = false) -> Control:
+ error = ""
+ if _scene_root != null and _scene_root.get_ref() != null:
+  error = "This loader is already attached to a UIL scene instance"
+  return null
  if not data is Dictionary or not data.has_all(["version", "name", "viewport", "root"]) or data.version != 1 or not data.name is String or not data.viewport is Dictionary or not data.viewport.has_all(["width", "height"]) or not _number(data.viewport.width) or not _number(data.viewport.height):
   error = "Invalid document"
   return null
@@ -115,12 +179,13 @@ func load_document(data: Variant) -> Control:
   for child in children:
    stack.push_back(child)
  _bindings.clear()
- var root: Control = _make(data.root)
+ var root: Control = _make(data.root, for_scene)
+ if for_scene: root.set_meta("uil_scene", true)
  var pending = [[data.root, root]]
  while not pending.is_empty():
   var pair = pending.pop_back()
   for child in pair[0].get("children", []):
-   var control: Control = _make(child)
+   var control: Control = _make(child, for_scene)
    pair[1].add_child(control)
    pending.push_back([child, control])
  return root
@@ -145,7 +210,17 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
  if not item.get("children", []) is Array or not item.get("style", {}) is Dictionary or not item.get("events", {}) is Dictionary:
   error = "Invalid node fields"
   return false
- var binding = item.get("bind", {})
+ if not _validate_binding(item.get("bind", {}), item.kind in ["label", "button"]):
+  return false
+ if not _validate_style(item.get("style", {})):
+  return false
+ if item.get("events", {}).has("click") and not item.events.click is String:
+  error = "Invalid event"
+  return false
+ ids[item.id] = true
+ return true
+
+func _validate_binding(binding: Variant, text_supported: bool) -> bool:
  if not binding is Dictionary:
   error = "Invalid binding"
   return false
@@ -153,10 +228,12 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
   if binding.has(field) and not binding[field] is String:
    error = "Invalid binding field"
    return false
- if binding.has("text") and not item.kind in ["label", "button"]:
+ if binding.has("text") and not text_supported:
   error = "Text binding requires label or button"
   return false
- var style = item.get("style", {})
+ return true
+
+func _validate_style(style: Dictionary) -> bool:
  if style.has("clip") and not style.clip is bool:
   error = "Invalid clip"
   return false
@@ -184,13 +261,9 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
  if style.has("fontSize") and not _number(style.fontSize):
   error = "Invalid font size"
   return false
- if item.get("events", {}).has("click") and not item.events.click is String:
-  error = "Invalid event"
-  return false
- ids[item.id] = true
  return true
 
-func _make(item: Dictionary) -> Control:
+func _make(item: Dictionary, for_scene: bool) -> Control:
  var control: Control
  match item.kind:
   "label":
@@ -200,7 +273,10 @@ func _make(item: Dictionary) -> Control:
    control = Button.new()
    control.text = item.text
    if item.get("events", {}).has("click"):
-    control.pressed.connect(_clicked.bind(item.events.click, item.id))
+    if for_scene:
+     control.set_meta("uil_click", item.events.click)
+    else:
+     control.pressed.connect(_clicked.bind(item.events.click, item.id))
   _:
    control = ColorRect.new()
    control.color = Color.TRANSPARENT
@@ -233,7 +309,18 @@ func _make(item: Dictionary) -> Control:
   call_deferred("_warn_text_overflow", control, control)
  elif control is Button:
   _add_button_text(control, style)
- _register_binding(item, control)
+ if for_scene:
+  var binding: Dictionary = item.get("bind", {})
+  if not binding.is_empty():
+   var image_style := {}
+   if binding.has("image"):
+    for key in ["imageSlice", "imageTint"]:
+     if style.has(key): image_style[key] = style[key]
+   control.set_meta("uil_binding", {
+    "bind": binding, "width": item.layout.width, "style": image_style,
+   })
+ else:
+  _register_binding({"bind": item.get("bind", {}), "width": item.layout.width, "style": style}, control)
  return control
 
 func _add_button_text(button: Button, style: Dictionary) -> void:
@@ -288,6 +375,12 @@ func _add_image(control: Control, style: Dictionary) -> void:
   return
  _attach_image(control, style, image)
 
+func _find_uil_image(control: Control) -> Control:
+ for child in control.get_children():
+  if (child is TextureRect or child is NinePatchRect) and child.get_meta("uil_image", false):
+   return child
+ return null
+
 func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> void:
  var texture: Texture2D = image.texture
  var region: Rect2 = image.get("region", Rect2())
@@ -320,11 +413,13 @@ func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> vo
    for state in ["normal", "hover", "pressed", "focus", "disabled"]:
     control.add_theme_stylebox_override(state, empty)
  image_control.name = "UILImage"
+ image_control.set_meta("uil_image", true)
  image_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
  image_control.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
  if style.has("imageTint"):
   image_control.modulate = Color(style.imageTint)
  control.add_child(image_control)
+ control.move_child(image_control, 0)
  image_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _clicked(event_name: String, node_id: String) -> void:
