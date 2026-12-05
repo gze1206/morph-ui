@@ -219,6 +219,97 @@ async function mountInventoryAndHud() {
   }
 }
 
+async function replacementConformance() {
+  const fixture = await readFixture('uil-v1/replacement.json');
+  const {before, after, invalid, updates, merged, expected} = fixture;
+  const container = document.createElement('div');
+  container.style.cssText = 'width:160px;height:100px';
+  document.body.append(container);
+  const groups = [];
+  const labels = [];
+  const events = [];
+  const receive = event => events.push(event.detail);
+  const add = THREE.Scene.prototype.add;
+  const fillText = CanvasRenderingContext2D.prototype.fillText;
+  const fetchOriginal = window.fetch;
+  let resolveFetch;
+  const response = new Promise(resolve => { resolveFetch = resolve; });
+  window.fetch = async () => (await response).clone();
+  THREE.Scene.prototype.add = function (object) {
+    if (object.isGroup) groups.push(object);
+    return add.call(this, object);
+  };
+  CanvasRenderingContext2D.prototype.fillText = function (value, ...args) {
+    labels.push(value);
+    return fillText.call(this, value, ...args);
+  };
+  const options = {resolveAsset: () => null, onDiagnostic() {}};
+  let mount;
+  let built;
+  function captionRect(mesh) {
+    return [mesh.position.x - mesh.scale.x / 2, mesh.position.y - mesh.scale.y / 2,
+      mesh.scale.x, mesh.scale.y];
+  }
+  window.addEventListener('uil-event', receive);
+  try {
+    built = buildUil(after, {...options, state: {...merged, open: true}});
+    new THREE.Group().add(built.root);
+    const [x, y] = expected.inside;
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1));
+    equal(built.pick(ray), expected.newClick, 'detached build click after attaching to host');
+    equal(captionRect(built.getObjectByUilId('caption')), expected.captionRect, 'detached caption rectangle');
+    equal(labels.splice(0).includes(expected.caption), true, 'detached caption binding');
+
+    mount = mountUil(container, {...options, document: before, url: '/replacement-test'});
+    const canvas = container.querySelector('canvas');
+    function click([x, y]) {
+      const {left, top} = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+    }
+    click(expected.oldPoint);
+    equal(events.splice(0), [expected.oldClick], 'initial click');
+    for (const patch of updates) mount.setState(patch);
+    const pending = mount.refresh();
+    mount.setDocument(after);
+    equal(groups[0].parent, null, 'old tree detached');
+    equal(mount.getState(), merged, 'state before and after replacement');
+    const active = groups[1];
+    const caption = active.children.find(mesh => mesh.userData.uilId === 'caption');
+    equal(captionRect(caption), expected.captionRect, 'mounted caption rectangle');
+    equal(labels.splice(0).includes(expected.caption), true, 'mounted caption binding');
+    click(expected.inside);
+    equal(events.splice(0), [], 'replacement retains hidden state');
+
+    let message;
+    try {
+      mount.setDocument(invalid);
+    } catch (error) {
+      message = error.message;
+    }
+    equal(message, 'Invalid UIL: root', 'invalid replacement diagnostic');
+    mount.setState({open: true});
+    click(expected.inside);
+    equal(events.splice(0), [expected.newClick], 'previous tree still receives input after failure');
+    mount.setState({gold: 13});
+    equal(labels.splice(0).includes('New 13'), true, 'previous tree still binds after failure');
+
+    resolveFetch(new Response(JSON.stringify(before)));
+    await pending;
+    click(expected.inside);
+    equal(events.splice(0), [expected.newClick], 'stale refresh cannot overwrite explicit replacement');
+    equal(groups.length, 2, 'stale refresh creates no tree');
+  } finally {
+    resolveFetch(new Response(JSON.stringify(before)));
+    built?.dispose();
+    mount?.dispose();
+    window.removeEventListener('uil-event', receive);
+    window.fetch = fetchOriginal;
+    THREE.Scene.prototype.add = add;
+    CanvasRenderingContext2D.prototype.fillText = fillText;
+    container.remove();
+  }
+}
+
 function flatteningPixels() {
   const {document, outer, inner, lower, upper} = flatteningFixture();
   const manual = structuredClone(document);
@@ -355,6 +446,7 @@ for (const [name, run] of [
   ['GH-3 AC-1 shows text placed outside the UIL viewport after host translation', hostText],
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
+  ['GH-4 AC-1 keeps replacement state and preserves the active tree on failure', replacementConformance],
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
 ]) {
