@@ -109,7 +109,13 @@ export function mountUil(container, options = {}) {
   }
 
   return {
-    setDocument: renderDoc,
+    setDocument(doc, elapsed) {
+      if (disposed) return;
+      renderDoc(doc, elapsed);
+      // In-flight refreshes refer to the document used before this replacement.
+      generation++;
+      lastText = undefined;
+    },
     refresh,
     setState(partial) {
       if (!partial || typeof partial !== 'object' || Array.isArray(partial)) throw new TypeError('state must be an object');

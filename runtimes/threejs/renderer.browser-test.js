@@ -298,6 +298,14 @@ async function replacementConformance() {
     click(expected.inside);
     equal(events.splice(0), [expected.newClick], 'stale refresh cannot overwrite explicit replacement');
     equal(groups.length, 2, 'stale refresh creates no tree');
+
+    await mount.refresh();
+    click(expected.oldPoint);
+    equal(events.splice(0), [expected.oldClick], 'a new refresh can replace the document');
+    mount.setDocument(after);
+    await mount.refresh();
+    click(expected.oldPoint);
+    equal(events.splice(0), [expected.oldClick], 'last URL response is eligible after explicit replacement');
   } finally {
     resolveFetch(new Response(JSON.stringify(before)));
     built?.dispose();

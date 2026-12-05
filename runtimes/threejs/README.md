@@ -6,6 +6,8 @@
 
 반환 객체의 `setState({gold: 10, hpRatio: 0.5})`는 상태를 병합하고 영향을 받는 바인딩만 갱신한다. `getState()`는 현재 상태의 복사본을 반환한다. `bind.text`는 `{gold}`를 상태 값으로 치환하고, `bind.width`는 상태 비율로 너비를 조절하며, `bind.visible`은 노드와 자식의 표시 여부를 정한다. `bind.image`는 상태 키가 가리키는 경로로 이미지를 바꾸며 값이 없거나 로드에 실패하면 `style.image` 또는 배경색으로 대체한다. 경로는 `assetBase` 기준이며 `imageSlice`와 `imageTint`가 적용된다. 상태는 문서가 갱신되어도 유지한다. 기본 실행 화면에서는 `window.uilRuntime`으로 같은 API를 제공한다.
 
+`setDocument(document)`가 성공하면 그 전에 시작한 URL 갱신 응답을 폐기한다. 이후 시작한 URL 갱신은 다시 문서를 교체할 수 있다. 검증에 실패한 교체는 활성 트리와 그 상태를 유지한다.
+
 `style.image`는 `assetBase` 옵션 기준의 이미지 경로다. `style.imageSlice`에 원본 픽셀 단위 `[left, top, right, bottom]`을 지정하면 9-slice로 표시하며, `style.imageTint`는 색을 곱한다. 이미지 로드가 실패하면 배경색을 유지한다. 이미지에는 최근접 필터를 적용한다.
 
 ## 호스트 씬에 UIL 객체 붙이기
