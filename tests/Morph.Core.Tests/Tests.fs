@@ -114,3 +114,34 @@ let ``hud serializes bindings images and click`` () =
     let button = find "inventory"
     Assert.Equal("toggleInventory", button.GetProperty("events").GetProperty("click").GetString())
     Assert.Equal("inventoryButtonVisible", button.GetProperty("bind").GetProperty("visible").GetString())
+
+[<Fact>]
+let ``grid combinations stay within hug containers without overlap`` () =
+    for columns in 1..12 do
+        for count in 0..200 do
+            let cells = [ for _ in 1..count -> panel 32. 32. [] ]
+            let gridNode = grid columns 32. 32. 4. 4. cells
+            let root = columnPanel 5. [gridNode] |> inset 8.
+            let doc = document "test" 10000. 10000. root
+            let container = doc.root
+            let g = container.children[0]
+            Assert.True(g.layout.x + g.layout.width <= container.layout.width)
+            Assert.True(g.layout.y + g.layout.height <= container.layout.height)
+            Assert.True(container.layout.width <= doc.viewport.width && container.layout.height <= doc.viewport.height)
+            for i in 0..count-1 do
+                let a = g.children[i].layout
+                Assert.True(a.x >= 0. && a.y >= 0. && a.x + a.width <= g.layout.width && a.y + a.height <= g.layout.height)
+                for j in i+1..count-1 do
+                    let b = g.children[j].layout
+                    Assert.True(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y)
+
+[<Fact>]
+let ``fill weights and percent resolve from available parent size`` () =
+    let root = rowPanel 10. [panel 20. 10. []; panel 0. 10. [] |> sizing (Morph.Core.Fill 1.) (Morph.Core.Fixed 10.); panel 0. 10. [] |> sizing (Morph.Core.Fill 2.) (Morph.Core.Fixed 10.)] |> sizing (Morph.Core.Fixed 200.) Morph.Core.Hug
+    let doc = document "sizes" 200. 100. root
+    Assert.Equal(160. / 3., doc.root.children[1].layout.width, 8)
+    Assert.Equal(320. / 3., doc.root.children[2].layout.width, 8)
+    let percent = panel 0. 0. [panel 0. 0. [] |> sizing (Morph.Core.Percent 0.5) (Morph.Core.Percent 0.25)] |> sizing (Morph.Core.Fixed 200.) (Morph.Core.Fixed 100.)
+    let resolved = document "percent" 200. 100. percent
+    Assert.Equal(100., resolved.root.children[0].layout.width)
+    Assert.Equal(25., resolved.root.children[0].layout.height)

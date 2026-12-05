@@ -18,7 +18,7 @@ let create () =
             label 300. 36. "스테이지 1" |> named "stage" |> color "#FFFFFF" |> fontSize 24. |> bindText "스테이지 {stage}" |> position 1610. 66.
             button 120. 100. "인벤토리" "toggleInventory" |> named "inventory" |> image (asset "button") |> slice (12., 12., 12., 12.) |> color "#FFFFFF" |> bindVisible "inventoryButtonVisible" |> position 1776. 956.
             picture "corner" 32. 32. |> named "corner" |> position 1880. 1040.
-        ]
+        ] |> sizing Morph.Core.Hug Morph.Core.Hug
     document "hud" 1920. 1080. root
 
 [<EntryPoint>]

@@ -44,9 +44,17 @@ type Binding =
       [<JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)>]
       visible: string }
 
+type Size = Fixed of float | Hug | Fill of float | Percent of float
+
+type Flow = Absolute | Row of float | Column of float
+
+type LayoutSpec = { width: Size; height: Size; padding: float; flow: Flow }
+
 [<CLIMutable>]
 type Node =
-    { id: string
+    { [<JsonIgnore>]
+      spec: LayoutSpec
+      id: string
       kind: string
       layout: Layout
       style: Style

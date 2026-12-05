@@ -73,3 +73,10 @@ node playground/server.js
 
 브라우저에서 http://127.0.0.1:4173 을 열어 F# 코드를 편집하고 저장하면 임시 사본을 컴파일해 UIL을 검증한 뒤 원본과 미리보기에 반영한다. 신뢰할 수 있는 코드만 실행한다. AI 편집을 사용하려면 서버를 실행하는 환경에 `OPENAI_API_KEY`를 설정한다. 선택적으로 `MORPH_AI_MODEL`로 모델을 지정하며 기본값은 `gpt-6.2-astra`다. AI가 없는 경우 시연용 고정 패치로 동일한 변경안을 확인할 수 있다. AI 변경안은 diff 확인 후 편집기에 적용되며 별도로 저장해야 한다. 시도 결과는 키와 코드 없이 `playground/attempts.jsonl`에 기록한다. 테스트는 `cd playground && npm test`로 실행한다.
 
+### 크기와 배치
+
+기존 `panel`, `label`, `grid` API는 고정 픽셀 크기를 유지한다. `sizing width height`에 `Fixed px`, `Hug`, `Fill weight`, `Percent ratio`를 지정하고 `rowPanel gap`, `columnPanel gap`, `inset padding`으로 컨테이너를 구성한다. 내용의 크기를 안쪽부터 측정하고 부모가 할당한 공간을 바깥쪽부터 배치해 UIL에 좌표와 크기를 기록한다. Fill은 행 또는 열의 남는 주축 공간을 가중치로 나눈다. Percent는 부모 안쪽 크기에 대한 비율이다. grid는 고정 셀 크기와 열 수로 크기와 좌표를 계산한다.
+
+Hug 라벨은 UTF-16 코드 단위 수 × 글꼴 크기 × 0.6으로 폭을, 글꼴 크기 × 1.2로 높이를 추정한다(기본 글꼴 크기 16). 실제 글꼴 측정, 자동 줄바꿈과 말줄임은 지원하지 않는다. Hug 부모 안의 Fill과 Percent는 측정 시 0으로 취급하므로 이 조합은 순환 크기 계산을 하지 않는다. 고정 크기 자식이 할당 공간을 초과하면 축소하거나 클리핑하지 않는다. 스크롤 및 최대 크기 제한은 미구현이며 인벤토리 데모는 내용에 맞춰 UIL 뷰포트를 확장한다. 작은 실제 화면에서 확대된 뷰포트를 다루는 것은 런타임의 책임이다.
+
+인벤토리 실행: `dotnet run --project demo/inventory -- 20 output.json 6` (마지막 인자는 열 수이며 생략 시 10).

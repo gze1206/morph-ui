@@ -3,7 +3,8 @@ namespace Morph.Core
 module UI =
     let private emptyStyle = { background = null; color = null; fontSize = System.Nullable(); image = null; imageSlice = null; imageTint = null }
     let private make kind width height children =
-        { id = ""
+        { spec = { width = Fixed width; height = Fixed height; padding = 0.; flow = Absolute }
+          id = ""
           kind = kind
           layout = { x = 0.; y = 0.; width = width; height = height }
           style = emptyStyle
@@ -36,7 +37,11 @@ module UI =
     let bindText value node = { node with bind = { binding node with text = value } }
     let bindWidth value node = { node with bind = { binding node with width = value } }
     let bindVisible value node = { node with bind = { binding node with visible = value } }
-    let size width height node = { node with layout = { node.layout with width = width; height = height } }
+    let size width height node = { node with layout = { node.layout with width = width; height = height }; spec = { node.spec with width = Fixed width; height = Fixed height } }
+    let sizing width height node = { node with spec = { node.spec with width = width; height = height } }
+    let inset amount node = { node with spec = { node.spec with padding = amount } }
+    let rowPanel gap children = { panel 0. 0. children with spec = { width = Hug; height = Hug; padding = 0.; flow = Row gap } }
+    let columnPanel gap children = { panel 0. 0. children with spec = { width = Hug; height = Hug; padding = 0.; flow = Column gap } }
     let position = LayoutCombinators.position
     let row = LayoutCombinators.row
     let column = LayoutCombinators.column
@@ -61,7 +66,7 @@ module UI =
             if not (seen.Add path) then invalidArg "root" ("duplicate node name: " + path)
             { node with id = path; children = node.children |> List.mapi (assign path) }
         { version = 1; name = name; viewport = { width = width; height = height }
-          root = assign (System.Uri.EscapeDataString name) 0 root }
+          root = assign (System.Uri.EscapeDataString name) 0 (LayoutCombinators.resolve width height root) }
 
     let json document = Json.serialize document
 
