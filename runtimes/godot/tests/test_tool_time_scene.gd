@@ -143,15 +143,22 @@ func _verify_instances(exporter, target: String) -> bool:
 	root.add_child(right)
 	left_loader.asset_base = assets
 	right_loader.asset_base = assets
-	assert(left_loader.bind_scene(left))
-	assert(right_loader.bind_scene(right))
-	assert(left_loader.bind_scene(left))
 	var left_events := []
 	var right_events := []
 	left_loader.uil_event.connect(func(event, id): left_events.append([event, id]))
 	right_loader.uil_event.connect(func(event, id): right_events.append([event, id]))
 	var left_button := left.get_child(0) as Button
 	var right_button := right.get_child(0) as Button
+	var original_binding: Dictionary = left_button.get_meta("uil_binding")
+	left_button.set_meta("uil_binding", {})
+	assert(not left_loader.bind_scene(left))
+	assert(not left_loader.bind_scene(left) and not left_loader.error.is_empty(), "A malformed declaration must fail on retry")
+	left_button.pressed.emit()
+	assert(left_events.is_empty())
+	left_button.set_meta("uil_binding", original_binding)
+	assert(left_loader.bind_scene(left))
+	assert(right_loader.bind_scene(right))
+	assert(left_loader.bind_scene(left))
 	left_button.pressed.emit()
 	assert(left_events == [["equip", "item/open"]] and right_events.is_empty())
 	right_button.pressed.emit()
