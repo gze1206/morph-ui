@@ -90,12 +90,20 @@ func read_strings(reader: Reader) -> void:
 		if start < 0:
 			return
 		var utf8 = reader.data.slice(start, start + length)
-		var value = utf8.get_string_from_utf8()
+		var value = _decode_utf8(utf8)
 		if value.to_utf8_buffer() != utf8 or string_ids.has(value):
 			reader.error = "Invalid or duplicate UTF-8 string"
 			return
 		string_ids[value] = i
 		strings.append(value)
+
+func _decode_utf8(bytes: PackedByteArray) -> String:
+	if bytes.size() >= 3 and bytes[0] == 0xef and bytes[1] == 0xbb and bytes[2] == 0xbf:
+		# Godot skips a leading UTF-8 BOM. Here U+FEFF is part of the string value.
+		var prefixed = PackedByteArray([0x20])
+		prefixed.append_array(bytes)
+		return prefixed.get_string_from_utf8().substr(1)
+	return bytes.get_string_from_utf8()
 
 func write_value(output: PackedByteArray, value: Variant, depth := 0) -> void:
 	if not error.is_empty():
