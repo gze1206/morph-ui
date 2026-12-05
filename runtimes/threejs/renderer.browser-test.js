@@ -258,7 +258,8 @@ function flatteningPixels() {
     equal(pixel(baseline.pixels, 7, 12), [255, 0, 0, 255], 'opaque pixel');
     equal(pixel(baseline.pixels, 16, 15), [127, 0, 128, 255], 'overlapping translucent pixel');
     equal(pixel(baseline.pixels, 34, 15), [0, 0, 0, 0], 'clipped pixel');
-    equal([baseline.calls, optimized.calls, control.calls], [5, 3, 3], 'draw calls for default, enabled and manual paths');
+    // Each transparent DoubleSide plane draws a back-face and a front-face pass.
+    equal([baseline.calls, optimized.calls, control.calls], [10, 6, 6], 'draw calls for default, enabled and manual paths');
     equal(optimized.pixels.every((value, index) => value === baseline.pixels[index]), true, 'optimized pixels');
     equal(control.pixels.every((value, index) => value === baseline.pixels[index]), true, 'manual control pixels');
     const hidden = render(document, true, false);

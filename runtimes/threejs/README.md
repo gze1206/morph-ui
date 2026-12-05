@@ -42,6 +42,12 @@ ui.dispose();
 
 `dispose()`는 루트를 부모에서 떼고 빌더가 만든 메시, 머티리얼, 지오메트리와 텍스처를 정리한다. 반환된 메시의 리소스 수명은 빌더가 관리한다.
 
+## 정적 래퍼 평탄화
+
+`buildUil`과 `mountUil`은 `flattenStaticWrappers: true`를 받는다. 기본값은 꺼짐이다. 이 옵션을 켜면 루트 아래에서 자식이 있고 위치만 전달하는 패널의 투명 메시를 생략한다. 스타일, 텍스트, 바인딩, 이벤트, 클립이나 인식할 수 없는 속성이 있는 패널은 기존 방식으로 생성한다.
+
+자식의 절대 좌표, 그리기 순서, 클립, 가시성과 클릭 동작은 유지한다. 생략한 래퍼도 `getObjectByUilId(id)`로 처음 조회하면 투명 메시를 생성하고 이후 같은 객체를 반환한다. 모든 래퍼를 조회하면 빌더가 생략했던 메시를 모두 생성한다.
+
 ## 검증
 
 `cd runtimes/threejs && npm test`로 로더와 객체 수명주기를 검사한다. 브라우저 검증은 저장소 루트에서 `python -m http.server 8000`을 실행하고 `http://localhost:8000/runtimes/threejs/renderer.browser-test.html`을 열어 각 항목의 `PASS` 표시를 확인한다.
