@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "wire contract",
+  "viewport": { "width": 100, "height": 80 },
+  "root": {
+    "id": "wire%20contract/i0", "kind": "panel",
+    "layout": { "x": 0, "y": 0, "width": 100, "height": 80 },
+    "style": {},
+    "children": [
+      {
+        "id": "wire%20contract/i0/i0", "kind": "panel",
+        "layout": { "x": -2, "y": 8, "width": 33, "height": 7 },
+        "style": {},
+        "children": [
+          {
+            "id": "wire%20contract/i0/i0/na%2Fb", "kind": "label", "text": "text",
+            "layout": { "x": 0, "y": 0, "width": 10, "height": 5 },
+            "style": {}, "children": []
+          },
+          {
+            "id": "wire%20contract/i0/i0/i1", "kind": "label", "text": "text",
+            "layout": { "x": 13, "y": 0, "width": 20, "height": 7 },
+            "style": {}, "children": []
+          }
+        ]
+      }
+    ]
+  }
+}
