@@ -78,8 +78,8 @@ func _apply_image_binding(control: Control, entry: Dictionary) -> void:
   image = _load_image(value)
   if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
  var existing = _find_uil_image(control)
- if image.is_empty() and entry.has("packed_image"):
-  image = entry.packed_image
+ if image.is_empty():
+  image = control.get_meta(&"_uil_packed_image", {})
   if existing != null and not image.is_empty() and existing.texture == image.texture:
    return
  if existing != null: existing.free()
@@ -137,7 +137,10 @@ func bind_scene(root: Control) -> bool:
      packed_image = {"texture": original.texture, "region": original.region_rect}
     elif original is TextureRect:
      packed_image = {"texture": original.texture}
-    declaration.packed_image = packed_image
+    # The scene retains its fallback even while a bound image is displayed.
+    # Keeping it on the node releases it with the scene, independent of the loader lifetime.
+    if not packed_image.is_empty():
+     control.set_meta(&"_uil_packed_image", packed_image)
    _register_binding(declaration, control)
  return true
 
