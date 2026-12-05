@@ -13,7 +13,11 @@ let str (e: JsonElement) (name: string) =
     let value = required e name
     if value.ValueKind <> JsonValueKind.String then failwithf "Invalid %s: expected a string" name
     value.GetString()
-let num (e: JsonElement) (name: string) = (required e name).GetDouble().ToString("G17", CultureInfo.InvariantCulture)
+let finiteNumber (e: JsonElement) (name: string) =
+    let value = (required e name).GetDouble()
+    if not (Double.IsFinite value) then failwithf "Invalid %s: expected a finite number" name
+    value
+let num (e: JsonElement) (name: string) = (finiteNumber e name).ToString("G17", CultureInfo.InvariantCulture)
 let optional (e: JsonElement) (name: string) = match e.TryGetProperty name with true,v -> Some v | _ -> None
 let emit (json: string) =
     use doc = JsonDocument.Parse json
@@ -21,8 +25,9 @@ let emit (json: string) =
     if (required d "version").GetInt32() <> 1 then failwith "Unsupported version"
     str d "name" |> ignore
     let viewport = required d "viewport"
-    num viewport "width" |> ignore
-    num viewport "height" |> ignore
+    let viewportWidth = finiteNumber viewport "width"
+    let viewportHeight = finiteNumber viewport "height"
+    if viewportWidth <= 0. || viewportHeight <= 0. then failwith "Invalid viewport size"
     let root = required d "root"
     if str root "kind" <> "panel" then failwith "Root must be a panel"
     let ids = Collections.Generic.HashSet<string>()

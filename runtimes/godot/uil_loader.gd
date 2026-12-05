@@ -89,6 +89,9 @@ func load_document(data: Variant) -> Control:
  if not data is Dictionary or not data.has_all(["version", "name", "viewport", "root"]) or data.version != 1 or not data.name is String or not data.viewport is Dictionary or not data.viewport.has_all(["width", "height"]) or not _number(data.viewport.width) or not _number(data.viewport.height):
   error = "Invalid document"
   return null
+ if not is_finite(data.viewport.width) or not is_finite(data.viewport.height) or data.viewport.width <= 0 or data.viewport.height <= 0:
+  error = "Invalid viewport size"
+  return null
  if not data.root is Dictionary or data.root.get("kind") != "panel":
   error = "Root must be a panel"
   return null
@@ -120,7 +123,7 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
   error = "Invalid node"
   return false
  for key in ["x", "y", "width", "height"]:
-  if not _number(item.layout[key]):
+  if not _number(item.layout[key]) or not is_finite(item.layout[key]):
    error = "Invalid layout"
    return false
  if item.kind in ["label", "button"] and (not item.has("text") or not item.text is String):
