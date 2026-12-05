@@ -8,6 +8,8 @@
 
 `setDocument(document)`가 성공하면 그 전에 시작한 URL 갱신 응답을 폐기한다. 이후 시작한 URL 갱신은 다시 문서를 교체할 수 있다. 검증에 실패한 교체는 활성 트리와 그 상태를 유지한다.
 
+`events`를 선언하면 객체여야 하고, `events.click`을 선언하면 문자열이어야 한다. 이전에 수용하던 `events: []`, `events: null`, `events: {click: null}`은 이제 `Invalid UIL: events` 오류로 거부한다. `events` 생략은 허용하며, 빈 클릭 문자열은 클릭 대상을 만들지 않는다.
+
 `style.image`는 `assetBase` 옵션 기준의 이미지 경로다. `style.imageSlice`에 원본 픽셀 단위 `[left, top, right, bottom]`을 지정하면 9-slice로 표시하며, `style.imageTint`는 색을 곱한다. 이미지 로드가 실패하면 배경색을 유지한다. 이미지에는 최근접 필터를 적용한다.
 
 ## 호스트 씬에 UIL 객체 붙이기
