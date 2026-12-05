@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Uil.fs" />
+    <Compile Include="Layout.fs" />
+    <Compile Include="Json.fs" />
+    <Compile Include="Dsl.fs" />
+  </ItemGroup>
+
+</Project>

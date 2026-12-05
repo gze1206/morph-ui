@@ -17,3 +17,18 @@
 로컬 Git 저장소와 GitHub `origin`을 연결하고 `dev-flow` 하네스 기본 설정을 추가했다. GitHub 이슈 워크플로는 사용할 프로젝트 보드가 정해진 뒤 별도로 온보딩한다.
 
 발표 자료 작업에는 설치된 `bento-slides` 스킬을 사용한다. 덱을 만들 때 스킬의 형식 참조와 공식 셸을 확인하며, 발표 내용과 자료가 정해지기 전에는 덱 파일을 생성하지 않는다.
+
+## 프레임워크 실행
+
+`src/Morph.Core`는 F# 조합자와 UIL JSON 직렬화를 제공한다. `demo/inventory`는 화면 정의를 소유하며 `samples/inventory-100.json`은 100개 슬롯의 출력이다. .NET 10 SDK가 필요하다.
+
+```sh
+dotnet run --project demo/inventory -- 100 out/inventory.json
+dotnet watch run --project demo/inventory -- 100 out/inventory.json
+```
+
+조합자는 부모 기준 픽셀 좌표를 만든다. 노드 ID는 문서 이름과 트리 위치로 결정한다. 출력 파일은 임시 파일을 작성한 뒤 교체한다.
+
+`Morph.Core.Builders`의 `ui`와 `panel` 계산 표현식으로 화면을 중첩해 작성한다. `named`는 부모 안에서 이름을 이용해 ID를 만들며, 이름이 없는 노드는 형제 인덱스를 이용한다. 같은 부모에서 이름이 중복되면 오류가 발생한다. `bindText`, `bindWidth`, `bindVisible`은 런타임이 사용할 상태 바인딩을 선언하며, 상태 계산은 호스트가 담당한다.
+
+핵심 테스트는 `dotnet test tests/Morph.Core.Tests`로 실행한다. watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다.

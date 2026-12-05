@@ -1,0 +1,5994 @@
+{
+  "version": 1,
+  "name": "inventory",
+  "viewport": {
+    "width": 734,
+    "height": 784
+  },
+  "root": {
+    "id": "inventory/i0",
+    "kind": "panel",
+    "layout": {
+      "x": 0,
+      "y": 0,
+      "width": 734,
+      "height": 784
+    },
+    "style": {
+      "background": "#171B26"
+    },
+    "children": [
+      {
+        "id": "inventory/i0/nsort-options",
+        "kind": "panel",
+        "layout": {
+          "x": 20,
+          "y": 20,
+          "width": 694,
+          "height": 32
+        },
+        "style": {},
+        "children": [
+          {
+            "id": "inventory/i0/nsort-options/nsort-0",
+            "kind": "button",
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 110,
+              "height": 32
+            },
+            "style": {
+              "background": "#42516A",
+              "color": "#FFFFFF"
+            },
+            "text": "\uC774\uB984\uC21C",
+            "events": {
+              "click": "inventory.sort.\uC774\uB984\uC21C"
+            },
+            "children": []
+          },
+          {
+            "id": "inventory/i0/nsort-options/nsort-1",
+            "kind": "button",
+            "layout": {
+              "x": 116,
+              "y": 0,
+              "width": 110,
+              "height": 32
+            },
+            "style": {
+              "background": "#42516A",
+              "color": "#FFFFFF"
+            },
+            "text": "\uC218\uB7C9\uC21C",
+            "events": {
+              "click": "inventory.sort.\uC218\uB7C9\uC21C"
+            },
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "inventory/i0/nslots",
+        "kind": "grid",
+        "layout": {
+          "x": 20,
+          "y": 70,
+          "width": 694,
+          "height": 694
+        },
+        "style": {},
+        "grid": {
+          "columns": 10,
+          "cellWidth": 64,
+          "cellHeight": 64,
+          "gapX": 6,
+          "gapY": 6
+        },
+        "children": [
+          {
+            "id": "inventory/i0/nslots/nslot-0",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-0/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-0/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-0/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-1",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-1/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-1/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-1/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-2",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-2/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-2/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-2/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-3",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-3/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-3/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-3/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-4",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-4/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-4/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-4/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-5",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-5/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-5/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-5/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-6",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-6/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-6/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-6/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-7",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-7/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-7/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-7/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-8",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-8/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-8/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-8/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-9",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 0,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-9/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-9/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-9/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-10",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-10/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-10/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-10/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-11",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-11/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-11/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-11/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-12",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-12/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-12/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-12/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-13",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-13/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-13/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-13/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-14",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-14/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-14/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-14/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-15",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-15/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-15/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-15/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-16",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-16/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-16/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-16/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-17",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-17/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-17/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-17/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-18",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-18/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-18/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-18/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-19",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 70,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-19/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-19/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-19/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-20",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-20/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-20/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-20/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-21",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-21/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-21/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-21/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-22",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-22/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-22/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-22/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-23",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-23/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-23/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-23/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-24",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-24/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-24/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-24/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-25",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-25/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-25/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-25/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-26",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-26/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-26/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-26/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-27",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-27/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-27/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-27/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-28",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-28/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-28/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-28/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-29",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 140,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-29/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-29/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-29/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-30",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-30/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-30/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-30/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-31",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-31/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-31/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-31/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-32",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-32/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-32/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-32/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-33",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-33/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-33/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-33/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-34",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-34/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-34/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-34/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-35",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-35/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-35/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-35/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-36",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-36/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-36/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-36/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-37",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-37/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-37/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-37/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-38",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-38/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-38/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-38/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-39",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 210,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-39/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-39/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-39/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-40",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-40/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-40/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-40/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-41",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-41/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-41/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-41/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-42",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-42/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-42/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-42/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-43",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-43/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-43/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-43/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-44",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-44/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-44/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-44/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-45",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-45/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-45/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-45/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-46",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-46/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-46/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-46/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-47",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-47/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-47/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-47/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-48",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-48/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-48/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-48/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-49",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 280,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-49/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-49/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-49/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-50",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-50/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-50/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-50/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-51",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-51/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-51/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-51/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-52",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-52/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-52/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-52/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-53",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-53/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-53/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-53/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-54",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-54/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-54/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-54/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-55",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-55/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-55/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-55/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-56",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-56/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-56/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-56/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-57",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-57/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-57/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-57/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-58",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-58/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-58/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-58/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-59",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 350,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-59/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-59/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-59/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-60",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-60/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-60/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-60/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-61",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-61/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-61/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-61/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-62",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-62/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-62/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-62/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-63",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-63/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-63/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-63/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-64",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-64/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-64/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-64/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-65",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-65/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-65/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-65/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-66",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-66/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-66/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-66/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-67",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-67/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-67/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-67/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-68",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-68/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-68/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-68/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-69",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 420,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-69/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-69/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-69/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-70",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-70/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-70/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-70/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-71",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-71/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-71/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-71/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-72",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-72/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-72/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-72/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-73",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-73/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-73/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-73/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-74",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-74/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-74/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-74/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-75",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-75/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-75/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-75/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-76",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-76/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-76/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-76/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-77",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-77/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-77/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-77/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-78",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-78/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-78/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-78/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-79",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 490,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-79/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-79/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-79/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-80",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-80/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-80/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-80/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-81",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-81/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-81/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-81/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-82",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-82/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-82/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-82/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-83",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-83/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-83/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-83/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-84",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-84/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-84/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-84/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-85",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-85/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-85/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-85/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-86",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-86/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-86/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-86/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-87",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-87/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-87/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-87/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-88",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-88/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-88/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-88/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-89",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 560,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-89/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-89/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-89/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-90",
+            "kind": "panel",
+            "layout": {
+              "x": 0,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-90/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-90/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-90/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-91",
+            "kind": "panel",
+            "layout": {
+              "x": 70,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-91/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-91/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-91/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-92",
+            "kind": "panel",
+            "layout": {
+              "x": 140,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-92/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-92/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-92/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-93",
+            "kind": "panel",
+            "layout": {
+              "x": 210,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-93/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-93/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-93/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-94",
+            "kind": "panel",
+            "layout": {
+              "x": 280,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-94/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-94/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-94/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-95",
+            "kind": "panel",
+            "layout": {
+              "x": 350,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-95/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-95/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-95/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-96",
+            "kind": "panel",
+            "layout": {
+              "x": 420,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-96/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-96/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uCCA0\uAC80",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-96/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-97",
+            "kind": "panel",
+            "layout": {
+              "x": 490,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-97/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#4AAEFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-97/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uCCB4\uB825 \uBB3C\uC57D",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-97/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#4AAEFF"
+                },
+                "text": "\uD76C\uADC0",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-98",
+            "kind": "panel",
+            "layout": {
+              "x": 560,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-98/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#C57CFF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-98/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uBC29\uD328",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-98/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#C57CFF"
+                },
+                "text": "\uC601\uC6C5",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "inventory/i0/nslots/nslot-99",
+            "kind": "panel",
+            "layout": {
+              "x": 630,
+              "y": 630,
+              "width": 64,
+              "height": 64
+            },
+            "style": {
+              "background": "#30394A"
+            },
+            "children": [
+              {
+                "id": "inventory/i0/nslots/nslot-99/i0",
+                "kind": "panel",
+                "layout": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 64,
+                  "height": 5
+                },
+                "style": {
+                  "background": "#CDD4DF"
+                },
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-99/i1",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 10,
+                  "width": 64,
+                  "height": 20
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uB9C8\uBC95 \uBC18\uC9C0",
+                "children": []
+              },
+              {
+                "id": "inventory/i0/nslots/nslot-99/i2",
+                "kind": "label",
+                "layout": {
+                  "x": 4,
+                  "y": 36,
+                  "width": 64,
+                  "height": 18
+                },
+                "style": {
+                  "color": "#CDD4DF"
+                },
+                "text": "\uC77C\uBC18",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
