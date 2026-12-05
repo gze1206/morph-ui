@@ -34,6 +34,7 @@ namespace MorphUI.Editor
                 var path = AssetDatabase.GetAssetPath(document);
                 var tree = DocumentImporter.Instantiate(path);
                 var declarations = DocumentImporter.ReadDeclarations(path, tree);
+                var diagnostics = DocumentImporter.ReadDiagnostics(path);
 
                 var preview = new ScrollView(ScrollViewMode.VerticalAndHorizontal);
                 tree[0].RegisterCallback<GeometryChangedEvent>(change =>
@@ -44,10 +45,16 @@ namespace MorphUI.Editor
                 preview.Add(tree);
 
                 var details = new ScrollView();
+                if (declarations.Count > 0)
+                    details.Add(new HelpBox("Event and binding declarations are shown as metadata and are inactive in this preview.",
+                        HelpBoxMessageType.Info));
                 var text = declarations.Count == 0
                     ? "No event or binding declarations."
                     : string.Join("\n", declarations.Select(entry => $"{entry.NodeId}\n{entry.Field} = {entry.Value}"));
                 details.Add(new Label(text) { enableRichText = false, style = { whiteSpace = WhiteSpace.Normal } });
+                foreach (var diagnostic in diagnostics)
+                    details.Add(new Label($"{diagnostic.NodeId}\n{diagnostic.Field}: {diagnostic.Reason}")
+                        { enableRichText = false, style = { whiteSpace = WhiteSpace.Normal } });
 
                 var split = new TwoPaneSplitView(0, 300, TwoPaneSplitViewOrientation.Horizontal);
                 split.Add(details);

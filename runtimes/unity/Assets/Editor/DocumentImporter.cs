@@ -89,6 +89,24 @@ namespace MorphUI.Editor
             throw new InvalidDataException($"Expected a JSON object in {path}.");
         }
 
+        public static IReadOnlyList<(string NodeId, string Field, string Reason)> ReadDiagnostics(string uxmlPath)
+        {
+            var path = Path.ChangeExtension(uxmlPath, ".diagnostics.json");
+            var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(path);
+            if (asset == null) return Array.Empty<(string, string, string)>();
+            if (!(ReadJson(asset, path) is JArray entries))
+                throw new InvalidDataException($"Expected a JSON array in {path}.");
+
+            var diagnostics = new List<(string, string, string)>();
+            foreach (var entry in entries)
+            {
+                if (!(entry is JObject obj))
+                    throw new InvalidDataException($"Expected a diagnostic object in {path}.");
+                diagnostics.Add((ReadString(obj["id"], path), ReadString(obj["field"], path), ReadString(obj["reason"], path)));
+            }
+            return diagnostics;
+        }
+
         private static JToken ReadJson(TextAsset asset, string path)
         {
             try
@@ -106,6 +124,7 @@ namespace MorphUI.Editor
 
         private static string ReadString(JToken token, string path)
         {
+            if (token == null) throw new InvalidDataException($"Missing diagnostic field in {path}.");
             if (token.Type == JTokenType.String) return token.Value<string>();
             throw new InvalidDataException($"Expected a string for '{token.Path}' in {path}.");
         }

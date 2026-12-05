@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -42,6 +43,47 @@ namespace MorphUI.Editor.Tests
                 ("example/frame", "bind.visible", "open"),
                 ("example/counter", "bind.text", "Gold {gold} {missing}")
             }));
+        }
+
+        // GH-7 AC-3
+        [Test]
+        public void ReadsOptionalCapabilityDiagnostics()
+        {
+            var diagnostics = DocumentImporter.ReadDiagnostics(Fixtures + "behavior.uxml");
+            Assert.That(diagnostics, Is.EquivalentTo(new[]
+            {
+                ("example", "style.clip", "Clipping is omitted from the UXML export."),
+                ("example/frame", "bind.image", "Image binding is omitted from the UXML export."),
+                ("example/panel-click", "events.click", "Only button click declarations are exported.")
+            }));
+            Assert.That(DocumentImporter.ReadDiagnostics(Fixtures + "no-diagnostics.uxml"), Is.Empty);
+        }
+
+        // GH-7 AC-1, AC-2, AC-3
+        [UnityTest]
+        public IEnumerator PreviewMenuShowsImportedTreeAndMetadata()
+        {
+            var selection = Selection.activeObject;
+            EditorWindow preview = null;
+            try
+            {
+                Selection.activeObject = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(Fixtures + "behavior.uxml");
+                Assert.That(EditorApplication.ExecuteMenuItem("Assets/MorphUI/Open Preview"), Is.True);
+                preview = Resources.FindObjectsOfTypeAll<EditorWindow>()
+                    .Single(window => window.titleContent.text == "MorphUI Preview");
+                yield return null;
+
+                var root = preview.rootVisualElement;
+                Assert.That(root.Q<Button>("example/open"), Is.Not.Null);
+                var labels = root.Query<Label>().ToList().Select(label => label.text);
+                Assert.That(labels.Any(text => text.Contains("events.click = inventory.open")), Is.True);
+                Assert.That(labels.Any(text => text.Contains("style.clip: Clipping is omitted")), Is.True);
+            }
+            finally
+            {
+                if (preview != null) preview.Close();
+                Selection.activeObject = selection;
+            }
         }
 
         // GH-7 AC-2

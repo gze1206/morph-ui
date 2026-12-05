@@ -24,7 +24,7 @@ function run(command, args) {
 const emitter = join(root, 'src', 'Morph.Emit.Uxml', 'Morph.Emit.Uxml.fsproj');
 for (const fixture of ['behavior', 'hud', 'wire']) {
   const input = join(root, 'tests', 'fixtures', 'uil-v1', fixture + '.json');
-  const outputs = ['.uxml', '.uss', '.events.json', '.bindings.json']
+  const outputs = ['.uxml', '.uss', '.events.json', '.bindings.json', '.diagnostics.json']
     .map(suffix => join(documents, fixture + suffix));
   const status = run('dotnet', ['run', '--project', emitter, '--', input, ...outputs]);
   if (status !== 0) process.exit(status);

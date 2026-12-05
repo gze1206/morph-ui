@@ -55,7 +55,7 @@ Godot 4.5.1 stable을 `PATH`의 `godot`으로 실행할 수 있거나 `GODOT_BIN
 
 ## UXML 출력
 
-.NET 10 SDK로 `dotnet run --project src/Morph.Emit.Uxml -- input.json output.uxml output.uss events.json bindings.json`을 실행한다. 생성된 USS는 Unity에서 별도로 연결한다. 위치와 크기는 인라인 스타일에 기록하고 같은 색과 글자 크기 조합은 트리에서 처음 등장한 순서로 `morph-style-N` 클래스를 공유한다. 아이콘은 자리표시자다.
+.NET 10 SDK로 `dotnet run --project src/Morph.Emit.Uxml -- input.json output.uxml output.uss events.json bindings.json`을 실행한다. 위치와 크기는 인라인 스타일에 기록하고 같은 색과 글자 크기 조합은 트리에서 처음 등장한 순서로 `morph-style-N` 클래스를 공유한다. 아이콘은 자리표시자다. Unity 에디터에서 USS를 연결해 트리, 사이드카, 선택 진단을 확인하는 절차는 [Unity UI Toolkit 임포트](runtimes/unity/README.md)를 참고한다.
 
 `events.json`은 노드 이름을 클릭 이벤트 이름에 대응시킨다. `bindings.json`은 노드 이름을 `bind` 객체에 대응시킨다. 바인딩 값의 계산과 상태 갱신은 호스트가 구현하며 이 변환기는 선언만 보존한다. 예를 들어 JSON을 `Dictionary<string, string>`으로 읽은 다음 다음과 같이 클릭을 연결한다.
 
