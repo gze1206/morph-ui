@@ -2,10 +2,22 @@ module Morph.Core.Tests
 
 open System
 open System.Text.Json
+open System.IO
 open Xunit
 open Morph.Core.UI
 
 let child w h = label w h "text"
+
+[<Fact>]
+let ``GH-1 AC-1 wire output retains resolved positions and logical child order`` () =
+    let ordered =
+        rowPanel 3. [ child 10. 5. |> named "a/b"; child 20. 7. ]
+        |> position -2. 8.
+    let actual = document "wire contract" 100. 80. (panel 100. 80. [ ordered ]) |> json
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "wire.json")
+    Assert.True(File.Exists path, "Missing the UIL v1 wire baseline (wire.json)")
+    let expected = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText path)
+    Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected, System.Text.Json.Nodes.JsonNode.Parse actual), actual)
 
 [<Fact>]
 let ``row column and padding calculate coordinates`` () =
@@ -254,6 +266,17 @@ let ``inventory UIL matches viewport snapshot`` count columns filename =
     let expected = System.IO.File.ReadAllBytes(fixture)
     let actual = json (Inventory.inventory columns count) |> System.Text.Encoding.UTF8.GetBytes
     Assert.Equal<byte>(expected, actual)
+
+[<Fact>]
+let ``GH-1 AC-3 demo outputs match the shared consumer inputs`` () =
+    let fixtures = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtures, "uil-v1", "cases.json")))
+    for id, output in ["inventory", Inventory.inventory 6 24; "hud", Hud.create ()] do
+        let entry = manifest.RootElement.EnumerateArray() |> Seq.find (fun e -> e.GetProperty("id").GetString() = id)
+        let path = Path.Combine(fixtures, entry.GetProperty("path").GetString())
+        let expected = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText path)
+        let actual = System.Text.Json.Nodes.JsonNode.Parse(json output)
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected, actual), $"{id}: UIL output differs from the shared input")
 
 
 [<Fact>]

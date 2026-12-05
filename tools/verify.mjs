@@ -88,6 +88,7 @@ function verifyGodot() {
       filter: path => basename(path) !== '.godot',
     });
     cpSync(join(root, 'games/assets'), join(sandbox, 'games/assets'), { recursive: true });
+    cpSync(join(root, 'tests/fixtures'), join(sandbox, 'tests/fixtures'), { recursive: true });
 
     const projectArgs = ['--headless', '--path', projectPath];
     if (!run('Godot import', godot, [...projectArgs, '--editor', '--import'], 120000)) {

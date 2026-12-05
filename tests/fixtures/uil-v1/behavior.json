@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "name": "UIL behavior",
+  "viewport": { "width": 100, "height": 100 },
+  "root": {
+    "id": "example", "kind": "panel",
+    "layout": { "x": 3, "y": 4, "width": 100, "height": 100 },
+    "style": { "clip": true },
+    "children": [
+      {
+        "id": "example/boundary", "kind": "panel",
+        "layout": { "x": -1.5, "y": 101, "width": 0, "height": 0 }, "children": []
+      },
+      {
+        "id": "example/frame", "kind": "panel",
+        "layout": { "x": 5, "y": 9, "width": 40, "height": 20 },
+        "style": { "image": "../games/assets/ui/button.png", "imageSlice": [1, 2, 3, 4] },
+        "bind": { "width": "ratio", "visible": "open", "image": "art" }, "children": []
+      },
+      {
+        "id": "example/counter", "kind": "label", "text": "Gold",
+        "layout": { "x": 10, "y": 39, "width": 60, "height": 20 },
+        "bind": { "text": "Gold {gold} {missing}" }, "children": []
+      },
+      {
+        "id": "example/open", "kind": "button", "text": "Open",
+        "layout": { "x": 10, "y": 65, "width": 60, "height": 30 },
+        "events": { "click": "inventory.open" }, "children": []
+      },
+      {
+        "id": "example/panel-click", "kind": "panel",
+        "layout": { "x": 75, "y": 5, "width": 20, "height": 20 },
+        "events": { "click": "panel.click" }, "children": []
+      },
+      {
+        "id": "example/empty-click", "kind": "button", "text": "",
+        "layout": { "x": 75, "y": 30, "width": 20, "height": 20 },
+        "events": { "click": "" }, "children": []
+      }
+    ]
+  }
+}
