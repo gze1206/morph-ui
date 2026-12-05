@@ -112,28 +112,47 @@ func bind_scene(root: Control) -> bool:
   if _scene_root.get_ref() == root: return true
   error = "This loader is already attached to a UIL scene instance"
   return false
- _scene_root = weakref(root)
- _bindings.clear()
+ var controls: Array[Control] = []
  var pending: Array[Node] = [root]
  while not pending.is_empty():
   var node: Node = pending.pop_back()
   if node is Control and node.has_meta("uil_id"):
-   if node is Button and node.has_meta("uil_click"):
-    node.pressed.connect(_clicked.bind(node.get_meta("uil_click"), node.get_meta("uil_id")))
-   if node.has_meta("uil_binding"):
-    var declaration: Dictionary = node.get_meta("uil_binding").duplicate()
-    if declaration.bind.has("image"):
-     var original := _find_uil_image(node)
-     var packed_image := {}
-     if original is NinePatchRect:
-      packed_image = {"texture": original.texture, "region": original.region_rect}
-     elif original is TextureRect:
-      packed_image = {"texture": original.texture}
-     declaration.packed_image = packed_image
-    _register_binding(declaration, node)
+   if not _validate_scene_declaration(node):
+    error = "Invalid saved UIL declaration on node " + String(node.name)
+    return false
+   controls.append(node)
   for child in node.get_children():
    if child.owner == root: pending.push_back(child)
+ _scene_root = weakref(root)
+ _bindings.clear()
+ for control in controls:
+  if control is Button and control.has_meta("uil_click"):
+   control.pressed.connect(_clicked.bind(control.get_meta("uil_click"), control.get_meta("uil_id")))
+  if control.has_meta("uil_binding"):
+   var declaration: Dictionary = control.get_meta("uil_binding").duplicate()
+   if declaration.bind.has("image"):
+    var original := _find_uil_image(control)
+    var packed_image := {}
+    if original is NinePatchRect:
+     packed_image = {"texture": original.texture, "region": original.region_rect}
+    elif original is TextureRect:
+     packed_image = {"texture": original.texture}
+    declaration.packed_image = packed_image
+   _register_binding(declaration, control)
  return true
+
+func _validate_scene_declaration(control: Control) -> bool:
+ var id = control.get_meta("uil_id")
+ if not id is String or id.is_empty(): return false
+ if control.has_meta("uil_click") and (not control is Button or not control.get_meta("uil_click") is String):
+  return false
+ if not control.has_meta("uil_binding"): return true
+ var declaration = control.get_meta("uil_binding")
+ if not declaration is Dictionary or not declaration.has_all(["bind", "width", "style"]):
+  return false
+ if not _number(declaration.width) or not is_finite(declaration.width) or not declaration.style is Dictionary:
+  return false
+ return _validate_binding(declaration.bind, control is Label or control is Button) and _validate_style(declaration.style)
 
 
 func load_document(data: Variant, for_scene: bool = false) -> Control:
@@ -191,7 +210,17 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
  if not item.get("children", []) is Array or not item.get("style", {}) is Dictionary or not item.get("events", {}) is Dictionary:
   error = "Invalid node fields"
   return false
- var binding = item.get("bind", {})
+ if not _validate_binding(item.get("bind", {}), item.kind in ["label", "button"]):
+  return false
+ if not _validate_style(item.get("style", {})):
+  return false
+ if item.get("events", {}).has("click") and not item.events.click is String:
+  error = "Invalid event"
+  return false
+ ids[item.id] = true
+ return true
+
+func _validate_binding(binding: Variant, text_supported: bool) -> bool:
  if not binding is Dictionary:
   error = "Invalid binding"
   return false
@@ -199,10 +228,12 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
   if binding.has(field) and not binding[field] is String:
    error = "Invalid binding field"
    return false
- if binding.has("text") and not item.kind in ["label", "button"]:
+ if binding.has("text") and not text_supported:
   error = "Text binding requires label or button"
   return false
- var style = item.get("style", {})
+ return true
+
+func _validate_style(style: Dictionary) -> bool:
  if style.has("clip") and not style.clip is bool:
   error = "Invalid clip"
   return false
@@ -230,10 +261,6 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
  if style.has("fontSize") and not _number(style.fontSize):
   error = "Invalid font size"
   return false
- if item.get("events", {}).has("click") and not item.events.click is String:
-  error = "Invalid event"
-  return false
- ids[item.id] = true
  return true
 
 func _make(item: Dictionary, for_scene: bool) -> Control:
@@ -350,7 +377,7 @@ func _add_image(control: Control, style: Dictionary) -> void:
 
 func _find_uil_image(control: Control) -> Control:
  for child in control.get_children():
-  if child.get_meta("uil_image", false):
+  if (child is TextureRect or child is NinePatchRect) and child.get_meta("uil_image", false):
    return child
  return null
 
