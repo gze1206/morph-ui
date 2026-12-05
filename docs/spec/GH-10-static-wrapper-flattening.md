@@ -1,7 +1,7 @@
 ---
 issue: GH-10
 title: 의미를 보존하는 UI 계층 평탄화
-status: in-progress
+status: done
 decisions: []
 ---
 

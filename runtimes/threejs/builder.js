@@ -55,13 +55,14 @@ export function buildUil(doc, options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    // Disposal listeners can still inspect existing meshes, but cannot create deferred wrappers.
+    deferredWrappers.clear();
     root.removeFromParent();
     for (const mesh of meshes) mesh.removeFromParent();
     for (const resource of resources) release(resource);
     meshes.clear();
     targets.length = 0;
     objects.clear();
-    deferredWrappers.clear();
     dependencies.clear();
     state = {};
   }
@@ -318,7 +319,6 @@ export function buildUil(doc, options = {}) {
   return {
     root,
     getObjectByUilId(id) {
-      if (disposed) return undefined;
       const materialize = deferredWrappers.get(id);
       if (materialize) {
         deferredWrappers.delete(id);
