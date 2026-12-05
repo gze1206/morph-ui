@@ -44,12 +44,12 @@ ui.dispose();
 
 ## 정적 래퍼 평탄화
 
-`buildUil`과 `mountUil`은 `flattenStaticWrappers: true`를 받는다. 기본값은 꺼짐이다. 이 옵션을 켜면 루트 아래에서 자식이 있고 위치만 전달하는 패널의 투명 메시를 생략한다. 스타일, 텍스트, 바인딩, 이벤트, 클립이나 인식할 수 없는 속성이 있는 패널은 기존 방식으로 생성한다.
+`buildUil`과 `mountUil`은 `flattenStaticWrappers: true`를 받는다. 기본값은 꺼짐이다. 이 옵션을 켜면 루트 아래에서 자식이 있고 위치만 전달하는 패널의 투명 메시를 생략한다. 비어 있지 않은 스타일, 텍스트, 바인딩, 이벤트, 클립이나 인식할 수 없는 속성이 있는 패널은 기존 방식으로 생성한다.
 
 자식의 절대 좌표, 그리기 순서, 클립, 가시성과 클릭 동작은 유지한다. 생략한 래퍼도 `getObjectByUilId(id)`로 처음 조회하면 투명 메시를 생성하고 이후 같은 객체를 반환한다. 모든 래퍼를 조회하면 빌더가 생략했던 메시를 모두 생성한다.
 
 ## 검증
 
-`cd runtimes/threejs && npm test`로 로더와 객체 수명주기를 검사한다. 브라우저 검증은 저장소 루트에서 `python -m http.server 8000`을 실행하고 `http://localhost:8000/runtimes/threejs/renderer.browser-test.html`을 열어 각 항목의 `PASS` 표시를 확인한다.
+`cd runtimes/threejs && npm test`로 로더와 객체 수명주기를 검사한다. 브라우저 검증은 저장소 루트에서 `python -m http.server 8000`을 실행하고 `http://localhost:8000/runtimes/threejs/renderer.browser-test.html`을 연다. 포커스 검증은 기본 경로와 평탄화 경로에서 한 번씩 `INPUT` 안내를 표시한다. 각 안내에서 30초 안에 Tab을 눌러 포커스가 Before UIL에서 After UIL로 이동하는지 확인한다. 결과에 모든 항목의 `PASS`가 표시되면 검증이 끝난다.
 
 Three.js 0.170.0을 `vendor`에 포함하며 라이선스는 `vendor/LICENSE`에 있다.

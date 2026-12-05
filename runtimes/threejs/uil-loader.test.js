@@ -5,7 +5,7 @@ import {validateUil} from './uil-loader.js';
 import * as runtime from './renderer.js';
 import * as THREE from './vendor/three.module.min.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
-import {flatteningFixture} from '../../tests/fixtures/uil-v1/flattening.mjs';
+import {flatteningFixture} from './flattening.fixture.js';
 const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
 test('accepts valid documents and unknown fields', () => { const d=document(); d.extra=true; assert.equal(validateUil(d),d); });
 test('rejects missing fields, duplicate ids and invalid kinds', () => { for (const child of [{id:'root',kind:'panel',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'unknown',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'button',layout:{x:0,y:0,width:1,height:1}}]) { const d=document(); d.root.children.push(child); assert.throws(()=>validateUil(d)); } });

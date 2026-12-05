@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {buildUil, mountUil} from './renderer.js';
-import {flatteningFixture} from '../../tests/fixtures/uil-v1/flattening.mjs';
+import {flatteningFixture} from './flattening.fixture.js';
 
 function equal(actual, expected, message) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -269,6 +269,30 @@ function flatteningPixels() {
   }
 }
 
+async function waitForTab(before, after, mode) {
+  results.append(`INPUT ${mode}: press Tab from Before UIL to After UIL.\n`);
+  before.focus();
+  const listeners = new AbortController();
+  let pressedTab = false;
+  let timeout;
+  try {
+    const focused = new Promise((resolve, reject) => {
+      document.addEventListener('keydown', event => {
+        pressedTab = event.isTrusted && event.target === before && event.key === 'Tab' && !event.shiftKey;
+      }, {capture: true, signal: listeners.signal});
+      document.addEventListener('focusin', event => {
+        if (pressedTab && event.target === after) resolve();
+        else reject(new Error('Tab from Before UIL must focus After UIL'));
+      }, {signal: listeners.signal});
+      timeout = setTimeout(() => reject(new Error('Real Tab input timed out')), 30000);
+    });
+    await Promise.all([focused, window.pressBrowserTab?.()]);
+  } finally {
+    listeners.abort();
+    clearTimeout(timeout);
+  }
+}
+
 async function flatteningMountedInput() {
   const {document: doc, lower, upper} = flatteningFixture();
   async function log(flattenStaticWrappers) {
@@ -294,9 +318,7 @@ async function flatteningMountedInput() {
         const {left, top} = canvas.getBoundingClientRect();
         canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
       };
-      before.focus();
-      if (window.pressBrowserTab) await window.pressBrowserTab();
-      else after.focus();
+      await waitForTab(before, after, flattenStaticWrappers ? 'flattened' : 'default');
       equal(document.activeElement === after, true, 'focus moves between host buttons');
       click(7, 12);
       click(16, 15);
@@ -333,8 +355,8 @@ for (const [name, run] of [
   ['GH-3 AC-1 shows text placed outside the UIL viewport after host translation', hostText],
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
-  ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
+  ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
 ]) {
   try {
     await run();
