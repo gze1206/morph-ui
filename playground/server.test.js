@@ -9,13 +9,25 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 const dir=fileURLToPath(new URL('.',import.meta.url));
 
-test('initial render works and invalid source leaves the original unchanged', {timeout:360000}, async () => {
+test('initial render works and invalid source leaves the original unchanged', {timeout:360000}, async t => {
   const port=0; let origin;
   const env={...process.env,PORT:String(port)};
   const server=spawn(process.execPath,['server.js'],{cwd:dir,env,stdio:['ignore','pipe','pipe']});
   try {
     const address=await new Promise((resolve,reject)=>{server.stdout.once('data',chunk=>resolve(String(chunk).trim()));server.once('error',reject);server.once('exit',code=>reject(new Error(`server exited ${code}`)));});
     origin=address.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+    await t.test('serves the Playground page and static resources', async () => {
+      for (const [path, type] of [
+        ['/', 'text/html'],
+        ['/runtimes/threejs/uil-loader.js', 'text/javascript'],
+        ['/games/assets/ui/panel-frame-small.png', 'image/png'],
+      ]) {
+        const response = await fetch(origin + path);
+        assert.equal(response.status, 200, path);
+        assert.equal(response.headers.get('content-type'), type, path);
+        await response.arrayBuffer();
+      }
+    });
     const state=await (await fetch(origin+'/api/state')).json();
     const before=await readFile(new URL('../demo/inventory/InventoryPanel.fs',import.meta.url),'utf8');
     const rendered=await fetch(origin+'/api/render?count=24&columns=6',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:before,theme:state.theme})});
@@ -40,7 +52,6 @@ test('initial render works and invalid source leaves the original unchanged', {t
     assert.equal(find(example.root,'/nslots').children[6].layout.x,0);
     find(renamed.root,'/nsort-2').text='등급순';
     assert.deepEqual(renamed,example);
-    assert.equal((await fetch(origin+'/games/assets/ui/panel-frame-small.png')).status,200);
     const result=await fetch(origin+'/api/save',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:'this is not valid F#',theme:state.theme})});
     assert.equal(result.status,500);
     assert.equal(await readFile(new URL('../demo/inventory/InventoryPanel.fs',import.meta.url),'utf8'),before);
