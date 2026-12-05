@@ -34,6 +34,11 @@ func _run() -> void:
 func _verify_equivalence(codec, assets: String, fixtures: String, atlas: String) -> String:
 	var inventory = JSON.parse_string(FileAccess.get_file_as_string(fixtures.path_join("inventory/24-6.json")))
 	var behavior = JSON.parse_string(FileAccess.get_file_as_string(fixtures.path_join("uil-v1/behavior.json")))
+	var unicode: Dictionary = behavior.duplicate(true)
+	unicode.root.children[2].text = "\ufeffHello"
+	var unicode_binary: PackedByteArray = codec.encode(unicode, assets)
+	if unicode_binary.is_empty() or not _same_document(codec.decode(unicode_binary, assets), unicode):
+		return "leading U+FEFF did not round trip (%s)" % codec.error
 	for document in [inventory, behavior]:
 		var binary: PackedByteArray = codec.encode(document, assets)
 		if binary.is_empty():
