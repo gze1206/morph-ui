@@ -1,5 +1,7 @@
 import * as THREE from '../runtimes/threejs/vendor/three.module.min.js';
 import { buildUil } from '../runtimes/threejs/builder.js';
+import { resolvePublicAsset } from './asset-policy.mjs';
+import { canvasSize, validatePreview } from './limits.mjs';
 
 const demoState = Object.assign(Object.create(null), {
   hp: 72, hpRatio: 0.72, gold: 125, stage: 3, inventoryButtonVisible: true,
@@ -24,13 +26,15 @@ export function createPreview(container) {
 
   function draw() {
     if (!active) return;
-    const scale = Math.min(1, 1280 / Math.max(container.clientWidth, container.clientHeight));
+    const scale = Math.min(1, canvasSize / Math.max(container.clientWidth, container.clientHeight));
     const width = Math.max(1, Math.floor(container.clientWidth * scale));
     const height = Math.max(1, Math.floor(container.clientHeight * scale));
     const fit = Math.min(width / active.width, height / active.height);
     const viewWidth = fit * active.width;
     const viewHeight = fit * active.height;
-    renderer.setSize(width, height, false);
+    if (renderer.domElement.width !== width || renderer.domElement.height !== height) {
+      renderer.setSize(width, height, false);
+    }
     renderer.setScissorTest(false);
     renderer.clear();
     renderer.setViewport((width - viewWidth) / 2, (height - viewHeight) / 2, viewWidth, viewHeight);
@@ -42,12 +46,13 @@ export function createPreview(container) {
 
   return {
     show(document) {
+      validatePreview(document, demoState);
       const { width, height } = document.viewport;
       const camera = new THREE.OrthographicCamera(0, width, 0, height, -100, 100);
       camera.position.z = 10;
       const next = buildUil(document, {
         state: demoState,
-        assetBase: new URL('./', import.meta.url).href,
+        resolveAsset: resolvePublicAsset,
         cullTextOutsideViewport: true,
         onChange: draw,
         onDiagnostic: () => {},

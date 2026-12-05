@@ -85,6 +85,19 @@ static void ConnectEvents(VisualElement root, Dictionary<string, string> events,
 
 ## 웹 플레이그라운드
 
+### 공개 DSL 플레이그라운드
+
+브라우저에서 전투 HUD와 인벤토리 예제를 편집하고, Three.js 미리 보기를 확인한 뒤 UIL v1 JSON을 다운로드할 수 있다. 저장소 루트에서 정적 산출물을 만든 뒤 로컬에서 확인한다.
+
+```sh
+node public-playground/build.mjs
+node public-playground/serve.mjs
+```
+
+브라우저에서 http://127.0.0.1:4173 을 연다. 입력 한도와 에셋 정책, 호스팅 준비 및 CI 검증 방법은 [공개 플레이그라운드 문서](public-playground/README.md)에 있다.
+
+### 로컬 F# 편집기
+
 Node.js와 .NET 10 SDK가 설치된 환경에서 저장소 루트의 다음 명령으로 실행한다.
 
 ```sh

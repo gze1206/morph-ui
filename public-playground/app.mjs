@@ -1,5 +1,6 @@
 import { createPreview } from './preview.mjs';
 import examples from './examples.mjs';
+import { fitsUtf8, readWorkerReply, sourceBytes, workerDeadlineMs } from './limits.mjs';
 const source = document.querySelector('#source');
 const example = document.querySelector('#example');
 const compileButton = document.querySelector('#compile');
@@ -25,6 +26,11 @@ function invalidate(message) {
 
 function compile() {
   invalidate('컴파일 중');
+  const input = source.value;
+  if (!fitsUtf8(input, sourceBytes)) {
+    status.textContent = '1:1 · source-limit · 소스의 UTF-8 크기는 최대 65,536바이트입니다.';
+    return;
+  }
   const active = generation;
   try {
     worker = new Worker(new URL('./compile-worker.mjs', import.meta.url), { type: 'module' });
@@ -33,29 +39,40 @@ function compile() {
     return;
   }
   cancelButton.disabled = false;
-  timeout = setTimeout(() => invalidate('컴파일 제한 시간(2초)을 넘었습니다.'), 2000);
-  worker.addEventListener('error', () => {
+  timeout = setTimeout(() => invalidate('컴파일 제한 시간(2초)을 넘었습니다.'), workerDeadlineMs);
+  worker.addEventListener('error', event => {
+    event.preventDefault();
     if (generation === active) invalidate('컴파일 Worker에서 오류가 발생했습니다.');
+  });
+  worker.addEventListener('messageerror', () => {
+    if (generation === active) invalidate('컴파일 Worker 응답을 읽을 수 없습니다.');
   });
   worker.addEventListener('message', ({ data }) => {
     if (generation !== active) return;
     invalidate('');
-    if (!data.ok) {
-      const { code, message, position } = data.diagnostics[0];
+    let reply;
+    try {
+      reply = readWorkerReply(data);
+    } catch (error) {
+      status.textContent = '컴파일 응답 오류 · ' + error.message;
+      return;
+    }
+    if (reply.diagnostic) {
+      const { code, message, position } = reply.diagnostic;
       status.textContent = position.line + ':' + position.column + ' · ' + code + ' · ' + message;
       return;
     }
     try {
       preview ??= createPreview(document.querySelector('#preview'));
-      preview.show(data.document);
-      latest = JSON.stringify(data.document);
+      preview.show(reply.document);
+      latest = reply.json;
       downloadButton.disabled = false;
-      status.textContent = '컴파일 완료 · ' + data.document.name;
+      status.textContent = '컴파일 완료 · ' + reply.document.name;
     } catch (error) {
       status.textContent = '미리 보기 오류 · ' + error.message;
     }
   });
-  worker.postMessage(source.value);
+  worker.postMessage(input);
 }
 
 function loadExample() {
