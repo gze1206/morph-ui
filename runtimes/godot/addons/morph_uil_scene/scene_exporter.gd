@@ -9,7 +9,7 @@ func save_scene(json: String, target: String, asset_base: String) -> String:
 		return "Invalid JSON at line %d: %s" % [parser.get_error_line(), parser.get_error_message()]
 	var loader := Loader.new()
 	loader.asset_base = asset_base
-	var root: Control = loader.load_document(parser.data)
+	var root: Control = loader.load_document(parser.data, true)
 	if root == null:
 		return loader.error
 	var pending := root.get_children()

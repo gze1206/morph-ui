@@ -95,7 +95,7 @@ func _register_binding(item: Dictionary, control: Control) -> void:
  _apply_binding(entry)
 
 
-func load_document(data: Variant) -> Control:
+func load_document(data: Variant, for_scene: bool = false) -> Control:
  error = ""
  if not data is Dictionary or not data.has_all(["version", "name", "viewport", "root"]) or data.version != 1 or not data.name is String or not data.viewport is Dictionary or not data.viewport.has_all(["width", "height"]) or not _number(data.viewport.width) or not _number(data.viewport.height):
   error = "Invalid document"
@@ -116,12 +116,13 @@ func load_document(data: Variant) -> Control:
   for child in children:
    stack.push_back(child)
  _bindings.clear()
- var root: Control = _make(data.root)
+ var root: Control = _make(data.root, for_scene)
+ if for_scene: root.set_meta("uil_scene", true)
  var pending = [[data.root, root]]
  while not pending.is_empty():
   var pair = pending.pop_back()
   for child in pair[0].get("children", []):
-   var control: Control = _make(child)
+   var control: Control = _make(child, for_scene)
    pair[1].add_child(control)
    pending.push_back([child, control])
  return root
@@ -191,7 +192,7 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
  ids[item.id] = true
  return true
 
-func _make(item: Dictionary) -> Control:
+func _make(item: Dictionary, for_scene: bool) -> Control:
  var control: Control
  match item.kind:
   "label":
@@ -201,7 +202,10 @@ func _make(item: Dictionary) -> Control:
    control = Button.new()
    control.text = item.text
    if item.get("events", {}).has("click"):
-    control.pressed.connect(_clicked.bind(item.events.click, item.id))
+    if for_scene:
+     control.set_meta("uil_click", item.events.click)
+    else:
+     control.pressed.connect(_clicked.bind(item.events.click, item.id))
   _:
    control = ColorRect.new()
    control.color = Color.TRANSPARENT
@@ -234,7 +238,18 @@ func _make(item: Dictionary) -> Control:
   call_deferred("_warn_text_overflow", control, control)
  elif control is Button:
   _add_button_text(control, style)
- _register_binding(item, control)
+ if for_scene:
+  var binding: Dictionary = item.get("bind", {})
+  if not binding.is_empty():
+   var image_style := {}
+   if binding.has("image"):
+    for key in ["imageSlice", "imageTint"]:
+     if style.has(key): image_style[key] = style[key]
+   control.set_meta("uil_binding", {
+    "bind": binding, "width": item.layout.width, "style": image_style,
+   })
+ else:
+  _register_binding(item, control)
  return control
 
 func _add_button_text(button: Button, style: Dictionary) -> void:
