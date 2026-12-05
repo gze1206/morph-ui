@@ -1,0 +1,1052 @@
+{
+  "font": "Galmuri11 Bold",
+  "nativeSize": 12,
+  "scale": 2,
+  "lineHeight": 28,
+  "glyphs": {
+    " ": {
+      "x": 0,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "!": {
+      "x": 40,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "%": {
+      "x": 80,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "(": {
+      "x": 120,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    ")": {
+      "x": 160,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "+": {
+      "x": 200,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 18.0
+    },
+    ",": {
+      "x": 240,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "-": {
+      "x": 280,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 12.0
+    },
+    ".": {
+      "x": 320,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "/": {
+      "x": 360,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "0": {
+      "x": 400,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "1": {
+      "x": 440,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "2": {
+      "x": 480,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "3": {
+      "x": 520,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "4": {
+      "x": 560,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "5": {
+      "x": 600,
+      "y": 0,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "6": {
+      "x": 0,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "7": {
+      "x": 40,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "8": {
+      "x": 80,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "9": {
+      "x": 120,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    ":": {
+      "x": 160,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "?": {
+      "x": 200,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "A": {
+      "x": 240,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 18.0
+    },
+    "B": {
+      "x": 280,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "C": {
+      "x": 320,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "D": {
+      "x": 360,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "E": {
+      "x": 400,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "F": {
+      "x": 440,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "G": {
+      "x": 480,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "H": {
+      "x": 520,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "I": {
+      "x": 560,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "J": {
+      "x": 600,
+      "y": 40,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "K": {
+      "x": 0,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 18.0
+    },
+    "L": {
+      "x": 40,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "M": {
+      "x": 80,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 20.0
+    },
+    "N": {
+      "x": 120,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "O": {
+      "x": 160,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "P": {
+      "x": 200,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "Q": {
+      "x": 240,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "R": {
+      "x": 280,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "S": {
+      "x": 320,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "T": {
+      "x": 360,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 18.0
+    },
+    "U": {
+      "x": 400,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "V": {
+      "x": 440,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 18.0
+    },
+    "W": {
+      "x": 480,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 26.0
+    },
+    "X": {
+      "x": 520,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "Y": {
+      "x": 560,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 18.0
+    },
+    "Z": {
+      "x": 600,
+      "y": 80,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "a": {
+      "x": 0,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "b": {
+      "x": 40,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "c": {
+      "x": 80,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "d": {
+      "x": 120,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "e": {
+      "x": 160,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "f": {
+      "x": 200,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 12.0
+    },
+    "g": {
+      "x": 240,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "h": {
+      "x": 280,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "i": {
+      "x": 320,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 6.0
+    },
+    "j": {
+      "x": 360,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 10.0
+    },
+    "k": {
+      "x": 400,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "l": {
+      "x": 440,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 6.0
+    },
+    "m": {
+      "x": 480,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 22.0
+    },
+    "n": {
+      "x": 520,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "o": {
+      "x": 560,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "p": {
+      "x": 600,
+      "y": 120,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "q": {
+      "x": 0,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "r": {
+      "x": 40,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 12.0
+    },
+    "s": {
+      "x": 80,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "t": {
+      "x": 120,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 12.0
+    },
+    "u": {
+      "x": 160,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "v": {
+      "x": 200,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "w": {
+      "x": 240,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 22.0
+    },
+    "x": {
+      "x": 280,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "y": {
+      "x": 320,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 16.0
+    },
+    "z": {
+      "x": 360,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 14.0
+    },
+    "가": {
+      "x": 400,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "격": {
+      "x": 440,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "경": {
+      "x": 480,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "고": {
+      "x": 520,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "골": {
+      "x": 560,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "공": {
+      "x": 600,
+      "y": 160,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "급": {
+      "x": 0,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "기": {
+      "x": 40,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "드": {
+      "x": 80,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "등": {
+      "x": 120,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "량": {
+      "x": 160,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "레": {
+      "x": 200,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "력": {
+      "x": 240,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "렬": {
+      "x": 280,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "로": {
+      "x": 320,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "를": {
+      "x": 360,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "름": {
+      "x": 400,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "리": {
+      "x": 440,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "방": {
+      "x": 480,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "벤": {
+      "x": 520,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "벨": {
+      "x": 560,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "별": {
+      "x": 600,
+      "y": 200,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "수": {
+      "x": 0,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "아": {
+      "x": 40,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "어": {
+      "x": 80,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "에": {
+      "x": 120,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "열": {
+      "x": 160,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "을": {
+      "x": 200,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "이": {
+      "x": 240,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "인": {
+      "x": 280,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "정": {
+      "x": 320,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "준": {
+      "x": 360,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "줄": {
+      "x": 400,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "줘": {
+      "x": 440,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "체": {
+      "x": 480,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "추": {
+      "x": 520,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "치": {
+      "x": 560,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "칸": {
+      "x": 600,
+      "y": 240,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "템": {
+      "x": 0,
+      "y": 280,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "토": {
+      "x": 40,
+      "y": 280,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "해": {
+      "x": 80,
+      "y": 280,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    },
+    "험": {
+      "x": 120,
+      "y": 280,
+      "width": 40,
+      "height": 40,
+      "offsetX": -4,
+      "offsetY": -4,
+      "advance": 24.0
+    }
+  }
+}
