@@ -61,7 +61,7 @@ func _compare_packs(asset_root: String, first: String, second: String, result: D
 			return _fail("page pixels differ from source: " + id)
 		if page.get_pixel(entry.x - 1, entry.y - 1) != source.get_pixel(0, 0):
 			return _fail("page padding differs from edge pixel: " + id)
-	if manifest.entries["ui/panel-frame-small.png"].slice != [43, 60, 43, 55]:
+	if PackedInt32Array(manifest.entries["ui/panel-frame-small.png"].slice) != PackedInt32Array([43, 60, 43, 55]):
 		return _fail("source nine-slice margins differ")
 	print("GH-8 AC-1: %d regions match their sources and repeat byte-for-byte" % expected.size())
 	return true
