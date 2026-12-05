@@ -41,6 +41,7 @@ func _run() -> void:
  assert(export_error.is_empty(), export_error)
  var packed := ResourceLoader.load(scene_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
  var saved := packed.instantiate() as Control
+ packed = null
  var saved_loader := Loader.new()
  saved_loader.asset_base = asset_base
  saved_loader.set_state(fixture.merged)
@@ -63,9 +64,18 @@ func _run() -> void:
  assert(log.warnings.has(unsupported), "Saved scene emits unsupported event diagnostic")
  assert(log.warnings.has("UIL bound image could not be loaded: " + expected.missingArt))
  assert(log.warnings.has("UIL image could not be loaded: " + expected.missingArt))
+ # GH-4 AC-2
+ var saved_art := _find(saved, "art")
+ var saved_texture: WeakRef = weakref(saved_art.get_node("UILImage").texture)
+ saved_loader.set_state({"art": expected.lateArt})
+ assert(saved_art.get_node("UILImage").texture != saved_texture.get_ref(), "Bound image replaces the packed fallback")
+ saved_loader.set_state({"art": expected.missingArt})
+ assert(saved_art.get_node("UILImage").texture == saved_texture.get_ref(), "Packed fallback is available while the scene lives")
  log.warnings.clear()
  events.clear()
  saved.free()
+ assert(saved_texture.get_ref() == null, "Packed texture is released while the saved scene's loader still lives")
+ assert(saved_loader.get_state().art == expected.missingArt)
 
  _write_document(path, fixture.before)
  var runtime := Main.new()
