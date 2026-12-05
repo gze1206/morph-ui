@@ -387,6 +387,73 @@ async function replacementDisposal() {
   }
 }
 
+async function replacementFallbackAndClip() {
+  const {after, expected} = await readFixture('uil-v1/replacement.json');
+  const container = document.createElement('div');
+  container.style.cssText = 'width:160px;height:100px';
+  document.body.append(container);
+  const groups = [];
+  const diagnostics = [];
+  const events = [];
+  const receive = event => events.push(event.detail);
+  const add = THREE.Scene.prototype.add;
+  THREE.Scene.prototype.add = function (object) {
+    if (object.isGroup) groups.push(object);
+    return add.call(this, object);
+  };
+  const options = {
+    resolveAsset: path => new URL(`../../games/assets/${path}`, import.meta.url),
+    onDiagnostic: diagnostic => diagnostics.push(diagnostic),
+  };
+  async function assertFallback(root, mode) {
+    const deadline = performance.now() + 5000;
+    const maps = () => root.children.flatMap(mesh => mesh.material.map?.image instanceof HTMLImageElement
+      ? [new URL(mesh.material.map.image.src).pathname] : []);
+    const failures = () => diagnostics.filter(({kind}) => kind === 'image').map(({id}) => id).sort();
+    while ((!maps().length || failures().length < 2) && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    equal(maps(), [`/games/assets/${expected.fallbackArt}`], `${mode} fallback image`);
+    const background = root.children.find(mesh => mesh.userData.uilId === expected.unsupported.id);
+    equal(`#${background.material.color.getHexString()}`, expected.background, `${mode} retains background color`);
+    equal([background.visible, background.material.opacity], [true, 1], `${mode} background stays visible`);
+    equal(failures(), ['art', expected.unsupported.id], `${mode} bound and static image diagnostics`);
+    equal(diagnostics.filter(({kind}) => kind === 'unsupported-event').map(({id, event}) => ({id, event})),
+      [expected.unsupported], `${mode} unsupported event diagnostic`);
+  }
+  let built;
+  let mount;
+  window.addEventListener('uil-event', receive);
+  try {
+    built = buildUil(after, {...options, state: {art: expected.missingArt}});
+    new THREE.Group().add(built.root);
+    function pick([x, y]) {
+      return built.pick(new THREE.Raycaster(new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1)));
+    }
+    equal(pick(expected.inside), expected.newClick, 'detached build accepts input inside the clip');
+    equal(pick(expected.outside), null, 'detached build rejects input outside the clip');
+    await assertFallback(built.root, 'detached build');
+
+    diagnostics.length = 0;
+    mount = mountUil(container, options);
+    mount.setState({art: expected.missingArt});
+    mount.setDocument(after);
+    const canvas = container.querySelector('canvas');
+    for (const [x, y] of [expected.inside, expected.outside]) {
+      const {left, top} = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+    }
+    equal(events, [expected.newClick], 'mounted input respects the same clip boundary');
+    await assertFallback(groups[0], 'mount');
+  } finally {
+    built?.dispose();
+    mount?.dispose();
+    window.removeEventListener('uil-event', receive);
+    THREE.Scene.prototype.add = add;
+    container.remove();
+  }
+}
+
 function flatteningPixels() {
   const {document, outer, inner, lower, upper} = flatteningFixture();
   const manual = structuredClone(document);
@@ -525,6 +592,7 @@ for (const [name, run] of [
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
   ['GH-4 AC-1 keeps replacement state and preserves the active tree on failure', replacementConformance],
   ['GH-4 AC-2 releases retired trees and ignores late image completion', replacementDisposal],
+  ['GH-4 AC-3 applies fallbacks, clipping and unsupported event diagnostics', replacementFallbackAndClip],
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
 ]) {

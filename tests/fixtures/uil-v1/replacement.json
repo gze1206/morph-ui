@@ -72,6 +72,7 @@
     "outside": [116, 60],
     "oldClick": {"id": "open", "event": "old.open"},
     "newClick": {"id": "open", "event": "new.open"},
+    "unsupported": {"id": "missing", "event": "hover"},
     "missingArt": "uil-fixture-missing.png",
     "fallbackArt": "ui/button.png",
     "lateArt": "ui/health-bar.png",

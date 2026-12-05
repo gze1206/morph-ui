@@ -8,6 +8,15 @@ const ASSETS = "res://../../games/assets"
 
 var viewport := SubViewport.new()
 
+class WarningLog:
+ extends Logger
+ var warnings: Array[String] = []
+
+ func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String,
+   _editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+  if error_type == Logger.ERROR_TYPE_WARNING:
+   warnings.append(rationale if not rationale.is_empty() else code)
+
 func _initialize() -> void:
  create_timer(10.0).timeout.connect(func(): quit(1))
  call_deferred("_run")
@@ -22,6 +31,8 @@ func _run() -> void:
  var scene_path := scratch.get_current_dir().path_join("candidate.tscn")
  var asset_base := ProjectSettings.globalize_path(ASSETS)
  var expected: Dictionary = fixture.expected
+ var log := WarningLog.new()
+ OS.add_logger(log)
  var events: Array = []
  var receive := func(event: String, id: String): events.append({"id": id, "event": event})
 
@@ -33,14 +44,22 @@ func _run() -> void:
  var saved_loader := Loader.new()
  saved_loader.asset_base = asset_base
  saved_loader.set_state(fixture.merged)
- saved_loader.set_state({"open": true})
+ saved_loader.set_state({"open": true, "art": expected.missingArt})
  saved_loader.uil_event.connect(receive)
  assert(saved_loader.bind_scene(saved), saved_loader.error)
  viewport.add_child(saved)
  await process_frame
- _assert_caption(saved, expected)
+ assert(_caption_matches(saved, expected), "Saved caption matches fixture")
  _click(expected.inside)
+ _click(expected.outside)
  assert(events == [expected.newClick], "Saved scene click")
+ # GH-4 AC-3
+ assert(_has_fallback(saved, asset_base, expected), "Saved scene uses image and background fallbacks")
+ var unsupported := "UIL event '%s' is unsupported on node '%s'" % [expected.unsupported.event, expected.unsupported.id]
+ assert(log.warnings.has(unsupported), "Saved scene emits unsupported event diagnostic")
+ assert(log.warnings.has("UIL bound image could not be loaded: " + expected.missingArt))
+ assert(log.warnings.has("UIL image could not be loaded: " + expected.missingArt))
+ log.warnings.clear()
  events.clear()
  saved.free()
 
@@ -68,7 +87,7 @@ func _run() -> void:
  await process_frame
  assert(not is_instance_valid(old) and old_texture.get_ref() == null, "Retired tree and texture are released")
  assert(runtime.loader.get_state() == fixture.merged)
- _assert_caption(runtime.current, expected)
+ assert(_caption_matches(runtime.current, expected), "Mounted caption matches fixture")
  _click(expected.inside)
  assert(events.is_empty(), "Replacement retains hidden state")
 
@@ -77,16 +96,23 @@ func _run() -> void:
  assert(not runtime.reload(), "Invalid candidate is rejected")
  assert(not runtime.loader.error.is_empty(), "Invalid candidate produces a diagnostic")
  assert(runtime.current == active)
- runtime.loader.set_state({"open": true, "gold": 13})
+ runtime.loader.set_state({"open": true, "gold": 13, "art": expected.missingArt})
  _click(expected.inside)
+ _click(expected.outside)
  assert(events == [expected.newClick], "Previous tree still receives input after failure")
  assert(_find(active, "caption").text == "New 13", "Previous tree still binds after failure")
+ assert(_has_fallback(active, asset_base, expected), "Runtime uses image and background fallbacks")
+ assert(log.warnings.has(unsupported), "Runtime emits unsupported event diagnostic")
+ assert(log.warnings.has("UIL bound image could not be loaded: " + expected.missingArt))
+ assert(log.warnings.has("UIL image could not be loaded: " + expected.missingArt))
  var active_texture: WeakRef = weakref(_find(active, "art").get_node("UILImage").texture)
  runtime.free()
+ OS.remove_logger(log)
  assert(not is_instance_valid(active) and active_texture.get_ref() == null, "Runtime teardown releases the active tree")
  viewport.free()
  print("GH-4 AC-1: saved scene, replacement, merged state and rejected candidate passed")
  print("GH-4 AC-2: listeners, trees and textures released")
+ print("GH-4 AC-3: image fallbacks, clipped input and unsupported event diagnostic passed")
  quit()
 
 func _write_document(path: String, document: Dictionary) -> void:
@@ -101,12 +127,19 @@ func _find(tree: Control, id: String) -> Control:
    return child
  return null
 
-func _assert_caption(tree: Control, expected: Dictionary) -> void:
+func _caption_matches(tree: Control, expected: Dictionary) -> bool:
  var caption := _find(tree, "caption") as Label
- assert(caption != null and caption.text == expected.caption)
+ if caption == null or caption.text != expected.caption:
+  return false
  var rect := caption.get_global_rect()
- var actual := [rect.position.x, rect.position.y, rect.size.x, rect.size.y]
- assert(actual == expected.captionRect, "Caption rectangle: %s, expected %s" % [actual, expected.captionRect])
+ return [rect.position.x, rect.position.y, rect.size.x, rect.size.y] == expected.captionRect
+
+func _has_fallback(tree: Control, asset_base: String, expected: Dictionary) -> bool:
+ var fallback := _find(tree, "art").get_node_or_null("UILImage") as TextureRect
+ var missing := _find(tree, expected.unsupported.id) as ColorRect
+ var source := Image.load_from_file(asset_base.path_join(expected.fallbackArt))
+ return (fallback != null and fallback.texture.get_image().get_data() == source.get_data()
+   and missing.get_node_or_null("UILImage") == null and missing.color == Color(expected.background))
 
 func _click(point: Array) -> void:
  var event := InputEventMouseButton.new()
