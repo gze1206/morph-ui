@@ -53,6 +53,15 @@ test('GH-5 AC-1 reports an earlier syntax error before an unrelated lexical erro
   assert.deepEqual(result.diagnostics[0].position, { offset, line: 1, column: offset + 1 });
 });
 
+test('GH-5 AC-1 reports a duplicate sibling name before errors in its body', () => {
+  const source = ui('panel same { size 1 1; } panel same { @ }');
+  const result = compileDsl(source);
+  const offset = source.lastIndexOf('same');
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostics[0].code, 'duplicate-name');
+  assert.deepEqual(result.diagnostics[0].position, { offset, line: 1, column: offset + 1 });
+});
+
 test('GH-5 AC-1 keeps the first grid cell at zero when unused spacing is large', () => {
   const result = compileDsl(ui('grid { cells 1 1e308 1e308 1e308 1e308; ' + panel('') + ' }'));
   assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
