@@ -229,3 +229,38 @@ test('GH-10 AC-2 preserves hit targets through overlap, clipping and state chang
     after.dispose();
   }
 });
+
+test('GH-10 AC-3 keeps wrappers with visual, interactive or unrecognized semantics', () => {
+  const {document, outer, inner} = flatteningFixture();
+  const cases = [
+    {style: {clip: true}},
+    {style: {background: '#0000ff80'}},
+    {style: {image: 'fallback.png'}},
+    {style: {opacity: 0.5}},
+    {bind: {visible: 'open'}},
+    {bind: {width: 'width'}},
+    {events: {click: 'wrapper.click'}},
+    {focusable: true},
+    {transform: {scale: 2}},
+    {layout: {...outer.layout, rotation: 90}},
+    {kind: 'grid', grid: {columns: 1, cellWidth: 2, cellHeight: 2, gapX: 0, gapY: 0}},
+    {children: []},
+  ];
+  for (const boundary of cases) {
+    const doc = structuredClone(document);
+    Object.assign(doc.root.children[0], boundary);
+    const ui = runtime.buildUil(doc, {
+      flattenStaticWrappers: true,
+      resolveAsset: () => null,
+      onDiagnostic: () => {},
+    });
+    try {
+      const ids = ui.root.children.map(mesh => mesh.userData.uilId);
+      assert.ok(ids.includes(doc.root.id), 'root remains');
+      assert.ok(ids.includes(outer.id), JSON.stringify(boundary));
+      assert.ok(!ids.includes(inner.id), 'independent static descendant is eligible');
+    } finally {
+      ui.dispose();
+    }
+  }
+});

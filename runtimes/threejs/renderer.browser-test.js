@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {buildUil, mountUil} from './renderer.js';
+import {flatteningFixture} from '../../tests/fixtures/uil-v1/flattening.mjs';
 
 function equal(actual, expected, message) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -218,6 +219,112 @@ async function mountInventoryAndHud() {
   }
 }
 
+function flatteningPixels() {
+  const {document, outer, inner, lower, upper} = flatteningFixture();
+  const manual = structuredClone(document);
+  manual.root.children = [lower, upper].map(child => ({
+    ...child,
+    layout: {
+      ...child.layout,
+      x: outer.layout.x + inner.layout.x + child.layout.x,
+      y: outer.layout.y + inner.layout.y + child.layout.y,
+    },
+  }));
+  const {width, height} = document.viewport;
+  const renderer = new THREE.WebGLRenderer({alpha: true});
+  renderer.setSize(width, height);
+  renderer.localClippingEnabled = true;
+  const camera = new THREE.OrthographicCamera(0, width, 0, height, 0, 100);
+  camera.position.z = 10;
+  function render(doc, flattenStaticWrappers, open) {
+    const ui = buildUil(doc, {flattenStaticWrappers, state: {open}});
+    try {
+      const scene = new THREE.Scene();
+      scene.add(ui.root);
+      renderer.render(scene, camera);
+      const gl = renderer.getContext();
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return {pixels, calls: renderer.info.render.calls};
+    } finally {
+      ui.dispose();
+    }
+  }
+  const pixel = (pixels, x, y) => [...pixels.slice(((height - 1 - y) * width + x) * 4, ((height - 1 - y) * width + x) * 4 + 4)];
+  try {
+    const baseline = render(document, false, true);
+    const optimized = render(document, true, true);
+    const control = render(manual, false, true);
+    equal(pixel(baseline.pixels, 7, 12), [255, 0, 0, 255], 'opaque pixel');
+    equal(pixel(baseline.pixels, 16, 15), [127, 0, 128, 255], 'overlapping translucent pixel');
+    equal(pixel(baseline.pixels, 34, 15), [0, 0, 0, 0], 'clipped pixel');
+    equal([baseline.calls, optimized.calls, control.calls], [5, 3, 3], 'draw calls for default, enabled and manual paths');
+    equal(optimized.pixels.every((value, index) => value === baseline.pixels[index]), true, 'optimized pixels');
+    equal(control.pixels.every((value, index) => value === baseline.pixels[index]), true, 'manual control pixels');
+    const hidden = render(document, true, false);
+    equal(hidden.pixels.every(value => value === 0), true, 'hidden hierarchy produces transparent pixels');
+  } finally {
+    renderer.dispose();
+  }
+}
+
+async function flatteningMountedInput() {
+  const {document: doc, lower, upper} = flatteningFixture();
+  async function log(flattenStaticWrappers) {
+    const host = document.createElement('div');
+    const before = document.createElement('button');
+    const after = document.createElement('button');
+    const viewport = document.createElement('div');
+    before.textContent = 'Before UIL';
+    after.textContent = 'After UIL';
+    viewport.style.cssText = 'width:64px;height:48px';
+    host.append(before, viewport, after);
+    document.body.append(host);
+    const events = [], focusLog = [];
+    const onClick = event => events.push(event.detail);
+    const onFocus = event => focusLog.push(event.target.textContent);
+    host.addEventListener('focusin', onFocus);
+    window.addEventListener('uil-event', onClick);
+    let mount;
+    try {
+      mount = mountUil(viewport, {document: doc, flattenStaticWrappers});
+      const canvas = viewport.querySelector('canvas');
+      const click = (x, y) => {
+        const {left, top} = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+      };
+      before.focus();
+      if (window.pressBrowserTab) await window.pressBrowserTab();
+      else after.focus();
+      equal(document.activeElement === after, true, 'focus moves between host buttons');
+      click(7, 12);
+      click(16, 15);
+      click(34, 15);
+      mount.setState({open: false});
+      mount.setDocument(structuredClone(doc));
+      equal(document.activeElement === after, true, 'host focus survives document replacement');
+      click(16, 15);
+      mount.setState({open: true});
+      click(16, 15);
+      return {events, focusLog};
+    } finally {
+      mount?.dispose();
+      window.removeEventListener('uil-event', onClick);
+      host.remove();
+    }
+  }
+  const baseline = await log(false);
+  equal(baseline, {
+    events: [
+      {id: lower.id, event: lower.events.click},
+      {id: upper.id, event: upper.events.click},
+      {id: upper.id, event: upper.events.click},
+    ],
+    focusLog: ['Before UIL', 'After UIL'],
+  }, 'baseline click and focus log');
+  equal(await log(true), baseline, 'optimized click and focus log');
+}
+
 const results = document.querySelector('#results');
 let failed = false;
 for (const [name, run] of [
@@ -225,6 +332,8 @@ for (const [name, run] of [
   ['GH-3 AC-1 shows text placed outside the UIL viewport after host translation', hostText],
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
+  ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
+  ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
 ]) {
   try {
     await run();
