@@ -63,6 +63,7 @@ if (hasSdk) {
   record('Playground', 'SKIP', `${sdkRequired} for test rendering`);
 }
 run('Assets', process.execPath, ['--test', 'tools/assets/test.cjs']);
+run('Public DSL', process.execPath, ['--test', 'public-dsl/compiler.test.mjs']);
 
 function verifyGodot() {
   if (args.includes('--skip-godot')) return record('Godot', 'SKIP', '--skip-godot was specified');
