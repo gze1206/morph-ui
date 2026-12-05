@@ -1,0 +1,269 @@
+ui inventory 1280 720 {
+  panel {
+    size 1280 720;
+    panel popup {
+      at 421 107; size 438 506;
+      image "panel-frame-small";
+      imageSlice 43 60 43 55;
+      label title { at 94 60; size 250 32; text "인벤토리"; color "#FFE5A0"; fontSize 24; textAlign center; }
+      row sort-options {
+        at 106 110; size 226 32; gap 6;
+        button sort-0 { size 110 32; text "이름순"; background "#42516A"; color "#FFFFFF"; click "sort:name"; }
+        button sort-1 { size 110 32; text "수량순"; background "#42516A"; color "#FFFFFF"; click "sort:quantity"; }
+      }
+      label sort-direction { at 94 160; size 250 25; text ""; textAlign center; bindText "{sortLabel}"; }
+      row details {
+        at 71 203; size 296 30; gap 6;
+        label detail { size 200 30; text "아이템을 선택한다"; bindText "{detail}"; }
+        button use { size 90 30; text "사용"; background "#42516A"; textAlign center; click "inventory.use"; }
+      }
+      panel grid-viewport {
+        at 69 251; size 300 200;
+        clip true;
+        grid slots {
+          at 3 3; cells 6 44 44 6 6;
+          button slot-0 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.0";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon0"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame0"; }
+          }
+          button slot-1 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.1";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon1"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame1"; }
+          }
+          button slot-2 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.2";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon2"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame2"; }
+          }
+          button slot-3 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.3";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon3"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame3"; }
+          }
+          button slot-4 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.4";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon4"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame4"; }
+          }
+          button slot-5 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.5";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon5"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame5"; }
+          }
+          button slot-6 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.6";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon6"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame6"; }
+          }
+          button slot-7 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.7";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon7"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame7"; }
+          }
+          button slot-8 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.8";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon8"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame8"; }
+          }
+          button slot-9 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.9";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon9"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame9"; }
+          }
+          button slot-10 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.10";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon10"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame10"; }
+          }
+          button slot-11 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.11";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon11"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame11"; }
+          }
+          button slot-12 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.12";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon12"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame12"; }
+          }
+          button slot-13 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.13";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon13"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame13"; }
+          }
+          button slot-14 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.14";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon14"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame14"; }
+          }
+          button slot-15 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.15";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon15"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame15"; }
+          }
+          button slot-16 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.16";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon16"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame16"; }
+          }
+          button slot-17 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.17";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon17"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame17"; }
+          }
+          button slot-18 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.18";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon18"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame18"; }
+          }
+          button slot-19 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.19";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon19"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame19"; }
+          }
+          button slot-20 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.20";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon20"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame20"; }
+          }
+          button slot-21 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.21";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon21"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame21"; }
+          }
+          button slot-22 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.22";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon22"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame22"; }
+          }
+          button slot-23 {
+            size 44 44;
+            text "";
+            background "#00000000";
+            click "inventory.select.23";
+            panel empty-frame { at -3 -3; size 50 50; background "#465463"; }
+            panel tile { size 44 44; background "#202934"; }
+            panel icon { at 6 6; size 32 32; bindImage "slotIcon23"; }
+            panel frame { at -3 -3; size 50 50; imageSlice 16 16 16 16; bindImage "slotFrame23"; }
+          }
+        }
+      }
+    }
+  }
+}
