@@ -2,10 +2,29 @@ module Tests
 
 open System
 open System.IO
+open System.Text.Json
 open System.Xml.Linq
 open Xunit
 
 let fixture name = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", name)).Replace("\r\n", "\n")
+
+[<Fact>]
+let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
+    let fixtures = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtures, "uil-v1", "cases.json")))
+    for entry in manifest.RootElement.EnumerateArray() do
+        let id = entry.GetProperty("id").GetString()
+        let input =
+            match entry.TryGetProperty("path") with
+            | true, path -> File.ReadAllText(Path.Combine(fixtures, path.GetString()))
+            | _ -> entry.GetProperty("document").GetRawText()
+        let expected = entry.GetProperty("diagnostics").GetProperty("uxml").GetString()
+        let error = Record.Exception(fun () -> Program.emit input |> ignore)
+        if isNull expected then
+            Assert.True(isNull error, $"{id}: unexpected output failure: {error}")
+        else
+            Assert.True(not (isNull error), $"{id}: expected '{expected}', but emission succeeded")
+            Assert.True(error.Message.Contains(expected, StringComparison.Ordinal), $"{id}: expected '{expected}', got '{error.Message}'")
 
 [<Theory>]
 [<InlineData("1")>]
