@@ -1,13 +1,14 @@
 import http from 'node:http';
-import {readFile, writeFile, mkdtemp, cp, rm, rename} from 'node:fs/promises';
+import {readFile, writeFile, mkdtemp, cp, rm, rename, realpath, stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join, resolve, extname, sep} from 'node:path';
+import {basename, dirname, join, resolve, extname, relative, isAbsolute, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomBytes, createHash} from 'node:crypto';
 import {diagnostics} from './validate.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const realRoot = await realpath(root);
 const program = join(root, 'demo/inventory/InventoryPanel.fs');
 const theme = join(root, 'demo/inventory/Theme.fs');
 const staticRoots = ['playground', 'runtimes/threejs', 'games/assets'];
@@ -57,6 +58,43 @@ async function body(req) {
   return JSON.parse(data || '{}');
 }
 function json(res,status,data) { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(JSON.stringify(data)); }
+
+function isInside(directory, file) {
+  const path = relative(directory, file);
+  return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+}
+
+async function serveStatic(path, res) {
+  const directory = staticRoots.find(dir => path.startsWith('/' + dir + '/'));
+  const notFound = () => json(res,404,{error:'찾을 수 없습니다.'});
+  if (!directory) return notFound();
+
+  let decoded;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return json(res,400,{error:'잘못된 경로입니다.'});
+  }
+  if (decoded.includes('\0')) return json(res,400,{error:'잘못된 경로입니다.'});
+
+  const requested = resolve(root, '.' + decoded);
+  if (!isInside(join(root, directory), requested) || requested.toLowerCase().endsWith('server.js')) return notFound();
+
+  try {
+    const file = await realpath(requested);
+    if (!isInside(join(realRoot, directory), file) || file.toLowerCase().endsWith('server.js')) return notFound();
+    if (!(await stat(file)).isFile()) return notFound();
+    const content = await readFile(file);
+    const type = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'}[extname(requested)] || 'application/octet-stream';
+    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','X-Content-Type-Options':'nosniff'});
+    res.end(content);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP'].includes(error.code)) return notFound();
+    console.error('정적 파일을 읽지 못했습니다.', error);
+    return json(res,500,{error:'정적 파일을 읽지 못했습니다.'});
+  }
+}
+
 const server = http.createServer(async (req,res) => {
   try {
     const url = new URL(req.url,`http://127.0.0.1:${port}`);
@@ -86,12 +124,7 @@ const server = http.createServer(async (req,res) => {
       } finally { busy=false; }
     }
     if (req.method !== 'GET') return json(res,405,{error:'지원하지 않는 요청입니다.'});
-    const path = url.pathname === '/' ? '/playground/index.html' : url.pathname;
-    if (!staticRoots.some(dir => path.startsWith('/' + dir + '/'))) return json(res,404,{error:'찾을 수 없습니다.'});
-    const absolute=resolve(root,'.'+decodeURIComponent(path));
-    if (!staticRoots.some(dir => absolute.startsWith(join(root, dir) + sep)) || absolute.endsWith('server.js')) return json(res,404,{error:'찾을 수 없습니다.'});
-    const content=await readFile(absolute); const type={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'}[extname(absolute)] || 'application/octet-stream';
-    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','X-Content-Type-Options':'nosniff'}); res.end(content);
+    await serveStatic(url.pathname === '/' ? '/playground/index.html' : url.pathname, res);
   } catch (error) { json(res,500,{error:error.message}); }
 });
 server.listen(port,'127.0.0.1',()=>{ console.log(`Morph UI: http://127.0.0.1:${server.address().port}`); readSources().then(({source,theme}) => render(source,theme)).catch(error => console.error('초기 렌더 실패:', error.message)); });

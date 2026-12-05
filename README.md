@@ -49,7 +49,7 @@ watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한�
 node tools/verify.mjs
 ```
 
-Core와 UXML의 .NET 테스트, Three.js 로더, Playground, 에셋 검사를 실행하고 마지막에 통과·실패·건너뜀을 요약한다. .NET SDK가 없으면 두 .NET 테스트와 Playground를 건너뛰고 종료 코드 1을 반환한다. 골든 파일은 Git에서 LF로 체크아웃한다. 기존 Windows 작업 트리에서 골든이 CRLF로 남아 있으면 새 체크아웃에서 실행한다.
+Core와 UXML의 .NET 테스트, Three.js 로더와 RPG 단위 테스트, Playground, 에셋 검사를 실행하고 마지막에 통과·실패·건너뜀을 요약한다. .NET SDK가 없으면 두 .NET 테스트와 Playground를 건너뛰고 종료 코드 1을 반환한다. 골든 파일은 Git에서 LF로 체크아웃한다. 기존 Windows 작업 트리에서 골든이 CRLF로 남아 있으면 새 체크아웃에서 실행한다.
 
 Godot 4.5.1 stable을 `PATH`의 `godot`으로 실행할 수 있거나 `GODOT_BIN`에 실행 파일 경로를 지정하면 런타임을 임포트하고 헤드리스 테스트를 실행한다. Windows에서는 Godot의 콘솔 실행 파일을 사용한다. Godot이 없거나 버전이 맞지 않으면 건너뛴 이유를 표시한다. Windows와 Ubuntu의 GitHub Actions에서는 실행마다 플랫폼별 70~77 MB 엔진을 내려받는 비용을 줄이기 위해 `--skip-godot`을 사용한다.
 

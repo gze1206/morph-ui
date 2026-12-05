@@ -55,6 +55,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
 }
 
 run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js']);
+run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
 if (hasSdk) {
   const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);
   run('Playground', process.execPath, ['--test', ...playgroundTests]);
