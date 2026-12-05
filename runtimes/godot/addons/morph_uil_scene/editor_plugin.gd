@@ -7,7 +7,9 @@ const MENU := "Generate Scene from UIL…"
 var _source_dialog: EditorFileDialog
 var _target_dialog: EditorFileDialog
 var _error_dialog: AcceptDialog
+var _overwrite_dialog: ConfirmationDialog
 var _source_path: String
+var _overwrite_path: String
 
 func _enter_tree() -> void:
 	_source_dialog = EditorFileDialog.new()
@@ -27,6 +29,12 @@ func _enter_tree() -> void:
 	_error_dialog = AcceptDialog.new()
 	_error_dialog.title = "UIL Scene Generation Failed"
 	add_child(_error_dialog)
+	_overwrite_dialog = ConfirmationDialog.new()
+	_overwrite_dialog.title = "Replace Open Scene?"
+	_overwrite_dialog.dialog_text = "Replacing the open scene discards any unsaved changes. Choose another path to keep the open scene."
+	_overwrite_dialog.ok_button_text = "Replace Scene"
+	_overwrite_dialog.confirmed.connect(func(): _save(_overwrite_path, true))
+	add_child(_overwrite_dialog)
 	add_tool_menu_item(MENU, _choose_source)
 
 func _exit_tree() -> void:
@@ -34,6 +42,7 @@ func _exit_tree() -> void:
 	_source_dialog.queue_free()
 	_target_dialog.queue_free()
 	_error_dialog.queue_free()
+	_overwrite_dialog.queue_free()
 
 func _choose_source() -> void:
 	_source_dialog.popup_centered_ratio(0.7)
@@ -43,7 +52,21 @@ func _choose_target(path: String) -> void:
 	_target_dialog.current_file = path.get_file().get_basename() + ".tscn"
 	_target_dialog.popup_centered_ratio(0.7)
 
-func _save(path: String) -> void:
+func _save(path: String, confirmed: bool = false) -> void:
+	path = ProjectSettings.localize_path(path.simplify_path())
+	for edited_scene in EditorInterface.get_open_scene_roots():
+		if edited_scene.scene_file_path != path:
+			continue
+		var undo_manager := get_undo_redo()
+		var history := undo_manager.get_history_undo_redo(undo_manager.get_object_history_id(edited_scene))
+		if history != null and (history.has_undo() or history.has_redo()):
+			_show_error("The open scene has undo or redo history. Choose another path, or save your edits and close the scene before replacing it.")
+			return
+		if not confirmed:
+			_overwrite_path = path
+			_overwrite_dialog.popup_centered()
+			return
+		break
 	var source := FileAccess.open(_source_path, FileAccess.READ)
 	if source == null:
 		_show_error("Could not open UIL JSON: " + error_string(FileAccess.get_open_error()))

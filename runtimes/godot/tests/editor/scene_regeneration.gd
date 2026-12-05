@@ -25,6 +25,11 @@ func _verify_regeneration() -> void:
 	_source_dialog.file_selected.emit(SOURCE)
 	_target_dialog.hide()
 	_target_dialog.file_selected.emit(TARGET)
+	if not _overwrite_dialog.visible or not await _shows_label("First"):
+		_fail("the open scene was not held for confirmation")
+		return
+	_overwrite_dialog.hide()
+	_overwrite_dialog.confirmed.emit()
 	if not await _shows_label("Second"):
 		_fail("an open scene still has the previous content after regeneration")
 		return
@@ -59,11 +64,15 @@ func _preserves_unsaved_scene() -> bool:
 	_target_dialog.hide()
 	_target_dialog.file_selected.emit(TARGET)
 	var current := EditorInterface.get_edited_scene_root().get_node("caption") as Label
-	return (
-		current.text == "Unsaved edit"
-		and is_instance_valid(history) and history.has_undo() and history.get_version() == version
-		and FileAccess.get_file_as_string(TARGET) == before
-	)
+	if not _error_dialog.visible or _overwrite_dialog.visible or current.text != "Unsaved edit":
+		return false
+	if not is_instance_valid(history) or not history.has_undo() or history.get_version() != version:
+		return false
+	if FileAccess.get_file_as_string(TARGET) != before or not history.undo() or current.text != "Second":
+		return false
+	_error_dialog.hide()
+	_target_dialog.file_selected.emit(TARGET)
+	return _error_dialog.visible and history.has_redo() and FileAccess.get_file_as_string(TARGET) == before
 
 func _write_source(text: String) -> void:
 	var source := FileAccess.open(SOURCE, FileAccess.WRITE)
