@@ -107,3 +107,12 @@ dry-run은 가격을 제공하지 않아 장당 0.15달러로 가정했다. 8장
 ## HUD 영웅 초상
 
 `ui/hero-portrait.png`은 hero 아틀라스의 첫 프레임을 잘라 제작했다.
+## 아이템 및 희귀도 프레임 추가
+
+생성일: 2026-12-05. 모델: openai/gpt-image-2.6-flare. 도구: genforge. 실제 청구액은 확인하지 못했다.
+
+- 프롬프트: Sixteen distinct fantasy game item icons in strict 4 by 4 grid, one centered per cell: dagger, axe, bow, staff, spear, gloves, boots, cloak, red small potion, red medium potion, red large potion, blue mana potion, bread, ore, leather, gemstone. Transparent background. HD-2D pixel art, muted teal and warm gold palette, match reference style, no text, no labels, no watermark, no frames.
+- 프롬프트: Sixteen distinct fantasy game item icons in strict 4 by 4 grid, one centered per cell: rune stone, necklace, hammer, wand, crossbow, book, herb, mushroom, fish, cheese, crystal, ingot, feather, belt, bracelet, bomb. Transparent background. HD-2D pixel art, muted teal and warm gold palette, match reference style, no text, no labels, no watermark, no frames.
+- 프롬프트: Five distinct square inventory slot frames arranged horizontally with ample spacing: common gray iron, uncommon green, rare blue, epic purple, legendary luminous ornate gold. Front view, empty transparent center and transparent background, perfectly straight edges, symmetrical corners, suitable for nine slice scaling. HD-2D fantasy pixel art, no text, no icons, no watermark.
+
+참조: 아이템 시트는 items/sword.png, 프레임 시트는 ui/inventory.png. 후처리: 아이템 4×4 분할 및 64×64 축소, 낮은 알파 제거. 프레임 5분할 및 96×96 축소, 중앙 잡티 제거. contact sheet는 합성 미리보기다.

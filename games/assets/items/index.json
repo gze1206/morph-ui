@@ -1,0 +1,242 @@
+[
+  {
+    "id": "sword",
+    "name": "검",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "shield",
+    "name": "방패",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "potion",
+    "name": "물약",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "scroll",
+    "name": "두루마리",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "ring",
+    "name": "반지",
+    "type": "accessory",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "helmet",
+    "name": "투구",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "armor",
+    "name": "갑옷",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "key",
+    "name": "열쇠",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "dagger",
+    "name": "단검",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "axe",
+    "name": "도끼",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "bow",
+    "name": "활",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "staff",
+    "name": "지팡이",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "spear",
+    "name": "창",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "gloves",
+    "name": "장갑",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "boots",
+    "name": "신발",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "cloak",
+    "name": "망토",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "healthsmall",
+    "name": "소형 체력 물약",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "healthmedium",
+    "name": "중형 체력 물약",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "healthlarge",
+    "name": "대형 체력 물약",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "mana",
+    "name": "마나 물약",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "bread",
+    "name": "빵",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "ore",
+    "name": "광석",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "leather",
+    "name": "가죽",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "gem",
+    "name": "보석",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "rune",
+    "name": "룬",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "necklace",
+    "name": "목걸이",
+    "type": "accessory",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "hammer",
+    "name": "망치",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "wand",
+    "name": "마법봉",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "crossbow",
+    "name": "석궁",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "book",
+    "name": "마법서",
+    "type": "weapon",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "herb",
+    "name": "약초",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "mushroom",
+    "name": "버섯",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "fish",
+    "name": "생선",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "cheese",
+    "name": "치즈",
+    "type": "consumable",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "crystal",
+    "name": "수정",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "ingot",
+    "name": "주괴",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "feather",
+    "name": "깃털",
+    "type": "material",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "belt",
+    "name": "허리띠",
+    "type": "armor",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "bracelet",
+    "name": "팔찌",
+    "type": "accessory",
+    "defaultRarity": "common"
+  },
+  {
+    "id": "bomb",
+    "name": "폭탄",
+    "type": "consumable",
+    "defaultRarity": "common"
+  }
+]
