@@ -18,10 +18,10 @@ function run(file, args, cwd) {
     const env = {...process.env};
     const child = spawn(file,args,{cwd,env,detached:process.platform !== 'win32',stdio:['ignore','pipe','pipe']});
     let output = '', timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid,'SIGKILL'); } catch {} }, 30000);
+    const timer = setTimeout(() => { timedOut = true; try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid,'SIGKILL'); } catch {} }, 120000);
     for (const stream of [child.stdout,child.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-20000); });
     child.on('error', error => { clearTimeout(timer); reject(error); });
-    child.on('close', code => { clearTimeout(timer); code === 0 ? resolve(output) : reject(new Error(timedOut ? '렌더 시간이 30초를 초과했습니다.' : output || `dotnet 종료 코드 ${code}`)); });
+    child.on('close', code => { clearTimeout(timer); code === 0 ? resolve(output) : reject(new Error(timedOut ? '렌더 시간이 120초를 초과했습니다.' : output || `dotnet 종료 코드 ${code}`)); });
   });
 }
 const cache = new Map();
@@ -37,6 +37,7 @@ async function renderUncached(source, count, columns) {
   try {
     await cp(join(root,'src'),join(dir,'src'),{recursive:true,filter: p => !['bin','obj'].includes(p.split('/').at(-1))});
     await cp(join(root,'demo/inventory'),join(dir,'demo/inventory'),{recursive:true,filter: p => !['bin','obj'].includes(p.split('/').at(-1))});
+    await cp(join(root,'demo/GameAssets.fs'),join(dir,'demo/GameAssets.fs'));
     await writeFile(join(dir,'demo/inventory/Program.fs'),source);
     const output = join(dir,'output.json');
     await run('dotnet',['run','--project',join(dir,'demo/inventory'),'--',String(count),output,String(columns)],dir);
