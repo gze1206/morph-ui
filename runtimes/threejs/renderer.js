@@ -23,7 +23,7 @@ export function mountUil(container, options = {}) {
 
   function renderDoc(doc, elapsed = 0) {
     if (disposed) return;
-    const next = buildUil(doc, {...options, state, onChange: resize});
+    const next = buildUil(doc, {...options, state, onChange: resize, cullTextOutsideViewport: true});
     const {width, height} = doc.viewport;
     const viewCamera = new THREE.OrthographicCamera(0, width, 0, height, -100, 100);
     viewCamera.position.z = 10;

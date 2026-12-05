@@ -187,7 +187,8 @@ export function buildUil(doc, options = {}) {
     }
 
     const text = resolveBinding(node, state).text;
-    if (text != null && w > 0 && h > 0 && left < width + 256 && top < height + 256 && left + w > -256 && top + h > -256) {
+    const insidePreview = left < width + 256 && top < height + 256 && left + w > -256 && top + h > -256;
+    if (text != null && w > 0 && h > 0 && (!options.cullTextOutsideViewport || insidePreview)) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.min(2048, Math.ceil(w)));
       canvas.height = Math.max(1, Math.min(2048, Math.ceil(h)));
