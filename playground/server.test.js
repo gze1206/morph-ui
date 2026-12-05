@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {applyExample} from './inventory-example.js';
 import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
 import {gunzipSync} from 'node:zlib';
@@ -8,7 +9,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 const dir=fileURLToPath(new URL('.',import.meta.url));
 
-test('initial render works and invalid source leaves the original unchanged', {timeout:240000}, async () => {
+test('initial render works and invalid source leaves the original unchanged', {timeout:360000}, async () => {
   const port=0; let origin;
   const env={...process.env,PORT:String(port)};
   const server=spawn(process.execPath,['server.js'],{cwd:dir,env,stdio:['ignore','pipe','pipe']});
@@ -24,6 +25,21 @@ test('initial render works and invalid source leaves the original unchanged', {t
     const changed=await fetch(origin+'/api/render?count=24&columns=6',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:before,theme:state.theme.replace('#FFE5A0','#112233')})});
     assert.equal(changed.status,200);
     assert.notDeepEqual((await changed.json()).document,original);
+    const patched=applyExample(before);
+    const renderSource=async source => {
+      const response=await fetch(origin+'/api/render?count=24',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source,theme:state.theme})});
+      assert.equal(response.status,200);
+      return (await response.json()).document;
+    };
+    const example=await renderSource(patched);
+    const renamed=await renderSource(patched.replace('등급순", SortKey.Rarity','레어도순", SortKey.Rarity'));
+    const find=(node, suffix) => node.id.endsWith(suffix) ? node : (node.children || []).map(child=>find(child,suffix)).find(Boolean);
+    assert.equal(find(example.root,'/nsort-2').events.click,'sort:rarity');
+    assert.equal(find(renamed.root,'/nsort-2').text,'레어도순');
+    assert.equal(find(renamed.root,'/nsort-2').events.click,'sort:rarity');
+    assert.equal(find(example.root,'/nslots').children[6].layout.x,0);
+    find(renamed.root,'/nsort-2').text='등급순';
+    assert.deepEqual(renamed,example);
     assert.equal((await fetch(origin+'/games/assets/ui/panel-frame-small.png')).status,200);
     const result=await fetch(origin+'/api/save',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:'this is not valid F#',theme:state.theme})});
     assert.equal(result.status,500);

@@ -7,7 +7,7 @@ from fontTools.ttLib import TTFont
 
 HERE = Path(__file__).resolve().parent
 FONT = HERE / 'Galmuri11-Bold.ttf'
-LINES = ['칸을 6열로 줄이고, 정렬 기준에 등급별 정리를 추가해줘',
+LINES = ['칸을 6열로 줄이고, 정렬 기준에 등급순을 추가해줘',
          '인벤토리 체력 골드 레벨 경험치 공격력 방어력 아이템 정렬 이름 수량 등급',
          'HP 100/100  MP 50/50  GOLD 1234  LV 12',
          'ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 :/+-.,%!?()']

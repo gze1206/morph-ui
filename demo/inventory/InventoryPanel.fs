@@ -8,10 +8,10 @@ open InventoryTheme
 
 // 한 줄에 표시할 아이템 칸 수를 바꾼다.
 let columns = 10
-// 정렬 버튼의 이름과 순서를 바꾼다. "등급별 정리"를 추가할 수 있다.
-let sortOptions = ["이름순"; "수량순"]
+// 정렬 버튼의 이름과 순서를 바꾼다. "등급순"를 추가할 수 있다.
+let sortOptions = ["이름순", SortKey.Name; "수량순", SortKey.Quantity]
 
-let inventoryViewportWithButtons slotSize columns count viewportWidth viewportHeight (options: string list) =
+let inventoryViewportWithButtons slotSize columns count viewportWidth viewportHeight (options: (string * SortKey) list) =
     if slotSize < 24. then invalidArg "slotSize" "24 이상이어야 한다"
     let innerWidth = max slotSize (viewportWidth - 32. - 2. * framePadding)
     let actualColumns = max 1 (min columns (int ((innerWidth - 2. * frameOutset + spacing) / (slotSize + spacing))))

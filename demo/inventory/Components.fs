@@ -5,19 +5,19 @@ open Morph.Core.UI
 open Morph.Core.Builders
 open InventoryTheme
 
-// 버튼 이름에 대응하는 이벤트 키다. 등급별 정리는 rarity로 전달한다.
-let sortKey text =
-    match text with
-    | "이름순" -> "name"
-    | "수량순" -> "quantity"
-    | "등급별 정리" -> "rarity"
-    | _ -> text
+type SortKey = Name | Quantity | Rarity
+
+let sortKeyValue key =
+    match key with
+    | SortKey.Name -> "name"
+    | SortKey.Quantity -> "quantity"
+    | SortKey.Rarity -> "rarity"
 
 let sortBar sortOptions contentWidth =
     let buttons =
         sortOptions
-        |> List.mapi (fun index text ->
-            button sortButtonWidth sortButtonHeight text ("sort:" + sortKey text)
+        |> List.mapi (fun index (text, key) ->
+            button sortButtonWidth sortButtonHeight text ("sort:" + sortKeyValue key)
             |> named ("sort-" + string index)
             |> background sortBackground
             |> color textColor)

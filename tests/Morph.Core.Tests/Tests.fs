@@ -205,8 +205,8 @@ module W = Morph.Core.Widgets
 let ``declarative inventory matches existing UIL`` () =
     let slotSize, cols, count, spacing = 80., 6, 8, 6.
     let buttons =
-        Inventory.sortOptions |> List.mapi (fun i text ->
-            let key = if text = "이름순" then "name" else "quantity"
+        Inventory.sortOptions |> List.mapi (fun i (text, sortKey) ->
+            let key = InventoryComponents.sortKeyValue sortKey
             W.Button text [ W.width 110.; W.height 32.; W.onClick ("sort:" + key); W.id ("sort-" + string i); W.background "#42516A"; W.color "#FFFFFF" ])
     let slots =
         [ for i in 0 .. count - 1 do
@@ -334,7 +334,7 @@ let ``inventory remains in viewport across columns items and buttons`` () =
         for columns in 1..12 do
             for count in 0..200 do
                 for buttonCount in 2..8 do
-                    let labels = [ for i in 1..buttonCount -> String.replicate i "정렬" ]
+                    let labels = [ for i in 1..buttonCount -> (String.replicate i "정렬", InventoryComponents.SortKey.Name) ]
                     let d = Inventory.inventoryViewportWithButtons 80. columns count width height labels
                     let popup = d.root.children[0]
                     let within w h (n: Morph.Core.Node) = n.layout.x >= 0. && n.layout.y >= 0. && n.layout.x + n.layout.width <= w + 0.001 && n.layout.y + n.layout.height <= h + 0.001
