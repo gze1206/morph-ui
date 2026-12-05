@@ -99,3 +99,18 @@ let ``builder supports image styling`` () =
     }
     Assert.Equal("ui/panel.png", result.style.image)
     Assert.Equal<float[]>([|1.; 2.; 3.; 4.|], result.style.imageSlice)
+
+[<Fact>]
+let ``hud serializes bindings images and click`` () =
+    use doc = JsonDocument.Parse(Morph.Core.UI.json (Hud.create ()))
+    let children = doc.RootElement.GetProperty("root").GetProperty("children")
+    let find name = children.EnumerateArray() |> Seq.find (fun n -> n.GetProperty("id").GetString().EndsWith("/n" + name))
+    Assert.Equal("골드 {gold} G", (find "gold").GetProperty("bind").GetProperty("text").GetString())
+    let fill = (find "health").GetProperty("children")[0]
+    Assert.Equal("hpRatio", fill.GetProperty("bind").GetProperty("width").GetString())
+    Assert.Equal("../games/assets/ui/health-bar.png", fill.GetProperty("style").GetProperty("image").GetString())
+    Assert.Equal(4, fill.GetProperty("style").GetProperty("imageSlice").GetArrayLength())
+    Assert.Equal("#E64545", fill.GetProperty("style").GetProperty("imageTint").GetString())
+    let button = find "inventory"
+    Assert.Equal("toggleInventory", button.GetProperty("events").GetProperty("click").GetString())
+    Assert.Equal("inventoryButtonVisible", button.GetProperty("bind").GetProperty("visible").GetString())
