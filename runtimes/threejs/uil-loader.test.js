@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {validateUil} from './uil-loader.js';
+import * as runtime from './renderer.js';
+import * as THREE from './vendor/three.module.min.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
 test('accepts valid documents and unknown fields', () => { const d=document(); d.extra=true; assert.equal(validateUil(d),d); });
@@ -88,4 +90,48 @@ test('GH-1 AC-3 Three.js resolves the shared geometry, event and bindings', () =
     const {text} = resolveBinding(node(bindings.labelId), state);
     assert.deepEqual({text, width, visible, image}, {text: step.text, width: step.width, visible: step.visible, image: step.image});
   }
+});
+
+test('GH-3 AC-1 builds, picks and disposes UIL objects in a host scene', () => {
+  const doc = document();
+  Object.assign(doc.root, {style: {clip: true}, bind: {visible: 'open'}});
+  doc.root.children.push({
+    id: 'target', kind: 'panel', layout: {x: 90, y: 20, width: 20, height: 10},
+    events: {click: 'open'}, bind: {width: 'ratio'},
+  });
+  assert.equal(typeof runtime.buildUil, 'function');
+  const ui = runtime.buildUil(doc);
+  assert.equal(ui.root.parent, null);
+  const mesh = ui.getObjectByUilId('target');
+  assert.deepEqual(mesh.position.toArray(), [100, 25, 0]);
+  assert.equal(ui.getObjectByUilId('missing'), undefined);
+  const host = new THREE.Scene();
+  const parent = new THREE.Group();
+  host.add(parent);
+  parent.add(ui.root);
+  parent.position.set(30, -12, 2);
+  ui.root.rotation.z = Math.PI / 2;
+  ui.root.scale.set(2, 3, 1);
+  function pick(x) {
+    const world = ui.root.localToWorld(new THREE.Vector3(x, 25, 10));
+    return ui.pick(new THREE.Raycaster(world, new THREE.Vector3(0, 0, -1)));
+  }
+  assert.deepEqual(pick(95), {id: 'target', event: 'open'});
+  assert.equal(pick(105), null);
+  ui.updateState({ratio: 0.25});
+  assert.equal(mesh.scale.x, 5);
+  ui.updateState({ratio: 0.25, open: false}, ['open']);
+  assert.equal(pick(92), null);
+
+  let releases = 0;
+  for (const resource of [mesh.geometry, mesh.material]) {
+    resource.addEventListener('dispose', () => releases++);
+  }
+  ui.dispose();
+  ui.dispose();
+  assert.equal(ui.root.parent, null);
+  assert.deepEqual(host.children, [parent]);
+  assert.equal(ui.root.children.length, 0);
+  assert.equal(ui.getObjectByUilId('target'), undefined);
+  assert.equal(releases, 2);
 });
