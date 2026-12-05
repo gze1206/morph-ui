@@ -26,6 +26,16 @@
         "id": "example/open", "kind": "button", "text": "Open",
         "layout": { "x": 10, "y": 65, "width": 60, "height": 30 },
         "events": { "click": "inventory.open" }, "children": []
+      },
+      {
+        "id": "example/panel-click", "kind": "panel",
+        "layout": { "x": 75, "y": 5, "width": 20, "height": 20 },
+        "events": { "click": "panel.click" }, "children": []
+      },
+      {
+        "id": "example/empty-click", "kind": "button", "text": "",
+        "layout": { "x": 75, "y": 30, "width": 20, "height": 20 },
+        "events": { "click": "" }, "children": []
       }
     ]
   }

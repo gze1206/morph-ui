@@ -34,7 +34,8 @@ test('GH-1 AC-2 shared fixtures describe the required cases for every consumer',
   const cases = readFixture('uil-v1/cases.json');
   assert.deepEqual(new Set(cases.map(entry => entry.id)), new Set([
     'wire', 'inventory', 'hud', 'behavior', 'missing-text', 'duplicate-id', 'empty-id',
-    'missing-children', 'negative-size', 'fractional-slice', 'invalid-slice', 'invalid-event', 'invalid-bind'
+    'missing-children', 'negative-size', 'zero-viewport', 'non-finite-coordinate', 'fractional-slice',
+    'integral-slice-decimal', 'integral-slice-exponent', 'slice-over-int32', 'invalid-slice', 'invalid-event', 'invalid-bind'
   ]));
   assert.equal(cases.length, new Set(cases.map(entry => entry.id)).size);
   for (const entry of cases) {
@@ -61,7 +62,7 @@ test('GH-1 AC-3 Three.js validates the shared fixtures', async t => {
 test('GH-1 AC-3 Three.js resolves the shared geometry, event and bindings', () => {
   const entry = readFixture('uil-v1/cases.json').find(entry => entry.id === 'behavior');
   const {root} = validateUil(caseDocument(entry));
-  const {boundary, slice, click, bindings} = entry.observations;
+  const {boundary, slice, click, clickDifferences, bindings} = entry.observations;
   const node = id => root.children.find(child => child.id === id);
   const geometry = ({x, y, width, height}) => [x, y, width, height];
 
@@ -70,9 +71,15 @@ test('GH-1 AC-3 Three.js resolves the shared geometry, event and bindings', () =
   assert.deepEqual(geometry(absoluteLayout(node(boundary.id).layout, root.layout.x, root.layout.y)), boundary.absolute);
   const frame = node(slice.id);
   assert.deepEqual(frame.style.imageSlice, slice.margins);
+  const image = readFileSync(new URL(frame.style.image, new URL('../', import.meta.url)));
+  const sourceWidth = image.readUInt32BE(16); // PNG IHDR width
+  assert.equal(sourceWidth, slice.sourceWidth);
   const [left, , right] = frame.style.imageSlice;
-  assert.deepEqual(sliceAxis(frame.layout.width, slice.sourceWidth, left, right).positions, slice.horizontalPositions);
+  assert.deepEqual(sliceAxis(frame.layout.width, sourceWidth, left, right).positions, slice.horizontalPositions);
   assert.deepEqual(clickEvent(node(click.id)), click);
+  for (const {id, threejs} of clickDifferences) {
+    assert.deepEqual(clickEvent(node(id)), threejs === null ? null : {id, event: threejs});
+  }
 
   const state = {};
   for (const step of bindings.steps) {

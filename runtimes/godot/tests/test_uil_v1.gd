@@ -63,12 +63,20 @@ func _verify_behavior(loader, tree: Control, expected: Dictionary) -> bool:
 	assert([boundary.global_position.x, boundary.global_position.y, boundary.size.x, boundary.size.y] == expected.boundary.absolute)
 	var patch = by_id[expected.slice.id].get_node("UILImage")
 	assert(patch is NinePatchRect)
+	assert(patch.texture.get_width() == expected.slice.sourceWidth)
 	var margins = PackedInt32Array([patch.patch_margin_left, patch.patch_margin_top, patch.patch_margin_right, patch.patch_margin_bottom])
 	assert(margins == PackedInt32Array(expected.slice.margins))
 	var received = []
 	loader.uil_event.connect(func(event, id): received.append({"event": event, "id": id}))
 	by_id[expected.click.id].pressed.emit()
 	assert(received == [expected.click])
+	for difference in expected.clickDifferences:
+		received.clear()
+		var control = by_id[difference.id]
+		if control is Button:
+			control.pressed.emit()
+		var events = [] if difference.godot == null else [{"id": difference.id, "event": difference.godot}]
+		assert(received == events)
 	var panel: Control = by_id[expected.bindings.panelId]
 	var label: Label = by_id[expected.bindings.labelId]
 	for step in expected.bindings.steps:

@@ -39,11 +39,20 @@ let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
                 let target = tree.Descendants() |> Seq.find (fun node -> node.Attribute(XName.Get "name").Value = boundary.GetProperty("id").GetString())
                 let geometry = boundary.GetProperty("local").EnumerateArray() |> Seq.map (fun n -> n.GetDouble().ToString("G17", CultureInfo.InvariantCulture))
                 Seq.iter2 (fun side value -> Assert.Contains($"{side}: {value}px;", target.Attribute(XName.Get "style").Value)) ["left"; "top"; "width"; "height"] geometry
-                let slice = observed.GetProperty("slice").GetProperty("margins").EnumerateArray() |> Seq.map (fun n -> n.GetInt32())
-                Seq.iter2 (fun side margin -> Assert.Contains($"-unity-slice-{side}: {margin};", uss)) ["left"; "top"; "right"; "bottom"] slice
+                let slice = observed.GetProperty("slice")
+                let frame = tree.Descendants() |> Seq.find (fun node -> node.Attribute(XName.Get "name").Value = slice.GetProperty("id").GetString())
+                let styleClass = frame.Attribute(XName.Get "class").Value
+                let frameStyle = uss.Split("\n\n") |> Seq.find (fun rule -> rule.StartsWith($".{styleClass} {{\n", StringComparison.Ordinal))
+                let margins = slice.GetProperty("margins").EnumerateArray() |> Seq.map (fun n -> n.GetInt32())
+                Seq.iter2 (fun side margin -> Assert.Contains($"-unity-slice-{side}: {margin};", frameStyle)) ["left"; "top"; "right"; "bottom"] margins
                 use eventJson = JsonDocument.Parse events
                 let click = observed.GetProperty("click")
                 Assert.Equal(click.GetProperty("event").GetString(), eventJson.RootElement.GetProperty(click.GetProperty("id").GetString()).GetString())
+                for difference in observed.GetProperty("clickDifferences").EnumerateArray() do
+                    let expectedClick = difference.GetProperty("uxml").GetString()
+                    match eventJson.RootElement.TryGetProperty(difference.GetProperty("id").GetString()) with
+                    | false, _ -> Assert.Null(expectedClick)
+                    | true, value -> Assert.Equal(expectedClick, value.GetString())
                 use bindingJson = JsonDocument.Parse bindings
                 let binding = observed.GetProperty("bindings")
                 let panel = bindingJson.RootElement.GetProperty(binding.GetProperty("panelId").GetString())
