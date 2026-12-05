@@ -422,6 +422,13 @@ func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> vo
  control.move_child(image_control, 0)
  image_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+func _disconnect_clicks(root: Control) -> void:
+ for button: Button in root.find_children("*", "Button", true, false):
+  for connection: Dictionary in button.pressed.get_connections():
+   var callback: Callable = connection.callable
+   if callback.get_object() == self and callback.get_method() == &"_clicked":
+    button.pressed.disconnect(callback)
+
 func _clicked(event_name: String, node_id: String) -> void:
  print("UIL event: ", event_name, " (", node_id, ")")
  uil_event.emit(event_name, node_id)
