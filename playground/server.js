@@ -2,10 +2,11 @@ import http from 'node:http';
 import {readFile, writeFile, mkdtemp, cp, rm, rename, realpath, stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join, resolve, extname, relative, isAbsolute, sep} from 'node:path';
+import {basename, dirname, join, resolve, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomBytes, createHash} from 'node:crypto';
 import {diagnostics} from './validate.js';
+import {isInside, realpathWithin} from './static-server.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const realRoot = await realpath(root);
@@ -59,11 +60,6 @@ async function body(req) {
 }
 function json(res,status,data) { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(JSON.stringify(data)); }
 
-function isInside(directory, file) {
-  const path = relative(directory, file);
-  return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
-}
-
 async function serveStatic(path, res) {
   const directory = staticRoots.find(dir => path.startsWith('/' + dir + '/'));
   const notFound = () => json(res,404,{error:'찾을 수 없습니다.'});
@@ -81,8 +77,8 @@ async function serveStatic(path, res) {
   if (!isInside(join(root, directory), requested) || requested.toLowerCase().endsWith('server.js')) return notFound();
 
   try {
-    const file = await realpath(requested);
-    if (!isInside(join(realRoot, directory), file) || file.toLowerCase().endsWith('server.js')) return notFound();
+    const file = await realpathWithin(join(realRoot, directory), requested);
+    if (!file || file.toLowerCase().endsWith('server.js')) return notFound();
     if (!(await stat(file)).isFile()) return notFound();
     const content = await readFile(file);
     const type = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'}[extname(requested)] || 'application/octet-stream';
