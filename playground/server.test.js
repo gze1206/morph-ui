@@ -28,6 +28,18 @@ test('initial render works and invalid source leaves the original unchanged', {t
         await response.arrayBuffer();
       }
     });
+    await t.test('returns client errors for unavailable and malformed static paths', async () => {
+      for (const [path, status, error] of [
+        ['/playground/missing.css', 404, '찾을 수 없습니다.'],
+        ['/games/assets/ui/', 404, '찾을 수 없습니다.'],
+        ['/playground/server.js', 404, '찾을 수 없습니다.'],
+        ['/playground/%', 400, '잘못된 경로입니다.'],
+      ]) {
+        const response = await fetch(origin + path);
+        assert.equal(response.status, status, path);
+        assert.deepEqual(await response.json(), {error});
+      }
+    });
     const state=await (await fetch(origin+'/api/state')).json();
     const before=await readFile(new URL('../demo/inventory/InventoryPanel.fs',import.meta.url),'utf8');
     const rendered=await fetch(origin+'/api/render?count=24&columns=6',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'X-Morph-Token':state.token},body:JSON.stringify({hash:state.hash,source:before,theme:state.theme})});
