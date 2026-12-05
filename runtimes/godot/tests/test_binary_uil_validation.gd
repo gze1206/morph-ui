@@ -86,6 +86,9 @@ func _run() -> void:
 		_fail("GH-9 AC-2: valid artifact did not reach object creation: " + codec.error)
 		return
 	tree.free()
+	if not _preserves_scene_resolver(codec, assets, valid):
+		_fail("GH-9 AC-2: a rejected binary build replaced the scene's image resolver")
+		return
 	document.root.style.image = "outside.png"
 	if not codec.encode(document, assets).is_empty():
 		_fail("GH-9 AC-2: unregistered static PNG encoded successfully")
@@ -118,6 +121,33 @@ func _node_offsets(data: PackedByteArray) -> PackedInt32Array:
 		wire.read_value(nodes)
 	return offsets
 
+func _preserves_scene_resolver(codec, assets: String, binary: PackedByteArray) -> bool:
+	var document = {
+		"version": 1, "name": "attached scene", "viewport": {"width": 24, "height": 24},
+		"root": {"id": "panel", "kind": "panel", "layout": {"x": 0, "y": 0, "width": 24, "height": 24},
+			"bind": {"image": "icon"}},
+	}
+	var maker = Loader.new()
+	var scene = maker.load_document(document, true)
+	if scene == null:
+		return false
+	var loader = Loader.new()
+	loader.asset_base = assets.path_join("items")
+	if not loader.bind_scene(scene):
+		scene.free()
+		return false
+	loader.set_state({"icon": "sword.png"})
+	var had_image = scene.get_node_or_null("UILImage") != null
+	var rejected = codec.build(binary, loader, assets)
+	var refused = rejected == null and codec.error.contains("already attached")
+	if rejected != null:
+		rejected.free()
+	loader.set_state({"icon": "axe.png"})
+	var current = scene.get_node_or_null("UILImage")
+	var preserved = had_image and current != null and current.texture != null and loader.get_state().icon == "axe.png"
+	scene.free()
+	return refused and preserved
+
 func _bounded_text(codec, assets: String) -> bool:
 	var layout = {"x": 0, "y": 0, "width": 200, "height": 32}
 	var document = {
@@ -136,6 +166,9 @@ func _bounded_text(codec, assets: String) -> bool:
 	var matches = label.text == "head" + value + ":" + value.substr(0, 1591)
 	loader.set_state({"value": "ok"})
 	matches = matches and label.text == "headok:ok:tail"
+	for unsupported_value in [[1, 2], {"key": "value"}]:
+		loader.set_state({"value": unsupported_value})
+		matches = matches and label.text == "head::tail"
 	tree.free()
 	var json_loader = Loader.new()
 	json_loader.set_state({"value": value})
