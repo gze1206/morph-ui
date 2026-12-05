@@ -1,7 +1,7 @@
 ---
 issue: GH-2
 title: Godot 툴 타임 UIL 씬 생성
-status: in-progress
+status: done
 decisions: []
 ---
 
