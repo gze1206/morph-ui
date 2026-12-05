@@ -39,7 +39,7 @@ Hug 라벨은 기본 글꼴 크기 16을 사용하며, 한글·CJK 및 일부 �
 
 `Morph.Core.Builders`의 `ui`와 `panel` 계산 표현식으로 화면을 중첩해 작성한다. `named`는 부모 안에서 이름을 이용해 ID를 만들며, 이름이 없는 노드는 형제 인덱스를 이용한다. 같은 부모에서 이름이 중복되면 오류가 발생한다. `bindText`, `bindWidth`, `bindVisible`은 런타임이 사용할 상태 바인딩을 선언하며, 상태 계산은 호스트가 담당한다.
 
-핵심 테스트는 `dotnet test tests/Morph.Core.Tests`로 실행한다. watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다.
+핵심 테스트는 `dotnet test tests/Morph.Core.Tests`로 실행한다. watch 실행 중 데모 소스 파일을 저장하면 JSON을 다시 생성한다. 배포 모드별 지원 범위와 공통 fixture 실행 방법은 [UIL v1 소비 계약](docs/uil-v1.md)에 있다.
 
 ## UXML 출력
 

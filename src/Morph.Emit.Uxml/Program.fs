@@ -9,7 +9,10 @@ let required (e: JsonElement) (name: string) =
     match e.TryGetProperty name with
     | true, v -> v
     | _ -> failwithf "Missing required field: %s" name
-let str (e: JsonElement) (name: string) = (required e name).GetString() |> Option.ofObj |> Option.defaultWith (fun () -> failwithf "Invalid %s" name)
+let str (e: JsonElement) (name: string) =
+    let value = required e name
+    if value.ValueKind <> JsonValueKind.String then failwithf "Invalid %s: expected a string" name
+    value.GetString()
 let num (e: JsonElement) (name: string) = (required e name).GetDouble().ToString("G17", CultureInfo.InvariantCulture)
 let optional (e: JsonElement) (name: string) = match e.TryGetProperty name with true,v -> Some v | _ -> None
 let emit (json: string) =
@@ -30,6 +33,7 @@ let emit (json: string) =
     let ui = XNamespace.Get "UnityEngine.UIElements"
     let rec node (n: JsonElement) =
         let id = str n "id"
+        if id.Length = 0 then failwith "Empty node id"
         if not (ids.Add id) then failwithf "Duplicate id: %s" id
         let kind = str n "kind"
         match optional n "bind" with
@@ -71,10 +75,17 @@ let emit (json: string) =
             | None -> ()
             match optional style "imageSlice" with
             | Some value ->
-                let values = value.EnumerateArray() |> Seq.toArray
-                if values.Length <> 4 then failwith "imageSlice must contain four integers"
+                if value.ValueKind <> JsonValueKind.Array || value.GetArrayLength() <> 4 then
+                    failwith "imageSlice must contain four integers"
                 for i, side in [0,"left"; 1,"top"; 2,"right"; 3,"bottom"] do
-                    let number = values[i].GetInt32()
+                    let margin = value[i]
+                    let number =
+                        match margin.ValueKind with
+                        | JsonValueKind.Number ->
+                            match margin.TryGetInt32() with
+                            | true, number -> number
+                            | _ -> failwith "imageSlice must contain four integers"
+                        | _ -> failwith "imageSlice must contain four integers"
                     if number < 0 then failwith "imageSlice must be nonnegative"
                     declarations.Add(sprintf "  -unity-slice-%s: %d;" side number)
             | None -> ()

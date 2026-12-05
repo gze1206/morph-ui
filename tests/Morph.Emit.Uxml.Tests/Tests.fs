@@ -3,10 +3,12 @@ module Tests
 open System
 open System.IO
 open System.Text.Json
+open System.Globalization
 open System.Xml.Linq
 open Xunit
 
-let fixture name = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", name)).Replace("\r\n", "\n")
+let normalizeLineEndings (text: string) = text.Replace("\r\n", "\n")
+let fixture name = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", name)) |> normalizeLineEndings
 
 [<Fact>]
 let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
@@ -19,12 +21,39 @@ let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
             | true, path -> File.ReadAllText(Path.Combine(fixtures, path.GetString()))
             | _ -> entry.GetProperty("document").GetRawText()
         let expected = entry.GetProperty("diagnostics").GetProperty("uxml").GetString()
-        let error = Record.Exception(fun () -> Program.emit input |> ignore)
-        if isNull expected then
-            Assert.True(isNull error, $"{id}: unexpected output failure: {error}")
-        else
-            Assert.True(not (isNull error), $"{id}: expected '{expected}', but emission succeeded")
-            Assert.True(error.Message.Contains(expected, StringComparison.Ordinal), $"{id}: expected '{expected}', got '{error.Message}'")
+        let result = try Ok (Program.emit input) with error -> Error error.Message
+        match result with
+        | Error message -> Assert.True((expected = message), $"{id}: expected '{expected}', got '{message}'")
+        | Ok (uxml, uss, events, bindings) ->
+            Assert.True(isNull expected, $"{id}: expected '{expected}', but emission succeeded")
+            use document = JsonDocument.Parse input
+            let tree = (XDocument.Parse uxml).Root.Elements() |> Seq.exactlyOne
+            let rec checkTree (node: JsonElement) (element: XElement) =
+                Assert.Equal(node.GetProperty("id").GetString(), element.Attribute(XName.Get "name").Value)
+                Seq.iter2 checkTree (node.GetProperty("children").EnumerateArray()) (element.Elements())
+            checkTree (document.RootElement.GetProperty("root")) tree
+            match entry.TryGetProperty("observations") with
+            | false, _ -> ()
+            | true, observed ->
+                let boundary = observed.GetProperty("boundary")
+                let target = tree.Descendants() |> Seq.find (fun node -> node.Attribute(XName.Get "name").Value = boundary.GetProperty("id").GetString())
+                let geometry = boundary.GetProperty("local").EnumerateArray() |> Seq.map (fun n -> n.GetDouble().ToString("G17", CultureInfo.InvariantCulture))
+                Seq.iter2 (fun side value -> Assert.Contains($"{side}: {value}px;", target.Attribute(XName.Get "style").Value)) ["left"; "top"; "width"; "height"] geometry
+                let slice = observed.GetProperty("slice").GetProperty("margins").EnumerateArray() |> Seq.map (fun n -> n.GetInt32())
+                Seq.iter2 (fun side margin -> Assert.Contains($"-unity-slice-{side}: {margin};", uss)) ["left"; "top"; "right"; "bottom"] slice
+                use eventJson = JsonDocument.Parse events
+                let click = observed.GetProperty("click")
+                Assert.Equal(click.GetProperty("event").GetString(), eventJson.RootElement.GetProperty(click.GetProperty("id").GetString()).GetString())
+                use bindingJson = JsonDocument.Parse bindings
+                let binding = observed.GetProperty("bindings")
+                let panel = bindingJson.RootElement.GetProperty(binding.GetProperty("panelId").GetString())
+                let label = bindingJson.RootElement.GetProperty(binding.GetProperty("labelId").GetString())
+                let declarations = binding.GetProperty("declarations")
+                for field in ["width"; "visible"] do
+                    Assert.Equal(declarations.GetProperty(field).GetString(), panel.GetProperty(field).GetString())
+                Assert.Equal(declarations.GetProperty("text").GetString(), label.GetProperty("text").GetString())
+                Assert.False(panel.TryGetProperty("image") |> fst)
+                Assert.DoesNotContain("overflow", uss)
 
 [<Theory>]
 [<InlineData("1")>]
@@ -34,10 +63,10 @@ let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
 let ``all output files match the golden files`` name =
     let input = fixture (name + ".json")
     let uxml, uss, events, bindings = Program.emit input
-    Assert.Equal(fixture (name + ".uxml"), uxml)
-    Assert.Equal(fixture (name + ".uss"), uss)
-    Assert.Equal(fixture (name + ".events.json"), events)
-    Assert.Equal(fixture (name + ".bindings.json"), bindings)
+    Assert.Equal(fixture (name + ".uxml"), normalizeLineEndings uxml)
+    Assert.Equal(fixture (name + ".uss"), normalizeLineEndings uss)
+    Assert.Equal(fixture (name + ".events.json"), normalizeLineEndings events)
+    Assert.Equal(fixture (name + ".bindings.json"), normalizeLineEndings bindings)
     Assert.Equal((uxml, uss, events, bindings), Program.emit input)
 
 [<Fact>]

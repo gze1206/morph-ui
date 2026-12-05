@@ -15,7 +15,7 @@
         "declarations": { "text": "Gold {gold} {missing}", "width": "ratio", "visible": "open", "image": "art" },
         "steps": [
           { "state": {}, "text": "Gold  ", "width": 40, "visible": true, "image": "../games/assets/ui/button.png" },
-          { "state": { "gold": 7, "ratio": 0.25, "open": false, "art": "../games/assets/ui/health-bar.png" }, "text": "Gold 7 ", "width": 10, "visible": false, "image": "../games/assets/ui/health-bar.png" },
+          { "state": { "gold": "7", "ratio": 0.25, "open": false, "art": "../games/assets/ui/health-bar.png" }, "text": "Gold 7 ", "width": 10, "visible": false, "image": "../games/assets/ui/health-bar.png" },
           { "state": { "ratio": 2, "open": true, "art": "" }, "text": "Gold 7 ", "width": 40, "visible": true, "image": "../games/assets/ui/button.png" },
           { "state": { "ratio": -1 }, "text": "Gold 7 ", "width": 0, "visible": true, "image": "../games/assets/ui/button.png" }
         ]
@@ -79,7 +79,7 @@
   },
   {
     "id": "invalid-event",
-    "diagnostics": { "threejs": "Invalid UIL: events", "godot": "Invalid event", "uxml": "String" },
+    "diagnostics": { "threejs": "Invalid UIL: events", "godot": "Invalid event", "uxml": "Invalid click: expected a string" },
     "document": { "version": 1, "name": "invalid event", "viewport": { "width": 100, "height": 100 }, "root": {
       "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 }, "children": [
         { "id": "button", "kind": "button", "text": "Open", "layout": { "x": 0, "y": 0, "width": 50, "height": 30 }, "events": { "click": 1 }, "children": [] }
@@ -88,7 +88,7 @@
   },
   {
     "id": "invalid-bind",
-    "diagnostics": { "threejs": "Invalid UIL: bind", "godot": "Invalid binding field", "uxml": "String" },
+    "diagnostics": { "threejs": "Invalid UIL: bind", "godot": "Invalid binding field", "uxml": "Invalid visible: expected a string" },
     "document": { "version": 1, "name": "invalid binding", "viewport": { "width": 100, "height": 100 }, "root": {
       "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 },
       "bind": { "visible": 1 }, "children": []

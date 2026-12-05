@@ -28,6 +28,7 @@ test('validates clip flag', () => { const d = document(); d.root.style = {clip:t
 
 const fixtureRoot = new URL('../../tests/fixtures/', import.meta.url);
 const readFixture = path => JSON.parse(readFileSync(new URL(path, fixtureRoot), 'utf8'));
+const caseDocument = entry => entry.path ? readFixture(entry.path) : entry.document;
 
 test('GH-1 AC-2 shared fixtures describe the required cases for every consumer', () => {
   const cases = readFixture('uil-v1/cases.json');
@@ -37,11 +38,47 @@ test('GH-1 AC-2 shared fixtures describe the required cases for every consumer',
   ]));
   assert.equal(cases.length, new Set(cases.map(entry => entry.id)).size);
   for (const entry of cases) {
-    const doc = entry.path ? readFixture(entry.path) : entry.document;
+    const doc = caseDocument(entry);
     assert.equal(doc.version, 1, entry.id);
     assert.deepEqual(Object.keys(entry.diagnostics).sort(), ['godot', 'threejs', 'uxml'], entry.id);
     for (const diagnostic of Object.values(entry.diagnostics)) {
       assert.ok(diagnostic === null || (typeof diagnostic === 'string' && diagnostic.length > 0), entry.id);
     }
+  }
+});
+
+test('GH-1 AC-3 Three.js validates the shared fixtures', async t => {
+  for (const entry of readFixture('uil-v1/cases.json')) {
+    await t.test(entry.id, () => {
+      const doc = caseDocument(entry);
+      const expected = entry.diagnostics.threejs;
+      if (expected === null) assert.equal(validateUil(doc), doc);
+      else assert.throws(() => validateUil(doc), {message: expected});
+    });
+  }
+});
+
+test('GH-1 AC-3 Three.js resolves the shared geometry, event and bindings', () => {
+  const entry = readFixture('uil-v1/cases.json').find(entry => entry.id === 'behavior');
+  const {root} = validateUil(caseDocument(entry));
+  const {boundary, slice, click, bindings} = entry.observations;
+  const node = id => root.children.find(child => child.id === id);
+  const geometry = ({x, y, width, height}) => [x, y, width, height];
+
+  assert.equal(root.style.clip, true);
+  assert.deepEqual(geometry(node(boundary.id).layout), boundary.local);
+  assert.deepEqual(geometry(absoluteLayout(node(boundary.id).layout, root.layout.x, root.layout.y)), boundary.absolute);
+  const frame = node(slice.id);
+  assert.deepEqual(frame.style.imageSlice, slice.margins);
+  const [left, , right] = frame.style.imageSlice;
+  assert.deepEqual(sliceAxis(frame.layout.width, slice.sourceWidth, left, right).positions, slice.horizontalPositions);
+  assert.deepEqual(clickEvent(node(click.id)), click);
+
+  const state = {};
+  for (const step of bindings.steps) {
+    Object.assign(state, step.state);
+    const {width, visible, image} = resolveBinding(node(bindings.panelId), state);
+    const {text} = resolveBinding(node(bindings.labelId), state);
+    assert.deepEqual({text, width, visible, image}, {text: step.text, width: step.width, visible: step.visible, image: step.image});
   }
 });

@@ -266,6 +266,17 @@ let ``inventory UIL matches viewport snapshot`` count columns filename =
     let expected = System.IO.File.ReadAllText(fixture)
     Assert.Equal(expected, json (Inventory.inventory columns count))
 
+[<Fact>]
+let ``GH-1 AC-3 demo outputs match the shared consumer inputs`` () =
+    let fixtures = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtures, "uil-v1", "cases.json")))
+    for id, output in ["inventory", Inventory.inventory 6 24; "hud", Hud.create ()] do
+        let entry = manifest.RootElement.EnumerateArray() |> Seq.find (fun e -> e.GetProperty("id").GetString() = id)
+        let path = Path.Combine(fixtures, entry.GetProperty("path").GetString())
+        let expected = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText path)
+        let actual = System.Text.Json.Nodes.JsonNode.Parse(json output)
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected, actual), $"{id}: UIL output differs from the shared input")
+
 
 [<Fact>]
 let ``hud preserves layout and centers inventory text inside its frame`` () =
