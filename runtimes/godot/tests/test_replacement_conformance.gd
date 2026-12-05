@@ -58,6 +58,7 @@ func _run() -> void:
  assert(events.is_empty(), "Saved scene rejects input on the clip's right edge")
  _click(expected.outside)
  assert(events.is_empty(), "Saved scene rejects input outside the clip")
+ assert(_bound_clip_matches(saved_loader, expected, events), "Saved scene updates the clip after a width binding")
  # GH-4 AC-3
  assert(_has_fallback(saved, asset_base, expected), "Saved scene uses image and background fallbacks")
  var unsupported := "UIL event '%s' is unsupported on node '%s'" % [expected.unsupported.event, expected.unsupported.id]
@@ -125,6 +126,7 @@ func _run() -> void:
  assert(events.is_empty(), "Runtime rejects input on the clip's right edge")
  _click(expected.outside)
  assert(events.is_empty(), "Runtime rejects input outside the clip")
+ assert(_bound_clip_matches(runtime.loader, expected, events), "Runtime updates the clip after a width binding")
  assert(_find(active, "caption").text == "New 13", "Previous tree still binds after failure")
  assert(_has_fallback(active, asset_base, expected), "Runtime uses image and background fallbacks")
  assert(log.warnings.has(unsupported), "Runtime emits unsupported event diagnostic")
@@ -165,6 +167,19 @@ func _has_fallback(tree: Control, asset_base: String, expected: Dictionary) -> b
  var source := Image.load_from_file(asset_base.path_join(expected.fallbackArt))
  return (fallback != null and fallback.texture.get_image().get_data() == source.get_data()
    and missing.get_node_or_null("UILImage") == null and missing.color == Color(expected.background))
+
+func _bound_clip_matches(loader: RefCounted, expected: Dictionary, events: Array) -> bool:
+ loader.set_state({"clipWidth": expected.narrowWidth})
+ _click(expected.inside)
+ var outside_blocked := events.is_empty()
+ _click(expected.narrowInside)
+ var inside_allowed := events == [expected.newClick]
+ events.clear()
+ loader.set_state({"clipWidth": 1})
+ _click(expected.inside)
+ var expanded_allowed := events == [expected.newClick]
+ events.clear()
+ return outside_blocked and inside_allowed and expanded_allowed
 
 func _click(point: Array) -> void:
  var event := InputEventMouseButton.new()

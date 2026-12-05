@@ -435,13 +435,18 @@ async function replacementFallbackAndClip() {
   let mount;
   window.addEventListener('uil-event', receive);
   try {
-    built = buildUil(after, {...options, state: {art: expected.missingArt}});
+    const narrow = {clipWidth: expected.narrowWidth, art: expected.missingArt};
+    const wide = {...narrow, clipWidth: 1};
+    built = buildUil(after, {...options, state: narrow});
     const host = new THREE.Group();
     host.add(built.root);
     function pick([x, y]) {
       const origin = host.localToWorld(new THREE.Vector3(x, y, 10));
       return built.pick(new THREE.Raycaster(origin, new THREE.Vector3(0, 0, -1)));
     }
+    equal(pick(expected.inside), null, 'detached build uses the initial bound clip width');
+    equal(pick(expected.narrowInside), expected.newClick, 'detached build accepts input inside the narrow clip');
+    built.updateState(wide, ['clipWidth']);
     equal(pick(expected.inside), expected.newClick, 'detached build accepts input inside the clip');
     equal(pick(expected.edge), null, "detached build rejects input on the clip's right edge");
     equal(pick(expected.outside), null, 'detached build rejects input outside the clip');
@@ -449,6 +454,9 @@ async function replacementFallbackAndClip() {
     equal(pick(expected.inside), expected.newClick, 'host scaling preserves input inside the clip');
     equal(pick(expected.edge), null, "host scaling preserves rejection on the clip's right edge");
     equal(pick(expected.outside), null, 'host scaling preserves rejection outside the clip');
+    built.updateState(narrow, ['clipWidth']);
+    equal(pick(expected.inside), null, 'width updates reach the child of a nested clip');
+    equal(pick(expected.narrowInside), expected.newClick, 'the narrowed clip still accepts input inside');
     await assertFallback(built.root, 'detached build');
 
     diagnostics.length = 0;
@@ -456,15 +464,34 @@ async function replacementFallbackAndClip() {
     mount.setState({art: expected.missingArt});
     mount.setDocument(after);
     const canvas = container.querySelector('canvas');
-    for (const {point: [x, y], clicks, location} of [
+    function click([x, y]) {
+      const {left, top} = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+      return events.splice(0);
+    }
+    for (const {point, clicks, location} of [
       {point: expected.inside, clicks: [expected.newClick], location: 'inside'},
       {point: expected.edge, clicks: [], location: 'on the right edge'},
       {point: expected.outside, clicks: [], location: 'outside'},
     ]) {
-      const {left, top} = canvas.getBoundingClientRect();
-      canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
-      equal(events.splice(0), clicks, `mounted input ${location} of the clip`);
+      equal(click(point), clicks, `mounted input ${location} of the clip`);
     }
+    const gl = canvas.getContext('webgl2');
+    function pixelAlpha([x, y]) {
+      const pixel = new Uint8Array(4);
+      const px = Math.floor(x * gl.drawingBufferWidth / after.viewport.width);
+      const py = gl.drawingBufferHeight - 1 - Math.floor(y * gl.drawingBufferHeight / after.viewport.height);
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[3];
+    }
+    mount.setState({clipWidth: expected.narrowWidth});
+    equal(click(expected.inside), [], 'mounted input follows the narrowed clip');
+    equal(click(expected.narrowInside), [expected.newClick], 'mounted input inside the narrowed clip');
+    equal(pixelAlpha(expected.inside), 0, 'rendering follows the narrowed clip');
+    equal(pixelAlpha(expected.narrowInside), 255, 'rendering inside the narrowed clip stays visible');
+    mount.setState({clipWidth: 1});
+    equal(click(expected.inside), [expected.newClick], 'mounted input follows the expanded clip');
+    equal(pixelAlpha(expected.inside), 255, 'rendering follows the expanded clip');
     await assertFallback(groups[0], 'mount');
   } finally {
     built?.dispose();
