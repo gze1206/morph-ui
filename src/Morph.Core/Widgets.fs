@@ -5,7 +5,7 @@ module Widgets =
     type Prop =
         | Width of float | Height of float | Padding of float | Gap of float
         | Background of string | Color of string | FontSize of float
-        | Image of string | Slice of float * float * float * float | Tint of string
+        | Image of string | ImageAsset of Assets.ImageAsset | Slice of float * float * float * float | Tint of string
         | Id of string | OnClick of string | Columns of int
         | CellWidth of float | CellHeight of float | X of float | Y of float
         | BindText of string | BindImage of string | BindWidth of string | BindVisible of string
@@ -19,6 +19,7 @@ module Widgets =
     let color x = Color x
     let fontSize x = FontSize x
     let image x = Image x
+    let imageOf x = ImageAsset x
     let slice (l,t,r,b) = Slice(l,t,r,b)
     let tint x = Tint x
     let id x = Id x
@@ -43,7 +44,7 @@ module Widgets =
             | Padding v -> UI.inset v n
             | Gap v -> { n with spec = { n.spec with flow = match n.spec.flow with Row _ -> Row v | Column _ -> Column v | other -> other } }
             | Background v -> UI.background v n | Color v -> UI.color v n | FontSize v -> UI.fontSize v n
-            | Image v -> UI.image v n | Slice (l,t,r,b) -> UI.slice (l,t,r,b) n | Tint v -> UI.tint v n
+            | Image v -> UI.image v n | ImageAsset v -> UI.useImage v n | Slice (l,t,r,b) -> UI.slice (l,t,r,b) n | Tint v -> UI.tint v n
             | Id v -> UI.named v n | OnClick v -> { n with events = { click = v } }
             | BindText v -> UI.bindText v n | BindImage v -> UI.bindImage v n
             | BindWidth v -> UI.bindWidth v n | BindVisible v -> UI.bindVisible v n

@@ -107,3 +107,21 @@ Panel [ width 400.; height 300.; background "#171B26" ] [
 | SizedBox | `Spacer` (`width`, `height`) |
 
 `Stack`, 최소·최대 크기, `Expanded`는 향후 지원 예정이다. `Wrap`은 기존 배치 함수처럼 자식의 현재 고정 크기를 기준으로 위치를 계산한다.
+
+### 에셋 카탈로그
+
+새 에셋을 `games/assets`에 추가하거나 `ui/slices.json`, `items/index.json`, `ui/rarity.json`을 수정한 뒤 저장소 루트에서 다음 명령을 실행한다.
+
+```sh
+node tools/assets/generate.cjs
+```
+
+이 명령은 PNG 원본 크기와 메타데이터를 `games/assets/manifest.json`에 기록하고 `demo/GameAssets.fs`를 생성한다. 두 생성 파일을 함께 커밋하며 직접 편집하지 않는다. 파일명은 camelCase 식별자로 바뀌고 같은 모듈에서 식별자가 충돌하면 생성이 실패한다.
+
+```fsharp
+open Morph.Core.UI
+let frame = panel 300. 200. [] |> useImage GameAssets.Ui.panelFrameSmall
+let width, height = aspectFit (100., 100., GameAssets.Items.sword)
+```
+
+`useImage`는 경로와 9-slice 경계를 함께 적용한다. 없는 이름을 참조하면 F# 컴파일러가 오류를 내므로 경로 문자열 오타를 미리 발견할 수 있다. 기존 `image` 문자열 API도 사용할 수 있다. `node tools/assets/test.cjs`는 재생성 결과와 매니페스트에 기록된 이미지의 실제 파일 및 크기를 확인한다.

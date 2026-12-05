@@ -1,0 +1,783 @@
+{
+  "images": [
+    {
+      "path": "effects/gold.png",
+      "width": 512,
+      "height": 512,
+      "slice": null
+    },
+    {
+      "path": "effects/hit.png",
+      "width": 512,
+      "height": 512,
+      "slice": null
+    },
+    {
+      "path": "effects/slash.png",
+      "width": 512,
+      "height": 512,
+      "slice": null
+    },
+    {
+      "path": "field-clean.png",
+      "width": 1280,
+      "height": 720,
+      "slice": null
+    },
+    {
+      "path": "field.png",
+      "width": 1280,
+      "height": 720,
+      "slice": null
+    },
+    {
+      "path": "fonts/galmuri11-bold-24px.png",
+      "width": 640,
+      "height": 320,
+      "slice": null
+    },
+    {
+      "path": "fonts/galmuri11-bold-36px.png",
+      "width": 960,
+      "height": 480,
+      "slice": null
+    },
+    {
+      "path": "fonts/sample.png",
+      "width": 1500,
+      "height": 220,
+      "slice": null
+    },
+    {
+      "path": "goblin-atlas/goblin.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "goblin.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "hero-atlas/hero.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "hero.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "items/armor.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/axe.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/belt.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/bomb.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/book.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/boots.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/bow.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/bracelet.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/bread.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/cheese.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/cloak.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/contact-sheet.png",
+      "width": 800,
+      "height": 600,
+      "slice": null
+    },
+    {
+      "path": "items/crossbow.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/crystal.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/dagger.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/feather.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/fish.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/gem.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/gloves.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/hammer.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/healthlarge.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/healthmedium.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/healthsmall.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/helmet.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/herb.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/ingot.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/key.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/leather.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/mana.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/mushroom.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/necklace.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/ore.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/potion.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/ring.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/rune.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/scroll.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/shield.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/spear.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/staff.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/sword.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "items/wand.png",
+      "width": 64,
+      "height": 64,
+      "slice": null
+    },
+    {
+      "path": "skeleton-atlas/skeleton.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "skeleton.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "slime-atlas/slime.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "slime.png",
+      "width": 1024,
+      "height": 1026,
+      "slice": null
+    },
+    {
+      "path": "ui/button.png",
+      "width": 474,
+      "height": 180,
+      "slice": {
+        "left": 75,
+        "top": 65,
+        "right": 75,
+        "bottom": 65
+      }
+    },
+    {
+      "path": "ui/corner.png",
+      "width": 374,
+      "height": 324,
+      "slice": null
+    },
+    {
+      "path": "ui/gold.png",
+      "width": 250,
+      "height": 220,
+      "slice": {
+        "left": 0,
+        "top": 0,
+        "right": 0,
+        "bottom": 0
+      }
+    },
+    {
+      "path": "ui/health-bar.png",
+      "width": 474,
+      "height": 200,
+      "slice": {
+        "left": 70,
+        "top": 75,
+        "right": 70,
+        "bottom": 75
+      }
+    },
+    {
+      "path": "ui/health-fill.png",
+      "width": 128,
+      "height": 20,
+      "slice": {
+        "left": 10,
+        "top": 9,
+        "right": 10,
+        "bottom": 9
+      }
+    },
+    {
+      "path": "ui/hero-portrait.png",
+      "width": 180,
+      "height": 170,
+      "slice": null
+    },
+    {
+      "path": "ui/inventory.png",
+      "width": 510,
+      "height": 750,
+      "slice": {
+        "left": 85,
+        "top": 120,
+        "right": 85,
+        "bottom": 110
+      }
+    },
+    {
+      "path": "ui/panel-frame-small.png",
+      "width": 255,
+      "height": 375,
+      "slice": {
+        "left": 43,
+        "top": 60,
+        "right": 43,
+        "bottom": 55
+      }
+    },
+    {
+      "path": "ui/rarity/common.png",
+      "width": 96,
+      "height": 96,
+      "slice": {
+        "left": 32,
+        "top": 32,
+        "right": 32,
+        "bottom": 32
+      }
+    },
+    {
+      "path": "ui/rarity/epic.png",
+      "width": 96,
+      "height": 96,
+      "slice": {
+        "left": 32,
+        "top": 32,
+        "right": 32,
+        "bottom": 32
+      }
+    },
+    {
+      "path": "ui/rarity/legendary.png",
+      "width": 96,
+      "height": 96,
+      "slice": {
+        "left": 32,
+        "top": 32,
+        "right": 32,
+        "bottom": 32
+      }
+    },
+    {
+      "path": "ui/rarity/rare.png",
+      "width": 96,
+      "height": 96,
+      "slice": {
+        "left": 32,
+        "top": 32,
+        "right": 32,
+        "bottom": 32
+      }
+    },
+    {
+      "path": "ui/rarity/small-common.png",
+      "width": 48,
+      "height": 48,
+      "slice": {
+        "left": 16,
+        "top": 16,
+        "right": 16,
+        "bottom": 16
+      }
+    },
+    {
+      "path": "ui/rarity/small-epic.png",
+      "width": 48,
+      "height": 48,
+      "slice": {
+        "left": 16,
+        "top": 16,
+        "right": 16,
+        "bottom": 16
+      }
+    },
+    {
+      "path": "ui/rarity/small-legendary.png",
+      "width": 48,
+      "height": 48,
+      "slice": {
+        "left": 16,
+        "top": 16,
+        "right": 16,
+        "bottom": 16
+      }
+    },
+    {
+      "path": "ui/rarity/small-rare.png",
+      "width": 48,
+      "height": 48,
+      "slice": {
+        "left": 16,
+        "top": 16,
+        "right": 16,
+        "bottom": 16
+      }
+    },
+    {
+      "path": "ui/rarity/small-uncommon.png",
+      "width": 48,
+      "height": 48,
+      "slice": {
+        "left": 16,
+        "top": 16,
+        "right": 16,
+        "bottom": 16
+      }
+    },
+    {
+      "path": "ui/rarity/uncommon.png",
+      "width": 96,
+      "height": 96,
+      "slice": {
+        "left": 32,
+        "top": 32,
+        "right": 32,
+        "bottom": 32
+      }
+    }
+  ],
+  "items": [
+    {
+      "id": "sword",
+      "name": "검",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "shield",
+      "name": "방패",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "potion",
+      "name": "물약",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "scroll",
+      "name": "두루마리",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "ring",
+      "name": "반지",
+      "type": "accessory",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "helmet",
+      "name": "투구",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "armor",
+      "name": "갑옷",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "key",
+      "name": "열쇠",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "dagger",
+      "name": "단검",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "axe",
+      "name": "도끼",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "bow",
+      "name": "활",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "staff",
+      "name": "지팡이",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "spear",
+      "name": "창",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "gloves",
+      "name": "장갑",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "boots",
+      "name": "신발",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "cloak",
+      "name": "망토",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "healthsmall",
+      "name": "소형 체력 물약",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "healthmedium",
+      "name": "중형 체력 물약",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "healthlarge",
+      "name": "대형 체력 물약",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "mana",
+      "name": "마나 물약",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "bread",
+      "name": "빵",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "ore",
+      "name": "광석",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "leather",
+      "name": "가죽",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "gem",
+      "name": "보석",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "rune",
+      "name": "룬",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "necklace",
+      "name": "목걸이",
+      "type": "accessory",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "hammer",
+      "name": "망치",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "wand",
+      "name": "마법봉",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "crossbow",
+      "name": "석궁",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "book",
+      "name": "마법서",
+      "type": "weapon",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "herb",
+      "name": "약초",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "mushroom",
+      "name": "버섯",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "fish",
+      "name": "생선",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "cheese",
+      "name": "치즈",
+      "type": "consumable",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "crystal",
+      "name": "수정",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "ingot",
+      "name": "주괴",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "feather",
+      "name": "깃털",
+      "type": "material",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "belt",
+      "name": "허리띠",
+      "type": "armor",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "bracelet",
+      "name": "팔찌",
+      "type": "accessory",
+      "defaultRarity": "common"
+    },
+    {
+      "id": "bomb",
+      "name": "폭탄",
+      "type": "consumable",
+      "defaultRarity": "common"
+    }
+  ],
+  "rarity": {
+    "common": "#aeb5bc",
+    "uncommon": "#63cb4a",
+    "rare": "#3c9df3",
+    "epic": "#bc55f1",
+    "legendary": "#ffc44a"
+  }
+}

@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="Assets.fs" />
     <Compile Include="Uil.fs" />
     <Compile Include="Layout.fs" />
     <Compile Include="Json.fs" />

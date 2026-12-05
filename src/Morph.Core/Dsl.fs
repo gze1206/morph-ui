@@ -30,6 +30,16 @@ module UI =
         if [left; top; right; bottom] |> List.exists (fun x -> x < 0. || not (System.Double.IsFinite x)) then
             invalidArg "slice" "slice boundaries must be finite and nonnegative"
         { node with style = { node.style with imageSlice = [| left; top; right; bottom |] } }
+    let useImage (asset: Assets.ImageAsset) node =
+        let node = image asset.Path node
+        match asset.Slice with
+        | Some (l, t, r, b) -> slice (float l, float t, float r, float b) node
+        | None -> { node with style = { node.style with imageSlice = null } }
+    let aspectFit (maxWidth, maxHeight, asset: Assets.ImageAsset) =
+        if asset.Width <= 0 || asset.Height <= 0 then invalidArg "asset" "image dimensions must be positive"
+        if maxWidth < 0. || maxHeight < 0. || not (System.Double.IsFinite maxWidth && System.Double.IsFinite maxHeight) then invalidArg "maxWidth" "bounds must be finite and nonnegative"
+        let scale = min (maxWidth / float asset.Width) (maxHeight / float asset.Height)
+        float asset.Width * scale, float asset.Height * scale
     let tint value node = { node with style = { node.style with imageTint = value } }
     let private binding node =
         if isNull (box node.bind) then { text = null; width = null; visible = null; image = null }
