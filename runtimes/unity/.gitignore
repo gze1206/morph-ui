@@ -1,0 +1,11 @@
+/Assets/MorphGenerated/
+/Assets/MorphGenerated.meta
+/Library/
+/Logs/
+/Temp/
+/UserSettings/
+/ProjectSettings/*
+!/ProjectSettings/ProjectVersion.txt
+/obj/
+/TestResults.xml
+/unity-tests.log
