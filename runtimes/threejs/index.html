@@ -1,0 +1,5 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UIL Three.js</title><style>html,body,#app{width:100%;height:100%;margin:0;background:#151922}</style><div id="app"></div><script type="module">
+import {mountUil} from './renderer.js';
+const params = new URLSearchParams(location.search);
+window.uilRuntime = mountUil(document.querySelector('#app'), {url:params.get('uil') || './sample.json',watch:params.get('watch') === '1'});
+</script></html>

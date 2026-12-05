@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {validateUil} from './uil-loader.js';
+import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis} from './bindings.js';
+const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
+test('accepts valid documents and unknown fields', () => { const d=document(); d.extra=true; assert.equal(validateUil(d),d); });
+test('rejects missing fields, duplicate ids and invalid kinds', () => { for (const child of [{id:'root',kind:'panel',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'unknown',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'button',layout:{x:0,y:0,width:1,height:1}}]) { const d=document(); d.root.children.push(child); assert.throws(()=>validateUil(d)); } });
+test('applies parent-relative layout without clipping', () => { assert.deepEqual(absoluteLayout({x:-20,y:200,width:30,height:40},50,10),{x:30,y:210,width:30,height:40}); });
+test('interprets RGB and RGBA colors and rejects malformed colors', () => { assert.deepEqual(parseColor('#11223380'),{rgb:'#112233',opacity:128/255}); assert.deepEqual(parseColor('#abcdef'),{rgb:'#abcdef',opacity:1}); const d=document(); d.root.style={color:'#123'}; assert.throws(()=>validateUil(d)); });
+test('maps click events and rejects nonstring events', () => { const d=document(); d.root.children.push({id:'b',kind:'button',text:'OK',layout:{x:0,y:0,width:1,height:1},events:{click:'accept'}}); assert.deepEqual(clickEvent(validateUil(d).root.children[0]),{id:'b',event:'accept'}); assert.equal(clickEvent(d.root),null); d.root.children[0].events.click=4; assert.throws(()=>validateUil(d)); });
+test('resolves text, width, visibility and missing state', () => { const n={kind:'label',text:'base',layout:{width:100},bind:{text:'골드 {gold} {missing}',width:'hp',visible:'open'}}; assert.deepEqual(resolveBinding(n,{gold:9,hp:0.4,open:false}),{text:'골드 9 ',width:40,visible:false}); assert.deepEqual(resolveBinding(n,{}),{text:'골드  ',width:100,visible:true}); assert.equal(resolveBinding(n,{hp:2}).width,100); assert.equal(resolveBinding(n,{hp:-2}).width,0); assert.deepEqual([...bindingKeys(n.bind)],['gold','missing','hp','open']); });
+test('rejects invalid bindings', () => { const d=document(); d.root.bind={visible:3}; assert.throws(()=>validateUil(d)); });
+test('validates and preserves image settings', () => { const d=document(); d.root.style={image:'ui/frame.png',imageSlice:[4,5,6,7],imageTint:'#abcdef'}; assert.equal(validateUil(d).root.style.image,'ui/frame.png'); d.root.style.imageSlice=[1,2]; assert.throws(()=>validateUil(d)); });
+test('computes nine slice borders and clamps small destinations', () => { assert.deepEqual(sliceAxis(100,20,4,6),{positions:[0,4,94,100],uv:[0,0.2,0.7,1]}); assert.deepEqual(sliceAxis(5,20,4,6).positions,[0,2,2,5]); });
