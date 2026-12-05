@@ -73,7 +73,7 @@ if (result.ok) {
 }
 ```
 
-`compileDsl`은 문자열을 받아 동기적으로 실행되는 브라우저 ES 모듈이다. 성공 시 `document`를 반환한다. 저작 입력을 거부할 때는 `diagnostics`에 첫 오류를 담아 반환한다. 오프셋과 열은 UTF-16 코드 단위로 계산하고 CRLF는 줄바꿈 하나로 센다. 브라우저 Worker 연결과 공개 미리 보기는 별도 통합 범위다.
+`compileDsl`은 문자열을 받아 동기적으로 실행되는 브라우저 ES 모듈이다. 성공 시 `document`를 반환한다. 저작 입력을 거부할 때는 `diagnostics`에 첫 오류를 담아 반환한다. 오프셋과 열은 UTF-16 코드 단위로 계산하고 CRLF는 줄바꿈 하나로 센다. [공개 플레이그라운드](../public-playground/README.md)는 이 모듈을 브라우저 Worker에서 실행하고 별도의 미리 보기 상한을 적용한다.
 
 ## 컴파일 상한
 

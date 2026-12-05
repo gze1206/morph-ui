@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MorphUI 플레이그라운드</title>
+  <link rel="stylesheet" href="./public-playground/style.css">
+  <link rel="icon" href="./games/assets/ui/gold.png">
+  <script type="module" src="./public-playground/app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>MorphUI 플레이그라운드</h1>
+      <p>공개 DSL로 게임 UI를 편집하고 UIL v1 JSON으로 내보낼 수 있습니다.</p>
+    </header>
+    <div class="toolbar">
+      <label for="example">예제</label>
+      <select id="example">
+        <option value="hud">전투 HUD</option>
+        <option value="inventory">인벤토리</option>
+      </select>
+      <button type="button" id="compile" class="primary" disabled>컴파일</button>
+      <button type="button" id="cancel" disabled>취소</button>
+      <button type="button" id="download" disabled>UIL 다운로드</button>
+    </div>
+    <div class="workspace">
+      <section class="pane">
+        <label for="source">DSL 소스</label>
+        <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+      </section>
+      <section class="pane" aria-labelledby="preview-heading">
+        <h2 id="preview-heading">미리 보기</h2>
+        <div id="preview"></div>
+        <div class="result" role="status"><span id="result">예제 불러오는 중</span></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
