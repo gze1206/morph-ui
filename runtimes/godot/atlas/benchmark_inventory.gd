@@ -45,6 +45,9 @@ func _run() -> void:
 			if measurement.is_empty() or measurement.imageControls != ITEM_COUNT * 2 + 1:
 				_abort("Benchmark fixture did not create the expected images")
 				return
+			if measurement_index == 1 and measurement.packedControls != measurement.imageControls:
+				_abort("Atlas benchmark encountered original fallback (%d of %d images packed)" % [measurement.packedControls, measurement.imageControls])
+				return
 			image_controls = measurement.imageControls
 			if round_index >= WARMUPS:
 				samples[measurement_index].append(measurement.usec)
@@ -136,10 +139,14 @@ func _measure(asset_root: String, atlas_dir: String, document: Dictionary, state
 		return {}
 	var controls = _count_image_controls(tree)
 	tree.free()
-	return {"usec": elapsed, "imageControls": controls}
+	return {"usec": elapsed, "imageControls": controls.x, "packedControls": controls.y}
 
-func _count_image_controls(node: Node) -> int:
-	var count = 1 if node.name == "UILImage" else 0
+func _count_image_controls(node: Node) -> Vector2i:
+	var count = Vector2i.ZERO
+	if node.name == "UILImage":
+		count.x = 1
+		if (node is NinePatchRect and node.region_rect.has_area()) or (node is TextureRect and node.texture is AtlasTexture):
+			count.y = 1
 	for child in node.get_children():
 		count += _count_image_controls(child)
 	return count
