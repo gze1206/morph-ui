@@ -22,7 +22,7 @@ func _run() -> void:
 	var repeated: Dictionary = packer.pack(asset_root, second)
 	var passed = _compare_packs(asset_root, first, second, result, repeated)
 	if passed:
-		passed = _compare_runtime(asset_root, first)
+		passed = await _compare_runtime(asset_root, first)
 	if passed:
 		passed = _check_diagnostics(asset_root, work, packer)
 	_remove_output(first)
@@ -119,6 +119,10 @@ func _compare_runtime(asset_root: String, directory: String) -> bool:
 		if valid:
 			valid = (atlas_icon.texture is AtlasTexture) == (next_id != "ui/health-bar.png")
 			valid = valid and atlas_icon.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST
+	if valid and DisplayServer.get_name() != "headless":
+		packed.set_state({"icon": "items/potion.png"})
+		originals.set_state({"icon": "items/potion.png"})
+		valid = await _compare_drawn_pixels(baseline, atlas)
 	baseline.free()
 	atlas.free()
 	if not valid:
@@ -135,6 +139,29 @@ func _compare_runtime(asset_root: String, directory: String) -> bool:
 	if not valid:
 		return _fail("missing page did not fall back to the original", 2)
 	print("GH-8 AC-2: Godot regions, nine-slice, binding and fallback match originals")
+	return true
+
+func _compare_drawn_pixels(baseline: Control, atlas: Control) -> bool:
+	var viewports: Array[SubViewport] = []
+	for tree in [baseline, atlas]:
+		var viewport = SubViewport.new()
+		viewport.size = Vector2i(400, 360)
+		viewport.transparent_bg = true
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		root.add_child(viewport)
+		viewport.add_child(tree)
+		viewports.append(viewport)
+	await RenderingServer.frame_post_draw
+	var original = viewports[0].get_texture().get_image()
+	var packed = viewports[1].get_texture().get_image()
+	for viewport in viewports:
+		viewport.remove_child(viewport.get_child(0))
+		viewport.free()
+	if original == null or packed == null or original.get_used_rect().get_area() == 0:
+		return _fail("Godot produced no comparison frame", 2)
+	if original.get_data() != packed.get_data():
+		return _fail("rendered Godot frame differs", 2)
+	print("GH-8 AC-2: Godot 400x360 rendered frames match byte-for-byte")
 	return true
 
 func _find_control(tree: Control, id: String) -> Control:

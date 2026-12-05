@@ -6,9 +6,19 @@ var asset_base: String = "res://"
 var _state: Dictionary = {}
 var _bindings: Dictionary = {}
 var _pattern := RegEx.new()
+var _asset_resolver
 
 func _init() -> void:
  _pattern.compile("\\{([^{}]+)\\}")
+
+func configure_atlas(asset_root: String, atlas_dir: String) -> bool:
+ # The game sample also uses this loader through a symlink into a separate project.
+ var script = load("res://atlas/asset_resolver.gd")
+ if script == null: return false
+ var resolver = script.new()
+ if not resolver.configure(asset_root, atlas_dir): return false
+ _asset_resolver = resolver
+ return true
 
 func get_state() -> Dictionary:
  return _state.duplicate(true)
@@ -45,17 +55,17 @@ func _apply_binding(entry: Dictionary) -> void:
   control.size.x = entry.width * ratio
  if binding.has("image"):
   var value = _state.get(binding.image, "")
-  var style: Dictionary = entry.style.duplicate()
+  var style: Dictionary = entry.style
+  var image := {}
   if value is String and not value.is_empty():
-   var path: String = value if value.is_absolute_path() else asset_base.path_join(value)
-   var probe := Image.new()
-   if FileAccess.file_exists(path) and probe.load(path) == OK:
-    style["image"] = value
-   else:
-    push_warning("UIL bound image could not be loaded: " + path)
+   image = _load_image(value)
+   if image.is_empty(): push_warning("UIL bound image could not be loaded: " + value)
   var existing = control.get_node_or_null("UILImage")
   if existing != null: existing.free()
-  if style.has("image") and not style.image.is_empty(): _add_image(control, style)
+  if not image.is_empty():
+   _attach_image(control, style, image)
+  elif style.has("image") and not style.image.is_empty():
+   _add_image(control, style)
  if binding.has("visible"):
   var value = _state.get(binding.visible)
   if value == null:
@@ -264,23 +274,28 @@ func _warn_text_overflow(control: Control, label: Control) -> void:
  if extent.x > area.x or extent.y > area.y:
   push_warning("UIL text clipped: " + control.name)
 
-func _add_image(control: Control, style: Dictionary) -> void:
- var image_path: String = style.image
- if not image_path.is_absolute_path():
-  image_path = asset_base.path_join(image_path)
- if not FileAccess.file_exists(image_path):
-  push_warning("UIL image could not be loaded: " + image_path)
-  return
+func _load_image(reference: String) -> Dictionary:
+ if _asset_resolver != null: return _asset_resolver.resolve(reference)
+ var path = reference if reference.is_absolute_path() else asset_base.path_join(reference)
  var image = Image.new()
- var result = image.load(image_path)
- if result != OK:
-  push_warning("UIL image could not be loaded: " + image_path)
+ if not FileAccess.file_exists(path) or image.load(path) != OK: return {}
+ return {"texture": ImageTexture.create_from_image(image)}
+
+func _add_image(control: Control, style: Dictionary) -> void:
+ var image = _load_image(style.image)
+ if image.is_empty():
+  push_warning("UIL image could not be loaded: " + style.image)
   return
- var texture = ImageTexture.create_from_image(image)
+ _attach_image(control, style, image)
+
+func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> void:
+ var texture: Texture2D = image.texture
+ var region: Rect2 = image.get("region", Rect2())
  var image_control: Control
  if style.has("imageSlice"):
   var patch = NinePatchRect.new()
   patch.texture = texture
+  if region.has_area(): patch.region_rect = region
   patch.patch_margin_left = int(style.imageSlice[0])
   patch.patch_margin_top = int(style.imageSlice[1])
   patch.patch_margin_right = int(style.imageSlice[2])
@@ -288,6 +303,12 @@ func _add_image(control: Control, style: Dictionary) -> void:
   image_control = patch
  else:
   var rect = TextureRect.new()
+  if region.has_area():
+   var atlas = AtlasTexture.new()
+   atlas.atlas = texture
+   atlas.region = region
+   atlas.filter_clip = true
+   texture = atlas
   rect.texture = texture
   rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
   rect.stretch_mode = TextureRect.STRETCH_SCALE
