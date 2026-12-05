@@ -7,9 +7,9 @@ const HEADER = 88
 class ObservedLoader extends Loader:
 	var builds := 0
 
-	func load_document(data: Variant) -> Control:
+	func load_document(data: Variant, for_scene: bool = false) -> Control:
 		builds += 1
-		return super.load_document(data)
+		return super.load_document(data, for_scene)
 
 func _initialize() -> void:
 	call_deferred("_run")
