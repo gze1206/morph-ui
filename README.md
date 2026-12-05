@@ -82,3 +82,28 @@ Hug 라벨은 UTF-16 코드 단위 수 × 글꼴 크기 × 0.6으로 폭을, 글
 인벤토리 실행: `dotnet run --project demo/inventory -- 20 output.json 6` (마지막 인자는 열 수이며 생략 시 10).
 
 UIL `bind.image`는 상태 키를 지정한다. 상태 값이 문자열 이미지 경로이면 `assetBase` 기준으로 해석해 `style.image` 대신 표시하며 `imageSlice`와 `imageTint`는 그대로 쓴다. 값이 없거나 이미지를 읽을 수 없으면 기존 이미지 또는 배경색으로 폴백한다. 경로 읽기 실패는 경고하며 상태 변경 시 해당 노드만 갱신한다. F#에서는 `bindImage "key"`로 선언한다.
+
+### 선언형 위젯 문법
+
+`open Morph.Core.Widgets`로 기존 UIL 생성기를 속성 목록과 자식 목록으로 사용할 수 있다. 동일 속성은 마지막 값이 적용된다. 크기와 간격은 `float`이다.
+
+```fsharp
+Panel [ width 400.; height 300.; background "#171B26" ] [
+    Column [ gap 12.; padding 24. ] [
+        Text "인벤토리" [ fontSize 28.; color "#FFE5A0" ]
+        Button "정렬" [ width 110.; height 32.; onClick "sort:name" ]
+    ]
+]
+```
+
+| Flutter | Morph UI |
+| --- | --- |
+| Container | `Panel` |
+| Row / Column | `Row` / `Column` |
+| GridView | `Grid` (`columns`, `cellWidth`, `cellHeight`) |
+| Wrap | `Wrap` (`width`, `gap`) |
+| Text / Icon | `Text` / `Icon` |
+| 버튼 | `Button` / `onClick` |
+| SizedBox | `Spacer` (`width`, `height`) |
+
+`Stack`, 최소·최대 크기, `Expanded`는 향후 지원 예정이다. `Wrap`은 기존 배치 함수처럼 자식의 현재 고정 크기를 기준으로 위치를 계산한다.

@@ -10,6 +10,7 @@
     <Compile Include="Layout.fs" />
     <Compile Include="Json.fs" />
     <Compile Include="Dsl.fs" />
+    <Compile Include="Widgets.fs" />
   </ItemGroup>
 
 </Project>

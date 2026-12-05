@@ -195,3 +195,30 @@ let ``inventory detail action is right aligned`` () =
         let action = details.children |> List.find (fun n -> n.id.EndsWith("/nuse"))
         Assert.Equal(details.layout.width, action.layout.x + action.layout.width)
         Assert.True(isNull doc.root.style.background)
+module W = Morph.Core.Widgets
+
+[<Fact>]
+let ``declarative inventory matches existing UIL`` () =
+    let slotSize, cols, count, spacing = 80., 6, 8, 6.
+    let buttons =
+        Inventory.sortOptions |> List.mapi (fun i text ->
+            let key = if text = "이름순" then "name" else "quantity"
+            W.Button text [ W.width 110.; W.height 32.; W.onClick ("sort:" + key); W.id ("sort-" + string i); W.background "#42516A"; W.color "#FFFFFF" ])
+    let slots =
+        [ for i in 0 .. count - 1 do
+            yield W.Button "" [ W.width slotSize; W.height slotSize; W.onClick ("inventory.select." + string i); W.id ("slot-" + string i); W.background Inventory.slotColor;
+                          W.children [ W.Panel [W.width 64.; W.height 64.; W.id "icon"; W.bindImage ("slotIcon" + string i); W.x 8.; W.y 8.] []
+                                       W.Panel [W.width slotSize; W.height slotSize; W.id "frame"; W.slice (16.,16.,16.,16.); W.bindImage ("slotFrame" + string i)] [] ] ] ]
+    let grid = W.Grid [W.columns cols; W.cellWidth slotSize; W.cellHeight slotSize; W.gap spacing; W.id "slots"] slots
+    let contentWidth = max 342. grid.layout.width
+    let root = W.Column [W.gap 8.; W.padding Inventory.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (Inventory.frameSide, Inventory.frameTop, Inventory.frameSide, Inventory.frameBottom)] [
+        W.Panel [W.width 1.; W.height (Inventory.frameTop - Inventory.framePadding + 5.); W.id "frame-header-space"] []
+        W.Text "인벤토리" [W.width 250.; W.height 32.; W.id "title"; W.color "#FFE5A0"; W.fontSize 24.]
+        W.Wrap [W.width contentWidth; W.gap spacing; W.sizing Morph.Core.Hug Morph.Core.Hug; W.id "sort-options"] buttons
+        W.Text "" [W.width 250.; W.height 25.; W.id "sort-direction"; W.bindText "{sortLabel}"]
+        W.Panel [W.width contentWidth; W.height 30.; W.id "details"] [W.Text "아이템을 선택한다" [W.width 240.; W.height 30.; W.id "detail"; W.bindText "{detail}"]; W.Button "사용" [W.width 90.; W.height 30.; W.onClick "inventory.use"; W.id "use"; W.x (contentWidth - 90.)]]
+        W.Panel [W.width contentWidth; W.height grid.layout.height; W.id "grid-container"] [{ grid with layout = { grid.layout with x = (contentWidth - grid.layout.width) / 2. } }]
+        W.Panel [W.width 1.; W.height (max 0. (Inventory.frameBottom - Inventory.framePadding + 5.)); W.id "frame-footer-space"] [] ]
+    let measured = document "inventory" 10000. 10000. root
+    let actual = { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
+    Assert.Equal(json (Inventory.inventoryWithSize slotSize cols count), json actual)
