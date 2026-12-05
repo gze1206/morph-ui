@@ -47,6 +47,23 @@ let ``GH-7 AC-3 optional diagnostics preserve the original outputs`` name =
         directory.Delete(true)
 
 [<Fact>]
+let ``GH-7 AC-3 rejects a diagnostic destination that resolves to an existing argument`` () =
+    let directory = Directory.CreateTempSubdirectory()
+    try
+        let paths =
+            [| "input.json"; "document.uxml"; "document.uss"; "document.events.json"; "document.bindings.json" |]
+            |> Array.map (fun name -> Path.Combine(directory.FullName, name))
+        File.Copy(fixturePath "3.json", paths[0])
+        for path in paths[1..] do File.WriteAllText(path, "original output")
+        let before = paths |> Array.map File.ReadAllBytes
+        for path in paths do
+            let alias = Path.Combine(directory.FullName, ".", Path.GetFileName path)
+            Assert.Equal(1, Program.main (Array.append paths [| alias |]))
+            Array.iter2 (fun name (bytes: byte array) -> Assert.Equal<byte>(bytes, File.ReadAllBytes name)) paths before
+    finally
+        directory.Delete(true)
+
+[<Fact>]
 let ``GH-1 AC-3 UXML reports shared fixture diagnostics`` () =
     let fixtures = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
     use manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtures, "uil-v1", "cases.json")))

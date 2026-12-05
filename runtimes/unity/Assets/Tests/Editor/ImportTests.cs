@@ -1,4 +1,6 @@
+using System;
 using System.Collections;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -78,12 +80,90 @@ namespace MorphUI.Editor.Tests
                 var labels = root.Query<Label>().ToList().Select(label => label.text);
                 Assert.That(labels.Any(text => text.Contains("events.click = inventory.open")), Is.True);
                 Assert.That(labels.Any(text => text.Contains("style.clip: Clipping is omitted")), Is.True);
+                foreach (var declaration in DocumentImporter.ReadDeclarations(
+                    Fixtures + "behavior.uxml", DocumentImporter.Instantiate(Fixtures + "behavior.uxml")))
+                {
+                    var diagnostic = $"{declaration.NodeId}\n{declaration.Field}: Declaration is inactive in this preview.";
+                    Assert.That(labels.Any(text => text.Contains(diagnostic)), Is.True, diagnostic);
+                }
             }
             finally
             {
                 if (preview != null) preview.Close();
                 Selection.activeObject = selection;
             }
+        }
+
+        // GH-7 AC-1, AC-2
+        [Test]
+        public void ReportsMissingAndInvalidArtifacts()
+        {
+            WithScratchDocument(path =>
+            {
+                AssetDatabase.DeleteAsset(Path.ChangeExtension(path, ".uss"));
+                var missingStyle = Assert.Throws<InvalidDataException>(() => DocumentImporter.Instantiate(path));
+                Assert.That(missingStyle.Message, Does.Contain(".uss"));
+
+                ImportText(Path.ChangeExtension(path, ".uss"), ".test { color: #ffffff; }");
+                var tree = DocumentImporter.Instantiate(path);
+                var missingEvents = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));
+                Assert.That(missingEvents.Message, Does.Contain(".events.json"));
+
+                var events = Path.ChangeExtension(path, ".events.json");
+                ImportText(events, "{\"example/open\":");
+                var invalidEvents = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));
+                Assert.That(invalidEvents.Message, Does.Contain("Invalid JSON in " + events));
+
+                ImportText(events, "{\"missing/id\":\"click\"}");
+                var unknownId = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));
+                Assert.That(unknownId.Message, Does.Contain("Unknown element ID 'missing/id' in " + events));
+            });
+        }
+
+        // GH-7 AC-2, AC-3
+        [Test]
+        public void LimitsMetadataSizeAndEntryCount()
+        {
+            WithScratchDocument(path =>
+            {
+                var events = Path.ChangeExtension(path, ".events.json");
+                var bindings = Path.ChangeExtension(path, ".bindings.json");
+                var tree = DocumentImporter.Instantiate(path);
+
+                ImportText(events, "{\"example/open\":\"" + new string('a', 1024 * 1024) + "\"}");
+                var tooLarge = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));
+                Assert.That(tooLarge.Message, Does.Contain("exceeds 1048576 bytes").And.Contains(events));
+
+                ImportText(events, "{}");
+                var declarations = string.Join(",", Enumerable.Range(0, 2049).Select(index => $"\"field{index}\":\"x\""));
+                ImportText(bindings, "{\"example/frame\":{" + declarations + "}}");
+                var tooMany = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));
+                Assert.That(tooMany.Message, Does.Contain("exceeds 2048 entries").And.Contains(bindings));
+            });
+        }
+
+        private static void WithScratchDocument(Action<string> test)
+        {
+            const string generated = "Assets/MorphGenerated";
+            var folder = generated + "/" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder(generated, Path.GetFileName(folder));
+            var path = folder + "/sample.uxml";
+            try
+            {
+                Assert.That(AssetDatabase.CopyAsset(Fixtures + "behavior.uxml", path), Is.True);
+                ImportText(Path.ChangeExtension(path, ".uss"), ".test { color: #ffffff; }");
+                test(path);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        private static void ImportText(string path, string text)
+        {
+            File.WriteAllText(path, text);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
         }
 
         // GH-7 AC-2
