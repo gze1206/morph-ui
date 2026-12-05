@@ -76,10 +76,17 @@ export function buildUil(doc, options = {}) {
       new THREE.Plane(new THREE.Vector3(0, -1, 0), rect.bottom),
     ];
     const world = local.map(plane => plane.clone());
+    const parentRect = parentClipping?.hitRect;
+    const hitRect = parentRect ? {
+      left: Math.max(rect.left, parentRect.left),
+      top: Math.max(rect.top, parentRect.top),
+      right: Math.min(rect.right, parentRect.right),
+      bottom: Math.min(rect.bottom, parentRect.bottom),
+    } : rect;
     const lastMatrix = new THREE.Matrix4();
     const normalMatrix = new THREE.Matrix3();
     return {
-      local, world,
+      local, world, hitRect,
       update() {
         if (lastMatrix.equals(root.matrixWorld)) return;
         lastMatrix.copy(root.matrixWorld);
@@ -152,7 +159,7 @@ export function buildUil(doc, options = {}) {
       if (name !== 'click') diagnostic({kind: 'unsupported-event', id: node.id, event: name});
     }
     const event = clickEvent(node);
-    if (event) targets.push({mesh, event, planes: clip?.local ?? []});
+    if (event) targets.push({mesh, event, hitRect: clip?.hitRect});
     const item = {mesh, children: [], ownVisible: true};
     if (parent) parent.children.push(item);
     for (const key of bindingKeys(node.bind)) {
@@ -349,11 +356,13 @@ export function buildUil(doc, options = {}) {
       const local = new THREE.Vector3();
       let best = null;
       for (const target of targets) {
-        const {mesh, planes} = target;
+        const {mesh, hitRect} = target;
         if (!mesh.visible || (best && best.mesh.renderOrder >= mesh.renderOrder)) continue;
         if (raycaster.intersectObject(mesh, false).some(hit => {
+          if (!hitRect) return true;
           local.copy(hit.point).applyMatrix4(inverse);
-          return planes.every(plane => plane.distanceToPoint(local) >= 0);
+          return local.x >= hitRect.left && local.x < hitRect.right
+            && local.y >= hitRect.top && local.y < hitRect.bottom;
         })) best = target;
       }
       return best?.event ?? null;

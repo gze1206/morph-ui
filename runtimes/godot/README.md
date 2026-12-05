@@ -10,6 +10,8 @@ Godot 4에서 실행한다. 캐시가 없는 최초 실행 시 `godot --headless
 
 UIL의 클릭 이벤트는 버튼에 연결한다. 지원하지 않는 이벤트 선언은 런타임 빌드와 씬 생성 중에 이벤트 키와 UIL ID를 포함한 경고로 남긴다.
 
+공유 UIL 교체 적합성 시험은 Godot 4.5.1 stable에서 실행한다. 저장소 루트에서 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`를 실행한다.
+
 이미지의 상대 경로는 로더의 `asset_base`를 기준으로 해석한다. 실행 프로그램에서는 `--asset-base=/에셋/경로`로 지정하며 기본값은 `res://`다. 이미지가 없으면 배경색을 유지하고 경고한다. `imageSlice`는 왼쪽, 위, 오른쪽, 아래 순서의 원본 픽셀 경계다. 이미지 점검은 `godot --headless --path runtimes/godot --script res://tests/test_images.gd`로 실행한다.
 
 ## 에디터에서 씬 생성

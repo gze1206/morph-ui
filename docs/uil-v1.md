@@ -20,6 +20,7 @@
 
 - 이식 가능한 9-slice는 `style.image`에 이미지 경로를 지정하고 `style.imageSlice`에 왼쪽·위·오른쪽·아래 순서로 픽셀 경계를 기록한다. 경계는 0~2,147,483,647 범위의 JSON 정수 표기(`1`)로 쓴다. UXML 출력기가 소수점·지수 표기(`1.0`, `1e0`)를 거부하므로 내보내기 입력을 만들 때 표기도 확인한다.
 - 공통 클릭 계약은 `button`의 `events.click`을 비어 있지 않은 이벤트 이름으로 선언하고 호스트가 이벤트 이름과 논리 ID를 받는 방식이다.
+- 클리핑된 자식의 클릭은 조상 클립 사각형의 교집합에서 받는다. 각 사각형의 왼쪽·위쪽 경계는 입력 영역에 포함하고, 오른쪽·아래쪽 경계는 제외한다.
 - `bind.text`는 `label`과 `button`의 `{키}`를 호스트 상태의 값으로 치환한다. 값이 없거나 `null`이면 빈 문자열을 쓴다. 숫자 표기가 같아야 하면 호스트가 포맷한 문자열을 전달한다. `bind.width`는 확정된 너비에 0~1 범위로 제한한 숫자 상태를 곱한다. 값이 없거나 숫자가 아니면 원래 너비를 사용한다. `bind.visible`은 상태가 없거나 `null`이면 표시하고 명시적인 `false`이면 숨긴다. 이식 가능한 상태에는 불리언을 사용한다.
 - `bind.image`에 연결된 상태가 비어 있거나 없으면 `style.image`로 돌아간다. 정적 이미지를 읽을 수 없으면 런타임이 경고를 내고 배경을 유지한다. 바인딩에 지정한 이미지의 로드 실패 처리와 수명주기는 각 런타임의 책임이다.
 
@@ -72,4 +73,4 @@ godot --headless --path runtimes/godot --script res://tests/test_uil_v1.gd
 
 코어 검사는 인벤토리와 HUD 출력이 공유 입력과 일치하는지 비교한다. Godot은 생성된 객체의 속성과 클릭 시그널을 확인하고, Three.js는 검증기와 좌표·이벤트·바인딩·9-slice 계산을 검사한다. UXML은 텍스트 출력과 사이드카를 비교한다. Unity EditMode 테스트는 공통 fixture를 변환한 뒤 임포트된 트리와 배치·스타일, 사이드카 선언과 진단을 확인한다. 브라우저 픽셀 비교는 후속 검증 범위다.
 
-[교체 fixture](../tests/fixtures/uil-v1/replacement.json)는 사전 빌드와 런타임에서 같은 문서를 실행한다. 좌표, 상태 병합, 이전 트리 유지, 리스너·자원 해제, 이미지 폴백, 클립 안팎의 입력과 미지원 이벤트 진단을 비교한다. Godot은 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`로 실행한다. Three.js는 [브라우저 검증 절차](../runtimes/threejs/README.md#검증)에 따라 실행하고 GH-4 항목 세 개의 `PASS`를 확인한다.
+[교체 fixture](../tests/fixtures/uil-v1/replacement.json)는 사전 빌드와 런타임에서 같은 문서를 실행한다. 좌표, 상태 병합, 이전 트리 유지, 리스너·자원 해제, 이미지 폴백, 클립 안팎과 경계의 입력, 미지원 이벤트 진단을 비교한다. Godot 4.5.1 stable에서 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`로 실행한다. Three.js는 [브라우저 검증 절차](../runtimes/threejs/README.md#검증)에 따라 실행하고 GH-4 항목 세 개의 `PASS`를 확인한다.
