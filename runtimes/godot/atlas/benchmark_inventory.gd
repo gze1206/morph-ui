@@ -17,8 +17,7 @@ func _run() -> void:
 	var atlas_dir = args[1]
 	var document = JSON.parse_string(FileAccess.get_file_as_string(args[2]))
 	var catalog = Catalog.read(asset_root)
-	var manifest_path = atlas_dir.path_join("atlas.json")
-	var manifest = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+	var manifest = Catalog.read_index(atlas_dir, "atlas.json")
 	if catalog.is_empty() or not catalog.items is Array or catalog.items.size() < ITEM_COUNT \
 		or not catalog.rarity is Dictionary or catalog.rarity.is_empty() \
 		or not document is Dictionary or not document.get("root") is Dictionary or not document.get("viewport") is Dictionary \
@@ -93,7 +92,7 @@ func _file_sizes(asset_root: String, atlas_dir: String, registered: Dictionary, 
 		var entry = manifest.entries[id]
 		if not registered.has(id) or not entry is Dictionary or not entry.get("page") is String:
 			return {}
-		var size = _length(asset_root.path_join(id))
+		var size = _length(asset_root, id)
 		if size <= 0:
 			return {}
 		original_bytes += size
@@ -103,14 +102,14 @@ func _file_sizes(asset_root: String, atlas_dir: String, registered: Dictionary, 
 	for id in active_ids:
 		if not manifest.entries.has(id):
 			return {}
-	var manifest_bytes = _length(atlas_dir.path_join("atlas.json"))
+	var manifest_bytes = _length(atlas_dir, "atlas.json")
 	var atlas_bytes = manifest_bytes
 	var active_atlas_bytes = manifest_bytes
 	var page_pattern = RegEx.create_from_string("^page-[0-9]+\\.png\\z")
 	for page in manifest.pages:
 		if not page is Dictionary or not page.get("file") is String or not page_pattern.search(page.file):
 			return {}
-		var size = _length(atlas_dir.path_join(page.file))
+		var size = _length(atlas_dir, page.file)
 		if size <= 0:
 			return {}
 		atlas_bytes += size
@@ -123,8 +122,10 @@ func _file_sizes(asset_root: String, atlas_dir: String, registered: Dictionary, 
 		"activeOriginalPngBytes": active_bytes, "activeAtlasBytes": active_atlas_bytes,
 	}
 
-func _length(path: String) -> int:
-	var file = FileAccess.open(path, FileAccess.READ)
+func _length(root: String, name: String) -> int:
+	if Catalog.is_linked(root, name):
+		return 0
+	var file = FileAccess.open(root.path_join(name), FileAccess.READ)
 	return file.get_length() if file != null else 0
 
 func _measure(asset_root: String, atlas_dir: String, document: Dictionary, state: Dictionary) -> Dictionary:

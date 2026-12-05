@@ -1,10 +1,9 @@
 extends RefCounted
 
 const Catalog = preload("res://atlas/asset_catalog.gd")
+const PngInput = preload("res://atlas/png_input.gd")
 const PAGE_LIMIT = 1024
 const PADDING = 1
-const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
-const MAX_PNG_BYTES = 8 * 1024 * 1024
 
 static func pack(asset_root: String, destination: String) -> Dictionary:
 	var catalog = Catalog.read(asset_root)
@@ -63,17 +62,11 @@ static func _inventory_ids(catalog: Dictionary) -> Array:
 static func _read_source(asset_root: String, id: String, metadata: Dictionary) -> Dictionary:
 	if metadata.is_empty():
 		return {"error": "unregistered"}
-	var file = FileAccess.open(asset_root.path_join(id), FileAccess.READ)
-	if file == null:
-		return {"error": "missing PNG"}
-	if file.get_length() > MAX_PNG_BYTES:
-		return {"error": "PNG exceeds encoded size limit"}
-	var bytes = file.get_buffer(file.get_length())
-	if bytes.size() < 33 or bytes.slice(0, 8) != PackedByteArray(PNG_SIGNATURE) or _chunk_name(bytes, 8) != "IHDR" or _u32(bytes, 8) != 13:
-		return {"error": "invalid PNG header"}
-	var size = Vector2i(_u32(bytes, 16), _u32(bytes, 20))
-	if size.x <= 0 or size.y <= 0 or size.x > PAGE_LIMIT - 2 * PADDING or size.y > PAGE_LIMIT - 2 * PADDING:
-		return {"error": "image exceeds page limits"}
+	var input = PngInput.read(asset_root, id, PAGE_LIMIT - 2 * PADDING)
+	if input.has("error"):
+		return input
+	var bytes: PackedByteArray = input.bytes
+	var size: Vector2i = input.size
 	var width = metadata.get("width")
 	var height = metadata.get("height")
 	if not _positive_integer(width) or not _positive_integer(height):
@@ -98,10 +91,10 @@ static func _positive_integer(value: Variant) -> bool:
 static func _check_chunks(bytes: PackedByteArray) -> String:
 	var offset = 8
 	while offset + 12 <= bytes.size():
-		var length = _u32(bytes, offset)
+		var length = PngInput.uint32(bytes, offset)
 		if length > bytes.size() - offset - 12:
 			return "invalid PNG chunk length"
-		var name = _chunk_name(bytes, offset)
+		var name = PngInput.chunk_name(bytes, offset)
 		if name in ["iCCP", "gAMA", "cHRM", "cICP", "mDCV", "cLLI"]:
 			return "unsupported PNG color metadata: " + name
 		if name == "acTL":
@@ -110,12 +103,6 @@ static func _check_chunks(bytes: PackedByteArray) -> String:
 			return "" if length == 0 and offset + 12 == bytes.size() else "invalid PNG end"
 		offset += 12 + length
 	return "missing PNG end"
-
-static func _u32(bytes: PackedByteArray, offset: int) -> int:
-	return (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]
-
-static func _chunk_name(bytes: PackedByteArray, offset: int) -> String:
-	return bytes.slice(offset + 4, offset + 8).get_string_from_ascii()
 
 static func _slice(value: Variant, size: Vector2i) -> Variant:
 	if value == null:

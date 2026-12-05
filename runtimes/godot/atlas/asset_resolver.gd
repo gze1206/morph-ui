@@ -1,7 +1,9 @@
 extends RefCounted
 
 const Catalog = preload("asset_catalog.gd")
+const PngInput = preload("png_input.gd")
 const PAGE_LIMIT = 1024
+const ORIGINAL_LIMIT = 2048
 
 var _asset_root: String
 var _atlas_dir: String
@@ -32,21 +34,20 @@ func resolve(reference: String) -> Dictionary:
 		if texture != null:
 			return {"texture": texture, "region": entry.region}
 	if not _original_textures.has(id):
-		var path = _asset_root.path_join(id)
-		var image = Image.new()
-		if not FileAccess.file_exists(path) or image.load(path) != OK:
+		var texture = _load_texture(_asset_root, id, ORIGINAL_LIMIT)
+		if texture == null:
 			return {}
-		_original_textures[id] = ImageTexture.create_from_image(image)
+		_original_textures[id] = texture
 	return {"texture": _original_textures[id]}
 
 func _read_atlas() -> void:
-	var manifest = JSON.parse_string(FileAccess.get_file_as_string(_atlas_dir.path_join("atlas.json")))
-	if not manifest is Dictionary or manifest.get("version") != 1 \
-		or manifest.get("sampling") != "nearest" or manifest.get("colorSpace") != "srgb" \
+	var manifest = Catalog.read_index(_atlas_dir, "atlas.json")
+	if not manifest is Dictionary or not _integer_in_range(manifest.get("version"), 1, 1) \
+		or str(manifest.get("sampling")) != "nearest" or str(manifest.get("colorSpace")) != "srgb" \
 		or not manifest.get("pages") is Array or not manifest.get("entries") is Dictionary:
 		push_warning("UIL atlas manifest unavailable or unsupported: " + _atlas_dir)
 		return
-	var name_pattern = RegEx.create_from_string("^page-[0-9]+\\.png$")
+	var name_pattern = RegEx.create_from_string("^page-[0-9]+\\.png\\z")
 	for page in manifest.pages:
 		if not page is Dictionary or not page.get("file") is String or not name_pattern.search(page.file) \
 			or not _integer_in_range(page.get("width"), 1, PAGE_LIMIT) or not _integer_in_range(page.get("height"), 1, PAGE_LIMIT):
@@ -70,21 +71,29 @@ func _region(entry: Variant, source: Dictionary) -> Rect2:
 		or not _integer_in_range(entry.get("width"), 1, page.x - int(entry.x)) \
 		or not _integer_in_range(entry.get("height"), 1, page.y - int(entry.y)):
 		return Rect2()
-	if entry.width != source.get("width") or entry.height != source.get("height") \
-		or entry.width != entry.get("sourceWidth") or entry.height != entry.get("sourceHeight"):
+	if not _integer_in_range(source.get("width"), entry.width, entry.width) \
+		or not _integer_in_range(source.get("height"), entry.height, entry.height) \
+		or not _integer_in_range(entry.get("sourceWidth"), entry.width, entry.width) \
+		or not _integer_in_range(entry.get("sourceHeight"), entry.height, entry.height):
 		return Rect2()
 	return Rect2(entry.x, entry.y, entry.width, entry.height)
 
 func _load_page(name: String) -> ImageTexture:
 	if not _page_textures.has(name):
-		var image = Image.new()
-		var path = _atlas_dir.path_join(name)
-		if FileAccess.file_exists(path) and image.load(path) == OK and image.get_size() == _pages[name]:
-			_page_textures[name] = ImageTexture.create_from_image(image)
-		else:
+		var texture = _load_texture(_atlas_dir, name, PAGE_LIMIT, _pages[name])
+		if texture == null:
 			push_warning("UIL atlas page unavailable or invalid: " + name)
-			_page_textures[name] = null
+		_page_textures[name] = texture
 	return _page_textures[name]
+
+func _load_texture(root: String, name: String, max_side: int, expected := Vector2i.ZERO) -> ImageTexture:
+	var input = PngInput.read(root, name, max_side)
+	if input.has("error") or (expected != Vector2i.ZERO and input.size != expected):
+		return null
+	var image = Image.new()
+	if image.load_png_from_buffer(input.bytes) != OK or image.get_size() != input.size:
+		return null
+	return ImageTexture.create_from_image(image)
 
 func _integer_in_range(value: Variant, minimum: int, maximum: int) -> bool:
 	return (value is int or value is float) and value >= minimum and value <= maximum and value == floor(value)
