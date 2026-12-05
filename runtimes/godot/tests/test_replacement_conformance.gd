@@ -51,8 +51,12 @@ func _run() -> void:
  await process_frame
  assert(_caption_matches(saved, expected), "Saved caption matches fixture")
  _click(expected.inside)
+ assert(events == [expected.newClick], "Saved scene accepts input inside the clip")
+ events.clear()
+ _click(expected.edge)
+ assert(events.is_empty(), "Saved scene rejects input on the clip's right edge")
  _click(expected.outside)
- assert(events == [expected.newClick], "Saved scene click")
+ assert(events.is_empty(), "Saved scene rejects input outside the clip")
  # GH-4 AC-3
  assert(_has_fallback(saved, asset_base, expected), "Saved scene uses image and background fallbacks")
  var unsupported := "UIL event '%s' is unsupported on node '%s'" % [expected.unsupported.event, expected.unsupported.id]
@@ -98,8 +102,12 @@ func _run() -> void:
  assert(runtime.current == active)
  runtime.loader.set_state({"open": true, "gold": 13, "art": expected.missingArt})
  _click(expected.inside)
- _click(expected.outside)
  assert(events == [expected.newClick], "Previous tree still receives input after failure")
+ events.clear()
+ _click(expected.edge)
+ assert(events.is_empty(), "Runtime rejects input on the clip's right edge")
+ _click(expected.outside)
+ assert(events.is_empty(), "Runtime rejects input outside the clip")
  assert(_find(active, "caption").text == "New 13", "Previous tree still binds after failure")
  assert(_has_fallback(active, asset_base, expected), "Runtime uses image and background fallbacks")
  assert(log.warnings.has(unsupported), "Runtime emits unsupported event diagnostic")

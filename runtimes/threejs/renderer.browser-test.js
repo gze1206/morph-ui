@@ -431,6 +431,7 @@ async function replacementFallbackAndClip() {
       return built.pick(new THREE.Raycaster(new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1)));
     }
     equal(pick(expected.inside), expected.newClick, 'detached build accepts input inside the clip');
+    equal(pick(expected.edge), null, "detached build rejects input on the clip's right edge");
     equal(pick(expected.outside), null, 'detached build rejects input outside the clip');
     await assertFallback(built.root, 'detached build');
 
@@ -439,11 +440,15 @@ async function replacementFallbackAndClip() {
     mount.setState({art: expected.missingArt});
     mount.setDocument(after);
     const canvas = container.querySelector('canvas');
-    for (const [x, y] of [expected.inside, expected.outside]) {
+    for (const {point: [x, y], clicks, location} of [
+      {point: expected.inside, clicks: [expected.newClick], location: 'inside'},
+      {point: expected.edge, clicks: [], location: 'on the right edge'},
+      {point: expected.outside, clicks: [], location: 'outside'},
+    ]) {
       const {left, top} = canvas.getBoundingClientRect();
       canvas.dispatchEvent(new MouseEvent('click', {clientX: left + x, clientY: top + y}));
+      equal(events.splice(0), clicks, `mounted input ${location} of the clip`);
     }
-    equal(events, [expected.newClick], 'mounted input respects the same clip boundary');
     await assertFallback(groups[0], 'mount');
   } finally {
     built?.dispose();
