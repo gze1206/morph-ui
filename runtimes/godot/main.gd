@@ -11,11 +11,19 @@ var elapsed = 0.0
 
 func _ready() -> void:
  var check = false
+ var atlas_dir = ""
+ var atlas_asset_root = ProjectSettings.globalize_path("res://../../games/assets").simplify_path()
  for arg in OS.get_cmdline_user_args():
   if arg.begins_with("--uil="): path = arg.substr(6)
   if arg.begins_with("--asset-base="): loader.asset_base = arg.substr(13)
+  if arg.begins_with("--atlas="): atlas_dir = arg.trim_prefix("--atlas=")
+  if arg.begins_with("--atlas-asset-root="): atlas_asset_root = arg.trim_prefix("--atlas-asset-root=")
   if arg == "--watch": watching = true
   if arg == "--check": check = true
+ if not atlas_dir.is_empty() and not loader.configure_atlas(atlas_asset_root, atlas_dir):
+  push_error("UIL asset catalog could not be loaded: " + atlas_asset_root)
+  get_tree().quit(1)
+  return
  status = Label.new()
  status.position = Vector2(8, 8)
  status.z_index = 4096
