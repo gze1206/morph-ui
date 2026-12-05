@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {validateUil} from './uil-loader.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
@@ -24,3 +25,23 @@ test('text defaults and nine-slice content alignment', () => {
  const d=document();d.root.style={textAlign:'middle'};assert.throws(()=>validateUil(d));d.root.style={verticalAlign:'center'};assert.throws(()=>validateUil(d));
 });
 test('validates clip flag', () => { const d = document(); d.root.style = {clip:true}; assert.equal(validateUil(d).root.style.clip,true); d.root.style.clip = 'yes'; assert.throws(() => validateUil(d)); });
+
+const fixtureRoot = new URL('../../tests/fixtures/', import.meta.url);
+const readFixture = path => JSON.parse(readFileSync(new URL(path, fixtureRoot), 'utf8'));
+
+test('GH-1 AC-2 shared fixtures describe the required cases for every consumer', () => {
+  const cases = readFixture('uil-v1/cases.json');
+  assert.deepEqual(new Set(cases.map(entry => entry.id)), new Set([
+    'wire', 'inventory', 'hud', 'behavior', 'missing-text', 'duplicate-id', 'empty-id',
+    'missing-children', 'negative-size', 'fractional-slice', 'invalid-slice', 'invalid-event', 'invalid-bind'
+  ]));
+  assert.equal(cases.length, new Set(cases.map(entry => entry.id)).size);
+  for (const entry of cases) {
+    const doc = entry.path ? readFixture(entry.path) : entry.document;
+    assert.equal(doc.version, 1, entry.id);
+    assert.deepEqual(Object.keys(entry.diagnostics).sort(), ['godot', 'threejs', 'uxml'], entry.id);
+    for (const diagnostic of Object.values(entry.diagnostics)) {
+      assert.ok(diagnostic === null || (typeof diagnostic === 'string' && diagnostic.length > 0), entry.id);
+    }
+  }
+});
