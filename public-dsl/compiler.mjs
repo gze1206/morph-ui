@@ -51,27 +51,30 @@ function readString(source, offset) {
   fail({ offset }, 'unexpected-character', 'Expected a closing quote.');
 }
 
-function tokenize(source) {
+function* tokenize(source) {
   const pattern = /([ \t\r\n]+|\/\/[^\r\n]*)|(")|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![A-Za-z0-9_.-]))|([A-Za-z_][A-Za-z0-9_-]*)|([{};])/y;
-  const tokens = [];
+  let count = 0;
   while (pattern.lastIndex < source.length) {
     const offset = pattern.lastIndex;
     const match = pattern.exec(source);
     if (!match) fail({ offset }, 'unexpected-character', 'Expected a DSL keyword, name, literal or delimiter.');
     if (match[1]) continue;
     const [, , string, number, word, delimiter] = match;
-    if (tokens.length === limits.tokens) fail({ offset }, 'token-limit', 'Too many tokens.');
+    if (++count > limits.tokens) fail({ offset }, 'token-limit', 'Too many tokens.');
     if (match[0].length > limits.literalLength) fail({ offset }, 'literal-limit', 'Token exceeds the length limit.');
     if (string !== undefined) {
       const { token, next } = readString(source, offset);
       pattern.lastIndex = next;
-      tokens.push(token);
-    } else if (number !== undefined) tokens.push({ type: 'number', value: Number(number), offset });
-    else if (word !== undefined) tokens.push({ type: 'word', value: word, offset });
-    else tokens.push({ type: delimiter, value: delimiter, offset });
+      yield token;
+    } else if (number !== undefined) {
+      yield { type: 'number', value: Number(number), integer: !/[.eE]/.test(number), offset };
+    } else if (word !== undefined) {
+      yield { type: 'word', value: word, offset };
+    } else {
+      yield { type: delimiter, value: delimiter, offset };
+    }
   }
-  tokens.push({ type: 'eof', offset: source.length });
-  return tokens;
+  yield { type: 'eof', offset: source.length };
 }
 
 function isStateKey(value) {
@@ -105,18 +108,22 @@ const validators = {
   number: ['number', Number.isFinite, 'a finite number'],
   nonnegative: ['number', value => Number.isFinite(value) && value >= 0, 'a finite nonnegative number'],
   positive: ['number', value => Number.isFinite(value) && value > 0, 'a finite positive number'],
-  integer: ['number', value => Number.isInteger(value) && value >= 0 && value <= 2147483647, 'an integer from 0 to 2147483647'],
-  columns: ['number', value => Number.isInteger(value) && value > 0 && value <= 2147483647, 'a positive 32-bit integer'],
+  integer: ['integer', value => value >= 0 && value <= 2147483647, 'an integer from 0 to 2147483647'],
+  columns: ['integer', value => value > 0 && value <= 2147483647, 'a positive 32-bit integer'],
   boolean: ['word', value => ['true', 'false'].includes(value), 'true or false'],
   textAlign: ['word', value => ['left', 'center', 'right'].includes(value), 'left, center or right'],
   verticalAlign: ['word', value => ['top', 'middle', 'bottom'].includes(value), 'top, middle or bottom'],
 };
 
 function parse(tokens) {
-  let index = 0;
+  let lookahead;
   let nodeCount = 0;
-  const peek = () => tokens[index];
-  const take = () => tokens[index++];
+  const peek = () => lookahead ??= tokens.next().value;
+  const take = () => {
+    const token = peek();
+    lookahead = undefined;
+    return token;
+  };
 
   function expect(type, value) {
     const token = peek();
@@ -129,7 +136,8 @@ function parse(tokens) {
   function read(rule) {
     const [type, accepts, description] = validators[rule];
     const token = peek();
-    if (token.type !== type || !accepts(token.value)
+    const matchesType = type === 'integer' ? token.type === 'number' && token.integer : token.type === type;
+    if (!matchesType || !accepts(token.value)
       || (type === 'string' && !isWireText(token.value))) {
       fail(token, 'invalid-value', 'Expected ' + description + '.');
     }
@@ -177,6 +185,7 @@ function parse(tokens) {
       } else if (key === 'gap' && stackKinds.has(kind)) {
         node.gap = read('nonnegative');
       } else if (key === 'cells' && kind === 'grid') {
+        node.cellsToken = property;
         node.grid = {
           columns: read('columns'), cellWidth: read('nonnegative'), cellHeight: read('nonnegative'),
           gapX: read('nonnegative'), gapY: read('nonnegative'),
@@ -229,9 +238,12 @@ function lower(node, parentId, index, x = node.x, y = node.y) {
     const rows = Math.ceil(node.children.length / grid.columns);
     width = grid.columns * grid.cellWidth + (grid.columns - 1) * grid.gapX;
     height = rows * grid.cellHeight + Math.max(0, rows - 1) * grid.gapY;
+    if (!Number.isFinite(width) || !Number.isFinite(height)) {
+      fail(node.cellsToken, 'invalid-layout', 'Calculated grid size must be finite.');
+    }
   }
-  if (![x, y, width, height].every(Number.isFinite)) {
-    fail(node.token, 'invalid-layout', 'Calculated layout must be finite.');
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    fail(node.token, 'invalid-layout', 'Calculated position must be finite.');
   }
 
   let cursor = 0;
@@ -239,7 +251,9 @@ function lower(node, parentId, index, x = node.x, y = node.y) {
     if (grid) {
       const column = childIndex % grid.columns;
       const row = Math.floor(childIndex / grid.columns);
-      return lower(child, id, childIndex, column * (grid.cellWidth + grid.gapX), row * (grid.cellHeight + grid.gapY));
+      const cellX = column === 0 ? 0 : column * (grid.cellWidth + grid.gapX);
+      const cellY = row === 0 ? 0 : row * (grid.cellHeight + grid.gapY);
+      return lower(child, id, childIndex, cellX, cellY);
     }
     if (!stackKinds.has(node.kind)) return lower(child, id, childIndex);
     const horizontal = node.kind === 'row';
