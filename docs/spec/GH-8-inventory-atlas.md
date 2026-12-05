@@ -1,7 +1,7 @@
 ---
 issue: GH-8
 title: UI 리소스 패킹과 아틀라스 매니페스트
-status: in-progress
+status: done
 decisions: []
 ---
 
