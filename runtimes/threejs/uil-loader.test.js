@@ -135,3 +135,25 @@ test('GH-3 AC-1 builds, picks and disposes UIL objects in a host scene', () => {
   assert.equal(ui.getObjectByUilId('target'), undefined);
   assert.equal(releases, 2);
 });
+
+test('GH-3 AC-1 treats omitted state keys as missing and accepts null bindings', () => {
+  const doc = document();
+  doc.root.children.push({
+    id: 'optional', kind: 'panel', layout: {x: 0, y: 0, width: 20, height: 20},
+    bind: null,
+  });
+  const ui = runtime.buildUil(doc);
+  try {
+    assert.ok(ui.getObjectByUilId('optional'));
+    assert.deepEqual([...bindingKeys({width: ''})], ['']);
+    const node = {layout: {width: 20}, bind: {text: '{constructor}', width: ''}};
+    const state = Object.create({constructor: 'inherited'});
+    assert.equal(resolveBinding(node, state).text, '');
+    state.constructor = 'own';
+    state[''] = 0.5;
+    assert.equal(resolveBinding(node, state).text, 'own');
+    assert.equal(resolveBinding(node, state).width, 10);
+  } finally {
+    ui.dispose();
+  }
+});

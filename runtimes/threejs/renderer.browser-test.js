@@ -60,6 +60,35 @@ function hostScene() {
   }
 }
 
+function hostText() {
+  const ui = buildUil({
+    version: 1, name: 'offscreen text', viewport: {width: 100, height: 100},
+    root: {
+      id: 'root', kind: 'panel', layout: {x: 0, y: 0, width: 100, height: 100},
+      children: [{
+        id: 'label', kind: 'label', text: 'UIL', layout: {x: 400, y: 5, width: 60, height: 24},
+      }],
+    },
+  });
+  const renderer = new THREE.WebGLRenderer({alpha: true});
+  try {
+    const scene = new THREE.Scene();
+    scene.add(ui.root);
+    ui.root.position.x = -400;
+    const camera = new THREE.OrthographicCamera(0, 100, 0, 100, 0, 100);
+    camera.position.z = 10;
+    renderer.setSize(100, 100);
+    renderer.render(scene, camera);
+    const gl = renderer.getContext();
+    const pixels = new Uint8Array(60 * 24 * 4);
+    gl.readPixels(0, 71, 60, 24, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    equal(pixels.some((value, index) => index % 4 === 3 && value > 0), true, 'host can bring offscreen text into view');
+  } finally {
+    ui.dispose();
+    renderer.dispose();
+  }
+}
+
 async function hostAssets() {
   const doc = await readFixture('uil-v1/behavior.json');
   const paths = [], failures = [];
@@ -89,14 +118,33 @@ async function hostAssets() {
     equal(failures.map(({id, url}) => [id, url]), [['example/frame', 'blocked']], 'denied image diagnostic');
     const image = ui.root.children.find(mesh => mesh.material.map?.image instanceof HTMLImageElement);
     equal(image.material.map.image.naturalWidth, 474, 'fallback texture loaded');
+    const loadedImage = image.material.map.image;
     let releases = 0;
     for (const resource of [image.material.map, image.material, image.geometry]) {
       resource.addEventListener('dispose', () => releases++);
     }
-    ui.updateState({art: '../games/assets/ui/health-bar.png'});
+    let finishPending;
+    let pendingReleases = 0;
+    const load = THREE.TextureLoader.prototype.load;
+    THREE.TextureLoader.prototype.load = function (_url, onLoad) {
+      const texture = new THREE.Texture();
+      texture.addEventListener('dispose', () => pendingReleases++);
+      finishPending = () => {
+        texture.image = loadedImage;
+        texture.needsUpdate = true;
+        onLoad(texture);
+      };
+      return texture;
+    };
+    try {
+      ui.updateState({art: '../games/assets/ui/health-bar.png'});
+    } finally {
+      THREE.TextureLoader.prototype.load = load;
+    }
     equal(releases, 3, 'replaced image resources released');
     ui.dispose();
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    finishPending();
+    equal(pendingReleases, 1, 'late texture released once');
     equal(ui.root.children.length, 0, 'pending replacement cannot attach after disposal');
   } finally {
     clearTimeout(timeout);
@@ -174,6 +222,7 @@ const results = document.querySelector('#results');
 let failed = false;
 for (const [name, run] of [
   ['GH-3 AC-1 renders transformed UIL in a host scene', hostScene],
+  ['GH-3 AC-1 shows text placed outside the UIL viewport after host translation', hostText],
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
 ]) {
