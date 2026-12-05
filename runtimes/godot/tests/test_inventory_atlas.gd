@@ -235,8 +235,9 @@ func _check_benchmark(asset_root: String, atlas_dir: String) -> bool:
 	var project = ProjectSettings.globalize_path("res://")
 	var fixture = ProjectSettings.globalize_path("res://../../tests/fixtures/inventory/24-6.json").simplify_path()
 	var output: Array = []
-	var exit_code = OS.execute(OS.get_executable_path(), ["--headless", "--path", project, "--script", script, "--",
-		asset_root, ProjectSettings.globalize_path(atlas_dir), fixture, "2"], output, true)
+	var args = ["--headless", "--path", project, "--script", script, "--",
+		asset_root, ProjectSettings.globalize_path(atlas_dir), fixture, "2"]
+	var exit_code = OS.execute(OS.get_executable_path(), args, output, true)
 	if exit_code != 0:
 		return _fail("benchmark exited %d: %s" % [exit_code, output], 3)
 	var report: Variant = null
@@ -247,6 +248,14 @@ func _check_benchmark(asset_root: String, atlas_dir: String) -> bool:
 		or report.get("imageControls") != 49 or report.get("originalPngBytes", 0) <= 0 or report.get("atlasBytes", 0) <= 0 \
 		or report.get("original", {}).get("medianMs", 0) <= 0 or report.get("atlas", {}).get("medianMs", 0) <= 0:
 		return _fail("benchmark did not report sizes and timings for both paths: %s" % output, 3)
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(atlas_dir.path_join("atlas.json")))
+	var page = atlas_dir.path_join(manifest.entries[FRAME].page)
+	if Image.create_empty(1, 1, false, Image.FORMAT_RGBA8).save_png(page) != OK:
+		return _fail("could not substitute the active atlas page", 3)
+	output.clear()
+	var failed_code = OS.execute(OS.get_executable_path(), args, output, true)
+	if failed_code != 1 or not String(output[0]).contains("Atlas benchmark encountered original fallback"):
+		return _fail("benchmark accepted a run with original fallback (exit %d)" % failed_code, 3)
 	print("GH-8 AC-3: inventory size and timing report verified")
 	return true
 
