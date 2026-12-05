@@ -1,0 +1,97 @@
+[
+  { "id": "wire", "path": "uil-v1/wire.json", "diagnostics": { "threejs": null, "godot": null, "uxml": null } },
+  { "id": "inventory", "path": "inventory/24-6.json", "diagnostics": { "threejs": null, "godot": null, "uxml": null } },
+  { "id": "hud", "path": "uil-v1/hud.json", "diagnostics": { "threejs": null, "godot": null, "uxml": null } },
+  {
+    "id": "behavior",
+    "path": "uil-v1/behavior.json",
+    "diagnostics": { "threejs": null, "godot": null, "uxml": null },
+    "observations": {
+      "boundary": { "id": "example/boundary", "local": [-1.5, 101, 0, 0], "absolute": [1.5, 105, 0, 0] },
+      "slice": { "id": "example/frame", "margins": [1, 2, 3, 4], "sourceWidth": 20, "horizontalPositions": [0, 1, 37, 40] },
+      "click": { "id": "example/open", "event": "inventory.open" },
+      "bindings": {
+        "panelId": "example/frame", "labelId": "example/counter",
+        "declarations": { "text": "Gold {gold} {missing}", "width": "ratio", "visible": "open", "image": "art" },
+        "steps": [
+          { "state": {}, "text": "Gold  ", "width": 40, "visible": true, "image": "../games/assets/ui/button.png" },
+          { "state": { "gold": 7, "ratio": 0.25, "open": false, "art": "../games/assets/ui/health-bar.png" }, "text": "Gold 7 ", "width": 10, "visible": false, "image": "../games/assets/ui/health-bar.png" },
+          { "state": { "ratio": 2, "open": true, "art": "" }, "text": "Gold 7 ", "width": 40, "visible": true, "image": "../games/assets/ui/button.png" },
+          { "state": { "ratio": -1 }, "text": "Gold 7 ", "width": 0, "visible": true, "image": "../games/assets/ui/button.png" }
+        ]
+      }
+    }
+  },
+  {
+    "id": "missing-text",
+    "diagnostics": { "threejs": "Invalid UIL: text", "godot": "Missing text", "uxml": "Missing required field: text" },
+    "document": { "version": 1, "name": "missing text", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 }, "children": [
+        { "id": "label", "kind": "label", "layout": { "x": 0, "y": 0, "width": 20, "height": 20 }, "children": [] }
+      ]
+    } }
+  },
+  {
+    "id": "duplicate-id",
+    "diagnostics": { "threejs": "Invalid UIL: id", "godot": "Invalid node", "uxml": "Duplicate id: root" },
+    "document": { "version": 1, "name": "duplicate ID", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 }, "children": [
+        { "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 20, "height": 20 }, "children": [] }
+      ]
+    } }
+  },
+  {
+    "id": "empty-id",
+    "diagnostics": { "threejs": "Invalid UIL: id", "godot": "Invalid node", "uxml": "Empty node id" },
+    "document": { "version": 1, "name": "empty ID", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 }, "children": []
+    } }
+  },
+  {
+    "id": "missing-children",
+    "diagnostics": { "threejs": null, "godot": null, "uxml": "Missing required field: children" },
+    "document": { "version": 1, "name": "missing children", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 }
+    } }
+  },
+  {
+    "id": "negative-size",
+    "diagnostics": { "threejs": "Invalid UIL: layout", "godot": null, "uxml": null },
+    "document": { "version": 1, "name": "negative size", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": -1, "height": 100 }, "children": []
+    } }
+  },
+  {
+    "id": "fractional-slice",
+    "diagnostics": { "threejs": null, "godot": "Invalid image slice margin", "uxml": "imageSlice must contain four integers" },
+    "document": { "version": 1, "name": "fractional slice", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 },
+      "style": { "imageSlice": [1.5, 2, 3, 4] }, "children": []
+    } }
+  },
+  {
+    "id": "invalid-slice",
+    "diagnostics": { "threejs": "Invalid UIL: style", "godot": "Invalid image slice", "uxml": "imageSlice must contain four integers" },
+    "document": { "version": 1, "name": "invalid slice", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 },
+      "style": { "imageSlice": [1, 2] }, "children": []
+    } }
+  },
+  {
+    "id": "invalid-event",
+    "diagnostics": { "threejs": "Invalid UIL: events", "godot": "Invalid event", "uxml": "String" },
+    "document": { "version": 1, "name": "invalid event", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 }, "children": [
+        { "id": "button", "kind": "button", "text": "Open", "layout": { "x": 0, "y": 0, "width": 50, "height": 30 }, "events": { "click": 1 }, "children": [] }
+      ]
+    } }
+  },
+  {
+    "id": "invalid-bind",
+    "diagnostics": { "threejs": "Invalid UIL: bind", "godot": "Invalid binding field", "uxml": "String" },
+    "document": { "version": 1, "name": "invalid binding", "viewport": { "width": 100, "height": 100 }, "root": {
+      "id": "root", "kind": "panel", "layout": { "x": 0, "y": 0, "width": 100, "height": 100 },
+      "bind": { "visible": 1 }, "children": []
+    } }
+  }
+]
