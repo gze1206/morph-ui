@@ -160,11 +160,11 @@ let ``inventory icons remain centered inside slots for supported sizes`` () =
             for slot in grid.children do
                 let icon = slot.children |> List.find (fun n -> n.id.EndsWith("/nicon"))
                 let frame = slot.children |> List.find (fun n -> n.id.EndsWith("/nframe"))
-                Assert.Equal(size + 2. * Inventory.frameOutset, frame.layout.width)
-                Assert.Equal(size + 2. * Inventory.frameOutset, frame.layout.height)
-                Assert.Equal(-Inventory.frameOutset, frame.layout.x)
-                Assert.Equal(-Inventory.frameOutset, frame.layout.y)
-                Assert.True(Inventory.spacing >= 2. * Inventory.frameOutset)
+                Assert.Equal(size + 2. * InventoryTheme.frameOutset, frame.layout.width)
+                Assert.Equal(size + 2. * InventoryTheme.frameOutset, frame.layout.height)
+                Assert.Equal(-InventoryTheme.frameOutset, frame.layout.x)
+                Assert.Equal(-InventoryTheme.frameOutset, frame.layout.y)
+                Assert.True(InventoryTheme.spacing >= 2. * InventoryTheme.frameOutset)
                 Assert.True(icon.layout.x >= 0. && icon.layout.y >= 0.)
                 Assert.True(icon.layout.x + icon.layout.width <= size && icon.layout.y + icon.layout.height <= size)
                 Assert.Equal(size / 2., icon.layout.x + icon.layout.width / 2.)
@@ -179,7 +179,7 @@ let ``inventory grid is centered inside ornament padding`` () =
         let grid = flatten doc.root |> Seq.find (fun n -> n.kind = "grid")
         let wrapper = flatten doc.root |> Seq.find (fun n -> n.id.EndsWith("/ngrid-container"))
         Assert.Equal(wrapper.layout.width / 2., grid.layout.x + grid.layout.width / 2.)
-        Assert.True(doc.root.spec.padding >= Inventory.frameSide)
+        Assert.True(doc.root.spec.padding >= InventoryTheme.frameSide)
         Assert.True(wrapper.layout.width >= 342.)
 
 [<Fact>]
@@ -211,19 +211,19 @@ let ``declarative inventory matches existing UIL`` () =
         [ for i in 0 .. count - 1 do
             yield W.Button "" [ W.width slotSize; W.height slotSize; W.onClick ("inventory.select." + string i); W.id ("slot-" + string i); W.background "#00000000";
                           W.children [ W.Panel [W.width 86.; W.height 86.; W.id "empty-frame"; W.background "#465463"; W.x -3.; W.y -3.] []
-                                       W.Panel [W.width slotSize; W.height slotSize; W.id "tile"; W.background Inventory.slotColor] []
+                                       W.Panel [W.width slotSize; W.height slotSize; W.id "tile"; W.background InventoryTheme.slotColor] []
                                        W.Panel [W.width 64.; W.height 64.; W.id "icon"; W.bindImage ("slotIcon" + string i); W.x 8.; W.y 8.] []
                                        W.Panel [W.width 86.; W.height 86.; W.id "frame"; W.slice (16.,16.,16.,16.); W.bindImage ("slotFrame" + string i); W.x -3.; W.y -3.] [] ] ] ]
     let grid = W.Grid [W.columns cols; W.cellWidth slotSize; W.cellHeight slotSize; W.gap spacing; W.id "slots"] slots
     let contentWidth = max 342. grid.layout.width
-    let root = W.Column [W.gap 8.; W.padding Inventory.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (Inventory.frameSide, Inventory.frameTop, Inventory.frameSide, Inventory.frameBottom)] [
-        W.Panel [W.width 1.; W.height (Inventory.frameTop - Inventory.framePadding + 5.); W.id "frame-header-space"] []
+    let root = W.Column [W.gap 8.; W.padding InventoryTheme.framePadding; W.image "../games/assets/ui/panel-frame-small.png"; W.slice (InventoryTheme.frameSide, InventoryTheme.frameTop, InventoryTheme.frameSide, InventoryTheme.frameBottom)] [
+        W.Panel [W.width 1.; W.height (InventoryTheme.frameTop - InventoryTheme.framePadding + 5.); W.id "frame-header-space"] []
         W.Text "인벤토리" [W.width 250.; W.height 32.; W.id "title"; W.color "#FFE5A0"; W.fontSize 24.]
         W.Wrap [W.width contentWidth; W.gap spacing; W.sizing Morph.Core.Hug Morph.Core.Hug; W.id "sort-options"] buttons
         W.Text "" [W.width 250.; W.height 25.; W.id "sort-direction"; W.bindText "{sortLabel}"]
         W.Panel [W.width contentWidth; W.height 30.; W.id "details"] [W.Text "아이템을 선택한다" [W.width 240.; W.height 30.; W.id "detail"; W.bindText "{detail}"]; W.Button "사용" [W.width 90.; W.height 30.; W.onClick "inventory.use"; W.id "use"; W.x (contentWidth - 90.)]]
         W.Panel [W.width contentWidth; W.height grid.layout.height; W.id "grid-container"] [{ grid with layout = { grid.layout with x = (contentWidth - grid.layout.width) / 2. } }]
-        W.Panel [W.width 1.; W.height (max 0. (Inventory.frameBottom - Inventory.framePadding + 5.)); W.id "frame-footer-space"] [] ]
+        W.Panel [W.width 1.; W.height (max 0. (InventoryTheme.frameBottom - InventoryTheme.framePadding + 5.)); W.id "frame-footer-space"] [] ]
     let measured = document "inventory" 10000. 10000. root
     let actual = { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
     Assert.Equal(json (Inventory.inventoryWithSize slotSize cols count), json actual)
