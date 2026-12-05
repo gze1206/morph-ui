@@ -1,7 +1,7 @@
 ---
 issue: GH-1
 title: UIL v1 소비 계약과 적합성 fixture 정리
-status: in-progress
+status: done
 decisions: []
 ---
 
