@@ -4,6 +4,15 @@ const stackKinds = new Set(['row', 'column']);
 const assetIds = new Set([
   'button', 'corner', 'gold', 'health-bar', 'health-fill', 'hero-portrait', 'panel-frame-small',
 ]);
+const limits = {
+  sourceBytes: 65536,
+  tokens: 8192,
+  literalLength: 1024,
+  depth: 24,
+  nodes: 512,
+  outputBytes: 131072,
+};
+const utf8 = new TextEncoder();
 
 class DslError extends Error {
   constructor(code, message, offset) {
@@ -17,8 +26,33 @@ function fail(token, code, message) {
   throw new DslError(code, message, token.offset);
 }
 
+function readString(source, offset) {
+  for (let end = offset + 1; end < source.length; end++) {
+    if (end - offset - 1 > limits.literalLength * 6) {
+      fail({ offset }, 'literal-limit', 'String literal exceeds the length limit.');
+    }
+    if (source[end] === '\\') {
+      end++;
+    } else if (source[end] === '"') {
+      const next = end + 1;
+      let value;
+      try {
+        value = JSON.parse(source.slice(offset, next));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        fail({ offset }, 'unexpected-character', 'Expected a valid JSON string literal.');
+      }
+      if (value.length > limits.literalLength) {
+        fail({ offset }, 'literal-limit', 'Decoded string exceeds the length limit.');
+      }
+      return { token: { type: 'string', value, offset }, next };
+    }
+  }
+  fail({ offset }, 'unexpected-character', 'Expected a closing quote.');
+}
+
 function tokenize(source) {
-  const pattern = /([ \t\r\n]+|\/\/[^\r\n]*)|("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![A-Za-z0-9_.-]))|([A-Za-z_][A-Za-z0-9_-]*)|([{};])/y;
+  const pattern = /([ \t\r\n]+|\/\/[^\r\n]*)|(")|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![A-Za-z0-9_.-]))|([A-Za-z_][A-Za-z0-9_-]*)|([{};])/y;
   const tokens = [];
   while (pattern.lastIndex < source.length) {
     const offset = pattern.lastIndex;
@@ -26,8 +60,13 @@ function tokenize(source) {
     if (!match) fail({ offset }, 'unexpected-character', 'Expected a DSL keyword, name, literal or delimiter.');
     if (match[1]) continue;
     const [, , string, number, word, delimiter] = match;
-    if (string !== undefined) tokens.push({ type: 'string', value: JSON.parse(string), offset });
-    else if (number !== undefined) tokens.push({ type: 'number', value: Number(number), offset });
+    if (tokens.length === limits.tokens) fail({ offset }, 'token-limit', 'Too many tokens.');
+    if (match[0].length > limits.literalLength) fail({ offset }, 'literal-limit', 'Token exceeds the length limit.');
+    if (string !== undefined) {
+      const { token, next } = readString(source, offset);
+      pattern.lastIndex = next;
+      tokens.push(token);
+    } else if (number !== undefined) tokens.push({ type: 'number', value: Number(number), offset });
     else if (word !== undefined) tokens.push({ type: 'word', value: word, offset });
     else tokens.push({ type: delimiter, value: delimiter, offset });
   }
@@ -44,6 +83,10 @@ function isTextTemplate(value) {
   return !/[{}]/.test(literals);
 }
 
+function isWireText(value) {
+  return !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value);
+}
+
 const styleProperties = new Map([
   ['background', 'color'], ['color', 'color'], ['imageTint', 'color'],
   ['fontSize', 'positive'], ['clip', 'boolean'], ['image', 'asset'],
@@ -53,7 +96,7 @@ const bindingProperties = new Map([
   ['bindWidth', 'width'], ['bindVisible', 'visible'], ['bindImage', 'image'],
 ]);
 const validators = {
-  string: ['string', value => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value), 'text representable in UIL consumers'],
+  string: ['string', isWireText, 'text representable in UIL consumers'],
   color: ['string', value => /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value), 'a hex color (#RRGGBB or #RRGGBBAA)'],
   event: ['string', value => /^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(value), 'an event name'],
   stateKey: ['string', isStateKey, 'a state key'],
@@ -71,6 +114,7 @@ const validators = {
 
 function parse(tokens) {
   let index = 0;
+  let nodeCount = 0;
   const peek = () => tokens[index];
   const take = () => tokens[index++];
 
@@ -86,7 +130,7 @@ function parse(tokens) {
     const [type, accepts, description] = validators[rule];
     const token = peek();
     if (token.type !== type || !accepts(token.value)
-      || (type === 'string' && !validators.string[1](token.value))) {
+      || (type === 'string' && !isWireText(token.value))) {
       fail(token, 'invalid-value', 'Expected ' + description + '.');
     }
     take();
@@ -95,8 +139,10 @@ function parse(tokens) {
     return token.value;
   }
 
-  function parseNode(parentKind) {
+  function parseNode(parentKind, depth = 1) {
     const token = expect('word');
+    if (depth > limits.depth) fail(token, 'depth-limit', 'Node nesting is too deep.');
+    if (++nodeCount > limits.nodes) fail(token, 'node-limit', 'Too many nodes.');
     const kind = token.value;
     if (!kinds.has(kind) || (parentKind === undefined && kind !== 'panel')) {
       fail(token, 'invalid-node', parentKind === undefined ? 'The root must be a panel.' : 'Unknown node kind.');
@@ -110,7 +156,7 @@ function parse(tokens) {
     while (peek().type !== '}') {
       if (peek().type === 'word' && kinds.has(peek().value)) {
         if (kind === 'label' || kind === 'icon') fail(peek(), 'invalid-node', 'This node cannot have children.');
-        const child = parseNode(kind);
+        const child = parseNode(kind, depth + 1);
         if (child.name) {
           if (childNames.has(child.name.value)) fail(child.name, 'duplicate-name', 'Sibling names must be unique.');
           childNames.add(child.name.value);
@@ -212,8 +258,15 @@ function lower(node, parentId, index, x = node.x, y = node.y) {
 export function compileDsl(source) {
   try {
     if (typeof source !== 'string') fail({ offset: 0 }, 'invalid-source', 'DSL source must be a string.');
+    if (source.length > limits.sourceBytes || utf8.encode(source).byteLength > limits.sourceBytes) {
+      fail({ offset: 0 }, 'source-limit', 'Source exceeds the UTF-8 byte limit.');
+    }
     const { name, viewport, root } = parse(tokenize(source));
-    return { ok: true, document: { version: 1, name, viewport, root: lower(root, name, 0) } };
+    const document = { version: 1, name, viewport, root: lower(root, name, 0) };
+    if (utf8.encode(JSON.stringify(document)).byteLength > limits.outputBytes) {
+      fail(root.token, 'output-limit', 'UIL document exceeds the UTF-8 byte limit.');
+    }
+    return { ok: true, document };
   } catch (error) {
     if (!(error instanceof DslError)) throw error;
     const { code, message, offset } = error;
