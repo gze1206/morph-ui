@@ -24,7 +24,7 @@ test('initial render works and invalid source leaves the original unchanged', {t
       ]) {
         const response = await fetch(origin + path);
         assert.equal(response.status, 200, path);
-        assert.equal(response.headers.get('content-type'), type, path);
+        assert.equal(response.headers.get('content-type')?.split(';')[0], type, path);
         await response.arrayBuffer();
       }
     });

@@ -251,8 +251,9 @@ let ``widget image asset applies its path and slice`` () =
 [<InlineData(100, 10, "100-10.json")>]
 let ``inventory UIL matches viewport snapshot`` count columns filename =
     let fixture = System.IO.Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", filename)
-    let expected = System.IO.File.ReadAllText(fixture)
-    Assert.Equal(expected, json (Inventory.inventory columns count))
+    let expected = System.IO.File.ReadAllBytes(fixture)
+    let actual = json (Inventory.inventory columns count) |> System.Text.Encoding.UTF8.GetBytes
+    Assert.Equal<byte>(expected, actual)
 
 
 [<Fact>]
