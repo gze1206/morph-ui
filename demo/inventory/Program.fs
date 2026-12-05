@@ -25,14 +25,14 @@ let inventory count =
     let buttonsHeight = buttons |> List.fold (fun h node -> max h (node.layout.y + node.layout.height)) 0.
     let slots =
         [ for i in 0 .. count - 1 do
-            let grade, tint = grades[i % grades.Length]
+            let grade, gradeColor = grades[i % grades.Length]
             yield
                 panel {
                     size slotSize slotSize
                     background slotColor
-                    child (Morph.Core.UI.panel slotSize 5. [] |> Morph.Core.UI.background tint)
-                    child (label slotSize 20. itemNames[i % itemNames.Length] |> color tint |> position 4. 10.)
-                    child (label slotSize 18. grade |> color tint |> position 4. 36.)
+                    child (Morph.Core.UI.panel slotSize 5. [] |> Morph.Core.UI.background gradeColor)
+                    child (label slotSize 20. itemNames[i % itemNames.Length] |> color gradeColor |> position 4. 10.)
+                    child (label slotSize 18. grade |> color gradeColor |> position 4. 36.)
                 }
                 |> named ("slot-" + string i) ]
     let slotGrid = grid columns slotSize slotSize spacing spacing slots
