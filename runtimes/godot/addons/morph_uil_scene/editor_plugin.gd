@@ -53,6 +53,8 @@ func _save(path: String) -> void:
 		_show_error(error)
 		return
 	EditorInterface.get_resource_filesystem().scan()
+	if path in EditorInterface.get_open_scenes():
+		EditorInterface.reload_scene_from_path(path)
 	EditorInterface.open_scene_from_path(path)
 
 func _show_error(message: String) -> void:
