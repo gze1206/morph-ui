@@ -392,6 +392,7 @@ func _attach_image(control: Control, style: Dictionary, image: Dictionary) -> vo
  if style.has("imageTint"):
   image_control.modulate = Color(style.imageTint)
  control.add_child(image_control)
+ control.move_child(image_control, 0)
  image_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _clicked(event_name: String, node_id: String) -> void:
