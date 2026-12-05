@@ -13,6 +13,7 @@ func _ready() -> void:
  var check = false
  for arg in OS.get_cmdline_user_args():
   if arg.begins_with("--uil="): path = arg.substr(6)
+  if arg.begins_with("--asset-base="): loader.asset_base = arg.substr(13)
   if arg == "--watch": watching = true
   if arg == "--check": check = true
  status = Label.new()

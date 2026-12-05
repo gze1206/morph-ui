@@ -2,6 +2,7 @@ extends RefCounted
 
 signal uil_event(event_name: String, node_id: String)
 var error: String = ""
+var asset_base: String = "res://"
 var _state: Dictionary = {}
 var _bindings: Dictionary = {}
 var _pattern := RegEx.new()
@@ -127,10 +128,21 @@ func _validate(item: Variant, ids: Dictionary) -> bool:
   error = "Text binding requires label or button"
   return false
  var style = item.get("style", {})
- for key in ["background", "color"]:
+ for key in ["background", "color", "imageTint"]:
   if style.has(key) and (not style[key] is String or not (style[key].length() == 7 or style[key].length() == 9) or not style[key].begins_with("#") or not Color.html_is_valid(style[key])):
    error = "Invalid color"
    return false
+ if style.has("image") and not style.image is String:
+  error = "Invalid image path"
+  return false
+ if style.has("imageSlice"):
+  if not style.imageSlice is Array or style.imageSlice.size() != 4:
+   error = "Invalid image slice"
+   return false
+  for margin in style.imageSlice:
+   if not _number(margin) or margin < 0 or margin != floor(margin):
+    error = "Invalid image slice margin"
+    return false
  if style.has("fontSize") and not _number(style.fontSize):
   error = "Invalid font size"
   return false
@@ -173,8 +185,52 @@ func _make(item: Dictionary) -> Control:
   control.add_theme_color_override("font_color", Color(style.color))
  if style.has("fontSize"):
   control.add_theme_font_size_override("font_size", int(style.fontSize))
+ if style.has("image"):
+  _add_image(control, style)
  _register_binding(item, control)
  return control
+
+func _add_image(control: Control, style: Dictionary) -> void:
+ var image_path: String = style.image
+ if not image_path.is_absolute_path():
+  image_path = asset_base.path_join(image_path)
+ if not FileAccess.file_exists(image_path):
+  push_warning("UIL image could not be loaded: " + image_path)
+  return
+ var image = Image.new()
+ var result = image.load(image_path)
+ if result != OK:
+  push_warning("UIL image could not be loaded: " + image_path)
+  return
+ var texture = ImageTexture.create_from_image(image)
+ var image_control: Control
+ if style.has("imageSlice"):
+  var patch = NinePatchRect.new()
+  patch.texture = texture
+  patch.patch_margin_left = int(style.imageSlice[0])
+  patch.patch_margin_top = int(style.imageSlice[1])
+  patch.patch_margin_right = int(style.imageSlice[2])
+  patch.patch_margin_bottom = int(style.imageSlice[3])
+  image_control = patch
+ else:
+  var rect = TextureRect.new()
+  rect.texture = texture
+  rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+  rect.stretch_mode = TextureRect.STRETCH_SCALE
+  image_control = rect
+ if control is Label or control is Button:
+  image_control.show_behind_parent = true
+  if control is Button:
+   var empty = StyleBoxEmpty.new()
+   for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+    control.add_theme_stylebox_override(state, empty)
+ image_control.name = "UILImage"
+ image_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ image_control.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+ if style.has("imageTint"):
+  image_control.modulate = Color(style.imageTint)
+ control.add_child(image_control)
+ image_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _clicked(event_name: String, node_id: String) -> void:
  print("UIL event: ", event_name, " (", node_id, ")")
