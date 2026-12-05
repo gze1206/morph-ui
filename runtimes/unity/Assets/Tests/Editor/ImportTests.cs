@@ -1,5 +1,9 @@
+using System.Collections;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
+using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 
 namespace MorphUI.Editor.Tests
@@ -23,5 +27,72 @@ namespace MorphUI.Editor.Tests
             Assert.That(tree[0].name, Is.EqualTo("example"));
             Assert.That(tree.styleSheets.Contains(sheet), Is.True);
         }
+
+        // GH-7 AC-2
+        [Test]
+        public void ReadsClickAndBindingDeclarationsByNodeId()
+        {
+            var path = Fixtures + "behavior.uxml";
+            var tree = DocumentImporter.Instantiate(path);
+            var method = typeof(DocumentImporter).GetMethod("ReadDeclarations");
+            Assert.That(method, Is.Not.Null, "Sidecar reader is missing");
+            var declarations = (IReadOnlyList<(string, string, string)>)method.Invoke(null, new object[] { path, tree });
+            Assert.That(declarations, Is.EquivalentTo(new[]
+            {
+                ("example/open", "events.click", "inventory.open"),
+                ("example/empty-click", "events.click", ""),
+                ("example/frame", "bind.width", "ratio"),
+                ("example/frame", "bind.visible", "open"),
+                ("example/counter", "bind.text", "Gold {gold} {missing}")
+            }));
+        }
+
+        // GH-7 AC-2
+        [UnityTest]
+        public IEnumerator ResolvesFixtureHierarchyGeometryAndStyles()
+        {
+            var wire = DocumentImporter.Instantiate(Fixtures + "wire.uxml");
+            var nested = wire[0][0];
+            Assert.That(nested.name, Is.EqualTo("wire%20contract/i0/i0"));
+            Assert.That(nested[0].name, Is.EqualTo("wire%20contract/i0/i0/na%2Fb"));
+            Assert.That(nested[1].name, Is.EqualTo("wire%20contract/i0/i0/i1"));
+
+            var behavior = DocumentImporter.Instantiate(Fixtures + "behavior.uxml");
+            var hud = DocumentImporter.Instantiate(Fixtures + "hud.uxml");
+            var window = ScriptableObject.CreateInstance<FixtureWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.rootVisualElement.Add(behavior);
+                window.rootVisualElement.Add(hud);
+                var frame = behavior.Q("example/frame");
+                for (var i = 0; i < 30 && frame.resolvedStyle.backgroundImage.texture == null; i++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+
+                var root = behavior.Q("example");
+                var boundary = root.Q("example/boundary");
+                Assert.That(root.layout, Is.EqualTo(new Rect(3, 4, 100, 100)));
+                Assert.That(boundary.layout, Is.EqualTo(new Rect(-1.5f, 101, 0, 0)));
+                Assert.That(frame.layout, Is.EqualTo(new Rect(5, 9, 40, 20)));
+                Assert.That(frame.resolvedStyle.backgroundImage.texture.name, Is.EqualTo("button"));
+                var style = frame.resolvedStyle;
+                Assert.That(new[] { style.unitySliceLeft, style.unitySliceTop, style.unitySliceRight, style.unitySliceBottom },
+                    Is.EqualTo(new[] { 1, 2, 3, 4 }));
+                Assert.That(root.Q<Button>("example/open").text, Is.EqualTo("Open"));
+                Assert.That(root.Q<Label>("example/counter").text, Is.EqualTo("Gold"));
+                var gold = hud.Q<Label>("hud/i0/nresources/ngold");
+                Assert.That(gold.resolvedStyle.fontSize, Is.EqualTo(34));
+                Assert.That((Color32)gold.resolvedStyle.color, Is.EqualTo(new Color32(255, 229, 154, 255)));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
     }
+
+    internal sealed class FixtureWindow : EditorWindow { }
 }

@@ -37,7 +37,7 @@ if (process.argv[2] !== '--prepare') {
   const log = join(project, 'unity-tests.log');
   rmSync(results, { force: true });
   const status = run(editor, [
-    '-batchmode', '-nographics', '-projectPath', project, '-runTests', '-testPlatform', 'EditMode',
+    '-batchmode', '-projectPath', project, '-runTests', '-testPlatform', 'EditMode',
     '-testResults', results, '-logFile', log,
   ]);
   try {
