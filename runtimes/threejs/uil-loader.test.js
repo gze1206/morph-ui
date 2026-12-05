@@ -5,6 +5,7 @@ import {validateUil} from './uil-loader.js';
 import * as runtime from './renderer.js';
 import * as THREE from './vendor/three.module.min.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
+import {flatteningFixture} from '../../tests/fixtures/uil-v1/flattening.mjs';
 const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
 test('accepts valid documents and unknown fields', () => { const d=document(); d.extra=true; assert.equal(validateUil(d),d); });
 test('rejects missing fields, duplicate ids and invalid kinds', () => { for (const child of [{id:'root',kind:'panel',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'unknown',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'button',layout:{x:0,y:0,width:1,height:1}}]) { const d=document(); d.root.children.push(child); assert.throws(()=>validateUil(d)); } });
@@ -156,4 +157,43 @@ test('GH-3 AC-1 treats omitted state keys as missing and accepts null bindings',
   } finally {
     ui.dispose();
   }
+});
+
+test('GH-10 AC-1 flattens static wrappers without changing logical objects or world geometry', () => {
+  const {document, outer, inner, lower, upper} = flatteningFixture();
+  const before = runtime.buildUil(document, {state: {open: false}});
+  const after = runtime.buildUil(document, {state: {open: false}, flattenStaticWrappers: true});
+  try {
+    assert.equal(before.root.children.length, 5);
+    assert.equal(after.root.children.length, 3, 'two wrappers have no initial render meshes');
+    const expectedOrder = before.root.children.slice(-2).map(mesh => [mesh.userData.uilId, mesh.renderOrder]);
+    assert.deepEqual(after.root.children.slice(-2).map(mesh => [mesh.userData.uilId, mesh.renderOrder]), expectedOrder);
+    for (const ui of [before, after]) {
+      const host = new THREE.Group();
+      host.position.set(30, -12, 2);
+      host.add(ui.root);
+      ui.root.rotation.z = Math.PI / 2;
+      ui.root.scale.set(2, 3, 1);
+    }
+    for (const id of [outer.id, inner.id, lower.id, upper.id]) {
+      const reference = before.getObjectByUilId(id);
+      const object = after.getObjectByUilId(id);
+      assert.equal(object, after.getObjectByUilId(id), 'stable mesh identity');
+      assert.equal(object.userData.uilId, id);
+      assert.equal(object.parent, after.root);
+      assert.deepEqual(object.getWorldPosition(new THREE.Vector3()).toArray(), reference.getWorldPosition(new THREE.Vector3()).toArray());
+      assert.deepEqual(object.matrixWorld.toArray(), reference.matrixWorld.toArray());
+      assert.equal(object.material.opacity, reference.material.opacity);
+      assert.deepEqual(object.material.clippingPlanes, reference.material.clippingPlanes);
+      assert.equal(object.visible, false);
+    }
+    after.updateState({open: true}, ['open']);
+    assert.ok(after.root.children.every(mesh => mesh.visible));
+    assert.equal(after.getObjectByUilId('missing'), undefined);
+  } finally {
+    before.dispose();
+    after.dispose();
+  }
+  assert.equal(after.getObjectByUilId(outer.id), undefined);
+  assert.equal(after.root.children.length, 0);
 });
