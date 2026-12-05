@@ -184,4 +184,14 @@ let ``demo inventory of 24 items fits the 1280x720 viewport`` () =
     for columns in [3; 6; 10] do
         let doc = Inventory.inventory columns 24
         Assert.True(doc.root.layout.width <= 1280.)
-        Assert.True(doc.root.layout.height <= 720.)
+        Assert.True(doc.root.layout.height <= 688.)
+
+[<Fact>]
+let ``inventory detail action is right aligned`` () =
+    for columns in [3; 6; 10; 12] do
+        let doc = Inventory.inventory columns 24
+        let rec flatten n = seq { yield n; for child in n.children do yield! flatten child }
+        let details = flatten doc.root |> Seq.find (fun n -> n.id.EndsWith("/ndetails"))
+        let action = details.children |> List.find (fun n -> n.id.EndsWith("/nuse"))
+        Assert.Equal(details.layout.width, action.layout.x + action.layout.width)
+        Assert.True(isNull doc.root.style.background)

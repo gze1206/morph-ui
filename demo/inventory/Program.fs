@@ -7,7 +7,7 @@ open Morph.Core.UI
 open Morph.Core.Builders
 
 let columns = 10
-let slotSize = 48.
+let slotSize = 44.
 let spacing = 6.
 let frameSide = 43.
 let frameTop = 60.
@@ -52,13 +52,13 @@ let inventoryWithSize slotSize columns count =
             label 250. 32. "인벤토리" |> named "title" |> color "#FFE5A0" |> fontSize 24.
             (Morph.Core.UI.panel 0. 0. (wrap contentWidth spacing spacing buttons) |> sizing Hug Hug |> named "sort-options")
             label 250. 25. "" |> named "sort-direction" |> bindText "{sortLabel}"
-            rowPanel spacing [
+            Morph.Core.UI.panel contentWidth 30. [
                 label 240. 30. "아이템을 선택한다" |> named "detail" |> bindText "{detail}"
-                button 90. 30. "사용" "inventory.use" |> named "use"
+                button 90. 30. "사용" "inventory.use" |> named "use" |> position (contentWidth - 90.) 0.
             ] |> named "details"
             centeredGrid
             Morph.Core.UI.panel 1. (max 0. (frameBottom - framePadding + 5.)) [] |> named "frame-footer-space"
-        ] |> inset framePadding |> background backgroundColor |> image "../games/assets/ui/panel-frame-small.png" |> slice (frameSide, frameTop, frameSide, frameBottom)
+        ] |> inset framePadding |> image "../games/assets/ui/panel-frame-small.png" |> slice (frameSide, frameTop, frameSide, frameBottom)
     let measured = document "inventory" 10000. 10000. root
     { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
 
