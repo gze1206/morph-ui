@@ -55,7 +55,7 @@ Godot 4.5.1 stable을 `PATH`의 `godot`으로 실행할 수 있거나 `GODOT_BIN
 
 ## UXML 출력
 
-.NET 10 SDK로 `dotnet run --project src/Morph.Emit.Uxml -- input.json output.uxml output.uss events.json bindings.json`을 실행한다. 생성된 USS는 Unity에서 별도로 연결한다. 위치와 크기는 인라인 스타일에 기록하고 같은 색과 글자 크기 조합은 트리에서 처음 등장한 순서로 `morph-style-N` 클래스를 공유한다. 아이콘은 자리표시자다.
+.NET 10 SDK로 `dotnet run --project src/Morph.Emit.Uxml -- input.json output.uxml output.uss events.json bindings.json`을 실행한다. 위치와 크기는 인라인 스타일에 기록하고 같은 색과 글자 크기 조합은 트리에서 처음 등장한 순서로 `morph-style-N` 클래스를 공유한다. 아이콘은 자리표시자다. Unity 에디터에서 USS를 연결해 트리, 사이드카, 선택 진단을 확인하는 절차는 [Unity UI Toolkit 임포트](runtimes/unity/README.md)를 참고한다.
 
 `events.json`은 노드 이름을 클릭 이벤트 이름에 대응시킨다. `bindings.json`은 노드 이름을 `bind` 객체에 대응시킨다. 바인딩 값의 계산과 상태 갱신은 호스트가 구현하며 이 변환기는 선언만 보존한다. 예를 들어 JSON을 `Dictionary<string, string>`으로 읽은 다음 다음과 같이 클릭을 연결한다.
 
@@ -79,7 +79,7 @@ static void ConnectEvents(VisualElement root, Dictionary<string, string> events,
 }
 ```
 
-[Unity UXML 문서](https://docs.unity3d.com/es/current/Manual/UIE-WritingUXMLTemplate.html)는 `UnityEngine.UIElements`를 접두사에 연결해 `Button` 등 런타임 요소를 지정하는 방식을 설명한다. 출력의 `xmlns:ui="UnityEngine.UIElements"`와 `ui:Button`, `ui:Label`은 이 규칙을 따른다. [사용자 정의 속성 문서](https://docs.unity.com/en-us/engine/6000.6/manual/best-practice-guides/bpg-uiad-index/custom-controls)는 사용자 정의 컨트롤의 속성을 명시적으로 노출하는 방식을 설명하므로 임의의 `data-event` 속성 대신 사이드카를 사용한다. Unity에서 파일을 열거나 이벤트와 바인딩을 실행해 보지는 못했다.
+출력의 `xmlns:ui="UnityEngine.UIElements"`는 `ui:Button`, `ui:Label`을 Unity UI Toolkit 요소에 연결한다. 이벤트와 바인딩 선언은 사이드카에 담는다. Unity 6000.4.9f1 EditMode에서 UXML·USS 임포트와 사이드카 표시를 검증했다. 에디터 미리보기는 선언 값과 비활성 진단을 함께 표시한다. [Unity UXML 문서](https://docs.unity3d.com/es/current/Manual/UIE-WritingUXMLTemplate.html) · [사용자 정의 속성 문서](https://docs.unity.com/en-us/engine/6000.6/manual/best-practice-guides/bpg-uiad-index/custom-controls)
 
 `dotnet test tests/Morph.Emit.Uxml.Tests`로 전체 골든 출력을 검증한다. 인벤토리 입력은 core의 `samples/inventory-100.json`에서 그리드 자식 20개만 남긴 샘플이다.
 

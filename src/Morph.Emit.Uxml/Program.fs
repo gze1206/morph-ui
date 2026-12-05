@@ -20,7 +20,11 @@ let finiteNumber (e: JsonElement) (name: string) =
     value
 let num (e: JsonElement) (name: string) = (finiteNumber e name).ToString("G17", CultureInfo.InvariantCulture)
 let optional (e: JsonElement) (name: string) = match e.TryGetProperty name with true,v -> Some v | _ -> None
-let emit (json: string) =
+let private jsonOptions = JsonSerializerOptions(WriteIndented = true, NewLine = "\n")
+
+type CapabilityDiagnostic = { id: string; field: string; reason: string }
+
+let private emitWithReport report (json: string) =
     use doc = JsonDocument.Parse json
     let d = doc.RootElement
     if (required d "version").GetInt32() <> 1 then failwith "Unsupported version"
@@ -42,20 +46,31 @@ let emit (json: string) =
         if id.Length = 0 then failwith "Empty node id"
         if not (ids.Add id) then failwithf "Duplicate id: %s" id
         let kind = str n "kind"
+        let warn field reason = report { id = id; field = field; reason = reason }
         match optional n "bind" with
         | Some b ->
             let fields = Collections.Generic.Dictionary<string, string>()
             for name in ["text"; "width"; "visible"] do
                 match optional b name with Some _ -> fields.Add(name, str b name) | None -> ()
+            if (optional b "image").IsSome then
+                warn "bind.image" "Image binding is omitted from the UXML export."
             bindings.Add(id, fields)
         | None -> ()
         let tag = match kind with "panel" | "grid" | "icon" -> "VisualElement" | "label" -> "Label" | "button" -> "Button" | _ -> failwithf "Invalid kind: %s" kind
         let el = XElement(ui + tag)
         el.SetAttributeValue(XName.Get "name", id)
         if kind = "label" || kind = "button" then el.SetAttributeValue(XName.Get "text", str n "text")
-        if kind = "icon" then el.SetAttributeValue(XName.Get "tooltip", str n "icon")
+        if kind = "icon" then
+            el.SetAttributeValue(XName.Get "tooltip", str n "icon")
+            warn "icon" "The icon is represented by a VisualElement tooltip."
+        if (optional n "grid").IsSome then
+            warn "grid" "Grid metadata is omitted; children use their fixed UIL coordinates."
         match optional n "events" with
-        | Some eventNode -> match optional eventNode "click" with Some _ when kind = "button" -> events.Add(id, str eventNode "click") | _ -> ()
+        | Some eventNode ->
+            match optional eventNode "click" with
+            | Some _ when kind = "button" -> events.Add(id, str eventNode "click")
+            | Some _ -> warn "events.click" "Only button click declarations are exported."
+            | None -> ()
         | None -> ()
         let layout = required n "layout"
         let geometry = [yield "position: absolute"; for key,prop in ["x","left";"y","top";"width","width";"height","height"] do yield sprintf "%s: %spx" prop (num layout key)]
@@ -63,6 +78,13 @@ let emit (json: string) =
         let declarations = ResizeArray<string>()
         match optional n "style" with
         | Some style ->
+            match optional style "clip" with
+            | Some value when value.ValueKind = JsonValueKind.True ->
+                warn "style.clip" "Clipping is omitted from the UXML export."
+            | _ -> ()
+            for field in ["textAlign"; "verticalAlign"] do
+                if (optional style field).IsSome then
+                    warn ("style." + field) "Text alignment is omitted from the UXML export."
             for key,prop in ["background","background-color";"color","color";"imageTint","-unity-background-image-tint-color"] do
                 match optional style key with
                 | Some value ->
@@ -118,17 +140,29 @@ let emit (json: string) =
     do
         use writer = XmlWriter.Create(xml, XmlWriterSettings(Indent = true, OmitXmlDeclaration = true, NewLineChars = "\n"))
         container.WriteTo(writer)
-    let jsonOptions = JsonSerializerOptions(WriteIndented = true, NewLine = "\n")
     xml.ToString() + "\n", css.ToString(), JsonSerializer.Serialize(events, jsonOptions) + "\n", JsonSerializer.Serialize(bindings, jsonOptions) + "\n"
+
+let emit json = emitWithReport ignore json
 
 [<EntryPoint>]
 let main args =
     try
-        if args.Length <> 5 then failwith "Usage: Morph.Emit.Uxml <input.json> <output.uxml> <output.uss> <events.json> <bindings.json>"
-        let uxml, uss, eventJson, bindingJson = emit (File.ReadAllText args[0])
+        if args.Length <> 5 && args.Length <> 6 then
+            failwith "Usage: Morph.Emit.Uxml <input.json> <output.uxml> <output.uss> <events.json> <bindings.json> [diagnostics.json]"
+        if args.Length = 6 then
+            let diagnosticPath = Path.GetFullPath args[5]
+            let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+            if args[0..4] |> Array.exists (fun path -> String.Equals(Path.GetFullPath path, diagnosticPath, comparison)) then
+                failwith "Diagnostics path must differ from the input and other output paths."
+        let input = File.ReadAllText args[0]
+        let diagnostics = ResizeArray<CapabilityDiagnostic>()
+        let uxml, uss, eventJson, bindingJson =
+            if args.Length = 6 then emitWithReport diagnostics.Add input else emit input
         File.WriteAllText(args[1], uxml)
         File.WriteAllText(args[2], uss)
         File.WriteAllText(args[3], eventJson)
         File.WriteAllText(args[4], bindingJson)
+        if args.Length = 6 then
+            File.WriteAllText(args[5], JsonSerializer.Serialize(diagnostics, jsonOptions) + "\n")
         0
     with e -> eprintfn "%s" e.Message; 1
