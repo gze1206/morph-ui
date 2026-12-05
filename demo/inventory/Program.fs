@@ -4,9 +4,11 @@ open Morph.Core
 open Morph.Core.UI
 open Morph.Core.Builders
 
+let columns = 10
 let slotSize = 64.
 let spacing = 6.
-let sortOptions = ["이름순"; "수량순"; "등급별 정리"]
+// 정렬 버튼 이벤트는 sort:name, sort:quantity, sort:rarity 규약을 따른다.
+let sortOptions = ["이름순"; "수량순"]
 let backgroundColor = "#171B26"
 let slotColor = "#30394A"
 let grades = [| "일반", "#CDD4DF"; "희귀", "#4AAEFF"; "영웅", "#C57CFF" |]
@@ -16,27 +18,30 @@ let inventory columns count =
     let buttons =
         sortOptions
         |> List.mapi (fun index text ->
-            button 110. 32. text ("inventory.sort." + text.Replace(" ", "-"))
+            let key = match text with | "이름순" -> "name" | "수량순" -> "quantity" | "등급별 정리" -> "rarity" | _ -> text
+            button 110. 32. text ("sort:" + key)
             |> named ("sort-" + string index)
             |> background "#42516A"
             |> color "#FFFFFF")
 
     let slots =
         [ for i in 0 .. count - 1 do
-            yield button slotSize slotSize "" ("inventory.select." + string i)
+            let icon = Morph.Core.UI.panel 46. 46. [] |> named "icon" |> bindImage ("slotIcon" + string i) |> position 9. 9.
+            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> slice (32., 32., 32., 32.) |> bindImage ("slotFrame" + string i)
+            yield { button slotSize slotSize "" ("inventory.select." + string i) with children = [icon; frame] }
                   |> named ("slot-" + string i)
-                  |> background slotColor
-                  |> bindText ("{slot" + string i + "}") ]
+                  |> background slotColor ]
     let slotGrid = grid columns slotSize slotSize spacing spacing slots
     let root =
         columnPanel 18. [
-            rowPanel spacing buttons |> named "sort-options"
+            (Morph.Core.UI.panel 0. 0. (wrap (max 110. (float columns * (slotSize + spacing) - spacing)) spacing spacing buttons) |> sizing Hug Hug |> named "sort-options")
+            label 250. 25. "" |> named "sort-direction" |> bindText "{sortLabel}"
             rowPanel spacing [
                 label 240. 30. "아이템을 선택한다" |> named "detail" |> bindText "{detail}"
                 button 90. 30. "사용" "inventory.use" |> named "use"
             ] |> named "details"
             slotGrid |> named "slots"
-        ] |> inset 20. |> background backgroundColor
+        ] |> inset 20. |> background backgroundColor |> image "../games/assets/ui/inventory.png" |> slice (85., 120., 85., 110.)
     let measured = document "inventory" 10000. 10000. root
     { measured with viewport = { width = measured.root.layout.width; height = measured.root.layout.height } }
 
@@ -49,7 +54,7 @@ let main args =
         try
             let count = Int32.Parse args[0]
             if count < 0 then invalidArg "슬롯수" "0 이상이어야 한다"
-            let columns = if args.Length = 3 then Int32.Parse args[2] else 10
+            let columns = if args.Length = 3 then Int32.Parse args[2] else columns
             if columns < 1 then invalidArg "열수" "1 이상이어야 한다"
             let output = json (inventory columns count)
             let path = Path.GetFullPath args[1]
