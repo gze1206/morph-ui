@@ -60,6 +60,50 @@ function hostScene() {
   }
 }
 
+async function hostAssets() {
+  const doc = await readFixture('uil-v1/behavior.json');
+  const paths = [], failures = [];
+  let rendered;
+  const imageReady = new Promise(resolve => { rendered = resolve; });
+  const ui = buildUil(doc, {
+    state: {art: 'blocked'},
+    resolveAsset(path, id) {
+      paths.push([path, id]);
+      return path === 'blocked' ? null : new URL(path, new URL('../../runtimes/', import.meta.url));
+    },
+    onDiagnostic(event) {
+      if (event.kind === 'image') failures.push(event);
+    },
+    onChange: rendered,
+  });
+  let timeout;
+  try {
+    await Promise.race([
+      imageReady,
+      new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Image fallback timed out')), 5000); }),
+    ]);
+    equal(paths, [
+      ['blocked', 'example/frame'],
+      ['../games/assets/ui/button.png', 'example/frame'],
+    ], 'bound and fallback paths use the host resolver');
+    equal(failures.map(({id, url}) => [id, url]), [['example/frame', 'blocked']], 'denied image diagnostic');
+    const image = ui.root.children.find(mesh => mesh.material.map?.image instanceof HTMLImageElement);
+    equal(image.material.map.image.naturalWidth, 474, 'fallback texture loaded');
+    let releases = 0;
+    for (const resource of [image.material.map, image.material, image.geometry]) {
+      resource.addEventListener('dispose', () => releases++);
+    }
+    ui.updateState({art: '../games/assets/ui/health-bar.png'});
+    equal(releases, 3, 'replaced image resources released');
+    ui.dispose();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    equal(ui.root.children.length, 0, 'pending replacement cannot attach after disposal');
+  } finally {
+    clearTimeout(timeout);
+    ui.dispose();
+  }
+}
+
 async function mountInventoryAndHud() {
   const [inventoryDoc, hudDoc] = await Promise.all([
     readFixture('inventory/24-6.json'), readFixture('uil-v1/hud.json'),
@@ -105,6 +149,12 @@ async function mountInventoryAndHud() {
     equal(labels.includes('HP 75 / 100'), true, 'HUD inherits mounted state');
     const fill = groups[1].children.find(mesh => mesh.userData.uilId === 'hud/i0/nhealth/nhealth-fill');
     equal([fill.position.x, fill.scale.x], [261.125, 86.25], 'HUD width binding');
+    try {
+      mount.setDocument({...hudDoc, version: 0});
+      throw new Error('invalid replacement unexpectedly mounted');
+    } catch (error) {
+      equal(error.message, 'Invalid UIL: document', 'invalid replacement is rejected');
+    }
     click(hudDoc, 1700, 956);
     equal(events.pop(), {id: 'hud/i0/ninventory', event: 'toggleInventory'}, 'HUD click');
     mount.setState({inventoryButtonVisible: false});
@@ -124,6 +174,7 @@ const results = document.querySelector('#results');
 let failed = false;
 for (const [name, run] of [
   ['GH-3 AC-1 renders transformed UIL in a host scene', hostScene],
+  ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
 ]) {
   try {

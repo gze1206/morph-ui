@@ -28,7 +28,7 @@
 | 모드와 타깃 | 직접 지원 | 대체·미지원과 호스트 책임 |
 | --- | --- | --- |
 | 런타임 어셈블리 · [Godot](../runtimes/godot/README.md) | `Control` 트리, `uil_id`, 자식 순서, 이미지·9-slice, 클리핑, 클릭 시그널, 텍스트·너비·표시·이미지 바인딩 | 호스트가 반환한 트리를 씬에 붙이고 에셋과 상태를 주입한다. |
-| 런타임 어셈블리 · [Three.js](../runtimes/threejs/README.md) | `mountUil`의 씬, 절대 위치로 합산한 좌표, 문서 순서, 이미지·9-slice, 클리핑, `uil-event` DOM 이벤트, 텍스트·너비·표시·이미지 바인딩 | 호스트가 DOM과 WebGL 환경, 에셋과 상태를 제공한다. 호스트 씬에 객체만 생성하는 진입점은 후속 범위다. |
+| 런타임 어셈블리 · [Three.js](../runtimes/threejs/README.md) | 호스트 씬에 붙이는 `buildUil` 객체, 절대 위치로 합산한 좌표, 문서 순서, 이미지·9-slice, 클리핑, 클릭 조회, 텍스트·너비·표시·이미지 바인딩 | `mountUil`은 WebGL 캔버스와 `uil-event` DOM 이벤트를 제공한다. 호스트는 에셋과 상태를 제공한다. |
 | 네이티브 익스포트 · [Unity UXML/USS](../README.md#uxml-출력) | UXML의 ID·트리·확정 좌표, USS의 이미지·9-slice, 클릭과 텍스트·너비·표시 바인딩 사이드카 | `icon`은 `VisualElement`와 툴팁으로 대체한다. `style.clip`, 텍스트 정렬, `bind.image`는 출력에서 생략한다. 호스트가 USS를 연결하고 사이드카를 적용한다. |
 | 툴 타임 임포트 · Godot, Unity | 후속 구현·검증 대상 | 에디터에서 생성한 씬의 저장·재개방과 출력물의 Unity 임포트는 별도 검증이 필요하다. |
 
