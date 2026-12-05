@@ -360,7 +360,8 @@ export function buildUil(doc, options = {}) {
         if (!mesh.visible || (best && best.mesh.renderOrder >= mesh.renderOrder)) continue;
         if (raycaster.intersectObject(mesh, false).some(hit => {
           if (!hitRect) return true;
-          local.copy(hit.point).applyMatrix4(inverse);
+          // Mesh raycasting rounds through mesh space. Use the original ray to retain its direction and origin.
+          raycaster.ray.at(hit.distance, local).applyMatrix4(inverse);
           return local.x >= hitRect.left && local.x < hitRect.right
             && local.y >= hitRect.top && local.y < hitRect.bottom;
         })) best = target;
