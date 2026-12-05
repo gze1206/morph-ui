@@ -1,7 +1,7 @@
 ---
 issue: GH-7
 title: 첫 릴리스 Unity UI Toolkit 임포트
-status: in-progress
+status: done
 decisions: []
 ---
 
