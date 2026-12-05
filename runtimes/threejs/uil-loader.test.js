@@ -212,6 +212,23 @@ test('GH-10 AC-1 does not materialize a wrapper from a disposal callback', () =>
   assert.equal(ui.getObjectByUilId(outer.id), undefined);
 });
 
+test('GH-10 AC-1 allows existing mesh lookup during disposal', () => {
+  const {document, outer} = flatteningFixture();
+  for (const options of [{}, {flattenStaticWrappers: true}]) {
+    const ui = runtime.buildUil(document, options);
+    const rootMesh = ui.getObjectByUilId(document.root.id);
+    const existing = ui.getObjectByUilId(outer.id);
+    let observed;
+    rootMesh.material.addEventListener('dispose', () => {
+      observed = ui.getObjectByUilId(outer.id);
+    });
+    ui.dispose();
+    assert.ok(observed === existing, 'disposal callback can read the existing mesh');
+    assert.equal(ui.getObjectByUilId(outer.id), undefined);
+    assert.equal(ui.root.children.length, 0);
+  }
+});
+
 test('GH-10 AC-1 does not return or reregister a lazy wrapper disposed by its childadded listener', () => {
   const {document, outer} = flatteningFixture();
   const ui = runtime.buildUil(document, {flattenStaticWrappers: true});
