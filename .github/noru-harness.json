@@ -1,0 +1,31 @@
+{
+  "$comment": "noru 하네스 설정. 스킬마다 절을 하나씩 쓴다. 형식은 noru-skills의 docs/design/dev-harness.md 5.1절.",
+  "version": 1,
+  "repo": "gze1206/morph-ui",
+  "devFlow": {
+    "approval": {
+      "spec": "large",
+      "adr": "user",
+      "merge": "user"
+    },
+    "size": {
+      "smallMaxFiles": 3
+    }
+  },
+  "specAdr": {
+    "path": "docs/spec/GH-{n}-{slug}.md",
+    "decisionsDir": "docs/decisions"
+  },
+  "tddCycle": {
+    "acPattern": "GH-{n} AC-{ac}",
+    "redCommit": true
+  },
+  "independentReview": {
+    "lenses": [
+      "code",
+      "security",
+      "koDocs"
+    ],
+    "maxRounds": 2
+  }
+}
