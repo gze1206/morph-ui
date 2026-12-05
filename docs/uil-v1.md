@@ -30,11 +30,12 @@
 | 런타임 어셈블리 · [Godot](../runtimes/godot/README.md) | `Control` 트리, `uil_id`, 자식 순서, 이미지·9-slice, 클리핑, 클릭 시그널, 텍스트·너비·표시·이미지 바인딩 | 호스트가 반환한 트리를 씬에 붙이고 에셋과 상태를 주입한다. |
 | 런타임 어셈블리 · [Three.js](../runtimes/threejs/README.md) | 호스트 씬에 붙이는 `buildUil` 객체, 절대 위치로 합산한 좌표, 문서 순서, 이미지·9-slice, 클리핑, 클릭 조회, 텍스트·너비·표시·이미지 바인딩 | `mountUil`은 WebGL 캔버스와 `uil-event` DOM 이벤트를 제공한다. 호스트는 에셋과 상태를 제공한다. |
 | 네이티브 익스포트 · [Unity UXML/USS](../README.md#uxml-출력) | UXML의 ID·트리·확정 좌표, USS의 이미지·9-slice, 클릭과 텍스트·너비·표시 바인딩 사이드카 | `icon`은 `VisualElement`와 툴팁으로 대체한다. `style.clip`, 텍스트 정렬, `bind.image`는 출력에서 생략한다. 호스트가 USS를 연결하고 사이드카를 적용한다. |
-| 툴 타임 임포트 · Godot, Unity | 후속 구현·검증 대상 | 에디터에서 생성한 씬의 저장·재개방과 출력물의 Unity 임포트는 별도 검증이 필요하다. |
+| 툴 타임 임포트 · [Unity UI Toolkit](../runtimes/unity/README.md) | 에디터에서 UXML·USS를 임포트해 트리를 생성하고 사이드카와 진단을 확인한다. | 에디터에서 클릭과 바인딩을 실행하려면 별도 호스트 구현이 필요하다. |
+| 툴 타임 임포트 · Godot | 후속 구현·검증 대상 | 에디터에서 생성한 씬의 저장·재개방은 별도 검증이 필요하다. |
 
 ## 진단과 허용 차이
 
-필수 필드 누락, 중복·빈 ID, 잘못된 이벤트·바인딩 타입은 공유 사례에서 오류로 확인한다. Godot은 반환값 `null`과 `loader.error`, Three.js는 `Invalid UIL: …` 예외, UXML은 예외와 CLI 종료 코드 1로 오류를 전달한다. 현재 소비자는 진단에서 오류 위치를 항상 제공하지 않는다. 정적 출력에서 생략하는 기능은 위 표에 명시한다. UXML CLI는 이 기능에 개별 경고를 출력하지 않는다.
+필수 필드 누락, 중복·빈 ID, 잘못된 이벤트·바인딩 타입은 공유 사례에서 오류로 확인한다. Godot은 반환값 `null`과 `loader.error`, Three.js는 `Invalid UIL: …` 예외, UXML은 예외와 CLI 종료 코드 1로 오류를 전달한다. 현재 소비자는 진단에서 오류 위치를 항상 제공하지 않는다. UXML CLI에 선택 진단 경로를 지정하면 출력에서 생략하거나 대체한 기능을 노드 ID별로 기록한다.
 
 | 입력 | Godot | Three.js | UXML |
 | --- | --- | --- | --- |
@@ -68,4 +69,4 @@ node --test runtimes/threejs/uil-loader.test.js
 godot --headless --path runtimes/godot --script res://tests/test_uil_v1.gd
 ```
 
-코어 검사는 인벤토리와 HUD 출력이 공유 입력과 일치하는지 비교한다. Godot은 생성된 객체의 속성과 클릭 시그널을 확인하고, Three.js는 검증기와 좌표·이벤트·바인딩·9-slice 계산을 검사한다. UXML은 텍스트 출력과 사이드카를 비교한다. 브라우저 픽셀과 Unity 에디터 임포트는 후속 검증 범위다.
+코어 검사는 인벤토리와 HUD 출력이 공유 입력과 일치하는지 비교한다. Godot은 생성된 객체의 속성과 클릭 시그널을 확인하고, Three.js는 검증기와 좌표·이벤트·바인딩·9-slice 계산을 검사한다. UXML은 텍스트 출력과 사이드카를 비교한다. Unity EditMode 테스트는 공통 fixture를 변환한 뒤 임포트된 트리와 배치·스타일, 사이드카 선언과 진단을 확인한다. 브라우저 픽셀 비교는 후속 검증 범위다.

@@ -113,6 +113,21 @@ namespace MorphUI.Editor.Tests
                 ImportText(events, "{\"example/open\":");
                 var invalidEvents = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));
                 Assert.That(invalidEvents.Message, Does.Contain("Invalid JSON in " + events));
+                var selection = Selection.activeObject;
+                EditorWindow preview = null;
+                try
+                {
+                    Selection.activeObject = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(path);
+                    Assert.That(EditorApplication.ExecuteMenuItem("Assets/MorphUI/Open Preview"), Is.True);
+                    preview = Resources.FindObjectsOfTypeAll<EditorWindow>()
+                        .Single(window => window.titleContent.text == "MorphUI Preview");
+                    Assert.That(preview.rootVisualElement.Q<HelpBox>()?.text, Does.Contain("Invalid JSON in " + events));
+                }
+                finally
+                {
+                    if (preview != null) preview.Close();
+                    Selection.activeObject = selection;
+                }
 
                 ImportText(events, "{\"missing/id\":\"click\"}");
                 var unknownId = Assert.Throws<InvalidDataException>(() => DocumentImporter.ReadDeclarations(path, tree));

@@ -11,6 +11,9 @@ namespace MorphUI.Editor
 {
     public static class DocumentImporter
     {
+        private const int MaxMetadataBytes = 1024 * 1024;
+        private const int MaxMetadataEntries = 2048;
+
         public static TemplateContainer Instantiate(string uxmlPath)
         {
             if (string.IsNullOrEmpty(uxmlPath) || !uxmlPath.StartsWith("Assets/", StringComparison.Ordinal)
@@ -71,6 +74,7 @@ namespace MorphUI.Editor
                 if (!(entry.Value is JObject fields))
                     throw new InvalidDataException($"Expected a binding object for {entry.Name} in {bindingsPath}.");
 
+                CheckEntryCount(declarations.Count + fields.Count, bindingsPath);
                 foreach (var field in fields.Properties())
                     declarations.Add((entry.Name, "bind." + field.Name, ReadString(field.Value, bindingsPath)));
             }
@@ -85,8 +89,10 @@ namespace MorphUI.Editor
 
         private static JObject ReadObject(string path)
         {
-            if (ReadJson(Load<TextAsset>(path), path) is JObject obj) return obj;
-            throw new InvalidDataException($"Expected a JSON object in {path}.");
+            if (!(ReadJson(Load<TextAsset>(path), path) is JObject obj))
+                throw new InvalidDataException($"Expected a JSON object in {path}.");
+            CheckEntryCount(obj.Count, path);
+            return obj;
         }
 
         public static IReadOnlyList<(string NodeId, string Field, string Reason)> ReadDiagnostics(string uxmlPath)
@@ -97,6 +103,7 @@ namespace MorphUI.Editor
             if (!(ReadJson(asset, path) is JArray entries))
                 throw new InvalidDataException($"Expected a JSON array in {path}.");
 
+            CheckEntryCount(entries.Count, path);
             var diagnostics = new List<(string, string, string)>();
             foreach (var entry in entries)
             {
@@ -109,6 +116,9 @@ namespace MorphUI.Editor
 
         private static JToken ReadJson(TextAsset asset, string path)
         {
+            if (asset.dataSize > MaxMetadataBytes)
+                throw new InvalidDataException($"Metadata in {path} exceeds {MaxMetadataBytes} bytes.");
+
             try
             {
                 using var reader = new JsonTextReader(new StringReader(asset.text)) { DateParseHandling = DateParseHandling.None };
@@ -120,6 +130,12 @@ namespace MorphUI.Editor
             {
                 throw new InvalidDataException($"Invalid JSON in {path}. {error.Message}", error);
             }
+        }
+
+        private static void CheckEntryCount(int count, string path)
+        {
+            if (count > MaxMetadataEntries)
+                throw new InvalidDataException($"Metadata in {path} exceeds {MaxMetadataEntries} entries.");
         }
 
         private static string ReadString(JToken token, string path)

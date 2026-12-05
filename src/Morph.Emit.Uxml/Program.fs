@@ -149,6 +149,11 @@ let main args =
     try
         if args.Length <> 5 && args.Length <> 6 then
             failwith "Usage: Morph.Emit.Uxml <input.json> <output.uxml> <output.uss> <events.json> <bindings.json> [diagnostics.json]"
+        if args.Length = 6 then
+            let diagnosticPath = Path.GetFullPath args[5]
+            let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+            if args[0..4] |> Array.exists (fun path -> String.Equals(Path.GetFullPath path, diagnosticPath, comparison)) then
+                failwith "Diagnostics path must differ from the input and other output paths."
         let input = File.ReadAllText args[0]
         let diagnostics = ResizeArray<CapabilityDiagnostic>()
         let uxml, uss, eventJson, bindingJson =

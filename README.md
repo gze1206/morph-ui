@@ -79,7 +79,7 @@ static void ConnectEvents(VisualElement root, Dictionary<string, string> events,
 }
 ```
 
-[Unity UXML 문서](https://docs.unity3d.com/es/current/Manual/UIE-WritingUXMLTemplate.html)는 `UnityEngine.UIElements`를 접두사에 연결해 `Button` 등 런타임 요소를 지정하는 방식을 설명한다. 출력의 `xmlns:ui="UnityEngine.UIElements"`와 `ui:Button`, `ui:Label`은 이 규칙을 따른다. [사용자 정의 속성 문서](https://docs.unity.com/en-us/engine/6000.6/manual/best-practice-guides/bpg-uiad-index/custom-controls)는 사용자 정의 컨트롤의 속성을 명시적으로 노출하는 방식을 설명하므로 임의의 `data-event` 속성 대신 사이드카를 사용한다. Unity에서 파일을 열거나 이벤트와 바인딩을 실행해 보지는 못했다.
+출력의 `xmlns:ui="UnityEngine.UIElements"`는 `ui:Button`, `ui:Label`을 Unity UI Toolkit 요소에 연결한다. 이벤트와 바인딩 선언은 사이드카에 담는다. Unity 6000.4.9f1 EditMode에서 UXML·USS 임포트와 사이드카 표시를 검증했다. 에디터 미리보기는 선언 값과 비활성 진단을 함께 표시한다. [Unity UXML 문서](https://docs.unity3d.com/es/current/Manual/UIE-WritingUXMLTemplate.html) · [사용자 정의 속성 문서](https://docs.unity.com/en-us/engine/6000.6/manual/best-practice-guides/bpg-uiad-index/custom-controls)
 
 `dotnet test tests/Morph.Emit.Uxml.Tests`로 전체 골든 출력을 검증한다. 인벤토리 입력은 core의 `samples/inventory-100.json`에서 그리드 자식 20개만 남긴 샘플이다.
 
