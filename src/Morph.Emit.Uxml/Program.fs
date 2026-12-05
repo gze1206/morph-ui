@@ -2,6 +2,7 @@ open System
 open System.IO
 open System.Text
 open System.Text.Json
+open System.Xml
 open System.Xml.Linq
 open System.Globalization
 
@@ -89,7 +90,7 @@ let emit (json: string) =
                 | _ ->
                     let name = sprintf "morph-style-%d" styles.Count
                     styles.Add(key, name)
-                    css.AppendLine(sprintf ".%s {" name).AppendLine(key).AppendLine("}").AppendLine() |> ignore
+                    css.Append('.').Append(name).Append(" {\n").Append(key).Append("\n}\n\n") |> ignore
                     name
             classes.Add cls
         if classes.Count > 0 then el.SetAttributeValue(XName.Get "class", String.concat " " classes)
@@ -97,8 +98,12 @@ let emit (json: string) =
         el
     let container = XElement(ui + "UXML", XAttribute(XNamespace.Xmlns + "ui", ui.NamespaceName))
     container.Add(node root :> obj)
-    let jsonOptions = JsonSerializerOptions(WriteIndented = true)
-    container.ToString() + "\n", css.ToString().Replace("\r\n", "\n"), JsonSerializer.Serialize(events, jsonOptions) + "\n", JsonSerializer.Serialize(bindings, jsonOptions) + "\n"
+    let xml = StringBuilder()
+    do
+        use writer = XmlWriter.Create(xml, XmlWriterSettings(Indent = true, OmitXmlDeclaration = true, NewLineChars = "\n"))
+        container.WriteTo(writer)
+    let jsonOptions = JsonSerializerOptions(WriteIndented = true, NewLine = "\n")
+    xml.ToString() + "\n", css.ToString(), JsonSerializer.Serialize(events, jsonOptions) + "\n", JsonSerializer.Serialize(bindings, jsonOptions) + "\n"
 
 [<EntryPoint>]
 let main args =

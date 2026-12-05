@@ -1,15 +1,18 @@
 import http from 'node:http';
-import {readFile, writeFile, mkdtemp, cp, rm, rename} from 'node:fs/promises';
+import {readFile, writeFile, mkdtemp, cp, rm, rename, realpath, stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {dirname, join, resolve, extname} from 'node:path';
+import {basename, dirname, join, resolve, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomBytes, createHash} from 'node:crypto';
 import {diagnostics} from './validate.js';
+import {isInside, realpathWithin} from './static-server.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const realRoot = await realpath(root);
 const program = join(root, 'demo/inventory/InventoryPanel.fs');
 const theme = join(root, 'demo/inventory/Theme.fs');
+const staticRoots = ['playground', 'runtimes/threejs', 'games/assets'];
 const readSources = async () => ({source: await readFile(program,'utf8'), theme: await readFile(theme,'utf8')});
 const sourcesHash = x => hash(JSON.stringify(x));
 const port = Number(process.env.PORT || 4173);
@@ -38,9 +41,11 @@ async function render(source, themeSource, count = 24, columns = null) {
 async function renderUncached(source, themeSource, count, columns) {
   const dir = await mkdtemp(join(tmpdir(),'morph-playground-'));
   try {
-    await cp(join(root,'src'),join(dir,'src'),{recursive:true,filter: p => !['bin','obj'].includes(p.split('/').at(-1))});
-    await cp(join(root,'demo/inventory'),join(dir,'demo/inventory'),{recursive:true,filter: p => !['bin','obj'].includes(p.split('/').at(-1))});
+    const sourceOnly = {recursive:true,filter: p => !['bin','obj'].includes(basename(p))};
+    await cp(join(root,'src'),join(dir,'src'),sourceOnly);
+    await cp(join(root,'demo/inventory'),join(dir,'demo/inventory'),sourceOnly);
     await cp(join(root,'demo/GameAssets.fs'),join(dir,'demo/GameAssets.fs'));
+    await cp(join(root,'global.json'),join(dir,'global.json'));
     await writeFile(join(dir,'demo/inventory/InventoryPanel.fs'),source);
     await writeFile(join(dir,'demo/inventory/Theme.fs'),themeSource);
     const output = join(dir,'output.json');
@@ -54,6 +59,38 @@ async function body(req) {
   return JSON.parse(data || '{}');
 }
 function json(res,status,data) { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(JSON.stringify(data)); }
+
+async function serveStatic(path, res) {
+  const directory = staticRoots.find(dir => path.startsWith('/' + dir + '/'));
+  const notFound = () => json(res,404,{error:'찾을 수 없습니다.'});
+  if (!directory) return notFound();
+
+  let decoded;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return json(res,400,{error:'잘못된 경로입니다.'});
+  }
+  if (decoded.includes('\0')) return json(res,400,{error:'잘못된 경로입니다.'});
+
+  const requested = resolve(root, '.' + decoded);
+  if (!isInside(join(root, directory), requested) || requested.toLowerCase().endsWith('server.js')) return notFound();
+
+  try {
+    const file = await realpathWithin(join(realRoot, directory), requested);
+    if (!file || file.toLowerCase().endsWith('server.js')) return notFound();
+    if (!(await stat(file)).isFile()) return notFound();
+    const content = await readFile(file);
+    const type = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'}[extname(requested)] || 'application/octet-stream';
+    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','X-Content-Type-Options':'nosniff'});
+    res.end(content);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP'].includes(error.code)) return notFound();
+    console.error('정적 파일을 읽지 못했습니다.', error);
+    return json(res,500,{error:'정적 파일을 읽지 못했습니다.'});
+  }
+}
+
 const server = http.createServer(async (req,res) => {
   try {
     const url = new URL(req.url,`http://127.0.0.1:${port}`);
@@ -83,12 +120,7 @@ const server = http.createServer(async (req,res) => {
       } finally { busy=false; }
     }
     if (req.method !== 'GET') return json(res,405,{error:'지원하지 않는 요청입니다.'});
-    const path = url.pathname === '/' ? '/playground/index.html' : url.pathname;
-    if (!path.startsWith('/playground/') && !path.startsWith('/runtimes/threejs/') && !path.startsWith('/games/assets/')) return json(res,404,{error:'찾을 수 없습니다.'});
-    const absolute=resolve(root,'.'+decodeURIComponent(path));
-    if (!(absolute.startsWith(join(root,'playground')+'/') || absolute.startsWith(join(root,'runtimes/threejs')+'/') || absolute.startsWith(join(root,'games/assets')+'/')) || absolute.endsWith('server.js')) return json(res,404,{error:'찾을 수 없습니다.'});
-    const content=await readFile(absolute); const type={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png'}[extname(absolute)] || 'application/octet-stream';
-    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','X-Content-Type-Options':'nosniff'}); res.end(content);
+    await serveStatic(url.pathname === '/' ? '/playground/index.html' : url.pathname, res);
   } catch (error) { json(res,500,{error:error.message}); }
 });
 server.listen(port,'127.0.0.1',()=>{ console.log(`Morph UI: http://127.0.0.1:${server.address().port}`); readSources().then(({source,theme}) => render(source,theme)).catch(error => console.error('초기 렌더 실패:', error.message)); });
