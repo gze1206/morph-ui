@@ -12,7 +12,7 @@ let spacing = 6.
 // 정렬 버튼 이벤트는 sort:name, sort:quantity, sort:rarity 규약을 따른다.
 let sortOptions = ["이름순"; "수량순"]
 let backgroundColor = "#171B26"
-let slotColor = "#30394A"
+let slotColor = "#202934"
 let grades = [| "일반", "#CDD4DF"; "희귀", "#4AAEFF"; "영웅", "#C57CFF" |]
 let itemNames = [| "철검"; "체력 물약"; "방패"; "마법 반지" |]
 
@@ -32,7 +32,7 @@ let inventoryWithSize slotSize columns count =
     let slots =
         [ for i in 0 .. count - 1 do
             let icon = Morph.Core.UI.panel iconSize iconSize [] |> named "icon" |> bindImage ("slotIcon" + string i) |> position iconInset iconInset
-            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> image "../games/assets/ui/rarity/common.png" |> slice (32., 32., 32., 32.) |> bindImage ("slotFrame" + string i)
+            let frame = Morph.Core.UI.panel slotSize slotSize [] |> named "frame" |> slice (32., 32., 32., 32.) |> bindImage ("slotFrame" + string i)
             yield { button slotSize slotSize "" ("inventory.select." + string i) with children = [icon; frame] }
                   |> named ("slot-" + string i)
                   |> background slotColor ]
