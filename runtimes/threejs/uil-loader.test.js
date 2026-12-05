@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {validateUil} from './uil-loader.js';
-import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis} from './bindings.js';
+import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
 test('accepts valid documents and unknown fields', () => { const d=document(); d.extra=true; assert.equal(validateUil(d),d); });
 test('rejects missing fields, duplicate ids and invalid kinds', () => { for (const child of [{id:'root',kind:'panel',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'unknown',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'button',layout:{x:0,y:0,width:1,height:1}}]) { const d=document(); d.root.children.push(child); assert.throws(()=>validateUil(d)); } });
@@ -14,3 +14,11 @@ test('validates and preserves image settings', () => { const d=document(); d.roo
 test('computes nine slice borders and clamps small destinations', () => { assert.deepEqual(sliceAxis(100,20,4,6),{positions:[0,4,94,100],uv:[0,0.2,0.7,1]}); assert.deepEqual(sliceAxis(5,20,4,6).positions,[0,2,2,5]); });
 
 test('resolves image binding and dependencies', () => { const n={layout:{width:2},style:{image:'fallback.png'},bind:{image:'itemImage'}};assert.equal(resolveBinding(n,{itemImage:'new.png'}).image,'new.png');assert.equal(resolveBinding(n,{itemImage:''}).image,'fallback.png');assert.equal(resolveBinding(n,{}).image,'fallback.png');assert.deepEqual([...bindingKeys(n.bind)],['itemImage']);const d=document();d.root.bind={image:3};assert.throws(()=>validateUil(d)); });
+
+test('text defaults and nine-slice content alignment', () => {
+ const label=textLayout({kind:'label'},100,40);assert.deepEqual([label.x,label.y,label.align,label.valign],[0,0,'left','top']);
+ const button=textLayout({kind:'button',style:{image:'button.png',imageSlice:[10,8,20,12]}},100,40);
+ assert.deepEqual([button.left,button.top,button.width,button.height,button.x,button.y],[10,8,70,20,45,18]);
+ const custom=textLayout({kind:'button',style:{textAlign:'right',verticalAlign:'bottom'}},100,40);assert.deepEqual([custom.x,custom.y],[100,40]);
+ const d=document();d.root.style={textAlign:'middle'};assert.throws(()=>validateUil(d));d.root.style={verticalAlign:'center'};assert.throws(()=>validateUil(d));
+});

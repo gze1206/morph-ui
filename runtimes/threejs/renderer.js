@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {validateUil, loadUil} from './uil-loader.js';
-import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis} from './bindings.js';
+import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 
 export function mountUil(container, options = {}) {
   const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
@@ -85,10 +85,20 @@ export function mountUil(container, options = {}) {
       if (text != null && w > 0 && h > 0 && left < width+256 && top < height+256 && left+w > -256 && top+h > -256) {
         const canvas = document.createElement('canvas'); canvas.width = Math.max(1,Math.min(2048,Math.ceil(w))); canvas.height = Math.max(1,Math.min(2048,Math.ceil(h)));
         const ctx = canvas.getContext('2d'); ctx.fillStyle = node.style?.color?.slice(0,7) || '#ffffff'; ctx.globalAlpha = node.style?.color?.length === 9 ? parseInt(node.style.color.slice(7),16)/255 : 1;
-        ctx.font = `${node.style?.fontSize || 16}px sans-serif`; ctx.textBaseline = 'middle'; ctx.fillText(text, 2, canvas.height/2, Math.max(1,canvas.width-4));
+        ctx.font = `${node.style?.fontSize || 16}px ${options.fontFamily || 'sans-serif'}`;
+        const drawText = value => {
+          ctx.clearRect(0,0,canvas.width,canvas.height);
+          const box=textLayout(node,w,h), size=node.style?.fontSize || 16;
+          ctx.save();ctx.beginPath();ctx.rect(box.left,box.top,box.width,box.height);ctx.clip();
+          ctx.textAlign=box.align;ctx.textBaseline=box.valign==='middle'?'middle':box.valign==='bottom'?'bottom':'top';
+          const measured=ctx.measureText(value ?? '');
+          if ((measured.width>box.width || size>box.height) && value) console.warn('UIL 텍스트가 영역을 벗어나 잘린다:',node.id);
+          ctx.fillText(value ?? '',box.x,box.y);ctx.restore();
+        };
+        drawText(text);
         const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.flipY = false;
         const label = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
-        label.position.copy(mesh.position); label.scale.copy(mesh.scale); label.renderOrder = order++; next.add(label); item.label = label; item.canvas = canvas; item.context = ctx;
+        label.position.copy(mesh.position); label.scale.copy(mesh.scale); label.renderOrder = order++; next.add(label); item.label = label; item.canvas = canvas; item.context = ctx; item.drawText = drawText;
       }
       item.update = () => {
         const value = resolveBinding(node,state);
@@ -98,7 +108,7 @@ export function mountUil(container, options = {}) {
         item.ownVisible = value.visible;
         if (item.label) {
           item.label.scale.x = value.width; item.label.position.x = mesh.position.x;
-          if (item.lastText !== value.text) { item.context.clearRect(0,0,item.canvas.width,item.canvas.height); item.context.fillText(value.text ?? '',2,item.canvas.height/2,Math.max(1,item.canvas.width-4)); item.label.material.map.needsUpdate = true; item.lastText = value.text; }
+          if (item.lastText !== value.text) { item.drawText(value.text); item.label.material.map.needsUpdate = true; item.lastText = value.text; }
         }
       };
       item.update();
