@@ -1,0 +1,4 @@
+{
+  "name": "MorphUI.Editor",
+  "includePlatforms": ["Editor"]
+}

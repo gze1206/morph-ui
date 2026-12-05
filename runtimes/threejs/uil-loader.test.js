@@ -5,6 +5,7 @@ import {validateUil} from './uil-loader.js';
 import * as runtime from './renderer.js';
 import * as THREE from './vendor/three.module.min.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
+import {flatteningFixture} from './flattening.fixture.js';
 const document = () => ({version:1,name:'test',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},children:[]}});
 test('accepts valid documents and unknown fields', () => { const d=document(); d.extra=true; assert.equal(validateUil(d),d); });
 test('rejects missing fields, duplicate ids and invalid kinds', () => { for (const child of [{id:'root',kind:'panel',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'unknown',layout:{x:0,y:0,width:1,height:1}},{id:'x',kind:'button',layout:{x:0,y:0,width:1,height:1}}]) { const d=document(); d.root.children.push(child); assert.throws(()=>validateUil(d)); } });
@@ -155,5 +156,159 @@ test('GH-3 AC-1 treats omitted state keys as missing and accepts null bindings',
     assert.equal(resolveBinding(node, state).width, 10);
   } finally {
     ui.dispose();
+  }
+});
+
+test('GH-10 AC-1 flattens static wrappers without changing logical objects or world geometry', () => {
+  const {document, outer, inner, lower, upper} = flatteningFixture();
+  const before = runtime.buildUil(document, {state: {open: false}});
+  const after = runtime.buildUil(document, {state: {open: false}, flattenStaticWrappers: true});
+  try {
+    assert.equal(before.root.children.length, 5);
+    assert.equal(after.root.children.length, 3, 'two wrappers have no initial render meshes');
+    const expectedOrder = before.root.children.slice(-2).map(mesh => [mesh.userData.uilId, mesh.renderOrder]);
+    assert.deepEqual(after.root.children.slice(-2).map(mesh => [mesh.userData.uilId, mesh.renderOrder]), expectedOrder);
+    for (const ui of [before, after]) {
+      const host = new THREE.Group();
+      host.position.set(30, -12, 2);
+      host.add(ui.root);
+      ui.root.rotation.z = Math.PI / 2;
+      ui.root.scale.set(2, 3, 1);
+    }
+    for (const id of [outer.id, inner.id, lower.id, upper.id]) {
+      const reference = before.getObjectByUilId(id);
+      const object = after.getObjectByUilId(id);
+      assert.equal(object, after.getObjectByUilId(id), 'stable mesh identity');
+      assert.equal(object.userData.uilId, id);
+      assert.equal(object.parent, after.root);
+      assert.deepEqual(object.getWorldPosition(new THREE.Vector3()).toArray(), reference.getWorldPosition(new THREE.Vector3()).toArray());
+      assert.deepEqual(object.matrixWorld.toArray(), reference.matrixWorld.toArray());
+      assert.equal(object.material.opacity, reference.material.opacity);
+      assert.deepEqual(object.material.clippingPlanes, reference.material.clippingPlanes);
+      assert.equal(object.visible, false);
+    }
+    after.updateState({open: true}, ['open']);
+    assert.ok(after.root.children.every(mesh => mesh.visible));
+    assert.equal(after.getObjectByUilId('missing'), undefined);
+  } finally {
+    before.dispose();
+    after.dispose();
+  }
+  assert.equal(after.getObjectByUilId(outer.id), undefined);
+  assert.equal(after.root.children.length, 0);
+});
+
+test('GH-10 AC-1 does not materialize a wrapper from a disposal callback', () => {
+  const {document, outer} = flatteningFixture();
+  const ui = runtime.buildUil(document, {flattenStaticWrappers: true});
+  const rootMesh = ui.getObjectByUilId(document.root.id);
+  let observed;
+  rootMesh.material.addEventListener('dispose', () => {
+    observed = ui.getObjectByUilId(outer.id);
+  });
+  ui.dispose();
+  assert.equal(ui.root.children.length, 0);
+  assert.equal(observed, undefined);
+  assert.equal(ui.getObjectByUilId(outer.id), undefined);
+});
+
+test('GH-10 AC-1 allows existing mesh lookup during disposal', () => {
+  const {document, outer} = flatteningFixture();
+  for (const options of [{}, {flattenStaticWrappers: true}]) {
+    const ui = runtime.buildUil(document, options);
+    const rootMesh = ui.getObjectByUilId(document.root.id);
+    const existing = ui.getObjectByUilId(outer.id);
+    let observed;
+    rootMesh.material.addEventListener('dispose', () => {
+      observed = ui.getObjectByUilId(outer.id);
+    });
+    ui.dispose();
+    assert.ok(observed === existing, 'disposal callback can read the existing mesh');
+    assert.equal(ui.getObjectByUilId(outer.id), undefined);
+    assert.equal(ui.root.children.length, 0);
+  }
+});
+
+test('GH-10 AC-1 does not return or reregister a lazy wrapper disposed by its childadded listener', () => {
+  const {document, outer} = flatteningFixture();
+  const ui = runtime.buildUil(document, {flattenStaticWrappers: true});
+  let added, observed;
+  ui.root.addEventListener('childadded', event => {
+    added = event.child;
+    observed = ui.getObjectByUilId(outer.id);
+    ui.dispose();
+  });
+  const result = ui.getObjectByUilId(outer.id);
+  assert.equal(result, undefined);
+  assert.equal(added.userData.uilId, outer.id);
+  assert.equal(observed, added);
+  assert.equal(ui.getObjectByUilId(outer.id), undefined);
+  assert.equal(ui.root.children.length, 0);
+});
+
+test('GH-10 AC-2 preserves hit targets through overlap, clipping and state changes', () => {
+  const {document, lower, upper} = flatteningFixture();
+  const before = runtime.buildUil(document);
+  const after = runtime.buildUil(document, {flattenStaticWrappers: true});
+  const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
+  function hits(ui) {
+    return points.map(([x, y]) => {
+      const from = ui.root.localToWorld(new THREE.Vector3(x, y, 5));
+      return ui.pick(new THREE.Raycaster(from, new THREE.Vector3(0, 0, -1)));
+    });
+  }
+  const lowerClick = lower.events.click;
+  const upperClick = upper.events.click;
+  try {
+    assert.equal(after.root.children.length, before.root.children.length - 2, 'exercise the flattened pick path');
+    assert.deepEqual(hits(before), [
+      {id: lower.id, event: lowerClick}, {id: upper.id, event: upperClick},
+      {id: upper.id, event: upperClick}, null, null,
+    ]);
+    assert.deepEqual(hits(after), hits(before));
+    for (const ui of [before, after]) {
+      ui.updateState({open: false}, ['open']);
+      assert.deepEqual(hits(ui), points.map(() => null));
+      ui.updateState({open: true}, ['open']);
+    }
+    assert.deepEqual(hits(after), hits(before));
+  } finally {
+    before.dispose();
+    after.dispose();
+  }
+});
+
+test('GH-10 AC-3 keeps wrappers with visual, interactive or unrecognized semantics', () => {
+  const {document, outer, inner} = flatteningFixture();
+  const cases = [
+    {style: {clip: true}},
+    {style: {background: '#0000ff80'}},
+    {style: {image: 'fallback.png'}},
+    {style: {opacity: 0.5}},
+    {bind: {visible: 'open'}},
+    {bind: {width: 'width'}},
+    {events: {click: 'wrapper.click'}},
+    {focusable: true},
+    {transform: {scale: 2}},
+    {layout: {...outer.layout, rotation: 90}},
+    {kind: 'grid', grid: {columns: 1, cellWidth: 2, cellHeight: 2, gapX: 0, gapY: 0}},
+    {children: []},
+  ];
+  for (const boundary of cases) {
+    const doc = structuredClone(document);
+    Object.assign(doc.root.children[0], boundary);
+    const ui = runtime.buildUil(doc, {
+      flattenStaticWrappers: true,
+      resolveAsset: () => null,
+      onDiagnostic: () => {},
+    });
+    try {
+      const ids = ui.root.children.map(mesh => mesh.userData.uilId);
+      assert.ok(ids.includes(doc.root.id), 'root remains');
+      assert.ok(ids.includes(outer.id), JSON.stringify(boundary));
+      assert.ok(!ids.includes(inner.id), 'independent static descendant is eligible');
+    } finally {
+      ui.dispose();
+    }
   }
 });
