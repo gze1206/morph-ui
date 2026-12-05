@@ -128,7 +128,8 @@ func _verify_instances(exporter, target: String) -> bool:
 		 "events": {"click": "equip"}, "bind": {"text": "Gold {amount}"}},
 		{"id": "image", "kind": "panel", "layout": _layout(),
 		 "style": {"image": "sword.png", "imageSlice": [2, 3, 4, 5]},
-		 "bind": {"width": "ratio", "visible": "shown", "image": "icon"}},
+		 "bind": {"width": "ratio", "visible": "shown", "image": "icon"},
+		 "children": [{"id": "foreground", "kind": "label", "text": "Foreground", "layout": _layout()}]},
 		{"id": "without/static", "kind": "panel", "layout": _layout(), "bind": {"image": "icon"},
 		 "children": [{"id": "UILImage", "kind": "label", "text": "Keep me", "layout": _layout()}]},
 	]
@@ -165,6 +166,7 @@ func _verify_instances(exporter, target: String) -> bool:
 	assert(right_panel.size.x == 128 and right_panel.visible)
 	var left_image: NinePatchRect = left_panel.get_node("UILImage")
 	var right_image: NinePatchRect = right_panel.get_node("UILImage")
+	assert(left_image.get_index() == right_image.get_index(), "A bound background must stay behind logical children")
 	assert(left_image.texture.get_image().get_data() == Image.load_from_file(assets.path_join("potion.png")).get_data())
 	var independent_image := left.get_child(2)
 	assert(independent_image.get_node("UILImage") is Label)
@@ -173,6 +175,7 @@ func _verify_instances(exporter, target: String) -> bool:
 	left_loader.asset_base = "res://"
 	left_loader.set_state({"icon": "missing.png"})
 	assert(left_panel.get_node("UILImage").texture.get_image().get_data() == fallback)
+	assert(left_panel.get_node("UILImage").get_index() == right_image.get_index())
 	assert(independent_image.get_child_count() == 1)
 	assert(independent_image.get_node("UILImage") is Label)
 	left.free()
