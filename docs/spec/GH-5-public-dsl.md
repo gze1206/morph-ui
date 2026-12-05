@@ -1,7 +1,7 @@
 ---
 issue: GH-5
 title: 공개 DSL 문법·컴파일러와 예제
-status: in-progress
+status: done
 decisions: []
 ---
 
