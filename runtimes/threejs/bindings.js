@@ -1,9 +1,9 @@
-export function bindingKeys(bind = {}) {
+export function bindingKeys(bind) {
   const keys = new Set();
-  for (const match of (bind.text || '').matchAll(/\{([^{}]+)\}/g)) keys.add(match[1]);
-  if (bind.width) keys.add(bind.width);
-  if (bind.visible) keys.add(bind.visible);
-  if (bind.image) keys.add(bind.image);
+  for (const match of (bind?.text || '').matchAll(/\{([^{}]+)\}/g)) keys.add(match[1]);
+  if (bind?.width != null) keys.add(bind.width);
+  if (bind?.visible != null) keys.add(bind.visible);
+  if (bind?.image != null) keys.add(bind.image);
   return keys;
 }
 
@@ -28,16 +28,23 @@ export function sliceAxis(size, source, start, end) {
   return {positions: [0, start * scale, size - end * scale, size], uv: [0, start / source, 1 - end / source, 1]};
 }
 
+function stateValue(state, key) {
+  return key != null && Object.hasOwn(state, key) ? state[key] : undefined;
+}
+
 export function resolveBinding(node, state) {
   const bind = node.bind || {};
-  const value = bind.width == null ? undefined : state[bind.width];
+  const value = stateValue(state, bind.width);
   const ratio = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
-  const visibleValue = bind.visible == null ? undefined : state[bind.visible];
+  const visibleValue = stateValue(state, bind.visible);
+  const imageValue = stateValue(state, bind.image);
   return {
-    text: bind.text == null ? (node.text ?? (node.kind === 'icon' && !node.style?.image ? node.icon : null)) : bind.text.replace(/\{([^{}]+)\}/g, (_, key) => state[key] == null ? '' : String(state[key])),
+    text: bind.text == null
+      ? (node.text ?? (node.kind === 'icon' && !node.style?.image ? node.icon : null))
+      : bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(stateValue(state, key) ?? '')),
     width: node.layout.width * ratio,
     visible: visibleValue == null ? true : Boolean(visibleValue),
-    image: bind.image == null ? (node.style?.image ?? null) : (typeof state[bind.image] === 'string' && state[bind.image] ? state[bind.image] : (node.style?.image ?? null))
+    image: typeof imageValue === 'string' && imageValue ? imageValue : (node.style?.image ?? null),
   };
 }
 

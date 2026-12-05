@@ -8,4 +8,42 @@
 
 `style.image`는 `assetBase` 옵션 기준의 이미지 경로다. `style.imageSlice`에 원본 픽셀 단위 `[left, top, right, bottom]`을 지정하면 9-slice로 표시하며, `style.imageTint`는 색을 곱한다. 이미지 로드가 실패하면 배경색을 유지한다. 이미지에는 최근접 필터를 적용한다.
 
-`cd runtimes/threejs && npm test`로 로더를 검사한다. Three.js 0.170.0을 `vendor`에 포함하며 라이선스는 `vendor/LICENSE`에 있다.
+## 호스트 씬에 UIL 객체 붙이기
+
+`buildUil`은 UIL을 검증하고 자체 캔버스나 렌더러 없이 호스트 씬에 추가할 `THREE.Group`을 만든다. UIL 텍스트에는 브라우저의 2D 캔버스를 사용한다.
+
+```js
+import {buildUil} from './renderer.js';
+
+const ui = buildUil(uilDocument, {
+  state: {hp: 100},
+  resolveAsset: path => assetUrls.get(path) ?? null,
+  onChange: () => requestRender(),
+});
+renderer.localClippingEnabled = true;
+scene.add(ui.root);
+requestRender();
+
+const health = ui.getObjectByUilId('hud/i0/nhealth/nhealth-fill');
+ui.updateState({hp: 75, hpRatio: 0.75});
+requestRender();
+
+const click = ui.pick(raycaster);
+if (click) handleUiEvent(click.id, click.event);
+// 화면을 닫을 때 호출한다.
+ui.dispose();
+```
+
+좌표는 루트의 로컬 XY 평면에서 오른쪽이 +X, 아래쪽이 +Y다. 호스트가 카메라, 루트 변환, 렌더링 시점을 정한다. ID 조회는 해당 노드의 배경·입력 메시를 반환하고, ID가 없으면 `undefined`를 반환한다. `pick(raycaster)`는 가시성과 조상 클리핑을 적용하고 가장 위의 클릭 대상에서 `{id, event}`를 반환한다. 대상이 없으면 `null`을 반환한다.
+
+상태는 호스트가 관리한다. `updateState(snapshot, keys)`에는 현재 상태 전체와 선택적으로 변경 키를 전달한다. 이전 키를 지웠으면 변경 키에도 넣는다. 변경 키를 생략하면 모든 바인딩을 다시 확인한다.
+
+`resolveAsset(path, id)`는 정적 이미지와 이미지 바인딩에 모두 적용한다. URL 또는 URL 문자열을 반환하고, 에셋을 허용하지 않으면 `null`을 반환한다. 생략할 경우 기존 `assetBase` 경로 해석을 쓴다. `onDiagnostic`에는 이미지 실패(`kind: 'image'`, `id`, `url`, `error`)와 텍스트 잘림(`kind: 'text-clip'`, `id`)이 전달된다. 비동기 이미지가 표시되면 `onChange()`를 호출한다.
+
+`dispose()`는 루트를 부모에서 떼고 빌더가 만든 메시, 머티리얼, 지오메트리와 텍스처를 정리한다. 반환된 메시의 리소스 수명은 빌더가 관리한다.
+
+## 검증
+
+`cd runtimes/threejs && npm test`로 로더와 객체 수명주기를 검사한다. 브라우저 검증은 저장소 루트에서 `python -m http.server 8000`을 실행하고 `http://localhost:8000/runtimes/threejs/renderer.browser-test.html`을 열어 각 항목의 `PASS` 표시를 확인한다.
+
+Three.js 0.170.0을 `vendor`에 포함하며 라이선스는 `vendor/LICENSE`에 있다.
