@@ -5,6 +5,7 @@ const EXPORTER := "res://addons/morph_uil_scene/scene_exporter.gd"
 const Loader := preload("res://uil_loader.gd")
 
 func _initialize() -> void:
+	create_timer(10.0).timeout.connect(func(): quit(1))
 	call_deferred("_run")
 
 # GH-2 AC-1
@@ -88,6 +89,8 @@ func _verify_instances(exporter, target: String) -> bool:
 		{"id": "image", "kind": "panel", "layout": _layout(),
 		 "style": {"image": "sword.png", "imageSlice": [2, 3, 4, 5]},
 		 "bind": {"width": "ratio", "visible": "shown", "image": "icon"}},
+		{"id": "without/static", "kind": "panel", "layout": _layout(), "bind": {"image": "icon"},
+		 "children": [{"id": "UILImage", "kind": "label", "text": "Keep me", "layout": _layout()}]},
 	]
 	var result: String = exporter.save_scene(JSON.stringify(_document(children)), target, assets)
 	assert(result.is_empty(), result)
@@ -123,10 +126,15 @@ func _verify_instances(exporter, target: String) -> bool:
 	var left_image: NinePatchRect = left_panel.get_node("UILImage")
 	var right_image: NinePatchRect = right_panel.get_node("UILImage")
 	assert(left_image.texture.get_image().get_data() == Image.load_from_file(assets.path_join("potion.png")).get_data())
+	var independent_image := left.get_child(2)
+	assert(independent_image.get_node("UILImage") is Label)
+	assert(independent_image.get_child_count() == 2)
 	var fallback := right_image.texture.get_image().get_data()
 	left_loader.asset_base = "res://"
 	left_loader.set_state({"icon": "missing.png"})
 	assert(left_panel.get_node("UILImage").texture.get_image().get_data() == fallback)
+	assert(independent_image.get_child_count() == 1)
+	assert(independent_image.get_node("UILImage") is Label)
 	left.free()
 	right.free()
 	print("GH-2 AC-3: scene instances handled clicks and state independently")
