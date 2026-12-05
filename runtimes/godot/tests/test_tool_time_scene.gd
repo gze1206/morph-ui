@@ -2,6 +2,7 @@ extends SceneTree
 
 const PLUGIN := "res://addons/morph_uil_scene/plugin.cfg"
 const EXPORTER := "res://addons/morph_uil_scene/scene_exporter.gd"
+const Loader := preload("res://uil_loader.gd")
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -32,6 +33,9 @@ func _run() -> void:
 	control.free()
 	print("GH-2 AC-1: editor tool, save, and reopen passed")
 	if not _verify_declarations(exporter, target):
+		quit(1)
+		return
+	if not _verify_instances(exporter, target):
 		quit(1)
 		return
 	quit()
@@ -68,6 +72,64 @@ func _verify_declarations(exporter, target: String) -> bool:
 		push_error("GH-2 AC-2: saved click and binding declarations are missing or differ")
 		return false
 	print("GH-2 AC-2: order, IDs, assets, and declarations survived reopening")
+	return true
+
+# GH-2 AC-3
+func _verify_instances(exporter, target: String) -> bool:
+	var left_loader = Loader.new()
+	var right_loader = Loader.new()
+	if not left_loader.has_method("bind_scene"):
+		push_error("GH-2 AC-3: the loader cannot connect a saved scene instance")
+		return false
+	var assets := ProjectSettings.globalize_path("res://../../games/assets/items")
+	var children := [
+		{"id": "item/open", "kind": "button", "text": "Item", "layout": _layout(),
+		 "events": {"click": "equip"}, "bind": {"text": "Gold {amount}"}},
+		{"id": "image", "kind": "panel", "layout": _layout(),
+		 "style": {"image": "sword.png", "imageSlice": [2, 3, 4, 5]},
+		 "bind": {"width": "ratio", "visible": "shown", "image": "icon"}},
+	]
+	var result: String = exporter.save_scene(JSON.stringify(_document(children)), target, assets)
+	assert(result.is_empty(), result)
+	var scene := ResourceLoader.load(target, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	DirAccess.remove_absolute(target)
+	var left := scene.instantiate()
+	var right := scene.instantiate()
+	root.add_child(left)
+	root.add_child(right)
+	left_loader.asset_base = assets
+	right_loader.asset_base = assets
+	assert(left_loader.bind_scene(left))
+	assert(right_loader.bind_scene(right))
+	assert(left_loader.bind_scene(left))
+	var left_events := []
+	var right_events := []
+	left_loader.uil_event.connect(func(event, id): left_events.append([event, id]))
+	right_loader.uil_event.connect(func(event, id): right_events.append([event, id]))
+	var left_button := left.get_child(0) as Button
+	var right_button := right.get_child(0) as Button
+	left_button.pressed.emit()
+	assert(left_events == [["equip", "item/open"]] and right_events.is_empty())
+	right_button.pressed.emit()
+	assert(left_events.size() == 1 and right_events == [["equip", "item/open"]])
+	left_loader.set_state({"amount": 7, "ratio": 0.5, "shown": false, "icon": "potion.png"})
+	right_loader.set_state({"amount": 18})
+	assert(left_button.text == "Gold 7" and right_button.text == "Gold 18")
+	assert(left_button.get_node("UILText/Label").text == left_button.text)
+	var left_panel := left.get_child(1) as Control
+	var right_panel := right.get_child(1) as Control
+	assert(left_panel.size.x == 64 and not left_panel.visible)
+	assert(right_panel.size.x == 128 and right_panel.visible)
+	var left_image: NinePatchRect = left_panel.get_node("UILImage")
+	var right_image: NinePatchRect = right_panel.get_node("UILImage")
+	assert(left_image.texture.get_image().get_data() == Image.load_from_file(assets.path_join("potion.png")).get_data())
+	var fallback := right_image.texture.get_image().get_data()
+	left_loader.asset_base = "res://"
+	left_loader.set_state({"icon": "missing.png"})
+	assert(left_panel.get_node("UILImage").texture.get_image().get_data() == fallback)
+	left.free()
+	right.free()
+	print("GH-2 AC-3: scene instances handled clicks and state independently")
 	return true
 
 func _document(children: Array) -> Dictionary:
