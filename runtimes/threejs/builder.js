@@ -68,27 +68,35 @@ export function buildUil(doc, options = {}) {
     state = {};
   }
 
-  function clipping(rect, parentClipping) {
-    const local = [...(parentClipping?.local ?? []),
-      new THREE.Plane(new THREE.Vector3(1, 0, 0), -rect.left),
-      new THREE.Plane(new THREE.Vector3(-1, 0, 0), rect.right),
-      new THREE.Plane(new THREE.Vector3(0, 1, 0), -rect.top),
-      new THREE.Plane(new THREE.Vector3(0, -1, 0), rect.bottom),
+  function clipping({left, top, right, bottom}, parentClipping) {
+    const rightPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), right);
+    const local = [
+      new THREE.Plane(new THREE.Vector3(1, 0, 0), -left),
+      rightPlane,
+      new THREE.Plane(new THREE.Vector3(0, 1, 0), -top),
+      new THREE.Plane(new THREE.Vector3(0, -1, 0), bottom),
     ];
     const world = local.map(plane => plane.clone());
-    const parentRect = parentClipping?.hitRect;
-    const hitRect = parentRect ? {
-      left: Math.max(rect.left, parentRect.left),
-      top: Math.max(rect.top, parentRect.top),
-      right: Math.min(rect.right, parentRect.right),
-      bottom: Math.min(rect.bottom, parentRect.bottom),
-    } : rect;
     const lastMatrix = new THREE.Matrix4();
     const normalMatrix = new THREE.Matrix3();
+    let dirty = false;
     return {
-      local, world, hitRect,
+      world: [...(parentClipping?.world ?? []), ...world],
+      setWidth(width) {
+        const nextRight = left + width;
+        if (right === nextRight) return;
+        right = nextRight;
+        rightPlane.constant = right;
+        dirty = true;
+      },
+      contains(point) {
+        return point.x >= left && point.x < right && point.y >= top && point.y < bottom
+          && (!parentClipping || parentClipping.contains(point));
+      },
       update() {
-        if (lastMatrix.equals(root.matrixWorld)) return;
+        parentClipping?.update();
+        if (!dirty && lastMatrix.equals(root.matrixWorld)) return;
+        dirty = false;
         lastMatrix.copy(root.matrixWorld);
         normalMatrix.getNormalMatrix(lastMatrix);
         world.forEach((plane, index) => plane.copy(local[index]).applyMatrix4(lastMatrix, normalMatrix));
@@ -159,7 +167,7 @@ export function buildUil(doc, options = {}) {
       if (name !== 'click') diagnostic({kind: 'unsupported-event', id: node.id, event: name});
     }
     const event = clickEvent(node);
-    if (event) targets.push({mesh, event, hitRect: clip?.hitRect});
+    if (event) targets.push({mesh, event, clip});
     const item = {mesh, children: [], ownVisible: true};
     if (parent) parent.children.push(item);
     for (const key of bindingKeys(node.bind)) {
@@ -292,10 +300,12 @@ export function buildUil(doc, options = {}) {
       };
     }
 
+    const ownClip = node.style?.clip ? clipping({left, top, right: left + w, bottom: top + h}, clip) : null;
     item.update = () => {
       const value = resolveBinding(node, state);
       mesh.scale.x = value.width;
       mesh.position.x = left + value.width / 2;
+      ownClip?.setWidth(value.width);
       item.setImage?.(value.image);
       item.updateImage?.(value.width);
       item.ownVisible = value.visible;
@@ -316,7 +326,7 @@ export function buildUil(doc, options = {}) {
     };
     item.update();
     item.updateVisibility();
-    const childClip = node.style?.clip ? clipping({left, top, right: left + w, bottom: top + h}, clip) : clip;
+    const childClip = ownClip ?? clip;
     for (const child of node.children ?? []) add(child, left, top, item, childClip);
   }
 
@@ -356,14 +366,13 @@ export function buildUil(doc, options = {}) {
       const local = new THREE.Vector3();
       let best = null;
       for (const target of targets) {
-        const {mesh, hitRect} = target;
+        const {mesh, clip} = target;
         if (!mesh.visible || (best && best.mesh.renderOrder >= mesh.renderOrder)) continue;
         if (raycaster.intersectObject(mesh, false).some(hit => {
-          if (!hitRect) return true;
+          if (!clip) return true;
           // Mesh raycasting rounds through mesh space. Use the original ray to retain its direction and origin.
           raycaster.ray.at(hit.distance, local).applyMatrix4(inverse);
-          return local.x >= hitRect.left && local.x < hitRect.right
-            && local.y >= hitRect.top && local.y < hitRect.bottom;
+          return clip.contains(local);
         })) best = target;
       }
       return best?.event ?? null;
