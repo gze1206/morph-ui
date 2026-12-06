@@ -163,6 +163,7 @@ export function buildUil(doc, options = {}) {
     }
 
     const fill = backgroundColor(node.style?.background);
+    options.onBackgroundDescriptor?.(node.id, fill);
     const mesh = makeBackground(node.id, left, top, w, h, fill, backgroundOrder, clip);
     root.add(mesh);
 
