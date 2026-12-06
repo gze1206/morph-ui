@@ -716,3 +716,21 @@ let ``GH-46 AC-4 wrapper replay selects topmost clipped button and updates focus
     Assert.True(instance.ClickAt(34., 16.).IsNone)
     instance.SetState("open", "false")
     Assert.True(instance.ClickAt(16., 16.).IsNone)
+
+[<Fact>]
+let ``GH-46 AC-3 AC-4 hud replay tracks bound size visibility and clicks`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "hud.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    instance.SetState("hpRatio", "0.25")
+    instance.SetState("inventoryButtonVisible", "true")
+    let frame = instance.SnapshotFrame()
+    let health = frame |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhealth-fill")
+    Assert.Equal(86.25, health.Width)
+    let selected = instance.ClickAt(1700., 956.) |> Option.get
+    Assert.Equal(("hud/i0/ninventory", "toggleInventory"), (selected.Id, selected.Event))
+    instance.SetState("hpRatio", "2")
+    instance.SetState("inventoryButtonVisible", "false")
+    let health = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhealth-fill")
+    Assert.Equal(345., health.Width)
+    Assert.True(instance.ClickAt(1700., 956.).IsNone)
