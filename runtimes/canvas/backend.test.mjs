@@ -120,3 +120,12 @@ test('GH-46 AC-10 Canvas clips the full frame to the viewport', () => {
   assert.deepEqual(clips[0], [0, 0, 100, 80]);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas rejects invalid capability values', () => {
+  for (const capability of [undefined, null, 42, '']) {
+    const result = createCanvasBackend(document(), { context: {}, required: [capability] });
+    assert.equal(result.ok, false, String(capability));
+    assert.equal(result.diagnostic.code, 'unsupported-capability');
+    assert.equal(result.diagnostic.field, 'capability');
+  }
+});
