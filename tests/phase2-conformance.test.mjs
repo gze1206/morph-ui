@@ -307,7 +307,14 @@ function assertBenchmark(contract, sequences) {
     order: 'freeze-before-run-start',
     change: 'freeze-new-plan-id-and-rerun',
   });
-  assert.deepEqual(contract.workloads.map(({ sequence }) => sequence), sequences.map(({ id }) => id));
+  const startsBySequence = new Map(sequences.map(({ id, initial }) => [id, initial]));
+  assert.deepEqual(contract.workloads.map(({ id, sequence }) => [id, sequence, startsBySequence.get(sequence)]), [
+    ['inventory-24', 'inventory-24-first-display', 'inventory-24'],
+    ['inventory-100', 'inventory-100-first-display', 'inventory-100'],
+    ['hud', 'hud-updates', 'hud'],
+    ['wrappers', 'nested-wrappers', 'wrappers'],
+    ['replacement', 'document-replacement', 'replacement-before'],
+  ], 'Workload replay and initial case');
   const firstDraw = ['prepare-ms', 'first-draw-ms', 'frame-ms'];
   const update = ['update-cpu-ms', 'frame-ms'];
   assert.deepEqual(contract.workloads.map(({ id, stage, metrics }) => [id, stage, metrics]), [
