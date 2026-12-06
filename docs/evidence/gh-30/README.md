@@ -25,4 +25,3 @@ $env:MORPH_FRAME_DIR = (Resolve-Path docs/evidence/gh-30).Path
 프레임 저장 기능의 검증은 `GODOT_BIN`을 지정해 `node --test tests/gh30-capture.test.mjs`로 실행한다. 저장 기능이 없을 때 파일 부재로 실패한 [red 로그](red.log)와 구현 후 통과를 확인했다. 실행 로그의 경고는 의도적으로 누락된 이미지 및 이벤트 진단 사례를 포함한다.
 
 헤드리스 회귀는 `runtimes/godot/tests/test_*.gd` 13개를 각각 `--headless --path runtimes/godot --script res://tests/<파일>`로 순차 실행했으며 모두 종료 코드 0이었다. 원시 출력은 `gh30-test_*-all.log`다. 공통 전체 검증 `node tools/verify.mjs`는 첫 .NET 테스트가 지연되어 중단했으며 미완료다.
-
