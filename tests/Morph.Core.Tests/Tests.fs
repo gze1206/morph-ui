@@ -963,3 +963,10 @@ let ``GH-46 AC-4 shared inventory and HUD click replays match event order`` () =
                         Assert.Equal(expected[0].GetProperty("id").GetString(), actual.Value.Id)
                         Assert.Equal(expected[0].GetProperty("event").GetString(), actual.Value.Event)
                 | action -> failwithf "Unexpected replay action: %s" action
+
+[<Fact>]
+let ``GH-46 AC-1 nonempty whitespace UIL IDs remain valid`` () =
+    let doc = document "ids" 100. 80. (panel 100. 80. [])
+    let valid = { doc with root = { doc.root with id = " " } }
+    use instance = Morph.Core.Backend.MemoryBackend().Create(valid)
+    Assert.Equal(" ", instance.GetNode(instance.ResolveNode(" ")).Id)
