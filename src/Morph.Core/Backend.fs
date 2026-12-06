@@ -210,6 +210,7 @@ type internal MemoryInstance(initial: Document) =
     let mutable values: string array = Array.empty
     let gate = CallbackGate()
     let resources = new ResourceSession(gate)
+    let resourceSlots = System.Collections.Generic.Dictionary<string, ResourceSession>(StringComparer.Ordinal)
     let mutable generation = 0L
     let mutable focusedId: string = null
     let mutable active = Snapshot.document initial
@@ -222,6 +223,23 @@ type internal MemoryInstance(initial: Document) =
     let checkKey (key: StateKey) =
         if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
             invalidArg "key" "State key is stale or belongs to another instance."
+    let resetResources dispose =
+        let failures = System.Collections.Generic.List<exn>()
+        let apply (resource: ResourceSession) =
+            try
+                if dispose then (resource :> IDisposable).Dispose() else resource.Reset()
+            with error -> failures.Add(error)
+        apply resources
+        for slot in resourceSlots.Values do apply slot
+        if failures.Count > 0 then raise (AggregateException(failures))
+    member _.ResourcesFor(slot: string) =
+        check ()
+        if String.IsNullOrEmpty(slot) then invalidArg "slot" "Resource slot is required."
+        let mutable resource = Unchecked.defaultof<ResourceSession>
+        if not (resourceSlots.TryGetValue(slot, &resource)) then
+            resource <- new ResourceSession(gate)
+            resourceSlots.Add(slot, resource)
+        resource
     member _.Resources =
         check ()
         resources
@@ -314,7 +332,7 @@ type internal MemoryInstance(initial: Document) =
         else
             let candidate = Snapshot.document document
             let newIndices, newValues = NodeIndex.create candidate
-            resources.Reset()
+            resetResources false
             active <- candidate
             nodeIndices <- newIndices
             nodeValues <- newValues
@@ -327,7 +345,7 @@ type internal MemoryInstance(initial: Document) =
             gate.Check()
             focusedId <- null
             disposed <- true
-            (resources :> IDisposable).Dispose()
+            resetResources true
 
 type internal MemoryBackend() =
     member _.Create(document: Document) =
