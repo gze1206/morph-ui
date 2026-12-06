@@ -29,6 +29,17 @@ New-Item -ItemType Directory -Path $output | Out-Null
 & $godot --rendering-method gl_compatibility --resolution 1280x720 --disable-vsync --max-fps 0 --audio-driver Dummy --path runtimes/godot --script res://diagnostic_gh44.gd -- $fixtures $assets $atlas $output 2
 ```
 
+### 좌표와 클리핑 실험 재현
+
+별도 작업 공간에서 `runtimes/godot/uil_loader.gd`를 `runtimes/godot/diagnostic_loader.gd`로 복사하고, 캡처 스크립트의 `res://uil_loader.gd`를 복사본 경로로 바꾼다. 복사본에서 `atlas.region = region`만 각각 다음 식으로 바꾸어 위 캡처 명령을 매번 실행한다. 앞의 네 숫자는 왼쪽·위·오른쪽·아래 성장량이며 영역 크기는 유지된다.
+
+- 양 축 양수: `atlas.region = region.grow_individual(-0.001, -0.001, 0.001, 0.001)`
+- x축만 양수: `atlas.region = region.grow_individual(-0.001, 0.0, 0.001, 0.0)`
+- y축만 양수: `atlas.region = region.grow_individual(0.0, -0.001, 0.0, 0.001)`
+- 양 축 음수: `atlas.region = region.grow_individual(0.001, 0.001, -0.001, -0.001)`
+
+클리핑 실험은 원본 로더를 다시 복사하고 `atlas.filter_clip = true`만 `false`로 바꾸어 실행한다. 실험이 끝나면 캡처 스크립트의 로더 경로를 원복하고 복사본을 삭제한다. 이 실험은 프로덕션 설정 변경이 아니다.
+
 ## 비교 기준 제안
 
 현재 공통 fixture와 GH-27 판정은 프레임 해시의 정확한 일치를 요구하며, 이 조사로 완화하지 않는다. 향후 차이를 허용하려면 fixture에 엔진·버전·렌더러·GPU, 입력과 상태, 비교 해상도, 허용 영역, 다른 픽셀 수와 채널 오차의 상한을 함께 명시하고 영역 밖 차이는 실패시킬 수 있다. 위 관측의 206개와 사각형은 단일 환경 표본으로, 상한 채택 전에 여러 GPU와 배율·이미지에서 반복 측정하고 승인해야 한다. 아틀라스 패스는 GH-27에서 이득이 확인되지 않아 채택되지 않았다.

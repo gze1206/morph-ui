@@ -40,7 +40,11 @@ func _run() -> void:
 				for group in order:
 					var atlas := args[2] if pass_name == "atlas" and group == "pass-on" else ""
 					var binary: bool = pass_name == "binary" and group == "pass-on"
-					samples.append(await _measure(viewport, paths[group], sequence.steps, args[1], atlas, binary, args[3]))
+					var sample: Dictionary = await _measure(viewport, paths[group], sequence.steps, args[1], atlas, binary, args[3])
+					if sample.status != "ok":
+						_fail(str(sample.reason))
+						return
+					samples.append(sample)
 				if block >= 0:
 					blocks.append({"order": order, "samples": samples})
 					if samples.all(func(sample): return sample.status == "ok"):
@@ -81,7 +85,10 @@ func _measure(viewport: SubViewport, path: String, steps: Array, assets: String,
 	var frame_end := Time.get_ticks_usec()
 	var delta := OS.get_static_memory_usage() - memory
 	var frame := viewport.get_texture().get_image()
-	frame.save_png(output.path_join("original.png" if atlas.is_empty() else "atlas.png"))
+	var destination := output.path_join("original.png" if atlas.is_empty() else "atlas.png")
+	if frame.save_png(destination) != OK:
+		tree.free()
+		return {"status": "failed", "reason": "Could not save frame: " + destination}
 	var fingerprint := HashingContext.new()
 	fingerprint.start(HashingContext.HASH_SHA256)
 	fingerprint.update(frame.get_data())
@@ -142,4 +149,3 @@ func _json(path: String) -> Variant:
 func _fail(message: String) -> void:
 	printerr(message)
 	quit(1)
-
