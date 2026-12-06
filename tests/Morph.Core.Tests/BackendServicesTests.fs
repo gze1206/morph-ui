@@ -461,3 +461,27 @@ let ``GH-46 AC-7 failing sink cannot hide creation error`` () =
         Assert.Contains("99", diagnostic.Cause)
         Assert.Contains("sink failed", diagnostic.Cause)
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
+
+[<Fact>]
+let ``GH-46 AC-5 text host is borrowed and shares instance lifecycle`` () =
+    let doc = Morph.Core.UI.document "text-owner" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let mutable hostDisposed = false
+    let host =
+        { new ITextHost with
+            member _.FontStatus(_) = FontReady
+            member _.Measure(_, _) =
+                instance.SetState("nested", "value")
+                { Width = 10.; Height = 10. }
+            member _.Draw(_, _, _) = ()
+          interface IDisposable with
+            member _.Dispose() = hostDisposed <- true }
+    let policy = { FontId = "ui"; Scale = 1.; WrapWidth = 40. }
+    let text = instance.CreateTextSession(host, policy)
+    match text.Prepare("hello") with
+    | Error diagnostic -> Assert.Equal("text-measure-failed", diagnostic.Code)
+    | Ok _ -> failwith "Reentrant host call must be rejected."
+    Assert.Null(instance.GetState("nested"))
+    (instance :> IDisposable).Dispose()
+    Assert.False(hostDisposed)
+    Assert.Throws<ObjectDisposedException>(fun () -> text.Prepare("hello") |> ignore) |> ignore
