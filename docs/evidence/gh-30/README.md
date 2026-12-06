@@ -25,3 +25,7 @@ $env:MORPH_FRAME_DIR = (Resolve-Path docs/evidence/gh-30).Path
 프레임 저장 기능의 검증은 `GODOT_BIN`을 지정해 `node --test tests/gh30-capture.test.mjs`로 실행한다. 저장 기능이 없을 때 파일 부재로 실패한 [red 로그](red.log)와 구현 후 통과를 확인했다. 실행 로그의 경고는 의도적으로 누락된 이미지 및 이벤트 진단 사례를 포함한다.
 
 헤드리스 회귀는 `runtimes/godot/tests/test_*.gd` 13개를 각각 `--headless --path runtimes/godot --script res://tests/<파일>`로 순차 실행했으며 모두 종료 코드 0이었다. 원시 출력은 `gh30-test_*-all.log`다. 공통 전체 검증 `node tools/verify.mjs`는 첫 .NET 테스트가 지연되어 중단했으며 미완료다.
+
+## 공통 인벤토리 재생 추가 실행
+
+기존 `benchmark_phase2.gd`를 24·100칸 JSON, 생성한 아틀라스와 바이너리로 비헤드리스 실행했다. 최초 실행은 Godot 4.5.1에서 변수 타입 추론 오류로 실패했으며 [로그](common-parse-failure.log)에 남겼다. 형식을 지정한 뒤 실행은 종료 코드 0이었다. 4회 예열 후 비교 블록 2회에서 100칸 아틀라스, 24·100칸 바이너리는 각 블록의 프레임 해시와 검사한 재생 값이 일치했다. **24칸 아틀라스는 두 블록 모두 프레임 해시가 달라 부적합이다.** 재생의 관찰값은 일치했으나 픽셀 차이의 원인은 아직 확인하지 않았다. [원시 로그](common-graphics.log)는 자체 계측값도 포함하지만 이번 실행은 사전 확정된 성능 측정이 아니므로 성능 결론을 내리지 않는다. 이 스크립트는 인벤토리 상태·합성 클릭만 재생하며 HUD, 교체 및 모든 공통 사례를 확인하지 않는다.

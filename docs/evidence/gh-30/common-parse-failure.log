@@ -1,0 +1,7 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+OpenGL API 3.3.0 NVIDIA 621.40 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 2080 SUPER
+
+SCRIPT ERROR: Parse Error: Cannot infer the type of "ok" variable because the value doesn't have a set type.
+   at: GDScript::reload (res://benchmark_phase2.gd:109)
+ERROR: Failed to load script "res://benchmark_phase2.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript.cpp:3041)

@@ -1,0 +1,490 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+OpenGL API 3.3.0 NVIDIA 621.40 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 2080 SUPER
+
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_binary_document (res://uil_loader.gd:199)
+       [6] build (res://binary/uil_binary.gd:193)
+       [7] _measure (res://benchmark_phase2.gd:70)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_binary_document (res://uil_loader.gd:199)
+       [6] build (res://binary/uil_binary.gd:193)
+       [7] _measure (res://benchmark_phase2.gd:70)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_binary_document (res://uil_loader.gd:199)
+       [6] build (res://binary/uil_binary.gd:193)
+       [7] _measure (res://benchmark_phase2.gd:70)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_binary_document (res://uil_loader.gd:199)
+       [6] build (res://binary/uil_binary.gd:193)
+       [7] _measure (res://benchmark_phase2.gd:70)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_binary_document (res://uil_loader.gd:199)
+       [6] build (res://binary/uil_binary.gd:193)
+       [7] _measure (res://benchmark_phase2.gd:70)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_binary_document (res://uil_loader.gd:199)
+       [6] build (res://binary/uil_binary.gd:193)
+       [7] _measure (res://benchmark_phase2.gd:70)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] _make (res://uil_loader.gd:356)
+       [4] _load_document (res://uil_loader.gd:217)
+       [5] load_document (res://uil_loader.gd:196)
+       [6] _measure (res://benchmark_phase2.gd:72)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _replay (res://benchmark_phase2.gd:103)
+       [4] _measure (res://benchmark_phase2.gd:87)
+UIL event: inventory.select.0 (inventory/i0/npopup/ngrid-viewport/nslots/nslot-0)
+MORPH_BENCHMARK {"environment":{"api":"3.3.0 NVIDIA 621.40","gpu":"NVIDIA GeForce RTX 2080 SUPER","maxFps":0,"renderer":"gl_compatibility","version":"4.5.1-stable (official)","vsync":0,"warmups":4},"workloads":{"atlas-inventory-100":{"blocks":[{"order":["pass-off","pass-on"],"samples":[{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":121.943,"frame-ms":3.879,"prepare-ms":71.148,"static-memory-delta-b":8581300},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"},{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":141.423,"frame-ms":3.597,"prepare-ms":92.268,"static-memory-delta-b":8624872},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"}]},{"order":["pass-on","pass-off"],"samples":[{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":140.336,"frame-ms":3.525,"prepare-ms":88.151,"static-memory-delta-b":8624872},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"},{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":120.127,"frame-ms":3.186,"prepare-ms":70.022,"static-memory-delta-b":8581300},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"}]}],"conformant":true},"atlas-inventory-24":{"blocks":[{"order":["pass-off","pass-on"],"samples":[{"frameSha256":"2748c7339cdeb18c12bc5ecbb9bb6b029de878d790a22c7249d4d6e1978a487f","metrics":{"first-draw-ms":52.07,"frame-ms":4.565,"prepare-ms":33.475,"static-memory-delta-b":2335452},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"},{"frameSha256":"7b03347afc155264fd5b5572bc570f67a1e7848d347155a9a7bd476e172ce569","metrics":{"first-draw-ms":76.838,"frame-ms":2.15,"prepare-ms":60.676,"static-memory-delta-b":2379552},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"}]},{"order":["pass-on","pass-off"],"samples":[{"frameSha256":"7b03347afc155264fd5b5572bc570f67a1e7848d347155a9a7bd476e172ce569","metrics":{"first-draw-ms":63.763,"frame-ms":2.242,"prepare-ms":47.356,"static-memory-delta-b":2379552},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"},{"frameSha256":"2748c7339cdeb18c12bc5ecbb9bb6b029de878d790a22c7249d4d6e1978a487f","metrics":{"first-draw-ms":41.441,"frame-ms":1.685,"prepare-ms":26.046,"static-memory-delta-b":2335452},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"}]}],"conformant":false},"binary-inventory-100":{"blocks":[{"order":["pass-off","pass-on"],"samples":[{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":122.48,"frame-ms":3.902,"prepare-ms":76.897,"static-memory-delta-b":8581300},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"},{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":157.008,"frame-ms":4.426,"prepare-ms":109.416,"static-memory-delta-b":6073300},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"}]},{"order":["pass-on","pass-off"],"samples":[{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":137.491,"frame-ms":2.997,"prepare-ms":102.921,"static-memory-delta-b":6073300},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"},{"frameSha256":"ab9316f2b4dd287f6d9959dfb894a4247ab18af39c948da1ff07621b62069c52","metrics":{"first-draw-ms":103.964,"frame-ms":3.208,"prepare-ms":67.168,"static-memory-delta-b":8581300},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Quantity"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null},{"events":[{"event":"inventory.select.0","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0"}],"ok":true,"point":[415.0,292.0]},{"events":[],"ok":true,"point":[415.0,656.0]}],"status":"ok"}]}],"conformant":true},"binary-inventory-24":{"blocks":[{"order":["pass-off","pass-on"],"samples":[{"frameSha256":"2748c7339cdeb18c12bc5ecbb9bb6b029de878d790a22c7249d4d6e1978a487f","metrics":{"first-draw-ms":42.948,"frame-ms":2.052,"prepare-ms":27.126,"static-memory-delta-b":2335452},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"},{"frameSha256":"2748c7339cdeb18c12bc5ecbb9bb6b029de878d790a22c7249d4d6e1978a487f","metrics":{"first-draw-ms":57.385,"frame-ms":1.92,"prepare-ms":41.774,"static-memory-delta-b":1708604},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"}]},{"order":["pass-on","pass-off"],"samples":[{"frameSha256":"2748c7339cdeb18c12bc5ecbb9bb6b029de878d790a22c7249d4d6e1978a487f","metrics":{"first-draw-ms":58.768,"frame-ms":2.177,"prepare-ms":42.839,"static-memory-delta-b":1708604},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"},{"frameSha256":"2748c7339cdeb18c12bc5ecbb9bb6b029de878d790a22c7249d4d6e1978a487f","metrics":{"first-draw-ms":45.086,"frame-ms":2.43,"prepare-ms":29.066,"static-memory-delta-b":2335452},"replay":[{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":"../games/assets/items/sword.png"},{"events":[{"event":"sort:name","id":"inventory/i0/npopup/nsort-options/nsort-0"}],"ok":true,"point":[582.0,233.0]},{"field":"text","id":"inventory/i0/npopup/nsort-direction","ok":true,"value":"Name"},{"field":"image","id":"inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon","ok":true,"value":null}],"status":"ok"}]}],"conformant":true}}}
