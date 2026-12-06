@@ -634,3 +634,12 @@ let ``GH-46 AC-1 caller mutation cannot change an active document`` () =
     let exposed = instance.Document
     typeof<Morph.Core.Document>.GetProperty("name").SetValue(exposed, "mutated again")
     Assert.Equal("stable", instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-1 invalid image slice does not replace the active document`` () =
+    let doc = document "before" 100. 80. (panel 100. 80. [])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let style = { doc.root.style with image = "image.png"; imageSlice = [| 1.; -1.; 1.; 1. |] }
+    let bad = { doc with name = "bad"; root = { doc.root with style = style } }
+    Assert.False(instance.Replace(bad))
+    Assert.Equal("before", instance.Document.name)
