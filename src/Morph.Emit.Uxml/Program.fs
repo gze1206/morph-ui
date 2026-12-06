@@ -179,6 +179,9 @@ module private FileIdentity =
     [<DllImport("libc", EntryPoint = "statx", SetLastError = true)>]
     extern int private linuxStat(int directoryFd, string path, int flags, uint32 mask, LinuxStatx& info)
 
+    [<DllImport("libc", EntryPoint = "syscall", SetLastError = true)>]
+    extern nativeint private linuxStatSyscall(nativeint number, int directoryFd, string path, int flags, uint32 mask, LinuxStatx& info)
+
     [<DllImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)>]
     extern int private macStatX64(string path, MacStat& info)
 
@@ -214,13 +217,27 @@ module private FileIdentity =
         | 2 | 20 -> None // ENOENT, ENOTDIR
         | error -> cannotInspect path error
 
+    let private linuxStatxNumber () =
+        // Linux UAPI numbers for runtimes whose libc does not export statx.
+        match RuntimeInformation.ProcessArchitecture with
+        | Architecture.X64 -> 332n
+        | Architecture.X86 | Architecture.Ppc64le -> 383n
+        | Architecture.Arm | Architecture.Armv6 -> 397n
+        | Architecture.Arm64 | Architecture.LoongArch64 | Architecture.RiscV64 -> 291n
+        | Architecture.S390x -> 379n
+        | arch -> failwithf "File identity is unavailable on Linux %O without libc statx." arch
+
     let tryGet path =
         if OperatingSystem.IsWindows() then windowsIdentity path
         elif OperatingSystem.IsLinux() then
             let currentDirectory = -100 // AT_FDCWD
             let inode = 0x100u // STATX_INO
             let mutable info = LinuxStatx()
-            if linuxStat(currentDirectory, path, 0, inode, &info) <> 0 then missingUnixFile path
+            let result =
+                try nativeint (linuxStat(currentDirectory, path, 0, inode, &info))
+                with :? EntryPointNotFoundException ->
+                    linuxStatSyscall(linuxStatxNumber (), currentDirectory, path, 0, inode, &info)
+            if result <> 0n then missingUnixFile path
             elif info.Mask &&& inode = 0u then failwithf "File identity is unavailable for '%s'." path
             else Some (uint64 info.DeviceMajor, uint64 info.DeviceMinor, info.Inode)
         elif OperatingSystem.IsMacOS() then
