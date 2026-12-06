@@ -299,9 +299,7 @@ test('GH-25 AC-2: rejects a present fallback sentinel and assets outside the ass
   });
 });
 
-test('GH-25 AC-3: measurement contract fixes workloads and requires a predeclared plan', () => {
-  const { sequences } = readFixture('phase2/replay.json');
-  const contract = readFixture('phase2/benchmark.json');
+function assertBenchmark(contract, sequences) {
   assert.deepEqual(contract.planEvidence, {
     planId: 'sha256-of-frozen-plan-bytes',
     freeze: ['plan-id', 'frozen-plan', 'timestamped-freeze-record'],
@@ -336,4 +334,22 @@ test('GH-25 AC-3: measurement contract fixes workloads and requires a predeclare
   ]);
   assert.deepEqual(contract.report, ['unit', 'interval', 'n', 'p50', 'p95', 'raw-samples', 'missing-and-excluded', 'reproduction']);
   assert.deepEqual(contract.decisions, ['adopt', 'defer', 'reject']);
+}
+
+test('GH-25 AC-3: measurement contract fixes workloads and requires a predeclared plan', () => {
+  const { sequences } = readFixture('phase2/replay.json');
+  assertBenchmark(readFixture('phase2/benchmark.json'), sequences);
+});
+
+test('GH-25 AC-3: rejects a swapped replay or a mismatched initial case', () => {
+  const { sequences } = readFixture('phase2/replay.json');
+  const contract = readFixture('phase2/benchmark.json');
+  const reordered = [...sequences];
+  [reordered[1], reordered[2]] = [reordered[2], reordered[1]];
+  const swapped = structuredClone(contract);
+  [swapped.workloads[1].sequence, swapped.workloads[2].sequence] = [swapped.workloads[2].sequence, swapped.workloads[1].sequence];
+  assert.throws(() => assertBenchmark(swapped, reordered), /Workload replay and initial case/);
+
+  const wrongInitial = sequences.map((entry) => entry.id === 'hud-updates' ? { ...entry, initial: 'inventory-100' } : entry);
+  assert.throws(() => assertBenchmark(contract, wrongInitial), /Workload replay and initial case/);
 });
