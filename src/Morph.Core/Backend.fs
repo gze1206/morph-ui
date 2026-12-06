@@ -14,6 +14,8 @@ module internal Validation =
             present item && present item.layout && present item.children
             && not (String.IsNullOrWhiteSpace item.id) && ids.Add item.id
             && List.contains item.kind ["panel"; "grid"; "label"; "button"; "icon"]
+            && (item.kind <> "label" && item.kind <> "button" || not (isNull item.text))
+            && (item.kind <> "icon" || not (isNull item.icon))
             && finite item.layout.x && finite item.layout.y
             && finite item.layout.width && item.layout.width >= 0.
             && finite item.layout.height && item.layout.height >= 0.
