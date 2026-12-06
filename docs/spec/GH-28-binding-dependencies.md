@@ -1,7 +1,7 @@
 ---
 issue: GH-28
 title: 바인딩 의존성 분석과 갱신 경로 검증
-status: in-progress
+status: done
 decisions: []
 ---
 
