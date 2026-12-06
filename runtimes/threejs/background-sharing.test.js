@@ -67,3 +67,22 @@ test('GH-29 AC-3: image fallback and rebinding use the same resolver path in bot
   assert.deepEqual(run(true), ['missing.png', 'fallback.png', 'other.png', 'fallback.png']);
   assert.deepEqual(run(true), run(false));
 });
+
+test('GH-29 AC-1: actual build shares immutable descriptors only when enabled', () => {
+  const doc = flatteningFixture().document;
+  doc.root.style.background = '#12345680';
+  doc.root.children[0].style.background = '#12345680';
+  doc.root.children[0].children[0].style = {background:'#65432180'};
+  function descriptors(shareStaticBackgrounds) {
+    const found = new Map();
+    const ui = buildUil(doc, {shareStaticBackgrounds, onBackgroundDescriptor: (id, descriptor) => found.set(id, descriptor)});
+    ui.dispose();
+    return found;
+  }
+  const on = descriptors(true), off = descriptors(false);
+  assert.equal(on.size, 5);
+  assert.strictEqual(on.get('example'), on.get('example/outer'));
+  assert.notStrictEqual(on.get('example'), on.get('example/outer/inner'));
+  assert.notStrictEqual(off.get('example'), off.get('example/outer'));
+  assert.ok(Object.isFrozen(on.get('example')));
+});
