@@ -8,7 +8,7 @@ const failure = (code, field, cause, nodeId = null) => ({
 });
 const errorCause = error => String(error?.message ?? error);
 
-function validate(document, textEnabled) {
+function validate(document, textEnabled, imagesEnabled) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
     return failure('invalid-document', 'document', 'Document must be an object.');
   }
@@ -18,10 +18,10 @@ function validate(document, textEnabled) {
     function unsupported(node) {
       if (!Array.isArray(node.children)) return failure('invalid-document', 'children', 'Children must be an array.', node.id);
       const field = node.kind === 'icon' ? 'icon'
-        : node.style?.image != null ? 'style.image'
+        : !imagesEnabled && node.style?.image != null ? 'style.image'
         : node.style?.imageSlice != null ? 'style.imageSlice'
         : node.style?.imageTint != null ? 'style.imageTint'
-        : node.bind?.image != null ? 'bind.image'
+        : !imagesEnabled && node.bind?.image != null ? 'bind.image'
         : !textEnabled && ['label', 'button'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
         : !textEnabled && ['label', 'button'].includes(node.kind) && node.text ? 'text'
         : node.events && (node.kind !== 'button' || Object.keys(node.events).some(key => key !== 'click')) ? 'events'
@@ -41,15 +41,16 @@ function validate(document, textEnabled) {
   }
 }
 
-function snapshot(document, textEnabled) {
+function snapshot(document, textEnabled, imagesEnabled) {
   let copy;
   try { copy = structuredClone(document); }
   catch (error) { return failure('invalid-document', 'document', errorCause(error)); }
-  const problem = validate(copy, textEnabled);
+  const problem = validate(copy, textEnabled, imagesEnabled);
   return problem || { ok: true, document: copy };
 }
 
-export function createCanvasBackend(document, { context, required = [], text } = {}) {
+export function createCanvasBackend(document, { context, required = [], text, images = false } = {}) {
+  if (typeof images !== 'boolean') return failure('invalid-host', 'images', 'Images option must be a boolean.');
   let textOptions = null;
   try {
     if (text !== undefined) {
@@ -61,12 +62,13 @@ export function createCanvasBackend(document, { context, required = [], text } =
       textOptions = { host, fontId, fallbackFontId, scale: scale ?? 1 };
     }
   } catch (error) { return failure('invalid-host', 'text', errorCause(error)); }
-  const candidate = snapshot(document, textOptions !== null);
+  const candidate = snapshot(document, textOptions !== null, images);
   if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
   if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
   const supported = new Set(['render', 'pointer', 'keyboard.activate']);
   if (textOptions) supported.add('text');
+  if (images) supported.add('image');
   for (const capability of required) {
     if (!supported.has(capability)) return failure('unsupported-capability', 'capability', String(capability));
   }
@@ -103,13 +105,13 @@ export function createCanvasBackend(document, { context, required = [], text } =
     return node.layout.width * factor;
   };
   const visible = node => node.bind?.visible == null || String(state.get(node.bind.visible)).toLowerCase() !== 'false';
-  class TextFailure {
+  class RenderFailure {
     constructor(diagnostic) { this.diagnostic = diagnostic; }
   }
   const textError = (code, node, cause, severity = 'error') => {
     const result = failure(code, code.startsWith('font-') ? 'font' : 'text', cause, node.id);
     result.diagnostic.severity = severity;
-    throw new TextFailure(result);
+    throw new RenderFailure(result);
   };
   const readiness = (node, fontId) => {
     let status;
@@ -121,6 +123,10 @@ export function createCanvasBackend(document, { context, required = [], text } =
     textError('font-status-failed', node, 'Unknown font status.');
   };
   const textFor = node => node.bind?.text == null ? node.text : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
+  const imageFor = node => {
+    const bound = node.bind?.image == null ? undefined : state.get(node.bind.image);
+    return typeof bound === 'string' && bound.length ? bound : node.style?.image;
+  };
   const frame = () => {
     const nodes = [];
     const visit = (node, parentX, parentY, clip, parentVisible) => {
@@ -168,7 +174,8 @@ export function createCanvasBackend(document, { context, required = [], text } =
         try {
           if (node.style?.clip) { context.beginPath(); context.rect(x, y, actualWidth, height); context.clip(); }
           if (node.style?.background) { context.fillStyle = node.style.background; context.fillRect(x, y, actualWidth, height); }
-          const item = prepared.get(node.id);
+          if (prepared.images.has(node.id)) context.drawImage(prepared.images.get(node.id), x, y, actualWidth, height);
+          const item = prepared.text.get(node.id);
           if (item) {
             if (!readiness(node, item.policy.fontId)) textError('font-failed', node, item.policy.fontId);
             const style = Object.freeze({ color: node.style?.color ?? '#ffffff', textAlign: node.style?.textAlign ?? 'left', verticalAlign: node.style?.verticalAlign ?? 'top' });
@@ -183,7 +190,20 @@ export function createCanvasBackend(document, { context, required = [], text } =
         } finally { context.restore(); }
       }
       try {
-        const prepared = new Map();
+        const prepared = { text: new Map(), images: new Map() };
+        if (images) {
+          for (const item of frame()) {
+            const imageId = imageFor(item.node);
+            if (!item.visible || !imageId) continue;
+            const entry = resourceSlots.get(item.node.id);
+            if (!entry || entry.slot.currentRequestId !== imageId || entry.slot.current === null) {
+              const result = failure('resource-pending', 'image', imageId, item.node.id);
+              result.diagnostic.severity = 'warning';
+              throw new RenderFailure(result);
+            }
+            prepared.images.set(item.node.id, entry.slot.current);
+          }
+        }
         if (textOptions) {
           context.save();
           try { for (const item of frame()) {
@@ -203,7 +223,7 @@ export function createCanvasBackend(document, { context, required = [], text } =
             }
             catch (error) { textError('text-measure-failed', item.node, errorCause(error)); }
             if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) textError('invalid-text-metrics', item.node, 'Measured dimensions must be finite and nonnegative.');
-            prepared.set(item.node.id, { policy, text: textValue, size: Object.freeze({ width, height }) });
+            prepared.text.set(item.node.id, { policy, text: textValue, size: Object.freeze({ width, height }) });
           } } finally { context.restore(); }
         }
         context.save();
@@ -216,7 +236,7 @@ export function createCanvasBackend(document, { context, required = [], text } =
         } finally { context.restore(); }
         return { ok: true };
       } catch (error) {
-        if (error instanceof TextFailure) return error.diagnostic;
+        if (error instanceof RenderFailure) return error.diagnostic;
         return failure('render-failed', 'context', errorCause(error));
       } finally { busy = false; }
     },
@@ -243,7 +263,7 @@ export function createCanvasBackend(document, { context, required = [], text } =
       check();
       busy = true;
       try {
-        const next = snapshot(candidate, textOptions !== null);
+        const next = snapshot(candidate, textOptions !== null, images);
         if (!next.ok) return next;
         clearResources(false);
         active = next.document;
