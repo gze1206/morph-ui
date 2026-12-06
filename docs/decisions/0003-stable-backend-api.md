@@ -1,7 +1,7 @@
 ---
 number: 0003
 title: 최초 배포부터 안정적인 백엔드 공개 API
-status: proposed
+status: accepted
 date: 2026-12-06
 related: ['#46', 'GH-46', '#47', 'GH-47']
 ---

@@ -2,7 +2,7 @@
 issue: GH-46
 title: 런타임·툴타임 백엔드 계약
 author: morph-ui
-status: draft
+status: approved
 decisions: [0002, 0003]
 ---
 

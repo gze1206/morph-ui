@@ -1,7 +1,7 @@
 ---
 number: 0002
 title: 언어 중립 백엔드 계약과 엔진 이식
-status: proposed
+status: accepted
 date: 2026-12-06
 related: ['#46', 'GH-46']
 ---
