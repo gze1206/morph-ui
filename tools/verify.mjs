@@ -54,7 +54,7 @@ if (!hasSdk) {
   record('.NET SDK', 'FAIL', reason ? `${sdkRequired}\n    ${reason}` : sdkRequired);
 }
 
-for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
+for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backend.Standard.Tests']) {
   if (hasSdk) run(project, 'dotnet', ['test', `tests/${project}`, '--disable-build-servers']);
   else record(project, 'SKIP', sdkRequired);
 }
@@ -65,6 +65,8 @@ if (hasSdk) run('Cross-target UIL', process.execPath, ['--test', 'tests/gh-42-ou
 else record('Cross-target UIL', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend', process.execPath, ['--test', 'tests/gh-46-cross-target.test.mjs']);
 else record('Cross-target backend', 'SKIP', sdkRequired);
+if (hasSdk) run('Cross-target backend services', process.execPath, ['--test', 'tests/gh-46-services-cross-target.test.mjs']);
+else record('Cross-target backend services', 'SKIP', sdkRequired);
 
 if (hasSdk) {
   const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);

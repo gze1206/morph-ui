@@ -1,0 +1,607 @@
+module Morph.Core.Backend.Tests
+
+open System
+open Xunit
+open Morph.Core.Backend
+
+type internal TextHost() =
+    let mutable status = FontPending
+    let statuses = Collections.Generic.Dictionary<string, FontStatus>()
+    let measurements = Collections.Generic.List<TextPolicy * string>()
+    let draws = Collections.Generic.List<TextPolicy * string * TextSize>()
+    member _.Status with get () = status and set value = status <- value
+    member _.SetFontStatus(id, value) = statuses[id] <- value
+    member _.Measurements = measurements
+    member _.Draws = draws
+    interface ITextHost with
+        member _.FontStatus(fontId) =
+            match statuses.TryGetValue(fontId) with
+            | true, value -> value
+            | false, _ -> status
+        member _.Measure(policy, text) =
+            measurements.Add(policy, text)
+            { Width = float text.Length * policy.Scale; Height = policy.WrapWidth }
+        member _.Draw(policy, text, size) = draws.Add(policy, text, size)
+
+[<Fact>]
+let ``GH-46 AC-5 prepared text cannot be copied with unmeasured values`` () =
+    let host = TextHost()
+    host.Status <- FontReady
+    let session = TextSession(host, { FontId = "ui"; Scale = 1.; WrapWidth = 20. })
+    let prepared = session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    let preparedType = prepared.GetType()
+    let flags = Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic
+    Assert.False(Microsoft.FSharp.Reflection.FSharpType.IsRecord(preparedType, flags), "Prepared text must not support record copying.")
+    for property in preparedType.GetProperties() do
+        Assert.False(property.CanWrite, property.Name + " must be read-only.")
+
+[<Fact>]
+let ``GH-46 AC-5 text readiness and matching measure draw policy`` () =
+    let host = TextHost()
+    let policy = { FontId = "ui"; Scale = 2.; WrapWidth = 40. }
+    let session = TextSession(host, policy)
+    match session.Measure("hello") with
+    | Error diagnostic -> Assert.Equal("font-pending", diagnostic.Code)
+    | Ok _ -> failwith "Pending font must not measure."
+    Assert.Empty(host.Measurements)
+    match session.Draw("hello") with
+    | Error diagnostic -> Assert.Equal("font-pending", diagnostic.Code)
+    | Ok () -> failwith "Pending font must not draw."
+    Assert.Empty(host.Draws)
+    host.Status <- FontFailed "missing"
+    match session.Draw("hello") with
+    | Error diagnostic -> Assert.Equal("font-failed", diagnostic.Code); Assert.Equal("missing", diagnostic.Cause)
+    | Ok () -> failwith "Failed font must not draw."
+    host.Status <- FontReady
+    let measured = session.Measure("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    session.Draw("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal(2, host.Measurements.Count)
+    Assert.Equal((policy, "hello"), host.Measurements[0])
+    let drawnPolicy, drawnText, drawnSize = host.Draws[0]
+    Assert.Equal(policy, drawnPolicy)
+    Assert.Equal("hello", drawnText)
+    Assert.Equal(measured, drawnSize)
+
+[<Fact>]
+let ``GH-46 AC-5 explicit fallback retains policy for measurement and drawing`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontPending)
+    let policy = { FontId = "primary"; Scale = 1.5; WrapWidth = 80. }
+    let session = TextSession(host, policy, fallbackFontId = "fallback")
+    match session.Draw("hello") with
+    | Error diagnostic -> Assert.Equal("font-pending", diagnostic.Code); Assert.Equal("fallback", diagnostic.Cause)
+    | Ok () -> failwith "Pending fallback must not draw."
+    host.SetFontStatus("fallback", FontReady)
+    session.Draw("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    let measuredPolicy, _ = host.Measurements[0]
+    let drawnPolicy, _, _ = host.Draws[0]
+    Assert.Equal("fallback", measuredPolicy.FontId)
+    Assert.Equal(1.5, measuredPolicy.Scale)
+    Assert.Equal(80., measuredPolicy.WrapWidth)
+    Assert.Equal(measuredPolicy, drawnPolicy)
+
+type internal TestLease() =
+    let mutable releases = 0
+    member _.Releases = releases
+    interface IDisposable with member _.Dispose() = releases <- releases + 1
+
+[<Fact>]
+let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`` () =
+    let doc = Morph.Core.UI.document "resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let primary = resources.Begin("primary", fallbackId = "fallback")
+    Assert.Equal("primary", primary.Id)
+    let fallback =
+        match resources.Complete(primary, ResourceFailure "missing") with
+        | ResourceRetry ticket -> ticket
+        | other -> failwithf "Expected fallback request, got %A" other
+    Assert.Equal("fallback", fallback.Id)
+    let displayed = new TestLease()
+    match resources.Complete(fallback, ResourceSuccess(displayed)) with
+    | ResourceApplied -> ()
+    | other -> failwithf "Expected applied resource, got %A" other
+    let pending = resources.Begin("next")
+    Assert.False(pending.Cancellation.IsCancellationRequested)
+    Assert.True(instance.Replace(doc))
+    Assert.True(pending.Cancellation.IsCancellationRequested)
+    Assert.Equal(1, displayed.Releases)
+    let late = new TestLease()
+    match resources.Complete(pending, ResourceSuccess(late)) with
+    | ResourceIgnored -> ()
+    | other -> failwithf "Expected stale completion to be ignored, got %A" other
+    Assert.Equal(1, late.Releases)
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, displayed.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 failed cancelled and disposed requests report and release owned leases`` () =
+    let doc = Morph.Core.UI.document "resource-states" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let failed = resources.Begin("missing")
+    match resources.Complete(failed, ResourceFailure "not found") with
+    | ResourceRejected diagnostic -> Assert.Equal("resource-failed", diagnostic.Code); Assert.Equal("not found", diagnostic.Cause)
+    | other -> failwithf "Expected failure, got %A" other
+    let cancelled = resources.Begin("cancel")
+    match resources.Cancel() with
+    | ResourceRejected diagnostic -> Assert.Equal("resource-cancelled", diagnostic.Code)
+    | other -> failwithf "Expected cancellation, got %A" other
+    Assert.True(cancelled.Cancellation.IsCancellationRequested)
+    let accepted = resources.Begin("ok")
+    let owned = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(accepted, ResourceSuccess owned))
+    let pending = resources.Begin("pending")
+    (instance :> IDisposable).Dispose()
+    (instance :> IDisposable).Dispose()
+    Assert.True(pending.Cancellation.IsCancellationRequested)
+    Assert.Equal(1, owned.Releases)
+    let late = new TestLease()
+    Assert.Equal(ResourceIgnored, resources.Complete(pending, ResourceSuccess late))
+    Assert.Equal(1, late.Releases)
+    Assert.Throws<ObjectDisposedException>(fun () -> resources.Begin("after") |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-6 cancellation callbacks cannot reenter resource or instance`` () =
+    let doc = Morph.Core.UI.document "reentrant-resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("pending")
+    let mutable resourceError: exn = null
+    let mutable instanceError: exn = null
+    use registration = ticket.Cancellation.Register(Action(fun () ->
+        try resources.Begin("nested") |> ignore with error -> resourceError <- error
+        try instance.SetState("nested", "value") with error -> instanceError <- error))
+    Assert.True(instance.Replace(doc))
+    Assert.IsType<InvalidOperationException>(resourceError) |> ignore
+    Assert.IsType<InvalidOperationException>(instanceError) |> ignore
+    Assert.Null(instance.GetState("nested"))
+
+[<Fact>]
+let ``GH-46 AC-6 late lease release cannot reenter the instance`` () =
+    let doc = Morph.Core.UI.document "late-resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("pending")
+    resources.Cancel() |> ignore
+    let mutable caught: exn = null
+    let mutable released = 0
+    let late =
+        { new IDisposable with
+            member _.Dispose() =
+                released <- released + 1
+                try instance.SetState("nested", "value") with error -> caught <- error }
+    Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess late))
+    Assert.Equal(1, released)
+    Assert.IsType<InvalidOperationException>(caught) |> ignore
+    Assert.Null(instance.GetState("nested"))
+
+type internal ThrowingLease() =
+    let mutable releases = 0
+    member _.Releases = releases
+    interface IDisposable with
+        member _.Dispose() =
+            releases <- releases + 1
+            invalidOp "release failed"
+
+[<Fact>]
+let ``GH-46 AC-6 replacement release failure does not leak incoming lease`` () =
+    let doc = Morph.Core.UI.document "release-failure" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let oldTicket = resources.Begin("old")
+    let oldLease = new ThrowingLease()
+    Assert.Equal(ResourceApplied, resources.Complete(oldTicket, ResourceSuccess oldLease))
+    let newTicket = resources.Begin("new")
+    let newLease = new TestLease()
+    Assert.Throws<InvalidOperationException>(fun () -> resources.Complete(newTicket, ResourceSuccess newLease) |> ignore) |> ignore
+    Assert.Equal(1, oldLease.Releases)
+    Assert.Equal(1, newLease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 duplicate completion cannot release an owned lease twice`` () =
+    let doc = Morph.Core.UI.document "duplicate-result" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("one")
+    let lease = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Equal(0, lease.Releases)
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, lease.Releases)
+    Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Equal(1, lease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 independent slots load concurrently and release on instance exit`` () =
+    let doc = Morph.Core.UI.document "two-resources" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let left = instance.ResourcesFor("left")
+    let right = instance.ResourcesFor("right")
+    Assert.Same(left, instance.ResourcesFor("left"))
+    let leftTicket = left.Begin("left.png")
+    let rightTicket = right.Begin("right.png")
+    Assert.False(leftTicket.Cancellation.IsCancellationRequested)
+    Assert.False(rightTicket.Cancellation.IsCancellationRequested)
+    let leftLease = new TestLease()
+    let rightLease = new TestLease()
+    Assert.Equal(ResourceApplied, right.Complete(rightTicket, ResourceSuccess rightLease))
+    Assert.Equal(ResourceApplied, left.Complete(leftTicket, ResourceSuccess leftLease))
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, leftLease.Releases)
+    Assert.Equal(1, rightLease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-7 unsupported version and required capability return structured errors`` () =
+    let doc = Morph.Core.UI.document "capability" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = MemoryBackend()
+    match backend.TryCreate({ doc with version = 99 }, [||]) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Equal("error", diagnostic.Severity)
+        Assert.Equal("version", diagnostic.Field)
+        Assert.Equal("99", diagnostic.Cause)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
+    match backend.TryCreate(doc, [| "render"; "unsupported-feature" |]) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-capability", diagnostic.Code)
+        Assert.Equal("capability", diagnostic.Field)
+        Assert.Equal("unsupported-feature", diagnostic.Cause)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing required capability must fail."
+    match backend.TryCreate(doc, [| "render"; "pointer" |]) with
+    | Ok instance -> (instance :> IDisposable).Dispose()
+    | Error error -> failwith error.Code
+
+[<Fact>]
+let ``GH-46 AC-7 disabled diagnostic sink does not allocate`` () =
+    let diagnostic = { Code = "unsupported"; Severity = "error"; NodeId = "node"; Field = "field"; Cause = "reason" }
+    let disabled: IDiagnosticSink = null
+    for _ = 1 to 1000 do Diagnostics.report disabled diagnostic
+    let before = GC.GetAllocatedBytesForCurrentThread()
+    for _ = 1 to 10000 do Diagnostics.report disabled diagnostic
+    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+    Assert.Equal(0L, allocated)
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    Diagnostics.report sink diagnostic
+    Assert.Single(seen) |> ignore
+    Assert.Equal("unsupported", seen[0].Code)
+
+[<Fact>]
+let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` () =
+    let doc = Morph.Core.UI.document "artifact" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let env = { Target = "memory" }
+    let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
+    let first = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    let second = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    Assert.Equal(1, first.Length)
+    Assert.Equal("document.uil.json", first[0].Path)
+    Assert.True((first[0].Bytes = second[0].Bytes))
+    first[0].Bytes[0] <- 0uy
+    let again = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    Assert.True((again[0].Bytes = second[0].Bytes))
+    let collision =
+        { new IArtifactEmitter with
+            member _.Emit(_, _) = Ok [| { Path = "same.txt"; Bytes = [| 1uy |] }; { Path = "same.txt"; Bytes = [| 2uy |] } |] }
+    match Tooling.emit collision doc env with
+    | Error diagnostic -> Assert.Equal("artifact-collision", diagnostic.Code); Assert.Equal("same.txt", diagnostic.Cause)
+    | Ok _ -> failwith "Collision must not return partial artifacts."
+
+[<Fact>]
+let ``GH-46 AC-8 artifact file and descendant paths conflict regardless of case`` () =
+    let doc = Morph.Core.UI.document "artifact-conflict" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let env = { Target = "memory" }
+    let collision =
+        { new IArtifactEmitter with
+            member _.Emit(_, _) = Ok [| { Path = "Dir/file.txt"; Bytes = [| 1uy |] }; { Path = "dir"; Bytes = [| 2uy |] } |] }
+    match Tooling.emit collision doc env with
+    | Error diagnostic -> Assert.Equal("artifact-collision", diagnostic.Code)
+    | Ok _ -> failwith "A file and its descendant cannot be published together."
+
+[<Fact>]
+let ``GH-46 AC-5 invalid host text metrics are diagnosed before drawing`` () =
+    let mutable draws = 0
+    let host =
+        { new ITextHost with
+            member _.FontStatus(_) = FontReady
+            member _.Measure(_, _) = { Width = Double.NaN; Height = 10. }
+            member _.Draw(_, _, _) = draws <- draws + 1 }
+    let policy = { FontId = "ui"; Scale = 1.; WrapWidth = 40. }
+    let session = TextSession(host, policy)
+    match session.Measure("text") with
+    | Error diagnostic -> Assert.Equal("invalid-text-metrics", diagnostic.Code)
+    | Ok _ -> failwith "Invalid measurement must be rejected."
+    match session.Draw("text") with
+    | Error diagnostic -> Assert.Equal("invalid-text-metrics", diagnostic.Code)
+    | Ok () -> failwith "Invalid measurement must not be drawn."
+    Assert.Equal(0, draws)
+
+[<Fact>]
+let ``GH-46 AC-8 invalid paths failures and artifact order are explicit`` () =
+    let doc = Morph.Core.UI.document "tool-errors" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let env = { Target = "memory" }
+    for path in [ "../outside"; "/absolute"; "a\\b"; "C:/absolute"; "a//b" ] do
+        let emitter = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = path; Bytes = [||] } |] }
+        match Tooling.emit emitter doc env with
+        | Error diagnostic -> Assert.Equal("invalid-artifact-path", diagnostic.Code)
+        | Ok _ -> failwithf "Path must be rejected: %s" path
+    let throws = { new IArtifactEmitter with member _.Emit(_, _) = failwith "emit failed" }
+    match Tooling.emit throws doc env with
+    | Error diagnostic -> Assert.Equal("emitter-failed", diagnostic.Code); Assert.Equal("emit failed", diagnostic.Cause)
+    | Ok _ -> failwith "Emitter failure must not publish partial output."
+    let unordered = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = "z.txt"; Bytes = [| 2uy |] }; { Path = "a.txt"; Bytes = [| 1uy |] } |] }
+    let output = Tooling.emit unordered doc env |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal<string>([| "a.txt"; "z.txt" |], output |> Array.map (fun artifact -> artifact.Path))
+
+[<Fact>]
+let ``GH-46 AC-5 prepared text preserves measured font across readiness changes`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontReady)
+    host.SetFontStatus("fallback", FontReady)
+    let policy = { FontId = "primary"; Scale = 2.; WrapWidth = 40. }
+    let session = TextSession(host, policy, fallbackFontId = "fallback")
+    let prepared = session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal(1, host.Measurements.Count)
+    host.SetFontStatus("primary", FontFailed "gone")
+    match session.DrawPrepared(prepared) with
+    | Error diagnostic -> Assert.Equal("font-failed", diagnostic.Code)
+    | Ok () -> failwith "A prepared layout must not silently switch fonts."
+    Assert.Empty(host.Draws)
+    host.SetFontStatus("primary", FontReady)
+    session.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal(1, host.Measurements.Count)
+    let drawnPolicy, _, drawnSize = host.Draws[0]
+    Assert.Equal("primary", drawnPolicy.FontId)
+    Assert.Equal(prepared.Size, drawnSize)
+    let other = TextSession(host, policy)
+    Assert.Throws<ArgumentException>(fun () -> other.DrawPrepared(prepared) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 host text failures return structured errors`` () =
+    let policy = { FontId = "ui"; Scale = 1.; WrapWidth = 40. }
+    let host failure =
+        { new ITextHost with
+            member _.FontStatus(_) = if failure = "status" then failwith "status failed" else FontReady
+            member _.Measure(_, _) = if failure = "measure" then failwith "measure failed" else { Width = 10.; Height = 10. }
+            member _.Draw(_, _, _) = if failure = "draw" then failwith "draw failed" }
+    for failure, expected in [ "status", "font-status-failed"; "measure", "text-measure-failed"; "draw", "text-draw-failed" ] do
+        let session = TextSession(host failure, policy)
+        match session.Draw("text") with
+        | Error diagnostic -> Assert.Equal(expected, diagnostic.Code); Assert.Equal("error", diagnostic.Severity)
+        | Ok () -> failwithf "Host %s failure must be reported." failure
+
+[<Fact>]
+let ``GH-46 AC-6 producer cancellation signals token and idle cancellation is a no-op`` () =
+    let doc = Morph.Core.UI.document "cancel-result" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("one")
+    match resources.Complete(ticket, ResourceCancelled) with
+    | ResourceRejected diagnostic -> Assert.Equal("resource-cancelled", diagnostic.Code)
+    | other -> failwithf "Expected cancellation, got %A" other
+    Assert.True(ticket.Cancellation.IsCancellationRequested)
+    Assert.Equal(ResourceIgnored, resources.Cancel())
+
+[<Fact>]
+let ``GH-46 AC-6 active fallback remains available until replacement`` () =
+    let doc = Morph.Core.UI.document "resource-view" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let primary = resources.Begin("primary", fallbackId = "fallback")
+    let retry = match resources.Complete(primary, ResourceFailure "missing") with ResourceRetry ticket -> ticket | _ -> failwith "Expected fallback."
+    let lease = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(retry, ResourceSuccess lease))
+    Assert.Equal("fallback", resources.CurrentId)
+    Assert.Same(lease, resources.Current.Value)
+    let failed = resources.Begin("other")
+    match resources.Complete(failed, ResourceFailure "missing") with ResourceRejected _ -> () | _ -> failwith "Expected failure."
+    Assert.Same(lease, resources.Current.Value)
+    Assert.True(instance.Replace(doc))
+    Assert.True(resources.Current.IsNone)
+    Assert.Null(resources.CurrentId)
+    Assert.Equal(1, lease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 invalid completion leaves pending request intact`` () =
+    let doc = Morph.Core.UI.document "invalid-result" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("image")
+    Assert.Throws<ArgumentNullException>(fun () -> resources.Complete(ticket, ResourceSuccess null) |> ignore) |> ignore
+    Assert.False(ticket.Cancellation.IsCancellationRequested)
+    let lease = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Same(lease, resources.Current.Value)
+
+[<Fact>]
+let ``GH-46 AC-6 background completion is marshalled before ownership transfer`` () =
+    let doc = Morph.Core.UI.document "async" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("image")
+    let lease = new TestLease()
+    let mutable caught: exn = null
+    let worker = Threading.Thread(Threading.ThreadStart(fun () ->
+        try resources.Complete(ticket, ResourceSuccess lease) |> ignore with error -> caught <- error))
+    worker.Start()
+    worker.Join()
+    Assert.IsType<InvalidOperationException>(caught) |> ignore
+    Assert.Equal(0, lease.Releases)
+    Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, lease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 one throwing slot does not prevent other releases`` () =
+    let doc = Morph.Core.UI.document "release-all" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let bad = instance.ResourcesFor("bad")
+    let good = instance.ResourcesFor("good")
+    let badLease = new ThrowingLease()
+    let goodLease = new TestLease()
+    Assert.Equal(ResourceApplied, bad.Complete(bad.Begin("bad"), ResourceSuccess badLease))
+    Assert.Equal(ResourceApplied, good.Complete(good.Begin("good"), ResourceSuccess goodLease))
+    Assert.Throws<AggregateException>(fun () -> (instance :> IDisposable).Dispose()) |> ignore
+    Assert.Equal(1, badLease.Releases)
+    Assert.Equal(1, goodLease.Releases)
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, badLease.Releases)
+    Assert.Equal(1, goodLease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-7 creation reports diagnostics to optional sink and caller`` () =
+    let doc = Morph.Core.UI.document "diagnostics" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    let backend = MemoryBackend()
+    match backend.TryCreate({ doc with version = 99 }, [||], diagnosticSink = sink) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Single(seen) |> ignore
+        Assert.Equal(diagnostic, seen[0])
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
+
+[<Fact>]
+let ``GH-46 AC-7 failing sink cannot hide creation error`` () =
+    let doc = Morph.Core.UI.document "sink-error" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let sink = { new IDiagnosticSink with member _.Emit(_) = failwith "sink failed" }
+    match MemoryBackend().TryCreate({ doc with version = 99 }, [||], diagnosticSink = sink) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Contains("99", diagnostic.Cause)
+        Assert.Contains("sink failed", diagnostic.Cause)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
+
+[<Fact>]
+let ``GH-46 AC-5 text host is borrowed and shares instance lifecycle`` () =
+    let doc = Morph.Core.UI.document "text-owner" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let mutable hostDisposed = false
+    let host =
+        { new ITextHost with
+            member _.FontStatus(_) = FontReady
+            member _.Measure(_, _) =
+                instance.SetState("nested", "value")
+                { Width = 10.; Height = 10. }
+            member _.Draw(_, _, _) = ()
+          interface IDisposable with
+            member _.Dispose() = hostDisposed <- true }
+    let policy = { FontId = "ui"; Scale = 1.; WrapWidth = 40. }
+    let text = instance.CreateTextSession(host, policy)
+    match text.Prepare("hello") with
+    | Error diagnostic -> Assert.Equal("text-measure-failed", diagnostic.Code)
+    | Ok _ -> failwith "Reentrant host call must be rejected."
+    Assert.Null(instance.GetState("nested"))
+    (instance :> IDisposable).Dispose()
+    Assert.False(hostDisposed)
+    Assert.Throws<ObjectDisposedException>(fun () -> text.Prepare("hello") |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 text sessions expire on valid document replacement`` () =
+    let doc = Morph.Core.UI.document "text-generation" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let host = TextHost()
+    host.Status <- FontReady
+    let text = instance.CreateTextSession(host, { FontId = "ui"; Scale = 1.; WrapWidth = 40. })
+    let prepared = text.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.False(instance.Replace({ doc with version = 99 }))
+    text.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.True(instance.Replace(doc))
+    Assert.Throws<InvalidOperationException>(fun () -> text.DrawPrepared(prepared) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 empty explicit font fallback is rejected`` () =
+    let host = TextHost()
+    let policy = { FontId = "primary"; Scale = 1.; WrapWidth = 40. }
+    Assert.Throws<ArgumentException>(fun () -> TextSession(host, policy, fallbackFontId = "") |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 frame text uses host font scale and wrap policy`` () =
+    let label = Morph.Core.UI.label 40. 20. "" |> Morph.Core.UI.named "caption" |> Morph.Core.UI.bindText "Gold {gold}"
+    let doc = Morph.Core.UI.document "text-frame" 100. 80. (Morph.Core.UI.panel 100. 80. [label])
+    use instance = MemoryBackend().Create(doc)
+    instance.SetState("gold", "7")
+    let sink = MemoryRenderSink()
+    instance.SubmitFrame(sink :> IRenderSink)
+    let caption = sink.Snapshot()[1]
+    let host = TextHost()
+    host.Status <- FontReady
+    let policy = { FontId = "ui"; Scale = 1.5; WrapWidth = caption.Width }
+    let text = instance.CreateTextSession(host, policy)
+    let prepared = text.Prepare(caption.Text) |> Result.defaultWith (fun error -> failwith error.Code)
+    text.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    let drawnPolicy, drawnText, drawnSize = host.Draws[0]
+    Assert.Equal("Gold 7", drawnText)
+    Assert.Equal(policy, drawnPolicy)
+    Assert.Equal(prepared.Size, drawnSize)
+
+[<Fact>]
+let ``GH-46 AC-7 invalid node diagnostic identifies the node and field`` () =
+    let child = Morph.Core.UI.label 10. 10. "ok" |> Morph.Core.UI.named "caption"
+    let doc = Morph.Core.UI.document "invalid-node" 100. 80. (Morph.Core.UI.panel 100. 80. [child])
+    let badChild = { doc.root.children.Head with text = null }
+    let invalid = { doc with root = { doc.root with children = [badChild] } }
+    match MemoryBackend().TryCreate(invalid, [||]) with
+    | Error diagnostic ->
+        Assert.Equal("invalid-document", diagnostic.Code)
+        Assert.Equal(badChild.id, diagnostic.NodeId)
+        Assert.Equal("text", diagnostic.Field)
+        Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing text must be rejected."
+
+[<Fact>]
+let ``GH-46 AC-7 invalid style and duplicate ID diagnostics identify fields`` () =
+    let doc = Morph.Core.UI.document "diagnostic-fields" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.label 10. 10. "ok"])
+    let style = { doc.root.style with background = "red" }
+    let invalidStyle = { doc with root = { doc.root with style = style } }
+    match MemoryBackend().TryCreate(invalidStyle, [||]) with
+    | Error diagnostic -> Assert.Equal(doc.root.id, diagnostic.NodeId); Assert.Equal("style.background", diagnostic.Field)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Invalid color must be rejected."
+    let duplicate = { doc with root = { doc.root with children = [{ doc.root.children.Head with id = doc.root.id }] } }
+    match MemoryBackend().TryCreate(duplicate, [||]) with
+    | Error diagnostic -> Assert.Equal(doc.root.id, diagnostic.NodeId); Assert.Equal("id", diagnostic.Field)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Duplicate ID must be rejected."
+
+[<Fact>]
+let ``GH-46 AC-7 replacement reports invalid document and preserves active document`` () =
+    let doc = Morph.Core.UI.document "active" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(diagnostic) = seen.Add(diagnostic) }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    Assert.False(instance.Replace({ doc with version = 99 }))
+    Assert.Equal("active", instance.Document.name)
+    Assert.Single(seen) |> ignore
+    Assert.Equal("unsupported-version", seen[0].Code)
+    Assert.Equal("version", seen[0].Field)
+    Assert.Equal("99", seen[0].Cause)
+
+[<Fact>]
+let ``GH-46 AC-7 replacement returns diagnostic even without a working sink`` () =
+    let doc = Morph.Core.UI.document "active" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let sink = { new IDiagnosticSink with member _.Emit(_) = failwith "sink failed" }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    match instance.TryReplace({ doc with version = 99 }) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Equal("version", diagnostic.Field)
+        Assert.Contains("99", diagnostic.Cause)
+        Assert.Contains("sink failed", diagnostic.Cause)
+    | Ok () -> failwith "Invalid replacement must fail."
+    Assert.Equal("active", instance.Document.name)
+    use noSink = MemoryBackend().Create(doc)
+    match noSink.TryReplace({ doc with name = null }) with
+    | Error diagnostic -> Assert.Equal("name", diagnostic.Field); Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+    | Ok () -> failwith "Invalid replacement must return a diagnostic."
+
+[<Fact>]
+let ``GH-46 AC-7 boolean replacement retains diagnostic without sink`` () =
+    let doc = Morph.Core.UI.document "active" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    Assert.False(instance.Replace({ doc with version = 99 }))
+    match instance.LastDiagnostic with
+    | Some error -> Assert.Equal("unsupported-version", error.Code); Assert.Equal("version", error.Field); Assert.Equal("99", error.Cause)
+    | None -> failwith "Failed replacement must retain its diagnostic."
+    Assert.True(instance.Replace(doc))
+    Assert.True(instance.LastDiagnostic.IsNone, "Successful replacement clears the last diagnostic.")

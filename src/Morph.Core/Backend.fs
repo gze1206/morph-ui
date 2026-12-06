@@ -4,38 +4,57 @@ open System
 open System.Threading
 open Morph.Core
 
-// Preliminary checks; full UIL validation and structured diagnostics are still pending.
+// Validation reports the first known invalid field without changing the document.
 module internal Validation =
-    let valid (document: Document) =
-        let present value = not (obj.ReferenceEquals(value, null))
-        let finite value = Double.IsFinite value
-        let ids = System.Collections.Generic.HashSet<string>()
-        let validColor (value: string) =
-            isNull value ||
-            ((value.Length = 7 || value.Length = 9) && value[0] = '#' &&
-                value.AsSpan(1).ToString() |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-        let validStyle (style: Style) =
-            not (present style) ||
-            (validColor style.background && validColor style.color && validColor style.imageTint
-             && (isNull style.textAlign || List.contains style.textAlign ["left"; "center"; "right"])
-             && (isNull style.verticalAlign || List.contains style.verticalAlign ["top"; "middle"; "bottom"])
-             && (not style.fontSize.HasValue || (finite style.fontSize.Value && style.fontSize.Value > 0.))
-             && (isNull style.imageSlice || (style.imageSlice.Length = 4 && style.imageSlice |> Array.forall (fun n -> finite n && n >= 0. && n <= float Int32.MaxValue && Math.Floor(n) = n))))
-        let rec node (item: Node) =
-            present item && present item.layout && present item.children
-            && not (String.IsNullOrEmpty item.id) && ids.Add item.id
-            && List.contains item.kind ["panel"; "grid"; "label"; "button"; "icon"]
-            && (item.kind <> "label" && item.kind <> "button" || not (isNull item.text))
-            && (item.kind <> "icon" || not (isNull item.icon))
-            && validStyle item.style
-            && finite item.layout.x && finite item.layout.y
-            && finite item.layout.width && item.layout.width >= 0.
-            && finite item.layout.height && item.layout.height >= 0.
-            && List.forall node item.children
-        present document && document.version = 1 && not (isNull document.name) && present document.viewport
-        && finite document.viewport.width && document.viewport.width > 0.
-        && finite document.viewport.height && document.viewport.height > 0.
-        && present document.root && document.root.kind = "panel" && node document.root
+    let private present value = not (obj.ReferenceEquals(value, null))
+    let private finite value = Double.IsFinite value
+    let private issue node field cause : ServiceDiagnostic option =
+        Some { Code = "invalid-document"; Severity = "error"; NodeId = node; Field = field; Cause = cause }
+    let private validColor (value: string) =
+        isNull value ||
+        ((value.Length = 7 || value.Length = 9) && value[0] = '#' &&
+            value.AsSpan(1).ToString() |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+    let private styleIssue id (style: Style) =
+        if not (present style) then None
+        elif not (validColor style.background) then issue id "style.background" "Invalid color."
+        elif not (validColor style.color) then issue id "style.color" "Invalid color."
+        elif not (validColor style.imageTint) then issue id "style.imageTint" "Invalid color."
+        elif not (isNull style.textAlign) && not (List.contains style.textAlign ["left"; "center"; "right"]) then issue id "style.textAlign" "Invalid alignment."
+        elif not (isNull style.verticalAlign) && not (List.contains style.verticalAlign ["top"; "middle"; "bottom"]) then issue id "style.verticalAlign" "Invalid alignment."
+        elif style.fontSize.HasValue && (not (finite style.fontSize.Value) || style.fontSize.Value <= 0.) then issue id "style.fontSize" "Font size must be finite and positive."
+        elif not (isNull style.imageSlice) && (style.imageSlice.Length <> 4 || not (style.imageSlice |> Array.forall (fun n -> finite n && n >= 0. && n <= float Int32.MaxValue && Math.Floor(n) = n))) then issue id "style.imageSlice" "Image slice must contain four nonnegative integers."
+        else None
+    let diagnose (document: Document) =
+        if not (present document) then issue null "document" "Document is null."
+        elif document.version <> 1 then
+            Some { Code = "unsupported-version"; Severity = "error"; NodeId = null; Field = "version"; Cause = document.version.ToString(Globalization.CultureInfo.InvariantCulture) }
+        elif isNull document.name then issue null "name" "Document name is required."
+        elif not (present document.viewport) then issue null "viewport" "Viewport is required."
+        elif not (finite document.viewport.width) || document.viewport.width <= 0. then issue null "viewport.width" "Viewport width must be finite and positive."
+        elif not (finite document.viewport.height) || document.viewport.height <= 0. then issue null "viewport.height" "Viewport height must be finite and positive."
+        elif not (present document.root) then issue null "root" "Root is required."
+        elif document.root.kind <> "panel" then issue document.root.id "kind" "Root must be a panel."
+        else
+            let ids = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            let rec node (item: Node) =
+                if not (present item) then issue null "node" "Node is null."
+                elif not (present item.layout) then issue item.id "layout" "Layout is required."
+                elif not (present item.children) then issue item.id "children" "Children are required."
+                elif String.IsNullOrEmpty(item.id) then issue item.id "id" "Node ID is required."
+                elif not (ids.Add(item.id)) then issue item.id "id" "Node ID must be unique."
+                elif not (List.contains item.kind ["panel"; "grid"; "label"; "button"; "icon"]) then issue item.id "kind" "Unsupported node kind."
+                elif (item.kind = "label" || item.kind = "button") && isNull item.text then issue item.id "text" "Text is required."
+                elif item.kind = "icon" && isNull item.icon then issue item.id "icon" "Icon is required."
+                elif not (finite item.layout.x) then issue item.id "layout.x" "Coordinate must be finite."
+                elif not (finite item.layout.y) then issue item.id "layout.y" "Coordinate must be finite."
+                elif not (finite item.layout.width) || item.layout.width < 0. then issue item.id "layout.width" "Width must be finite and nonnegative."
+                elif not (finite item.layout.height) || item.layout.height < 0. then issue item.id "layout.height" "Height must be finite and nonnegative."
+                else
+                    match styleIssue item.id item.style with
+                    | Some error -> Some error
+                    | None -> item.children |> List.tryPick node
+            node document.root
+    let valid document = diagnose document |> Option.isNone
 // UIL records are mutable from C#; instance snapshots must not alias caller data.
 module internal Snapshot =
     let copyOptional (value: 'a) (copy: 'a -> 'a) =
@@ -170,10 +189,7 @@ type internal MemoryRenderSink() =
 [<Struct>]
 type internal UiEvent = { Id: string; Event: string }
 
-[<Struct>]
-type internal InputDiagnostic = { Code: string; Severity: string; NodeId: string; Field: string; Cause: string }
-
-type internal InputResult = Handled of UiEvent option | Unsupported of InputDiagnostic
+type internal InputResult = Handled of UiEvent option | Unsupported of ServiceDiagnostic
 
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
@@ -203,33 +219,60 @@ module internal NodeIndex =
             for child in item.children do visit child
         visit document.root
         indices, nodes.ToArray()
-type internal MemoryInstance(initial: Document) =
+type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink) =
     let ownerThread = Thread.CurrentThread.ManagedThreadId
     let identity = obj()
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
     let mutable values: string array = Array.empty
+    let gate = CallbackGate()
+    let lifetime = InstanceLifetime(gate)
+    let resources = new ResourceSession(gate)
+    let resourceSlots = System.Collections.Generic.Dictionary<string, ResourceSession>(StringComparer.Ordinal)
     let mutable generation = 0L
     let mutable focusedId: string = null
+    let mutable lastDiagnostic: ServiceDiagnostic option = None
     let mutable active = Snapshot.document initial
     let mutable nodeIndices, nodeValues = NodeIndex.create active
     let mutable disposed = false
-    let mutable inCallback = false
     let check () =
         if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
         if disposed then raise (ObjectDisposedException("MemoryInstance"))
-        if inCallback then invalidOp "Reentrant calls are not supported."
+        gate.Check()
     let checkKey (key: StateKey) =
         if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
             invalidArg "key" "State key is stale or belongs to another instance."
+    let resetResources dispose =
+        let failures = System.Collections.Generic.List<exn>()
+        let apply (resource: ResourceSession) =
+            try
+                if dispose then (resource :> IDisposable).Dispose() else resource.Reset()
+            with error -> failures.Add(error)
+        apply resources
+        for slot in resourceSlots.Values do apply slot
+        if failures.Count > 0 then raise (AggregateException(failures))
+    member _.CreateTextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
+        check ()
+        TextSession(host, policy, ?fallbackFontId = fallbackFontId, lifetime = lifetime)
+    member _.ResourcesFor(slot: string) =
+        check ()
+        if String.IsNullOrEmpty(slot) then invalidArg "slot" "Resource slot is required."
+        let mutable resource = Unchecked.defaultof<ResourceSession>
+        if not (resourceSlots.TryGetValue(slot, &resource)) then
+            resource <- new ResourceSession(gate)
+            resourceSlots.Add(slot, resource)
+        resource
+    member _.Resources =
+        check ()
+        resources
     member _.SubmitFrame(sink: IRenderSink) =
         check ()
         if obj.ReferenceEquals(sink, null) then nullArg "sink"
         let frame = Frame.build active indices values
         let commands = Array.zeroCreate<DrawCommand> frame.Length
         for i = 0 to frame.Length - 1 do commands[i] <- DrawCommand(i, frame[i])
-        inCallback <- true
+        gate.Enter()
         try sink.Submit(ReadOnlySpan<DrawCommand>(commands))
-        finally inCallback <- false
+        finally gate.Exit()
     member _.SnapshotFrame() =
         check ()
         Frame.build active indices values
@@ -268,6 +311,9 @@ type internal MemoryInstance(initial: Document) =
     member _.Document =
         check ()
         Snapshot.document active
+    member _.LastDiagnostic =
+        check ()
+        lastDiagnostic
     member _.ResolveNode(id: string) =
         check ()
         if isNull id then nullArg "id"
@@ -304,26 +350,72 @@ type internal MemoryInstance(initial: Document) =
         check ()
         let mutable index = 0
         if indices.TryGetValue(key, &index) then values[index] else null
-    member _.Replace(document: Document) =
+    member _.TryReplace(document: Document) =
         check ()
-        if not (Validation.valid document) then false
-        else
+        match Validation.diagnose document with
+        | Some diagnostic ->
+            let reported =
+                try
+                    if diagnosticSink.IsSome then
+                        gate.Enter()
+                        try Diagnostics.report diagnosticSink.Value diagnostic
+                        finally gate.Exit()
+                    diagnostic
+                with error -> { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
+            lastDiagnostic <- Some reported
+            Error reported
+        | None ->
             let candidate = Snapshot.document document
             let newIndices, newValues = NodeIndex.create candidate
+            resetResources false
             active <- candidate
             nodeIndices <- newIndices
             nodeValues <- newValues
             focusedId <- null
             generation <- generation + 1L
-            true
+            lifetime.Invalidate()
+            lastDiagnostic <- None
+            Ok ()
+    member this.Replace(document: Document) =
+        match this.TryReplace(document) with Ok () -> true | Error _ -> false
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
-            if inCallback then invalidOp "Reentrant calls are not supported."
+            gate.Check()
             focusedId <- null
             disposed <- true
+            lifetime.MarkDisposed()
+            resetResources true
 
 type internal MemoryBackend() =
-    member _.Create(document: Document) =
-        if not (Validation.valid document) then invalidArg "document" "Invalid or unsupported document."
-        new MemoryInstance(document)
+    member _.TryCreate(document: Document, required: string array, ?diagnosticSink: IDiagnosticSink) =
+        let sink = defaultArg diagnosticSink null
+        let fail (diagnostic: ServiceDiagnostic) : Result<MemoryInstance, ServiceDiagnostic> =
+            try
+                Diagnostics.report sink diagnostic
+                Error diagnostic
+            with error ->
+                Error { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
+        let error code field cause =
+            fail { Code = code; Severity = "error"; NodeId = null; Field = field; Cause = cause }
+        if obj.ReferenceEquals(document, null) then error "invalid-document" "document" "Document is null."
+        elif document.version <> 1 then error "unsupported-version" "version" (document.version.ToString(Globalization.CultureInfo.InvariantCulture))
+        elif not (Validation.valid document) then
+            match Validation.diagnose document with
+            | Some diagnostic -> fail diagnostic
+            | None -> error "invalid-document" "document" "Document does not satisfy UIL v1."
+        elif isNull required then error "invalid-capabilities" "capability" "Required capabilities are null."
+        else
+            let mutable missing = null
+            let mutable i = 0
+            while i < required.Length && isNull missing do
+                let capability = required[i]
+                if capability <> "render" && capability <> "pointer" && capability <> "keyboard.activate" then
+                    missing <- if isNull capability then "<null>" else capability
+                i <- i + 1
+            if not (isNull missing) then error "unsupported-capability" "capability" missing
+            else Ok (new MemoryInstance(document, ?diagnosticSink = diagnosticSink))
+    member this.Create(document: Document) =
+        match this.TryCreate(document, Array.empty) with
+        | Ok instance -> instance
+        | Error diagnostic -> invalidArg "document" diagnostic.Code

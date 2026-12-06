@@ -1,0 +1,248 @@
+namespace Morph.Core.Backend
+
+open System
+
+// Internal service experiments; public contracts are settled after engine prototypes.
+[<Struct>]
+type internal TextPolicy = { FontId: string; Scale: float; WrapWidth: float }
+[<Struct>]
+type internal TextSize = { Width: float; Height: float }
+type internal FontStatus = FontPending | FontReady | FontFailed of string
+[<Struct>]
+type internal ServiceDiagnostic = { Code: string; Severity: string; NodeId: string; Field: string; Cause: string }
+
+[<AllowNullLiteral>]
+type internal IDiagnosticSink =
+    abstract Emit: ServiceDiagnostic -> unit
+
+module internal Diagnostics =
+    let report (sink: IDiagnosticSink) (diagnostic: ServiceDiagnostic) =
+        if not (obj.ReferenceEquals(sink, null)) then sink.Emit(diagnostic)
+type internal ITextHost =
+    abstract FontStatus: string -> FontStatus
+    abstract Measure: TextPolicy * string -> TextSize
+    abstract Draw: TextPolicy * string * TextSize -> unit
+
+type internal CallbackGate() =
+    let mutable entered = false
+    member _.Check() = if entered then invalidOp "Reentrant calls are not supported."
+    member this.Enter() = this.Check(); entered <- true
+    member _.Exit() = entered <- false
+type internal InstanceLifetime(gate: CallbackGate) =
+    let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
+    let mutable disposed = false
+    let mutable generation = 0L
+    member _.Generation = generation
+    member _.Invalidate() = generation <- generation + 1L
+    member _.Check() =
+        if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
+        if disposed then raise (ObjectDisposedException("MemoryInstance"))
+        gate.Check()
+    member this.Enter() = this.Check(); gate.Enter()
+    member _.Exit() = gate.Exit()
+    member _.MarkDisposed() = disposed <- true
+[<Sealed>]
+type internal PreparedText(owner: obj, policy: TextPolicy, text: string, size: TextSize) =
+    member _.BelongsTo(candidate: obj) = obj.ReferenceEquals(owner, candidate)
+    member _.Policy = policy
+    member _.Text = text
+    member _.Size = size
+
+type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime) =
+    let identity = obj()
+    let guard = match lifetime with Some value -> value | None -> InstanceLifetime(CallbackGate())
+    let generation = guard.Generation
+    let checkGeneration () =
+        guard.Check()
+        if guard.Generation <> generation then invalidOp "Text session belongs to a previous document."
+    do
+        if obj.ReferenceEquals(host, null) then nullArg "host"
+        if String.IsNullOrEmpty(policy.FontId) then invalidArg "policy" "A font ID is required."
+        if fallbackFontId |> Option.exists String.IsNullOrEmpty then invalidArg "fallbackFontId" "Fallback font ID must not be empty."
+        if not (Double.IsFinite(policy.Scale)) || policy.Scale <= 0. then invalidArg "policy" "Scale must be finite and positive."
+        if not (Double.IsFinite(policy.WrapWidth)) || policy.WrapWidth < 0. then invalidArg "policy" "Wrap width must be finite and nonnegative."
+    let status selected =
+        try
+            guard.Enter()
+            let fontStatus =
+                try host.FontStatus(selected.FontId)
+                finally guard.Exit()
+            match fontStatus with
+            | FontReady -> Ok selected
+            | FontPending -> Error { Code = "font-pending"; Severity = "warning"; NodeId = null; Field = "font"; Cause = selected.FontId }
+            | FontFailed cause -> Error { Code = "font-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = cause }
+        with error -> Error { Code = "font-status-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = error.Message }
+    let readiness () =
+        match status policy, fallbackFontId with
+        | Error error, Some fallback when error.Code = "font-failed" && not (String.IsNullOrEmpty(fallback)) ->
+            status { policy with FontId = fallback }
+        | result, _ -> result
+    let measure selected text =
+        try
+            guard.Enter()
+            let size =
+                try host.Measure(selected, text)
+                finally guard.Exit()
+            if Double.IsFinite(size.Width) && size.Width >= 0. && Double.IsFinite(size.Height) && size.Height >= 0. then Ok size
+            else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
+        with error -> Error { Code = "text-measure-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
+    member _.Prepare(text: string) =
+        checkGeneration ()
+        if isNull text then nullArg "text"
+        match readiness () with
+        | Error error -> Error error
+        | Ok selected ->
+            match measure selected text with
+            | Error error -> Error error
+            | Ok size -> Ok (PreparedText(identity, selected, text, size))
+    member _.DrawPrepared(prepared: PreparedText) =
+        checkGeneration ()
+        if obj.ReferenceEquals(prepared, null) || not (prepared.BelongsTo(identity)) then invalidArg "prepared" "Text belongs to another session."
+        match status prepared.Policy with
+        | Error error -> Error error
+        | Ok selected ->
+            try
+                guard.Enter()
+                try host.Draw(selected, prepared.Text, prepared.Size)
+                finally guard.Exit()
+                Ok ()
+            with error -> Error { Code = "text-draw-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
+    member this.Measure(text: string) =
+        match this.Prepare(text) with
+        | Error error -> Error error
+        | Ok prepared -> Ok prepared.Size
+    member this.Draw(text: string) =
+        match this.Prepare(text) with
+        | Error error -> Error error
+        | Ok prepared -> this.DrawPrepared(prepared)
+[<Struct>]
+type internal ResourceTicket =
+    val internal Owner: obj
+    val internal Revision: int64
+    val Id: string
+    val Cancellation: Threading.CancellationToken
+    new(owner, revision, id, cancellation) = { Owner = owner; Revision = revision; Id = id; Cancellation = cancellation }
+
+type internal ResourceResult = ResourceSuccess of IDisposable | ResourceFailure of string | ResourceCancelled
+
+type internal ResourceCompletion = ResourceApplied | ResourceRetry of ResourceTicket | ResourceRejected of ServiceDiagnostic | ResourceIgnored
+
+type internal ResourceSession(gate: CallbackGate) =
+    let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
+    let owner = obj()
+    let mutable revision = 0L
+    let mutable pending: (ResourceTicket * Threading.CancellationTokenSource * string option) option = None
+    let mutable current: IDisposable option = None
+    let mutable currentId: string = null
+    let released = Runtime.CompilerServices.ConditionalWeakTable<IDisposable, obj>()
+    let mutable disposed = false
+    let checkThread () =
+        if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Resource session must be used on its creating thread."
+        gate.Check()
+    let check () =
+        checkThread ()
+        if disposed then raise (ObjectDisposedException("ResourceSession"))
+    let cancelPending () =
+        match pending with
+        | Some (_, cancellation, _) ->
+            pending <- None
+            gate.Enter()
+            try cancellation.Cancel()
+            finally
+                gate.Exit()
+                cancellation.Dispose()
+        | None -> ()
+    let wasReleased (lease: IDisposable) =
+        let mutable marker = Unchecked.defaultof<obj>
+        released.TryGetValue(lease, &marker)
+    let releaseLease (lease: IDisposable) =
+        if not (wasReleased lease) then
+            released.Add(lease, obj())
+            gate.Enter()
+            try lease.Dispose()
+            finally gate.Exit()
+    let releaseCurrent () =
+        match current with
+        | Some lease ->
+            current <- None
+            currentId <- null
+            releaseLease lease
+        | None -> ()
+    let start id fallback =
+        revision <- revision + 1L
+        let cancellation = new Threading.CancellationTokenSource()
+        let ticket = ResourceTicket(owner, revision, id, cancellation.Token)
+        pending <- Some (ticket, cancellation, fallback)
+        ticket
+    member _.Current =
+        check ()
+        current
+    member _.CurrentId =
+        check ()
+        currentId
+    member _.Begin(id: string, ?fallbackId: string) =
+        check ()
+        if String.IsNullOrEmpty(id) then invalidArg "id" "Resource ID is required."
+        if fallbackId |> Option.exists String.IsNullOrEmpty then invalidArg "fallbackId" "Fallback ID must not be empty."
+        cancelPending ()
+        start id fallbackId
+    member _.Cancel() =
+        check ()
+        match pending with
+        | None -> ResourceIgnored
+        | Some (ticket, _, _) ->
+            cancelPending ()
+            ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
+    member _.Complete(ticket: ResourceTicket, result: ResourceResult) =
+        checkThread ()
+        match result with
+        | ResourceSuccess lease when obj.ReferenceEquals(lease, null) -> nullArg "result"
+        | _ -> ()
+        let currentRequest =
+            match pending with
+            | Some (active, _, _) -> obj.ReferenceEquals(ticket.Owner, owner) && ticket.Revision = active.Revision
+            | None -> false
+        if not currentRequest || disposed then
+            match result, current with
+            | ResourceSuccess lease, Some active when obj.ReferenceEquals(lease, active) -> ()
+            | ResourceSuccess lease, _ when not (obj.ReferenceEquals(lease, null)) -> releaseLease lease
+            | _ -> ()
+            ResourceIgnored
+        else
+            let _, cancellation, fallback = Option.get pending
+            match result with
+            | ResourceSuccess lease when wasReleased lease -> invalidArg "result" "Resource lease was already released."
+            | _ -> ()
+            match result with
+            | ResourceCancelled -> cancelPending ()
+            | _ -> pending <- None; cancellation.Dispose()
+            match result with
+            | ResourceSuccess lease ->
+                match current with
+                | Some old when obj.ReferenceEquals(old, lease) -> ()
+                | _ ->
+                    try releaseCurrent ()
+                    with previousError ->
+                        try releaseLease lease
+                        with newError -> raise (AggregateException(previousError, newError))
+                        reraise ()
+                    current <- Some lease
+                currentId <- ticket.Id
+                ResourceApplied
+            | ResourceFailure cause ->
+                match fallback with
+                | Some id -> ResourceRetry (start id None)
+                | None -> ResourceRejected { Code = "resource-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = cause }
+            | ResourceCancelled ->
+                ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
+    member internal _.Reset() =
+        check ()
+        try cancelPending ()
+        finally releaseCurrent ()
+    interface IDisposable with
+        member _.Dispose() =
+            checkThread ()
+            if not disposed then
+                disposed <- true
+                try cancelPending ()
+                finally releaseCurrent ()
