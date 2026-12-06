@@ -48,6 +48,10 @@ function assertCaseObservations(cases) {
     assert.deepEqual([document.viewport.width, document.viewport.height], entry.viewport, id);
     const nodes = indexNodes(document.root);
     assert.ok(entry.nodes.length >= 3, `Missing representative observations for ${id}`);
+    const ids = new Set(entry.nodes.map((node) => node.id));
+    assert.equal(ids.size, entry.nodes.length, `Duplicate observation in ${id}`);
+    assert.ok(entry.nodes.some(({ children }) => children?.length > 0), `Missing child order for ${id}`);
+    assert.ok(entry.nodes.some(({ style }) => Object.keys(style ?? {}).length > 0), `Missing visual style for ${id}`);
     for (const expected of entry.nodes) {
       const actual = nodes.get(expected.id);
       assert.ok(actual, `Missing node ${expected.id}`);
