@@ -970,3 +970,15 @@ let ``GH-46 AC-1 nonempty whitespace UIL IDs remain valid`` () =
     let valid = { doc with root = { doc.root with id = " " } }
     use instance = Morph.Core.Backend.MemoryBackend().Create(valid)
     Assert.Equal(" ", instance.GetNode(instance.ResolveNode(" ")).Id)
+
+[<Fact>]
+let ``GH-46 AC-1 null document name is rejected on create and replacement`` () =
+    let valid = document "before" 100. 80. (panel 100. 80. [])
+    let invalid = { valid with name = null }
+    let backend = Morph.Core.Backend.MemoryBackend()
+    Assert.Throws<ArgumentException>(fun () -> backend.Create(invalid) |> ignore) |> ignore
+    use instance = backend.Create(valid)
+    instance.SetState("score", "42")
+    Assert.False(instance.Replace(invalid))
+    Assert.Equal("before", instance.Document.name)
+    Assert.Equal("42", instance.GetState("score"))
