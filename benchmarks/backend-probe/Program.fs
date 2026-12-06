@@ -81,10 +81,27 @@ let serviceConformance () =
     let behavior = {| textWidth = prepared.Size.Width; draws = host.Draws; releases = lease.Releases; unsupported = unsupported; path = artifacts[0].Path; bytes = Convert.ToBase64String(artifacts[0].Bytes) |}
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize({| framework = framework.FrameworkName; behavior = behavior |}))
     0
+
+let engineBaseline () =
+    let fixture = System.IO.File.ReadAllText("tests/fixtures/phase2/wrappers.json")
+    let document = System.Text.Json.JsonSerializer.Deserialize<Morph.Core.Document>(fixture)
+    use instance = MemoryBackend().Create(document)
+    let points = [| (7., 11.); (16., 15.); (32., 15.); (34., 15.); (16., 32.) |]
+    let hits () =
+        points |> Array.map (fun (x, y) ->
+            match instance.ClickAt(x, y) with
+            | Some hit -> box {| id = hit.Id; ``event`` = hit.Event |}
+            | None -> null)
+    let visible = hits ()
+    instance.SetState("open", "false")
+    let hidden = hits ()
+    printfn "%s" (System.Text.Json.JsonSerializer.Serialize({| visible = visible; hidden = hidden |}))
+    0
 [<EntryPoint>]
 let main args =
     if args = [| "--conformance" |] then conformance ()
     elif args = [| "--services-conformance" |] then serviceConformance ()
+    elif args = [| "--engine-baseline" |] then engineBaseline ()
     else
         let commands = Array.init 16 (fun index -> DrawCommand(index, float index))
         let count = 10000
