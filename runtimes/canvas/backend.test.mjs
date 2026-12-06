@@ -1,0 +1,270 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createCanvasBackend } from './backend.mjs';
+
+const document = () => ({
+  version: 1, name: 'canvas', viewport: { width: 100, height: 80 },
+  root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [] },
+});
+
+test('GH-46 AC-10 Canvas lifecycle rejects invalid creation and replacement', () => {
+  const unsupported = createCanvasBackend({ ...document(), version: 99 }, { context: {} });
+  assert.equal(unsupported.ok, false);
+  assert.deepEqual(unsupported.diagnostic, { code: 'unsupported-version', severity: 'error', nodeId: null, field: 'version', cause: '99' });
+  const missing = createCanvasBackend(document(), { context: {}, required: ['unknown'] });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.diagnostic.code, 'unsupported-capability');
+  assert.equal(missing.diagnostic.field, 'capability');
+  const initial = document();
+  const result = createCanvasBackend(initial, { context: {} });
+  assert.equal(result.ok, true);
+  const instance = result.instance;
+  initial.name = 'mutated';
+  assert.equal(instance.document.name, 'canvas');
+  instance.setState('gold', '7');
+  const rejected = instance.replace({ ...document(), version: 99 });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.diagnostic.field, 'version');
+  assert.equal(instance.document.name, 'canvas');
+  assert.equal(instance.getState('gold'), '7');
+  assert.equal(instance.replace({ ...document(), name: 'next' }).ok, true);
+  assert.equal(instance.document.name, 'next');
+  assert.equal(instance.getState('gold'), '7');
+  instance.dispose();
+  instance.dispose();
+  assert.throws(() => instance.getState('gold'), /disposed/i);
+});
+
+test('GH-46 AC-10 Canvas paints in order with inherited clip and visibility', () => {
+  const calls = [];
+  const context = {
+    save() { calls.push(['save']); }, restore() { calls.push(['restore']); },
+    clearRect(...rect) { calls.push(['clear', ...rect]); },
+    beginPath() {}, rect(...rect) { calls.push(['clip-rect', ...rect]); }, clip() {},
+    fillRect(...rect) { calls.push(['fill', this.fillStyle, ...rect]); },
+  };
+  const source = document();
+  source.root.style = { background: '#112233', clip: true };
+  source.root.layout = { x: 3, y: 4, width: 30, height: 30 };
+  source.root.children = [{ id: 'child', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { background: '#ff000080' }, bind: { visible: 'open' }, children: [] }];
+  const created = createCanvasBackend(source, { context, required: ['render'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  assert.deepEqual(instance.render(), { ok: true });
+  assert.deepEqual(calls.filter(call => call[0] === 'fill'), [
+    ['fill', '#112233', 3, 4, 30, 30], ['fill', '#ff000080', 8, 10, 40, 20],
+  ]);
+  assert.ok(calls.some(call => JSON.stringify(call) === JSON.stringify(['clip-rect', 3, 4, 30, 30])));
+  calls.length = 0;
+  instance.setState('open', 'false');
+  instance.render();
+  assert.deepEqual(calls.filter(call => call[0] === 'fill'), [['fill', '#112233', 3, 4, 30, 30]]);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the active document', () => {
+  const original = document();
+  const created = createCanvasBackend(original, { context: {} });
+  assert.equal(created.ok, true);
+  const cases = [
+    [{ id: 'image', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'ui.png' }, children: [] }, 'style.image'],
+    [{ id: 'caption', kind: 'label', text: 'hello', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'text'],
+    [{ id: 'icon', kind: 'icon', icon: 'gold', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'icon'],
+  ];
+  for (const [child, field] of cases) {
+    const candidate = document();
+    candidate.root.children = [child];
+    const result = created.instance.replace(candidate);
+    assert.equal(result.ok, false, field);
+    assert.equal(result.diagnostic.code, 'unsupported-feature');
+    assert.equal(result.diagnostic.nodeId, child.id);
+    assert.equal(result.diagnostic.field, field);
+    assert.equal(created.instance.document.name, 'canvas');
+  }
+  created.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
+  const created = createCanvasBackend(fixture, { context: {}, required: ['pointer', 'keyboard.activate'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
+  const expected = [
+    { id: 'example/outer/inner/lower', event: 'lower.click' },
+    { id: 'example/outer/inner/upper', event: 'upper.click' },
+    { id: 'example/outer/inner/upper', event: 'upper.click' }, null, null,
+  ];
+  assert.deepEqual(points.map(([x, y]) => instance.clickAt(x, y)), expected);
+  assert.deepEqual(instance.clickAt(16, 15), expected[1]);
+  assert.deepEqual(instance.keyDown('Enter'), { ok: true, event: expected[1] });
+  assert.equal(instance.keyDown('Tab').diagnostic.code, 'unsupported-key');
+  instance.setState('open', 'false');
+  assert.deepEqual(points.map(([x, y]) => instance.clickAt(x, y)), points.map(() => null));
+  assert.deepEqual(instance.keyDown('Enter'), { ok: true, event: null });
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas clips the full frame to the viewport', () => {
+  const clips = [];
+  const context = {
+    save() {}, restore() {}, clearRect() {}, beginPath() {}, clip() {}, fillRect() {},
+    rect(...rect) { clips.push(rect); },
+  };
+  const source = document();
+  source.root.layout = { x: -20, y: -20, width: 150, height: 150 };
+  source.root.style = { background: '#112233' };
+  const { instance } = createCanvasBackend(source, { context });
+  assert.deepEqual(instance.render(), { ok: true });
+  assert.deepEqual(clips[0], [0, 0, 100, 80]);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas rejects invalid capability values', () => {
+  for (const capability of [undefined, null, 42, '']) {
+    const result = createCanvasBackend(document(), { context: {}, required: [capability] });
+    assert.equal(result.ok, false, String(capability));
+    assert.equal(result.diagnostic.code, 'unsupported-capability');
+    assert.equal(result.diagnostic.field, 'capability');
+  }
+});
+
+test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on rejection', () => {
+  const { instance } = createCanvasBackend(document(), { context: {} });
+  instance.setState('gold', '7');
+  for (const children of [undefined, null]) {
+    const candidate = document();
+    candidate.root.children = children;
+    const result = instance.replace(candidate);
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'invalid-document');
+    assert.equal(result.diagnostic.nodeId, 'root');
+    assert.equal(result.diagnostic.field, 'children');
+    assert.equal(instance.getState('gold'), '7');
+    assert.deepEqual(instance.document.root.children, []);
+  }
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas width binding uses invariant finite decimal strings', () => {
+  const widths = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect(x, y, width) { widths.push(width); } };
+  const source = document();
+  source.root.style = { background: '#112233' };
+  source.root.bind = { width: 'ratio' };
+  const { instance } = createCanvasBackend(source, { context });
+  for (const [value, expected] of [['   ', 100], ['0x1', 100], ['.25', 25], ['-1', 0], ['2', 100]]) {
+    instance.setState('ratio', value);
+    assert.equal(instance.render().ok, true);
+    assert.equal(widths.at(-1), expected, value);
+  }
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas reports snapshot failure without replacing the active document', () => {
+  const created = createCanvasBackend(document(), { context: {} });
+  const candidate = document();
+  candidate.extra = () => {};
+  const result = created.instance.replace(candidate);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-document');
+  assert.equal(result.diagnostic.field, 'document');
+  assert.equal(created.instance.document.name, 'canvas');
+  assert.equal(createCanvasBackend(candidate, { context: {} }).ok, false);
+  created.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas rejects host reentrancy and reports host failure', () => {
+  let instance;
+  let reentrant;
+  const context = {
+    save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {},
+    fillRect() {
+      try { instance.setState('gold', '2'); } catch (error) { reentrant = error.message; }
+      throw new Error('host failed');
+    },
+  };
+  const source = document();
+  source.root.style = { background: '#112233' };
+  instance = createCanvasBackend(source, { context }).instance;
+  const result = instance.render();
+  assert.match(reentrant, /reentrant/i);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'render-failed');
+  assert.match(result.diagnostic.cause, /host failed/);
+  instance.setState('gold', '7');
+  assert.equal(instance.getState('gold'), '7');
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas guards replacement snapshot callbacks', () => {
+  for (const operation of ['state', 'dispose']) {
+    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    instance.setState('score', 'old');
+    const candidate = document();
+    if (operation === 'state') candidate.version = 99;
+    let rejected = false;
+    Object.defineProperty(candidate, 'name', {
+      enumerable: true,
+      get() {
+        try {
+          if (operation === 'state') instance.setState('score', 'changed');
+          else instance.dispose();
+        } catch (error) { rejected = /reentrant/i.test(error.message); }
+        return 'candidate';
+      },
+    });
+    const result = instance.replace(candidate);
+    assert.equal(rejected, true, operation);
+    assert.equal(result.ok, operation === 'dispose');
+    if (operation === 'state') assert.equal(result.diagnostic.code, 'unsupported-version');
+    assert.equal(instance.getState('score'), 'old');
+    assert.equal(instance.document.name, operation === 'dispose' ? 'candidate' : 'canvas');
+    instance.dispose();
+  }
+});
+
+test('GH-46 AC-10 Canvas releases replacement guard after a throwing getter', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  instance.setState('score', 'old');
+  const candidate = document();
+  Object.defineProperty(candidate, 'name', { enumerable: true, get() { instance.setState('score', 'changed'); return 'candidate'; } });
+  const result = instance.replace(candidate);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-document');
+  assert.match(result.diagnostic.cause, /reentrant/i);
+  assert.equal(instance.getState('score'), 'old');
+  assert.equal(instance.replace(document()).ok, true);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas diagnoses null and undefined snapshot exceptions', () => {
+  for (const thrown of [null, undefined]) {
+    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    instance.setState('score', 'old');
+    const candidate = document();
+    Object.defineProperty(candidate, 'name', { enumerable: true, get() { throw thrown; } });
+    const result = instance.replace(candidate);
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'invalid-document');
+    assert.equal(result.diagnostic.field, 'document');
+    assert.equal(result.diagnostic.cause, String(thrown));
+    assert.equal(instance.getState('score'), 'old');
+    assert.equal(instance.document.name, 'canvas');
+    assert.equal(instance.replace(document()).ok, true);
+    instance.dispose();
+  }
+});
+
+test('GH-46 AC-10 Canvas diagnoses null and undefined host exceptions', () => {
+  for (const thrown of [null, undefined]) {
+    const context = { save() { throw thrown; } };
+    const instance = createCanvasBackend(document(), { context }).instance;
+    const result = instance.render();
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'render-failed');
+    assert.equal(result.diagnostic.cause, String(thrown));
+    instance.dispose();
+  }
+});
