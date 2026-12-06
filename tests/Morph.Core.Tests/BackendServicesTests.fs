@@ -524,3 +524,17 @@ let ``GH-46 AC-5 frame text uses host font scale and wrap policy`` () =
     Assert.Equal("Gold 7", drawnText)
     Assert.Equal(policy, drawnPolicy)
     Assert.Equal(prepared.Size, drawnSize)
+
+[<Fact>]
+let ``GH-46 AC-7 invalid node diagnostic identifies the node and field`` () =
+    let child = Morph.Core.UI.label 10. 10. "ok" |> Morph.Core.UI.named "caption"
+    let doc = Morph.Core.UI.document "invalid-node" 100. 80. (Morph.Core.UI.panel 100. 80. [child])
+    let badChild = { doc.root.children.Head with text = null }
+    let invalid = { doc with root = { doc.root with children = [badChild] } }
+    match MemoryBackend().TryCreate(invalid, [||]) with
+    | Error diagnostic ->
+        Assert.Equal("invalid-document", diagnostic.Code)
+        Assert.Equal(badChild.id, diagnostic.NodeId)
+        Assert.Equal("text", diagnostic.Field)
+        Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing text must be rejected."
