@@ -173,6 +173,8 @@ namespace MorphUI.Editor.Tests
                 ("inventory/i0/npopup/nsort-options/nsort-0", "events.click", "sort:name")));
             Assert.That(DocumentImporter.ReadDiagnostics(path).Any(d =>
                 d.NodeId == "inventory/i0/npopup/ngrid-viewport" && d.Field == "style.clip"), Is.True);
+            Assert.That(DocumentImporter.ReadDiagnostics(path).Any(d =>
+                d.NodeId == "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon" && d.Field == "bind.image"), Is.True);
         }
 
         // GH-32 AC-2
@@ -187,6 +189,10 @@ namespace MorphUI.Editor.Tests
             Assert.That(tree.styleSheets.Contains(AssetDatabase.LoadAssetAtPath<StyleSheet>(Fixtures + "hud.uss")), Is.True);
             Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
                 ("hud/i0/nhealth/nhp", "bind.text", "HP {hp} / 100")));
+            Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
+                ("hud/i0/nhealth/nhealth-fill", "bind.width", "hpRatio")));
+            Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
+                ("hud/i0/ninventory", "bind.visible", "inventoryButtonVisible")));
         }
         private static void WithScratchDocument(Action<string> test)
         {
@@ -270,4 +276,5 @@ namespace MorphUI.Editor.Tests
 
     internal sealed class FixtureWindow : EditorWindow { }
 }
+
 
