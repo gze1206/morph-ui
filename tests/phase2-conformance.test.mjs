@@ -147,14 +147,27 @@ test('GH-25 AC-2: replay inputs and target observations resolve against common U
 test('GH-25 AC-3: measurement contract fixes workloads and requires a predeclared plan', () => {
   const { sequences } = readFixture('phase2/replay.json');
   const contract = readFixture('phase2/benchmark.json');
+  assert.deepEqual(contract.planEvidence, {
+    planId: 'sha256-of-frozen-plan-bytes',
+    freeze: ['plan-id', 'frozen-plan', 'timestamped-freeze-record'],
+    run: ['plan-id', 'timestamped-run-start-record'],
+    order: 'freeze-before-run-start',
+    change: 'freeze-new-plan-id-and-rerun',
+  });
   assert.deepEqual(contract.workloads.map(({ sequence }) => sequence), sequences.map(({ id }) => id));
-  const ids = new Set();
-  for (const { id, stage, metrics } of contract.workloads) {
-    assert.ok(!ids.has(id), `Duplicate workload ${id}`);
-    ids.add(id);
-    assert.ok(['first-draw', 'update-and-frame'].includes(stage), id);
-    assert.ok(metrics.includes('frame-ms'), id);
-  }
+  const firstDraw = ['prepare-ms', 'first-draw-ms', 'frame-ms'];
+  const update = ['update-cpu-ms', 'frame-ms'];
+  assert.deepEqual(contract.workloads.map(({ id, stage, metrics }) => [id, stage, metrics]), [
+    ['inventory-24', 'first-draw', firstDraw],
+    ['inventory-100', 'first-draw', firstDraw],
+    ['hud', 'update-and-frame', update],
+    ['wrappers', 'first-draw', firstDraw],
+    ['replacement', 'update-and-frame', update],
+  ]);
+  assert.deepEqual(contract.rejectedReplacement, {
+    metrics: ['update-cpu-ms'],
+    'frame-ms': 'not-applicable',
+  });
   assert.deepEqual(contract.runtimeGroups, ['pass-off', 'pass-on', 'manual-optimized']);
   assert.deepEqual(contract.editorScope, { target: 'unity', stage: 'editor-import-and-clone' });
   assert.deepEqual(contract.predeclare, [
