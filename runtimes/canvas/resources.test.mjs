@@ -122,3 +122,17 @@ test('GH-46 AC-10 resource options access cannot reenter the slot', () => {
   assert.equal(slot.cancel().diagnostic.code, 'resource-cancelled');
   slot.dispose();
 });
+
+test('GH-46 AC-10 asynchronous late completion releases its lease once', async () => {
+  const slot = createResourceSlot();
+  const ticket = slot.begin('slow');
+  let resolve;
+  const completion = new Promise(done => { resolve = done; }).then(value => slot.complete(ticket, { kind: 'success', lease: value }));
+  slot.reset();
+  const late = lease('late');
+  resolve(late);
+  assert.deepEqual(await completion, { kind: 'ignored' });
+  assert.equal(ticket.signal.aborted, true);
+  assert.equal(late.releases, 1);
+  slot.dispose();
+});
