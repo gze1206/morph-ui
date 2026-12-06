@@ -701,3 +701,18 @@ let ``GH-46 AC-3 inventory fixture retains image and nine slice data`` () =
     popup.ImageSlice[0] <- 0.
     let again = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = popup.Id)
     Assert.Equal(43., again.ImageSlice[0])
+
+[<Fact>]
+let ``GH-46 AC-4 wrapper replay selects topmost clipped button and updates focus`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "phase2", "wrappers.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let lower = instance.ClickAt(8., 13.) |> Option.get
+    Assert.Equal(("example/outer/inner/lower", "lower.click"), (lower.Id, lower.Event))
+    let upper = instance.ClickAt(16., 16.) |> Option.get
+    Assert.Equal(("example/outer/inner/upper", "upper.click"), (upper.Id, upper.Event))
+    Assert.Equal(upper.Id, instance.FocusedId)
+    Assert.Equal(upper.Event, (instance.ActivateFocused() |> Option.get).Event)
+    Assert.True(instance.ClickAt(34., 16.).IsNone)
+    instance.SetState("open", "false")
+    Assert.True(instance.ClickAt(16., 16.).IsNone)
