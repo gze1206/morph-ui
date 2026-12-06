@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "id": "inventory-24", "source": "inventory/24-6.json", "viewport": [1280, 720],
+      "root": "inventory/i0", "slots": "inventory/i0/npopup/ngrid-viewport/nslots",
+      "nodes": [
+        { "id": "inventory/i0", "absolute": [0, 0, 1280, 720], "children": ["inventory/i0/npopup"] },
+        { "id": "inventory/i0/npopup", "absolute": [421, 107, 438, 506], "style": { "image": "../games/assets/ui/panel-frame-small.png", "imageSlice": [43, 60, 43, 55] } },
+        { "id": "inventory/i0/npopup/ngrid-viewport", "absolute": [490, 358, 300, 200], "style": { "clip": true } },
+        { "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-23", "absolute": [743, 511, 44, 44] }
+      ]
+    },
+    {
+      "id": "inventory-100", "source": "inventory/100-10.json", "viewport": [1280, 720],
+      "root": "inventory/i0", "slots": "inventory/i0/npopup/ngrid-viewport/nslots",
+      "nodes": [
+        { "id": "inventory/i0", "absolute": [0, 0, 1280, 720], "children": ["inventory/i0/npopup"] },
+        { "id": "inventory/i0/npopup", "absolute": [342, 16, 596, 688], "style": { "image": "../games/assets/ui/panel-frame-small.png", "imageSlice": [43, 60, 43, 55] } },
+        { "id": "inventory/i0/npopup/ngrid-viewport", "absolute": [390, 267, 500, 382], "style": { "clip": true } },
+        { "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-99", "absolute": [843, 720, 44, 44] }
+      ]
+    },
+    {
+      "id": "hud", "source": "uil-v1/hud.json", "viewport": [1920, 1080], "root": "hud/i0",
+      "nodes": [
+        { "id": "hud/i0", "absolute": [0, 0, 1912, 1072], "children": ["hud/i0/nportrait", "hud/i0/nhealth", "hud/i0/nresources", "hud/i0/ninventory", "hud/i0/ncorner"] },
+        { "id": "hud/i0/nhealth/nhealth-frame", "absolute": [140, 12, 500, 160], "style": { "image": "../games/assets/ui/health-bar.png", "imageSlice": [70, 75, 70, 75] } },
+        { "id": "hud/i0/nhealth/nhealth-fill", "absolute": [218, 74, 345, 28] },
+        { "id": "hud/i0/ninventory", "absolute": [1520, 856, 360, 200] }
+      ]
+    },
+    {
+      "id": "wrappers", "source": "phase2/wrappers.json", "viewport": [64, 48], "root": "example",
+      "nodes": [
+        { "id": "example", "absolute": [3, 4, 30, 30], "children": ["example/outer"], "style": { "clip": true } },
+        { "id": "example/outer", "absolute": [2.5, 9, 1, 1], "children": ["example/outer/inner"] },
+        { "id": "example/outer/inner", "absolute": [7.5, 7, 4, 4], "children": ["example/outer/inner/lower", "example/outer/inner/upper"] },
+        { "id": "example/outer/inner/lower", "absolute": [5.25, 9, 24, 20], "style": { "background": "#ff0000" } },
+        { "id": "example/outer/inner/upper", "absolute": [13.25, 11, 24, 20], "style": { "background": "#0000ff80" } }
+      ]
+    },
+    { "id": "replacement-before", "source": "uil-v1/replacement.json", "variant": "before" },
+    { "id": "replacement-after", "source": "uil-v1/replacement.json", "variant": "after" },
+    { "id": "replacement-invalid", "source": "uil-v1/replacement.json", "variant": "invalid" }
+  ]
+}

@@ -64,6 +64,7 @@ if (hasSdk) {
 }
 run('Assets', process.execPath, ['--test', 'tools/assets/test.cjs']);
 run('Public DSL', process.execPath, ['--test', 'public-dsl/compiler.test.mjs']);
+run('Phase 2 fixture contracts', process.execPath, ['--test', 'tests/phase2-conformance.test.mjs']);
 
 function verifyGodot() {
   if (args.includes('--skip-godot')) return record('Godot', 'SKIP', '--skip-godot was specified');

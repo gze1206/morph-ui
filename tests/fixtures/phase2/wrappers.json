@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "name": "Nested wrappers",
+  "viewport": { "width": 64, "height": 48 },
+  "root": {
+    "id": "example", "kind": "panel",
+    "layout": { "x": 3, "y": 4, "width": 30, "height": 30 },
+    "style": { "clip": true }, "bind": { "visible": "open" },
+    "children": [
+      {
+        "id": "example/outer", "kind": "panel",
+        "layout": { "x": -0.5, "y": 5, "width": 1, "height": 1 },
+        "style": {},
+        "children": [
+          {
+            "id": "example/outer/inner", "kind": "panel",
+            "layout": { "x": 5, "y": -2, "width": 4, "height": 4 },
+            "children": [
+              {
+                "id": "example/outer/inner/lower", "kind": "button", "text": "",
+                "layout": { "x": -2.25, "y": 2, "width": 24, "height": 20 },
+                "style": { "background": "#ff0000" }, "events": { "click": "lower.click" },
+                "children": []
+              },
+              {
+                "id": "example/outer/inner/upper", "kind": "button", "text": "",
+                "layout": { "x": 5.75, "y": 4, "width": 24, "height": 20 },
+                "style": { "background": "#0000ff80" }, "events": { "click": "upper.click" },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
