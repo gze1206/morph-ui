@@ -9,9 +9,14 @@
     <Compile Include="Assets.fs" />
     <Compile Include="Uil.fs" />
     <Compile Include="Layout.fs" />
+    <Compile Include="SemanticIr.fs" />
     <Compile Include="Json.fs" />
     <Compile Include="Dsl.fs" />
     <Compile Include="Widgets.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Morph.Core.Tests" />
   </ItemGroup>
 
 </Project>

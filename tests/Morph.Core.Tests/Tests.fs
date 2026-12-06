@@ -36,7 +36,7 @@ let ``GH-26 AC-1 semantic IR preserves layout intent and declarations before res
     Assert.Equal(None, row.AuthoredName)
     Assert.Equal(group.spec, row.LayoutSpec)
     Assert.True(row.Style.clip)
-    Assert.Equal([|row.Id + "/na%2Fb"; row.Id + "/i1"|], row.Children |> List.map (fun node -> node.Id) |> List.toArray)
+    Assert.Equal<string>([|row.Id + "/na%2Fb"; row.Id + "/i1"|], row.Children |> List.map (fun node -> node.Id) |> List.toArray)
     Assert.Equal(Some "a/b", button.AuthoredName)
     Assert.Equal(action.spec, button.LayoutSpec)
     Assert.Equal((7., -2.), (button.OffsetX, button.OffsetY))
