@@ -16,27 +16,32 @@ type internal ITextHost =
     abstract Measure: TextPolicy * string -> TextSize
     abstract Draw: TextPolicy * string * TextSize -> unit
 
-type internal TextSession(host: ITextHost, policy: TextPolicy) =
+type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
     do
         if obj.ReferenceEquals(host, null) then nullArg "host"
         if String.IsNullOrEmpty(policy.FontId) then invalidArg "policy" "A font ID is required."
         if not (Double.IsFinite(policy.Scale)) || policy.Scale <= 0. then invalidArg "policy" "Scale must be finite and positive."
         if not (Double.IsFinite(policy.WrapWidth)) || policy.WrapWidth < 0. then invalidArg "policy" "Wrap width must be finite and nonnegative."
-    let readiness () =
-        match host.FontStatus(policy.FontId) with
-        | FontReady -> Ok ()
-        | FontPending -> Error { Code = "font-pending"; Severity = "warning"; NodeId = null; Field = "font"; Cause = policy.FontId }
+    let status selected =
+        match host.FontStatus(selected.FontId) with
+        | FontReady -> Ok selected
+        | FontPending -> Error { Code = "font-pending"; Severity = "warning"; NodeId = null; Field = "font"; Cause = selected.FontId }
         | FontFailed cause -> Error { Code = "font-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = cause }
+    let readiness () =
+        match status policy, fallbackFontId with
+        | Error error, Some fallback when error.Code = "font-failed" && not (String.IsNullOrEmpty(fallback)) ->
+            status { policy with FontId = fallback }
+        | result, _ -> result
     member _.Measure(text: string) =
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
-        | Ok () -> Ok (host.Measure(policy, text))
+        | Ok selected -> Ok (host.Measure(selected, text))
     member _.Draw(text: string) =
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
-        | Ok () ->
-            let size = host.Measure(policy, text)
-            host.Draw(policy, text, size)
+        | Ok selected ->
+            let size = host.Measure(selected, text)
+            host.Draw(selected, text, size)
             Ok ()
