@@ -84,7 +84,7 @@ export function createCanvasBackend(document, { context, required = [], text } =
     constructor(diagnostic) { this.diagnostic = diagnostic; }
   }
   const textError = (code, node, cause, severity = 'error') => {
-    const result = failure(code, 'font', cause, node.id);
+    const result = failure(code, code.startsWith('font-') ? 'font' : 'text', cause, node.id);
     result.diagnostic.severity = severity;
     throw new TextFailure(result);
   };
