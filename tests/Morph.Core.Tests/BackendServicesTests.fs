@@ -186,3 +186,18 @@ let ``GH-46 AC-6 replacement release failure does not leak incoming lease`` () =
     Assert.Throws<InvalidOperationException>(fun () -> resources.Complete(newTicket, ResourceSuccess newLease) |> ignore) |> ignore
     Assert.Equal(1, oldLease.Releases)
     Assert.Equal(1, newLease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 duplicate completion cannot release an owned lease twice`` () =
+    let doc = Morph.Core.UI.document "duplicate-result" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("one")
+    let lease = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Equal(0, lease.Releases)
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, lease.Releases)
+    Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Equal(1, lease.Releases)
