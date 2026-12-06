@@ -1,0 +1,11 @@
+{
+  "browser": "158.0.4370.61",
+  "environment": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "vendor": "Google Inc. (NVIDIA)",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 SUPER (0x00001E81) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "status": "passed",
+  "results": "PASS GH-3 AC-1 renders transformed UIL in a host scene\nPASS GH-3 AC-1 shows text placed outside the UIL viewport after host translation\nPASS GH-3 AC-1 resolves and releases browser image assets\nPASS GH-3 AC-2 mounts inventory and HUD with builder objects\nPASS GH-31 AC-1 compares common inventory and HUD frames\nPASS GH-4 AC-1 keeps replacement state and preserves the active tree on failure\nPASS GH-31 AC-3 releases retired trees and ignores late image completion\nPASS GH-4 AC-3 applies fallbacks, clipping and unsupported event diagnostics\nPASS GH-10 AC-3 preserves WebGL pixels and compares manual flattening\nPASS GH-31 AC-2 resolves common wrapper logical IDs in both modes\nINPUT default: press Tab from Before UIL to After UIL.\nINPUT flattened: press Tab from Before UIL to After UIL.\nPASS GH-10 AC-2 preserves mounted event and host focus logs\n"
+}
