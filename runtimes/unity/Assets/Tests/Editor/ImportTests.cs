@@ -157,6 +157,73 @@ namespace MorphUI.Editor.Tests
             });
         }
 
+        // GH-32 AC-2
+        [TestCase("inventory-24", 24)]
+        [TestCase("inventory-100", 100)]
+        public void ImportsSharedInventoryAndReportsDeclarationsAndDiagnostics(string fixture, int count)
+        {
+            var path = Fixtures + fixture + ".uxml";
+            var tree = DocumentImporter.Instantiate(path);
+            Assert.That(tree[0].name, Is.EqualTo("inventory/i0"));
+            var slots = tree.Q("inventory/i0/npopup/ngrid-viewport/nslots");
+            Assert.That(slots, Is.Not.Null);
+            Assert.That(slots.childCount, Is.EqualTo(count));
+            Assert.That(tree.styleSheets.Contains(AssetDatabase.LoadAssetAtPath<StyleSheet>(Fixtures + fixture + ".uss")), Is.True);
+            Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
+                ("inventory/i0/npopup/nsort-options/nsort-0", "events.click", "sort:name")));
+            Assert.That(DocumentImporter.ReadDiagnostics(path).Any(d =>
+                d.NodeId == "inventory/i0/npopup/ngrid-viewport" && d.Field == "style.clip"), Is.True);
+            Assert.That(DocumentImporter.ReadDiagnostics(path).Any(d =>
+                d.NodeId == "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon" && d.Field == "bind.image"), Is.True);
+        }
+
+        // GH-32 AC-2
+        [Test]
+        public void ImportsSharedHudAndReportsBindings()
+        {
+            var path = Fixtures + "hud.uxml";
+            var tree = DocumentImporter.Instantiate(path);
+            Assert.That(tree[0].name, Is.EqualTo("hud/i0"));
+            Assert.That(tree[0].Children().Select(child => child.name), Is.EqualTo(new[] {
+                "hud/i0/nportrait", "hud/i0/nhealth", "hud/i0/nresources", "hud/i0/ninventory", "hud/i0/ncorner" }));
+            Assert.That(tree.styleSheets.Contains(AssetDatabase.LoadAssetAtPath<StyleSheet>(Fixtures + "hud.uss")), Is.True);
+            Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
+                ("hud/i0/nhealth/nhp", "bind.text", "HP {hp} / 100")));
+            Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
+                ("hud/i0/nhealth/nhealth-fill", "bind.width", "hpRatio")));
+            Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
+                ("hud/i0/ninventory", "bind.visible", "inventoryButtonVisible")));
+        }
+        // GH-32 AC-2
+        [UnityTest]
+        public IEnumerator ImportsSharedInventoryResolvedStyle([ValueSource(nameof(InventoryFixtures))] string fixture)
+        {
+            var tree = DocumentImporter.Instantiate(Fixtures + fixture + ".uxml");
+            var window = ScriptableObject.CreateInstance<FixtureWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.rootVisualElement.Add(tree);
+                var popup = tree.Q("inventory/i0/npopup");
+                Assert.That(popup, Is.Not.Null);
+                for (var i = 0; i < 30 && popup.resolvedStyle.backgroundImage.texture == null; i++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                var style = popup.resolvedStyle;
+                Assert.That(style.backgroundImage.texture, Is.Not.Null);
+                Assert.That(style.backgroundImage.texture.name, Is.EqualTo("panel-frame-small"));
+                Assert.That(new[] { style.unitySliceLeft, style.unitySliceTop, style.unitySliceRight, style.unitySliceBottom },
+                    Is.EqualTo(new[] { 43, 60, 43, 55 }));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static readonly string[] InventoryFixtures = { "inventory-24", "inventory-100" };
         private static void WithScratchDocument(Action<string> test)
         {
             const string generated = "Assets/MorphGenerated";
@@ -239,3 +306,6 @@ namespace MorphUI.Editor.Tests
 
     internal sealed class FixtureWindow : EditorWindow { }
 }
+
+
+

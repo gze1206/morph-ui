@@ -45,7 +45,7 @@
 | --- | --- |
 | Godot 4.5.1 | [헤드리스 테스트](../runtimes/godot/tests)는 JSON 로드, 이미지·정렬, 씬 저장과 재연결, 런타임 교체, 아틀라스 폴백, 바이너리 검증을 검사한다. [런타임·아틀라스 절차](../runtimes/godot/README.md) · [바이너리 절차](../runtimes/godot/binary/README.md) |
 | Three.js | [로더 테스트](../runtimes/threejs/uil-loader.test.js)는 UIL 검증과 배치·입력 계산을 검사한다. [런타임 브라우저 검증](../runtimes/threejs/README.md#검증)은 객체 생성과 해제, 교체, 평탄화 시 렌더링과 클릭·포커스를 확인한다. |
-| Unity UI Toolkit 6000.4.9f1 | [UXML 골든 테스트](../tests/Morph.Emit.Uxml.Tests)로 내보낸 파일을 비교한다. [Unity EditMode 테스트](../runtimes/unity/README.md#editmode-검증)로 임포트한 트리, 위치와 스타일, 사이드카 선언과 진단을 확인한다. |
+| Unity UI Toolkit 6000.4.9f1 | [UXML 골든 테스트](../tests/Morph.Emit.Uxml.Tests)로 내보낸 파일을 비교한다. [Unity EditMode 테스트](../runtimes/unity/README.md#editmode-검증)로 임포트한 트리, 위치와 스타일, 사이드카 선언과 진단을 확인한다. 공통 인벤토리·HUD의 실제 미리 보기와 캡처는 컴퓨터 제어 런타임이 Windows 보안 검사에 차단되어 미실행이다. [실행 기록](phase2-unity-validation.md) |
 
 ## 진단과 허용 차이
 
@@ -87,3 +87,4 @@ godot --headless --path runtimes/godot --script res://tests/test_uil_v1.gd
 코어 검사는 인벤토리와 HUD 출력이 공유 입력과 일치하는지 비교한다. Godot은 생성된 객체의 속성과 클릭 시그널을 확인하고, Three.js는 검증기와 좌표·이벤트·바인딩·9-slice 계산을 검사한다. UXML은 텍스트 출력과 사이드카를 비교한다. Unity EditMode 테스트는 공통 fixture를 변환한 뒤 임포트된 트리와 배치·스타일, 사이드카 선언과 진단을 확인한다. 공통 사례는 구조와 동작을 비교하며 엔진 간 픽셀 일치는 검사하지 않는다.
 
 [교체 fixture](../tests/fixtures/uil-v1/replacement.json)는 사전 빌드와 런타임에서 같은 문서를 실행한다. 좌표, 상태 병합, 이전 트리 유지, 리스너·자원 해제, 이미지 폴백, 클립 안팎과 경계의 입력, 미지원 이벤트 진단을 비교한다. Godot 4.5.1 stable에서 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`로 실행한다. Three.js는 [브라우저 검증 절차](../runtimes/threejs/README.md#검증)에 따라 실행하고 GH-4 항목 세 개의 `PASS`를 확인한다.
+
