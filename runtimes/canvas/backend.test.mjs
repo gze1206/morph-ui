@@ -432,3 +432,44 @@ test('GH-46 AC-10 Canvas restores context changed by text measurement', () => {
   assert.equal(stack.length, 0);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas resets resource slots on replacement and disposal', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const left = instance.resourcesFor('left');
+  const right = instance.resourcesFor('right');
+  assert.equal(left, instance.resourcesFor('left'));
+  let releases = 0;
+  const active = { resource: {}, release() { releases++; } };
+  left.complete(left.begin('active'), { kind: 'success', lease: active });
+  const pending = right.begin('pending');
+  assert.equal(instance.replace({ ...document(), version: 99 }).ok, false);
+  assert.equal(releases, 0);
+  assert.equal(pending.signal.aborted, false);
+  assert.equal(instance.replace(document()).ok, true);
+  assert.equal(releases, 1);
+  assert.equal(pending.signal.aborted, true);
+  const late = { resource: {}, release() { releases++; } };
+  assert.equal(right.complete(pending, { kind: 'success', lease: late }).kind, 'ignored');
+  assert.equal(releases, 2);
+  const later = left.begin('later');
+  instance.dispose();
+  assert.equal(later.signal.aborted, true);
+  assert.throws(() => left.begin('after'), /disposed/i);
+});
+
+test('GH-46 AC-10 resource callbacks cannot reenter the Canvas instance or another slot', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const left = instance.resourcesFor('left');
+  const right = instance.resourcesFor('right');
+  let instanceError, otherError;
+  const active = { resource: {}, release() {
+    try { instance.setState('score', 'changed'); } catch (error) { instanceError = error.message; }
+    try { right.begin('nested'); } catch (error) { otherError = error.message; }
+  } };
+  left.complete(left.begin('active'), { kind: 'success', lease: active });
+  assert.equal(instance.replace(document()).ok, true);
+  assert.match(instanceError, /reentrant/i);
+  assert.match(otherError, /reentrant/i);
+  assert.equal(instance.getState('score'), undefined);
+  instance.dispose();
+});
