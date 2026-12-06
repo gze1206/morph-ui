@@ -230,6 +230,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
     let resourceSlots = System.Collections.Generic.Dictionary<string, ResourceSession>(StringComparer.Ordinal)
     let mutable generation = 0L
     let mutable focusedId: string = null
+    let mutable lastDiagnostic: ServiceDiagnostic option = None
     let mutable active = Snapshot.document initial
     let mutable nodeIndices, nodeValues = NodeIndex.create active
     let mutable disposed = false
@@ -310,6 +311,9 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
     member _.Document =
         check ()
         Snapshot.document active
+    member _.LastDiagnostic =
+        check ()
+        lastDiagnostic
     member _.ResolveNode(id: string) =
         check ()
         if isNull id then nullArg "id"
@@ -350,13 +354,16 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         check ()
         match Validation.diagnose document with
         | Some diagnostic ->
-            try
-                if diagnosticSink.IsSome then
-                    gate.Enter()
-                    try Diagnostics.report diagnosticSink.Value diagnostic
-                    finally gate.Exit()
-                Error diagnostic
-            with error -> Error { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
+            let reported =
+                try
+                    if diagnosticSink.IsSome then
+                        gate.Enter()
+                        try Diagnostics.report diagnosticSink.Value diagnostic
+                        finally gate.Exit()
+                    diagnostic
+                with error -> { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
+            lastDiagnostic <- Some reported
+            Error reported
         | None ->
             let candidate = Snapshot.document document
             let newIndices, newValues = NodeIndex.create candidate
@@ -367,6 +374,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             focusedId <- null
             generation <- generation + 1L
             lifetime.Invalidate()
+            lastDiagnostic <- None
             Ok ()
     member this.Replace(document: Document) =
         match this.TryReplace(document) with Ok () -> true | Error _ -> false

@@ -600,11 +600,8 @@ let ``GH-46 AC-7 boolean replacement retains diagnostic without sink`` () =
     let doc = Morph.Core.UI.document "active" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     use instance = MemoryBackend().Create(doc)
     Assert.False(instance.Replace({ doc with version = 99 }))
-    let property = instance.GetType().GetProperty("LastDiagnostic")
-    Assert.False(isNull property, "Boolean replacement must expose the last diagnostic.")
-    let diagnostic = property.GetValue(instance) :?> ServiceDiagnostic option
-    match diagnostic with
+    match instance.LastDiagnostic with
     | Some error -> Assert.Equal("unsupported-version", error.Code); Assert.Equal("version", error.Field); Assert.Equal("99", error.Cause)
     | None -> failwith "Failed replacement must retain its diagnostic."
     Assert.True(instance.Replace(doc))
-    Assert.True(isNull (property.GetValue(instance)), "Successful replacement clears the last diagnostic.")
+    Assert.True(instance.LastDiagnostic.IsNone, "Successful replacement clears the last diagnostic.")
