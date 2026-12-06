@@ -21,8 +21,8 @@ function validate(document, textEnabled) {
         : node.style?.imageSlice != null ? 'style.imageSlice'
         : node.style?.imageTint != null ? 'style.imageTint'
         : node.bind?.image != null ? 'bind.image'
-        : !textEnabled && node.bind?.text != null ? 'bind.text'
-        : !textEnabled && node.text ? 'text'
+        : !textEnabled && ['label', 'button'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
+        : !textEnabled && ['label', 'button'].includes(node.kind) && node.text ? 'text'
         : node.events && (node.kind !== 'button' || Object.keys(node.events).some(key => key !== 'click')) ? 'events'
         : null;
       if (field) return failure('unsupported-feature', field, 'Canvas prototype does not support this field.', node.id);
@@ -147,6 +147,7 @@ export function createCanvasBackend(document, { context, required = [], text } =
         const prepared = new Map();
         if (textOptions) {
           for (const item of frame()) {
+            if (item.node.kind !== 'label' && item.node.kind !== 'button') continue;
             const textValue = textFor(item.node);
             if (!item.visible || !textValue) continue;
             let fontId = textOptions.fontId;
