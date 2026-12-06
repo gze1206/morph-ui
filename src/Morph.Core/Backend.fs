@@ -43,6 +43,51 @@ module internal Snapshot =
             children = List.map node item.children }
     let document (item: Document) =
         { item with viewport = { item.viewport with width = item.viewport.width }; root = node item.root }
+// In-memory observations for fixture validation; not a public drawing protocol.
+[<Struct>]
+type internal FrameNode =
+    { Id: string; X: float; Y: float; Width: float; Height: float
+      ClipX: float; ClipY: float; ClipWidth: float; ClipHeight: float
+      Visible: bool; Background: string; Image: string; Click: string }
+
+module internal Frame =
+    let build (document: Document) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) =
+        let output = System.Collections.Generic.List<FrameNode>()
+        let state key =
+            let mutable index = 0
+            if not (isNull key) && indices.TryGetValue(key, &index) then values[index] else null
+        let rec visit (item: Node) x y clipX clipY clipW clipH parentVisible =
+            let x = x + item.layout.x
+            let y = y + item.layout.y
+            let binding = item.bind
+            let boundWidth = if obj.ReferenceEquals(binding, null) then null else state binding.width
+            let mutable factor = 1.
+            if not (isNull boundWidth) then
+                let mutable parsed = 0.
+                if Double.TryParse(boundWidth, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture, &parsed) && Double.IsFinite(parsed) then
+                    factor <- Math.Clamp(parsed, 0., 1.)
+            let width = item.layout.width * factor
+            let visibleValue = if obj.ReferenceEquals(binding, null) then null else state binding.visible
+            let visible = parentVisible && not (String.Equals(visibleValue, "false", StringComparison.OrdinalIgnoreCase))
+            let style = item.style
+            let image = if obj.ReferenceEquals(style, null) then null else style.image
+            let boundImage = if obj.ReferenceEquals(binding, null) then null else state binding.image
+            let image = if String.IsNullOrEmpty(boundImage) then image else boundImage
+            let background = if obj.ReferenceEquals(style, null) then null else style.background
+            let click = if obj.ReferenceEquals(item.events, null) then null else item.events.click
+            let clipped = not (obj.ReferenceEquals(style, null)) && style.clip
+            let left = if clipped then max clipX x else clipX
+            let top = if clipped then max clipY y else clipY
+            let right = if clipped then min (clipX + clipW) (x + width) else clipX + clipW
+            let bottom = if clipped then min (clipY + clipH) (y + item.layout.height) else clipY + clipH
+            let clipW = max 0. (right - left)
+            let clipH = max 0. (bottom - top)
+            output.Add({ Id = item.id; X = x; Y = y; Width = width; Height = item.layout.height
+                         ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
+                         Visible = visible; Background = background; Image = image; Click = click })
+            for child in item.children do visit child x y left top clipW clipH visible
+        visit document.root 0. 0. 0. 0. document.viewport.width document.viewport.height true
+        output.ToArray()
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
 type internal StateKey =
@@ -65,6 +110,9 @@ type internal MemoryInstance(initial: Document) =
     let checkKey (key: StateKey) =
         if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
             invalidArg "key" "State key is stale or belongs to another instance."
+    member _.SnapshotFrame() =
+        check ()
+        Frame.build active indices values
     member _.Document =
         check ()
         Snapshot.document active
