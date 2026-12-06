@@ -6,12 +6,20 @@
     { "id": "wrappers", "sequence": "nested-wrappers", "stage": "first-draw", "metrics": ["prepare-ms", "first-draw-ms", "frame-ms"] },
     { "id": "replacement", "sequence": "document-replacement", "stage": "update-and-frame", "metrics": ["update-cpu-ms", "frame-ms"] }
   ],
+  "rejectedReplacement": { "metrics": ["update-cpu-ms"], "frame-ms": "not-applicable" },
   "runtimeGroups": ["pass-off", "pass-on", "manual-optimized"],
   "editorScope": { "target": "unity", "stage": "editor-import-and-clone" },
   "predeclare": [
     "groups", "environment", "workload-and-readiness", "cache-policy", "timed-intervals",
     "warmups", "sample-count", "group-order", "primary-metric", "noise-and-adoption-thresholds"
   ],
+  "planEvidence": {
+    "planId": "sha256-of-frozen-plan-bytes",
+    "freeze": ["plan-id", "frozen-plan", "timestamped-freeze-record"],
+    "run": ["plan-id", "timestamped-run-start-record"],
+    "order": "freeze-before-run-start",
+    "change": "freeze-new-plan-id-and-rerun"
+  },
   "environment": [
     "commit", "command", "fixture-sha256", "asset-sha256", "os", "cpu", "gpu", "driver",
     "engine-and-browser", "renderer", "build-mode", "resolution-and-dpr", "font",
