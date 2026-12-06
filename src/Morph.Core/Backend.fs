@@ -32,7 +32,7 @@ module internal Validation =
             && finite item.layout.width && item.layout.width >= 0.
             && finite item.layout.height && item.layout.height >= 0.
             && List.forall node item.children
-        present document && document.version = 1 && present document.viewport
+        present document && document.version = 1 && not (isNull document.name) && present document.viewport
         && finite document.viewport.width && document.viewport.width > 0.
         && finite document.viewport.height && document.viewport.height > 0.
         && present document.root && document.root.kind = "panel" && node document.root
