@@ -102,3 +102,30 @@ let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`
     Assert.Equal(1, late.Releases)
     (instance :> IDisposable).Dispose()
     Assert.Equal(1, displayed.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 failed cancelled and disposed requests report and release owned leases`` () =
+    let doc = Morph.Core.UI.document "resource-states" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let failed = resources.Begin("missing")
+    match resources.Complete(failed, ResourceFailure "not found") with
+    | ResourceRejected diagnostic -> Assert.Equal("resource-failed", diagnostic.Code); Assert.Equal("not found", diagnostic.Cause)
+    | other -> failwithf "Expected failure, got %A" other
+    let cancelled = resources.Begin("cancel")
+    match resources.Cancel() with
+    | ResourceRejected diagnostic -> Assert.Equal("resource-cancelled", diagnostic.Code)
+    | other -> failwithf "Expected cancellation, got %A" other
+    Assert.True(cancelled.Cancellation.IsCancellationRequested)
+    let accepted = resources.Begin("ok")
+    let owned = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(accepted, ResourceSuccess owned))
+    let pending = resources.Begin("pending")
+    (instance :> IDisposable).Dispose()
+    (instance :> IDisposable).Dispose()
+    Assert.True(pending.Cancellation.IsCancellationRequested)
+    Assert.Equal(1, owned.Releases)
+    let late = new TestLease()
+    Assert.Equal(ResourceIgnored, resources.Complete(pending, ResourceSuccess late))
+    Assert.Equal(1, late.Releases)
+    Assert.Throws<ObjectDisposedException>(fun () -> resources.Begin("after") |> ignore) |> ignore
