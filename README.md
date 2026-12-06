@@ -102,6 +102,10 @@ node playground/server.js
 - **Godot 바이너리 UIL.** `res://binary/emit_uil.gd`는 JSON과 에셋 카탈로그에서 `.muil`을 생성한다. 호스트에서 `read_file`과 `build`로 트리를 만들고 원본 PNG 또는 아틀라스를 사용한다. [바이너리 출력 및 소비 예제](runtimes/godot/binary/README.md)
 - **Three.js 정적 래퍼 평탄화.** `buildUil` 또는 `mountUil`에 `flattenStaticWrappers: true`를 전달한다. 조건에 맞는 정적 패널의 투명 메시를 생략하며 논리 ID로 처음 조회할 때 생성한다. 기본값은 꺼짐이다. [적용 조건과 검증](runtimes/threejs/README.md#정적-래퍼-평탄화)
 
+## 엔진 검증과 측정
+
+[엔진별 기능 표](docs/uil-v1.md#엔진별-기능)는 Godot·Three.js·Unity 실행 증거와 재현 절차, [패스별 측정과 판정](docs/uil-v1.md#패스와-측정-결과), [알려진 한계](docs/uil-v1.md#알려진-한계)를 연결한다. 현재 성능 이득이 입증되어 채택된 패스는 없다. 결과는 각 문서에 적힌 환경과 작업 부하에 한정한다.
+
 ## 기준 검증
 
 .NET SDK 11.0.100과 Node.js 22.14.0으로 저장소 루트에서 `node tools/verify.mjs`를 실행한다. 코어·UXML, Three.js, 로컬 편집기, 에셋과 공개 DSL을 검사한다. Godot 4.5.1 stable을 `PATH`의 `godot` 또는 `GODOT_BIN`으로 제공하면 Godot 헤드리스 검사도 실행한다. Windows에서는 Godot 콘솔 실행 파일을 사용한다.
