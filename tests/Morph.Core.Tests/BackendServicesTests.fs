@@ -538,3 +538,16 @@ let ``GH-46 AC-7 invalid node diagnostic identifies the node and field`` () =
         Assert.Equal("text", diagnostic.Field)
         Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing text must be rejected."
+
+[<Fact>]
+let ``GH-46 AC-7 invalid style and duplicate ID diagnostics identify fields`` () =
+    let doc = Morph.Core.UI.document "diagnostic-fields" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.label 10. 10. "ok"])
+    let style = { doc.root.style with background = "red" }
+    let invalidStyle = { doc with root = { doc.root with style = style } }
+    match MemoryBackend().TryCreate(invalidStyle, [||]) with
+    | Error diagnostic -> Assert.Equal(doc.root.id, diagnostic.NodeId); Assert.Equal("style.background", diagnostic.Field)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Invalid color must be rejected."
+    let duplicate = { doc with root = { doc.root with children = [{ doc.root.children.Head with id = doc.root.id }] } }
+    match MemoryBackend().TryCreate(duplicate, [||]) with
+    | Error diagnostic -> Assert.Equal(doc.root.id, diagnostic.NodeId); Assert.Equal("id", diagnostic.Field)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Duplicate ID must be rejected."
