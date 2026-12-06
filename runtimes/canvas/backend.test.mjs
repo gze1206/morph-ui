@@ -503,3 +503,20 @@ test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
   instance.dispose();
   assert.equal(releases, 2);
 });
+
+test('GH-46 AC-10 Canvas attempts every resource cleanup when a lease fails', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const left = instance.resourcesFor('left'), right = instance.resourcesFor('right');
+  let leftReleases = 0, rightReleases = 0;
+  const leftLease = { resource: {}, release() { leftReleases++; throw new Error('release failed'); } };
+  const rightLease = { resource: {}, release() { rightReleases++; } };
+  left.complete(left.begin('left'), { kind: 'success', lease: leftLease });
+  right.complete(right.begin('right'), { kind: 'success', lease: rightLease });
+  assert.throws(() => instance.replace(document()), AggregateError);
+  assert.equal(leftReleases, 1);
+  assert.equal(rightReleases, 1);
+  assert.equal(instance.document.name, 'canvas');
+  instance.dispose();
+  assert.equal(leftReleases, 1);
+  assert.equal(rightReleases, 1);
+});
