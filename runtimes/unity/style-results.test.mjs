@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 // GH-32 AC-2
- test('EditMode results include both inventory resolved style cases', () => {
+test('EditMode results include both inventory resolved style cases', () => {
   const xml = readFileSync('runtimes/unity/TestResults.xml', 'utf8');
   for (const fixture of ['inventory-24', 'inventory-100']) {
     const name = `ImportsSharedInventoryResolvedStyle(&quot;${fixture}&quot;)`;
@@ -12,3 +12,4 @@ import { readFileSync } from 'node:fs';
     assert.match(entry, /result="Passed"/);
   }
 });
+

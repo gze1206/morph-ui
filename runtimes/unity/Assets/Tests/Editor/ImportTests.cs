@@ -194,6 +194,36 @@ namespace MorphUI.Editor.Tests
             Assert.That(DocumentImporter.ReadDeclarations(path, tree), Does.Contain(
                 ("hud/i0/ninventory", "bind.visible", "inventoryButtonVisible")));
         }
+        // GH-32 AC-2
+        [UnityTest]
+        public IEnumerator ImportsSharedInventoryResolvedStyle([ValueSource(nameof(InventoryFixtures))] string fixture)
+        {
+            var tree = DocumentImporter.Instantiate(Fixtures + fixture + ".uxml");
+            var window = ScriptableObject.CreateInstance<FixtureWindow>();
+            try
+            {
+                window.ShowUtility();
+                window.rootVisualElement.Add(tree);
+                var popup = tree.Q("inventory/i0/npopup");
+                Assert.That(popup, Is.Not.Null);
+                for (var i = 0; i < 30 && popup.resolvedStyle.backgroundImage.texture == null; i++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                var style = popup.resolvedStyle;
+                Assert.That(style.backgroundImage.texture, Is.Not.Null);
+                Assert.That(style.backgroundImage.texture.name, Is.EqualTo("panel-frame-small"));
+                Assert.That(new[] { style.unitySliceLeft, style.unitySliceTop, style.unitySliceRight, style.unitySliceBottom },
+                    Is.EqualTo(new[] { 43, 60, 43, 55 }));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static readonly string[] InventoryFixtures = { "inventory-24", "inventory-100" };
         private static void WithScratchDocument(Action<string> test)
         {
             const string generated = "Assets/MorphGenerated";
@@ -276,5 +306,6 @@ namespace MorphUI.Editor.Tests
 
     internal sealed class FixtureWindow : EditorWindow { }
 }
+
 
 
