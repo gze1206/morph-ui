@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+
+test('GH-42 AC-1 Core exposes both frameworks', () => {
+  assert.match(read('src/Morph.Core/Morph.Core.fsproj'), /<TargetFrameworks>net11\.0;netstandard2\.1<\/TargetFrameworks>/);
+});
+test('GH-42 AC-2 tools and SDK use .NET 11', () => {
+  assert.match(JSON.parse(read('global.json')).sdk.version, /^11\./);
+  for (const p of ['src/Morph.Emit.Uxml/Morph.Emit.Uxml.fsproj', 'demo/hud/hud.fsproj', 'demo/inventory/inventory.fsproj', 'tests/Morph.Core.Tests/Morph.Core.Tests.fsproj', 'tests/Morph.Emit.Uxml.Tests/Morph.Emit.Uxml.Tests.fsproj'])
+    assert.match(read(p), /<TargetFramework>net11\.0<\/TargetFramework>/, p);
+});
+test('GH-42 AC-3 CI uses global SDK on both systems', () => {
+  const ci = read('.github/workflows/verify.yml');
+  assert.match(ci, /os: \[windows-2025, ubuntu-24\.04\]/);
+  assert.match(ci, /global-json-file: global\.json/);
+  assert.match(ci, /node tools\/verify\.mjs/);
+});
+test('GH-42 AC-7 mise pins tools', () => {
+  const mise = read('mise.toml');
+  assert.match(mise, /dotnet\s*=\s*"11\.\d+\.\d+"/);
+  assert.match(mise, /node\s*=\s*"22\.14\.0"/);
+});
+test('GH-42 AC-8 tool configuration is checked', async () => {
+  const { checkVersions } = await import('../tools/check-tool-versions.mjs');
+  const mise = read('mise.toml'), global = read('global.json'), ci = read('.github/workflows/verify.yml');
+  assert.deepEqual(checkVersions(mise, global, ci), []);
+  assert.notDeepEqual(checkVersions(mise, global.replace(/11\.\d+\.\d+/, '11.9.999'), ci), []);
+  assert.notDeepEqual(checkVersions(mise, global, ci.replace('22.14.0', '22.14.1')), []);
+});

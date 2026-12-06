@@ -1,7 +1,7 @@
 ---
 issue: GH-42
 title: .NET 11과 .NET Standard 2.1 다중 타깃 지원
-status: draft
+status: in-progress
 decisions: []
 ---
 
