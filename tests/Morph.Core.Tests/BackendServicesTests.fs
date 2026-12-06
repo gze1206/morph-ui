@@ -420,3 +420,20 @@ let ``GH-46 AC-6 background completion is marshalled before ownership transfer``
     Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
     (instance :> IDisposable).Dispose()
     Assert.Equal(1, lease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 one throwing slot does not prevent other releases`` () =
+    let doc = Morph.Core.UI.document "release-all" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let bad = instance.ResourcesFor("bad")
+    let good = instance.ResourcesFor("good")
+    let badLease = new ThrowingLease()
+    let goodLease = new TestLease()
+    Assert.Equal(ResourceApplied, bad.Complete(bad.Begin("bad"), ResourceSuccess badLease))
+    Assert.Equal(ResourceApplied, good.Complete(good.Begin("good"), ResourceSuccess goodLease))
+    Assert.Throws<AggregateException>(fun () -> (instance :> IDisposable).Dispose()) |> ignore
+    Assert.Equal(1, badLease.Releases)
+    Assert.Equal(1, goodLease.Releases)
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, badLease.Releases)
+    Assert.Equal(1, goodLease.Releases)
