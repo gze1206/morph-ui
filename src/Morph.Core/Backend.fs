@@ -183,6 +183,26 @@ type internal StateKey =
     val Index: int
     new(owner, generation, index) = { Owner = owner; Generation = generation; Index = index }
 
+[<Struct>]
+type internal NodeKey =
+    val Owner: obj
+    val Generation: int64
+    val Index: int
+    new(owner, generation, index) = { Owner = owner; Generation = generation; Index = index }
+
+[<Struct>]
+type internal NodeInfo = { Id: string; Kind: string; X: float; Y: float; Width: float; Height: float }
+
+module internal NodeIndex =
+    let create (document: Document) =
+        let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
+        let nodes = System.Collections.Generic.List<NodeInfo>()
+        let rec visit (item: Node) =
+            indices.Add(item.id, nodes.Count)
+            nodes.Add({ Id = item.id; Kind = item.kind; X = item.layout.x; Y = item.layout.y; Width = item.layout.width; Height = item.layout.height })
+            for child in item.children do visit child
+        visit document.root
+        indices, nodes.ToArray()
 type internal MemoryInstance(initial: Document) =
     let ownerThread = Thread.CurrentThread.ManagedThreadId
     let identity = obj()
@@ -191,6 +211,7 @@ type internal MemoryInstance(initial: Document) =
     let mutable generation = 0L
     let mutable focusedId: string = null
     let mutable active = Snapshot.document initial
+    let mutable nodeIndices, nodeValues = NodeIndex.create active
     let mutable disposed = false
     let mutable inCallback = false
     let check () =
@@ -247,6 +268,17 @@ type internal MemoryInstance(initial: Document) =
     member _.Document =
         check ()
         Snapshot.document active
+    member _.ResolveNode(id: string) =
+        check ()
+        if isNull id then nullArg "id"
+        let mutable index = 0
+        if not (nodeIndices.TryGetValue(id, &index)) then invalidArg "id" "Unknown node ID."
+        NodeKey(identity, generation, index)
+    member _.GetNode(key: NodeKey) =
+        check ()
+        if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= nodeValues.Length then
+            invalidArg "key" "Node key is stale or belongs to another instance."
+        nodeValues[key.Index]
     member _.ResolveKey(key: string) =
         check ()
         if isNull key then nullArg "key"
@@ -276,7 +308,11 @@ type internal MemoryInstance(initial: Document) =
         check ()
         if not (Validation.valid document) then false
         else
-            active <- Snapshot.document document
+            let candidate = Snapshot.document document
+            let newIndices, newValues = NodeIndex.create candidate
+            active <- candidate
+            nodeIndices <- newIndices
+            nodeValues <- newValues
             focusedId <- null
             generation <- generation + 1L
             true

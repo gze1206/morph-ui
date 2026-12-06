@@ -928,11 +928,11 @@ let ``GH-46 AC-2 node handles are indexed and scoped to instance generation`` ()
     use second = Morph.Core.Backend.MemoryBackend().Create(doc)
     let nodeId = doc.root.children.Head.id
     let key = first.ResolveNode(nodeId)
-    Assert.Equal(nodeId, first.GetNode(key).id)
+    Assert.Equal(nodeId, first.GetNode(key).Id)
     Assert.Throws<ArgumentException>(fun () -> second.GetNode(key) |> ignore) |> ignore
     Assert.Throws<ArgumentException>(fun () -> first.ResolveNode("unknown") |> ignore) |> ignore
     Assert.False(first.Replace({ doc with version = 999 }))
-    Assert.Equal(nodeId, first.GetNode(key).id)
+    Assert.Equal(nodeId, first.GetNode(key).Id)
     Assert.True(first.Replace(doc))
     Assert.Throws<ArgumentException>(fun () -> first.GetNode(key) |> ignore) |> ignore
-    Assert.Equal(nodeId, first.GetNode(first.ResolveNode(nodeId)).id)
+    Assert.Equal(nodeId, first.GetNode(first.ResolveNode(nodeId)).Id)
