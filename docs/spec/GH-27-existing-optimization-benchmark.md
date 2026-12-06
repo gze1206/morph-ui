@@ -1,7 +1,7 @@
 ---
 issue: GH-27
 title: 기존 최적화와 수작업 대조군 기준 실측
-status: in-progress
+status: done
 decisions: []
 ---
 
