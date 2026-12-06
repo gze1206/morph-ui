@@ -105,3 +105,18 @@ test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () =
   assert.deepEqual(instance.keyDown('Enter'), { ok: true, event: null });
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas clips the full frame to the viewport', () => {
+  const clips = [];
+  const context = {
+    save() {}, restore() {}, clearRect() {}, beginPath() {}, clip() {}, fillRect() {},
+    rect(...rect) { clips.push(rect); },
+  };
+  const source = document();
+  source.root.layout = { x: -20, y: -20, width: 150, height: 150 };
+  source.root.style = { background: '#112233' };
+  const { instance } = createCanvasBackend(source, { context });
+  assert.deepEqual(instance.render(), { ok: true });
+  assert.deepEqual(clips[0], [0, 0, 100, 80]);
+  instance.dispose();
+});
