@@ -5,3 +5,4 @@
 `node --test tests/gh-46-cross-target.test.mjs`는 동일한 백엔드 입력의 노드 조회·가시성·클릭·교체 후 핸들 거부를 .NET 11 호스트에서 `net11.0` 및 `netstandard2.1` 어셈블리로 비교한다. 이 검사는 동작 비교이며 성능 측정이 아니다.
 
 `node --test tests/gh-46-services-cross-target.test.mjs`는 텍스트 정책, 리소스 해제, 버전 진단과 인메모리 산출물을 두 타깃 어셈블리에서 비교한다.
+표준 타깃의 오류·취소·수명주기 사례는 `dotnet test tests/Morph.Backend.Standard.Tests`로 .NET 11 호스트에서 실행하며, 테스트가 실제 `netstandard2.1` 어셈블리를 불러왔는지도 확인한다.
