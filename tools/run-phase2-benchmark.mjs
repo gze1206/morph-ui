@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath} from 'node:url';
-import {verifyEvidence} from './phase2-benchmark.mjs';
+import {verifyEvidence, verifySource} from './phase2-benchmark.mjs';
 
 const [planPath, freezePath, output] = process.argv.slice(2);
 if (!planPath || !freezePath || !output || existsSync(output)) {
@@ -17,6 +17,7 @@ const freeze = JSON.parse(readFileSync(freezePath));
 const run = {timestamp: new Date().toISOString(), planId: createHash('sha256').update(planBytes).digest('hex'),
   workloads: {}, environment: {}, preparation: {}, missing: {}};
 const plan = verifyEvidence(planBytes, freeze, run);
+verifySource(root, plan.sourceCommit);
 for (const [file, expected] of Object.entries(plan.inputSha256)) {
   const bytes = readFileSync(join(root, file));
   if (createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error(`Input changed: ${file}`);

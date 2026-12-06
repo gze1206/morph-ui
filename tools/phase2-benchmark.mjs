@@ -1,7 +1,19 @@
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+
+export function verifySource(root, commit) {
+  if (typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('Invalid source commit');
+  const paths = ['src', 'runtimes', 'tools', 'tests', 'games', 'playground', 'public-dsl',
+    'global.json', '.gitattributes', ':(exclude)tests/**/TestResults/**'];
+  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+  try {
+    git('diff', '--quiet', commit, '--', ...paths);
+    if (git('ls-files', '--others', '--exclude-standard', '--', ...paths).trim()) throw new Error('untracked source');
+  } catch (error) { throw new Error(`Benchmark source differs from frozen commit: ${error.message}`); }
+}
 
 export function percentiles(values) {
   const sorted = values.toSorted((a, b) => a - b);

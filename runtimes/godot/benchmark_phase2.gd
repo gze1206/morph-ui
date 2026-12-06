@@ -2,6 +2,7 @@ extends SceneTree
 
 const Loader = preload("res://uil_loader.gd")
 const Binary = preload("res://binary/uil_binary.gd")
+const ImageCheck = preload("res://benchmark_image_check.gd")
 const WARMUPS := 4
 
 func _initialize() -> void:
@@ -83,14 +84,14 @@ func _measure(viewport: SubViewport, path: String, steps: Array, assets: String,
 	var fingerprint := HashingContext.new()
 	fingerprint.start(HashingContext.HASH_SHA256)
 	fingerprint.update(frame.get_data())
-	var observations: Array = _replay(viewport, tree, loader, state, steps)
+	var observations: Array = _replay(viewport, tree, loader, state, steps, assets)
 	tree.free()
 	return {"status": "ok", "frameSha256": fingerprint.finish().hex_encode(), "replay": observations, "metrics": {
 		"prepare-ms": (prepared - start) / 1000.0, "first-draw-ms": (frame_end - start) / 1000.0,
 		"frame-ms": (frame_end - frame_start) / 1000.0, "static-memory-delta-b": delta,
 	}}
 
-func _replay(viewport: SubViewport, tree: Control, loader: RefCounted, state: Dictionary, steps: Array) -> Array:
+func _replay(viewport: SubViewport, tree: Control, loader: RefCounted, state: Dictionary, steps: Array, assets: String) -> Array:
 	var events := []
 	loader.uil_event.connect(func(event, id): events.append({"id": id, "event": event}))
 	var nodes := {}
@@ -105,9 +106,11 @@ func _replay(viewport: SubViewport, tree: Control, loader: RefCounted, state: Di
 				var observed: Variant = null
 				if control != null:
 					if expected.field == "text": observed = control.text
-					if expected.field == "image": observed = control.get_node_or_null("UILImage") != null
-				var value: Variant = expected.value != null if expected.field == "image" else expected.value
-				observations.append({"id": expected.id, "field": expected.field, "value": observed, "ok": observed == value})
+				var ok := observed == expected.value
+				if expected.field == "image":
+					ok = ImageCheck.new().matches(control, expected.value, assets)
+					observed = expected.value if ok else "image mismatch"
+				observations.append({"id": expected.id, "field": expected.field, "value": observed, "ok": ok})
 		if step.action == "click":
 			events.clear()
 			var input := InputEventMouseButton.new()
