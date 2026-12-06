@@ -22,35 +22,66 @@ module internal Validation =
         && finite document.viewport.width && document.viewport.width > 0.
         && finite document.viewport.height && document.viewport.height > 0.
         && present document.root && document.root.kind = "panel" && node document.root
-// Internal prototype: the public contract is reviewed after browser prototypes.
+// Internal prototypes: public contracts are reviewed after browser prototypes.
+[<Struct>]
+type internal StateKey =
+    val Owner: obj
+    val Generation: int64
+    val Index: int
+    new(owner, generation, index) = { Owner = owner; Generation = generation; Index = index }
+
 type internal MemoryInstance(initial: Document) =
-    let owner = Thread.CurrentThread.ManagedThreadId
-    let state = System.Collections.Generic.Dictionary<string, string>()
+    let ownerThread = Thread.CurrentThread.ManagedThreadId
+    let identity = obj()
+    let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
+    let mutable values: string array = Array.empty
+    let mutable generation = 0L
     let mutable active = initial
     let mutable disposed = false
     let check () =
-        if Thread.CurrentThread.ManagedThreadId <> owner then invalidOp "Instance must be used on its creating thread."
+        if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
         if disposed then raise (ObjectDisposedException("MemoryInstance"))
+    let checkKey (key: StateKey) =
+        if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
+            invalidArg "key" "State key is stale or belongs to another instance."
     member _.Document =
         check ()
         active
-    member _.SetState(key: string, value: string) =
+    member _.ResolveKey(key: string) =
         check ()
-        state[key] <- value
-    member _.GetState(key: string) =
+        if isNull key then nullArg "key"
+        let mutable index = 0
+        if not (indices.TryGetValue(key, &index)) then
+            index <- indices.Count
+            if index = values.Length then
+                let capacity = max 4 (values.Length * 2)
+                Array.Resize(&values, capacity)
+            indices.Add(key, index)
+        StateKey(identity, generation, index)
+    member _.SetValue(key: StateKey, value: string) =
         check ()
-        match state.TryGetValue key with
-        | true, value -> value
-        | false, _ -> null
+        checkKey key
+        values[key.Index] <- value
+    member _.GetValue(key: StateKey) =
+        check ()
+        checkKey key
+        values[key.Index]
+    member this.SetState(key: string, value: string) =
+        this.SetValue(this.ResolveKey(key), value)
+    member this.GetState(key: string) =
+        check ()
+        let mutable index = 0
+        if indices.TryGetValue(key, &index) then values[index] else null
     member _.Replace(document: Document) =
         check ()
         if not (Validation.valid document) then false
         else
             active <- document
+            generation <- generation + 1L
             true
     interface IDisposable with
         member _.Dispose() =
-            if Thread.CurrentThread.ManagedThreadId <> owner then invalidOp "Instance must be used on its creating thread."
+            if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
             disposed <- true
 
 type internal MemoryBackend() =

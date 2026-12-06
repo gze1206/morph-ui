@@ -600,3 +600,4 @@ let ``GH-46 AC-2 state keys are scoped to instance and replacement generation`` 
     Assert.Equal("42", first.GetValue(key))
     Assert.True(first.Replace(doc))
     Assert.Throws<ArgumentException>(fun () -> first.GetValue(key) |> ignore) |> ignore
+    Assert.Equal("42", first.GetValue(first.ResolveKey("score")))
