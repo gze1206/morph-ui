@@ -126,6 +126,8 @@ type internal MemoryRenderSink() =
 [<Struct>]
 type internal UiEvent = { Id: string; Event: string }
 
+type internal InputResult = Handled of UiEvent option | Unsupported of string
+
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
 type internal StateKey =
@@ -191,6 +193,10 @@ type internal MemoryInstance(initial: Document) =
                 found <- Some { Id = node.Id; Event = node.Click }
             i <- i + 1
         found
+    member this.KeyDown(key: string) =
+        check ()
+        if key = "Enter" || key = " " then Handled(this.ActivateFocused())
+        else Unsupported "unsupported-key"
     member _.Document =
         check ()
         Snapshot.document active
