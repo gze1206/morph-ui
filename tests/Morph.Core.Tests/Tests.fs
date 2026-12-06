@@ -774,3 +774,26 @@ let ``GH-46 AC-3 inventory image binding updates and falls back`` () =
     Assert.Equal("../games/assets/items/sword.png", image ())
     instance.SetState("slotIcon0", "")
     Assert.Null(image ())
+
+[<Fact>]
+let ``GH-46 AC-4 replays shared nested wrapper pointer and focus sequence`` () =
+    let fixtureRoot = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(Path.Combine(fixtureRoot, "phase2", "wrappers.json")))
+    use replay = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtureRoot, "phase2", "replay.json")))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sequence = replay.RootElement.GetProperty("sequences").EnumerateArray() |> Seq.find (fun item -> item.GetProperty("id").GetString() = "nested-wrappers")
+    for step in sequence.GetProperty("steps").EnumerateArray() do
+        match step.GetProperty("action").GetString() with
+        | "click" ->
+            let point = step.GetProperty("point")
+            let expected = step.GetProperty("expect").GetProperty("events")
+            let actual = instance.ClickAt(point[0].GetDouble(), point[1].GetDouble())
+            Assert.Equal(expected.GetArrayLength(), if actual.IsSome then 1 else 0)
+            if actual.IsSome then
+                Assert.Equal(expected[0].GetProperty("id").GetString(), actual.Value.Id)
+                Assert.Equal(expected[0].GetProperty("event").GetString(), actual.Value.Event)
+        | "focus" -> Assert.Equal(step.GetProperty("expect").GetProperty("godot").GetString(), instance.FocusedId)
+        | "state" ->
+            for property in step.GetProperty("patch").EnumerateObject() do
+                instance.SetState(property.Name, property.Value.ToString())
+        | action -> failwithf "Unexpected replay action: %s" action
