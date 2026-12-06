@@ -61,3 +61,25 @@ test('GH-46 AC-10 Canvas paints in order with inherited clip and visibility', ()
   assert.deepEqual(calls.filter(call => call[0] === 'fill'), [['fill', '#112233', 3, 4, 30, 30]]);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the active document', () => {
+  const original = document();
+  const created = createCanvasBackend(original, { context: {} });
+  assert.equal(created.ok, true);
+  const cases = [
+    [{ id: 'image', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'ui.png' }, children: [] }, 'style.image'],
+    [{ id: 'caption', kind: 'label', text: 'hello', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'text'],
+    [{ id: 'icon', kind: 'icon', icon: 'gold', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'icon'],
+  ];
+  for (const [child, field] of cases) {
+    const candidate = document();
+    candidate.root.children = [child];
+    const result = created.instance.replace(candidate);
+    assert.equal(result.ok, false, field);
+    assert.equal(result.diagnostic.code, 'unsupported-feature');
+    assert.equal(result.diagnostic.nodeId, child.id);
+    assert.equal(result.diagnostic.field, field);
+    assert.equal(created.instance.document.name, 'canvas');
+  }
+  created.instance.dispose();
+});
