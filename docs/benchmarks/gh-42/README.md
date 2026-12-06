@@ -15,3 +15,5 @@ Core에는 JSON 파서가 없으므로 파싱 값은 범용 API의 참고 값이
 직렬화 설정 재사용과 안전 문자 ID의 이스케이프 단축을 예비 비교했다. 같은 입력의 결과 문자열을 확인했으나 실행 순서가 고정됐고 백그라운드 부하가 있어 효과를 판정할 수 없다. 두 후보 모두 보류한다. 배치 계산의 임시 목록은 다음 후보로 남긴다. 각 후보의 net11 전용 구현과 netstandard2.1 대체 경로를 비교하기 전에 `docs/phase2-benchmark.md`에 따른 계획을 등록하고 적합성, 할당량, 원시 표본 및 판정을 남긴다. 현재 후보별 대조군과 엔진별 렌더링 측정이 없어 모두 보류하며 최적화 변경이나 성능 향상 주장은 없다.
 
 이 작업에서는 사용자 영역의 mise dotnet-root에 이미 존재한 SDK 11.0.100을 mise의 dotnet 도구 경로로 사용했다. `dotnet --info`의 SDK 커밋은 `297acf930f`다. 기존 설치의 다운로드 출처는 확인하지 못했으며 새 SDK를 시스템에 설치하지 않았다. Node.js는 로컬의 기존 22 계열 실행 파일을 사용했다.
+
+이후 Microsoft의 [dotnet-install 스크립트](https://dot.net/v1/dotnet-install.ps1)로 사용자 영역에 SDK 11.0.100을 별도 설치했다. 스크립트는 `https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-win-x64.tar.gz`를 받았고, 해당 SDK의 커밋도 `297acf930f`다. 이 SDK로 두 타깃 빌드를 확인했다. 예비 계측은 앞서 기술한 기존 mise SDK로 실행했다.
