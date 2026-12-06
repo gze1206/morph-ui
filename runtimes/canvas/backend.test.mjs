@@ -473,3 +473,31 @@ test('GH-46 AC-10 resource callbacks cannot reenter the Canvas instance or anoth
   assert.equal(instance.getState('score'), undefined);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'main' }, bind: { image: 'artId' }, children: [] }];
+  const draws = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
+  const created = createCanvasBackend(source, { context, images: true, required: ['image'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  const slot = instance.resourcesFor('art');
+  assert.equal(instance.render().diagnostic.code, 'resource-pending');
+  const retry = slot.complete(slot.begin('main', { fallbackId: 'fallback' }), { kind: 'failure', cause: 'missing' });
+  let releases = 0;
+  const fallback = { resource: { name: 'fallback' }, release() { releases++; } };
+  slot.complete(retry.ticket, { kind: 'success', lease: fallback });
+  assert.equal(instance.render().ok, true);
+  assert.deepEqual(draws[0], [fallback.resource, 5, 6, 40, 20]);
+  instance.setState('artId', 'next');
+  assert.equal(instance.render().diagnostic.code, 'resource-pending');
+  assert.equal(draws.length, 1);
+  const next = { resource: { name: 'next' }, release() { releases++; } };
+  slot.complete(slot.begin('next'), { kind: 'success', lease: next });
+  assert.equal(releases, 1);
+  assert.equal(instance.render().ok, true);
+  assert.deepEqual(draws[1], [next.resource, 5, 6, 40, 20]);
+  instance.dispose();
+  assert.equal(releases, 2);
+});
