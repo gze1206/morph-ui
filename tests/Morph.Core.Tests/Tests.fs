@@ -534,15 +534,15 @@ let ``GH-46 AC-1 invalid replacement preserves active document and disposal ends
     let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
     Assert.NotNull(backendType)
     let backend = Activator.CreateInstance(backendType)
-    let create = backendType.GetMethod("Create")
+    let create = backendType.GetMethod("Create", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
     Assert.NotNull(create)
     let original = document "original" 100. 80. (panel 100. 80. [])
     let instance = create.Invoke(backend, [| box original |])
     let instanceType = instance.GetType()
     let invalid = { original with version = 999; name = "invalid" }
-    let replace = instanceType.GetMethod("Replace")
+    let replace = instanceType.GetMethod("Replace", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
     Assert.False(unbox<bool> (replace.Invoke(instance, [| box invalid |])))
-    let active = instanceType.GetProperty("Document").GetValue(instance) :?> Morph.Core.Document
+    let active = instanceType.GetProperty("Document", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic).GetValue(instance) :?> Morph.Core.Document
     Assert.Equal("original", active.name)
     (instance :?> IDisposable).Dispose()
     (instance :?> IDisposable).Dispose()
