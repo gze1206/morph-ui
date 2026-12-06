@@ -2,6 +2,10 @@ extends SceneTree
 
 const Workload = preload("benchmark_workload.gd")
 const MODES = ["json", "binary", "native"]
+const ORDERS = [
+	["json", "binary", "native"], ["binary", "native", "json"], ["native", "json", "binary"],
+	["native", "binary", "json"], ["binary", "json", "native"], ["json", "native", "binary"],
+]
 const WARMUPS = 5
 
 var _viewport: SubViewport
@@ -35,9 +39,11 @@ func _run() -> void:
 	for mode in MODES:
 		samples[mode] = {"first_frame_usec": [], "static_memory_delta_bytes": []}
 	var reference_frame: PackedByteArray
+	var blocks := []
 	for round_index in range(WARMUPS + repetitions):
-		for j in MODES.size():
-			var mode = MODES[(round_index + j) % MODES.size()]
+		var order = ORDERS[(round_index - WARMUPS + ORDERS.size()) % ORDERS.size()]
+		var block := []
+		for mode in order:
 			var result = await _measure(mode, fixture, asset_root)
 			if result.is_empty():
 				_abort("Measurement failed for %s: %s" % [mode, _workload.error])
@@ -54,6 +60,9 @@ func _run() -> void:
 			if round_index >= WARMUPS:
 				samples[mode].first_frame_usec.append(result.usec)
 				samples[mode].static_memory_delta_bytes.append(result.memory)
+				block.append({"group": mode, "first_frame_usec": result.usec, "static_memory_delta_bytes": result.memory})
+		if round_index >= WARMUPS:
+			blocks.append(block)
 	var summary = {}
 	for mode in MODES:
 		summary[mode] = {
@@ -72,7 +81,7 @@ func _run() -> void:
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 		"warmups_per_mode": WARMUPS, "samples_per_mode": repetitions, "slots": fixture.state.size(),
 		"shared_png_bytes": fixture.asset_bytes, "frame_sha256": fingerprint.finish().hex_encode(),
-		"results": summary,
+		"results": summary, "blocks": blocks,
 	}))
 	quit()
 

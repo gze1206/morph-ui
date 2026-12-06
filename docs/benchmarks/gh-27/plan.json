@@ -1,0 +1,251 @@
+{
+  "sourceCommit": "819c37ee7698613023649cd144d1adc7abf92d49",
+  "command": "node tools/run-phase2-benchmark.mjs <plan.json> <freeze.json> <new run.json>",
+  "repetitions": 12,
+  "maxBlocks": 12,
+  "cacheSeries": "warm",
+  "environment": {
+    "os": "Windows 11 Pro 10.0.26300 x64",
+    "cpu": "AMD Ryzen 7 3700X (8C/16T)",
+    "ramGiB": 32,
+    "gpu": "NVIDIA GeForce RTX 2080 SUPER",
+    "driver": "621.40 (32.0.16.2140)",
+    "background": "Normal desktop and Orca session; no intentional stress or process termination. Engines execute serially.",
+    "godot": {
+      "api": "3.3.0 NVIDIA 621.40",
+      "gpu": "NVIDIA GeForce RTX 2080 SUPER",
+      "maxFps": 0,
+      "renderer": "gl_compatibility",
+      "version": "4.5.1-stable (official)",
+      "vsync": 0,
+      "warmups": 4
+    },
+    "three": {
+      "three": "170",
+      "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "dpr": 1,
+      "webgl": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 SUPER (0x00001E81) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "warmups": 6,
+      "browserVersion": "158.0.8127.108"
+    },
+    "unity": "6000.4.9f1",
+    "node": "v22.14.0",
+    "godotMode": "Official editor/debug build; 1280x720 SubViewport at scale 1; default theme font; VSync off; unlimited FPS.",
+    "browserMode": "Chrome headless WebGL2, ANGLE D3D11 hardware, Three.js r170, 64x48 canvas at DPR 1; sans-serif empty labels; headless rAF pacing.",
+    "editorMode": "Unity batchmode, nographics; UI Toolkit editor default settings and font."
+  },
+  "cachePolicy": "One new process per engine invocation. Preflight and per-group warmups (4 Godot, 6 Three.js, 2 Unity); new UI objects each sample. Godot gets a new asset resolver per sample. Three.js reuses the renderer and program cache, and requests UIL with no-store from loopback. Unity forces synchronous UXML/USS reimport after editor initialization, leaving Library and remote Accelerator settings intact. OS file cache uncontrolled. Cold series unexecuted.",
+  "order": "Each two-group block alternates starting group. Each three-group cycle contains all six permutations. Unity measures all repetitions of each case in fixture order.",
+  "workloadAndReadiness": {
+    "godot": "inventory-24 and inventory-100 from cases.json; first replay patch before tree creation. Snapshot begins after frame_post_draw. Replays clicks and binding observations outside timing.",
+    "three": "wrappers, empty initial state, no images; same renderer, device scale and camera. Tests click targets and visibility and checks host Tab after bench.",
+    "legacy": "Existing synthetic Godot 24-slot workload, all 24 icon textures loaded, same 640x320 pixels checked across JSON/binary/manual. This is supplemental and uses its own fixed state.",
+    "editor": "inventory-24, inventory-100, hud, wrappers. Imported UXML and USS plus sidecar declarations and diagnostics. Times editor only."
+  },
+  "intervals": {
+    "godot": "prepare-ms: read through tree and texture creation; first-draw-ms: same reading start through frame_post_draw; frame-ms: frame_pre_draw through frame_post_draw; static-memory-delta-b: Godot process static allocation counter, delta through frame_post_draw.",
+    "three": "prepare-ms: UIL fetch, validation and builder; manual starts directly at fixed scene construction. first-draw-ms: same start through gl.finish; frame-ms: WebGL render call through gl.finish, excluding previous requestAnimationFrame wait. GPU command completion observed, no compositor presentation. draws and objects use Three.js counters.",
+    "editor": "importMs: synchronous force-update import of USS then UXML, excluding editor startup and initial dependency import; cloneMs: VisualTreeAsset.Instantiate only.",
+    "preparation": "Atlas pack and binary emit wall time includes process startup. Artifacts recorded separately from run metrics."
+  },
+  "validity": "Require successful groups, exact frame hash for same engine and expected replay behavior. A failed sample invalidates its block for the metric. Keep raw failed samples and use no post hoc outlier exclusions. Exclude warmups from summaries.",
+  "decision": "Nearest-rank p50/p95. Positive gain = pass-off minus pass-on in ms. Positive cost = pass-on minus pass-off in the recorded units. Primary paired median must exceed minGain and the larger of one timer quantum and pilot pass-off repeat difference. Paired cost p95 must remain at or below each limit. Without a conformant manual group the comparison may be deferred; verified incompatibility or over-limit regressions can reject.",
+  "workloads": {
+    "atlas-inventory-100": {
+      "groups": [
+        "pass-off",
+        "pass-on"
+      ],
+      "metric": "prepare-ms",
+      "minBlocks": 12,
+      "pilotBaselineMs": [
+        51.063,
+        62.709
+      ],
+      "noise": 11.646,
+      "minGain": 2,
+      "costLimits": {
+        "first-draw-ms": 30,
+        "frame-ms": 20,
+        "static-memory-delta-b": 2097152
+      }
+    },
+    "atlas-inventory-24": {
+      "groups": [
+        "pass-off",
+        "pass-on"
+      ],
+      "metric": "prepare-ms",
+      "minBlocks": 12,
+      "pilotBaselineMs": [
+        23.896,
+        27.807
+      ],
+      "noise": 3.910999999999998,
+      "minGain": 2,
+      "costLimits": {
+        "first-draw-ms": 30,
+        "frame-ms": 20,
+        "static-memory-delta-b": 2097152
+      }
+    },
+    "binary-inventory-100": {
+      "groups": [
+        "pass-off",
+        "pass-on"
+      ],
+      "metric": "prepare-ms",
+      "minBlocks": 12,
+      "pilotBaselineMs": [
+        63.99,
+        66.526
+      ],
+      "noise": 2.5359999999999943,
+      "minGain": 2,
+      "costLimits": {
+        "first-draw-ms": 30,
+        "frame-ms": 20,
+        "static-memory-delta-b": 2097152
+      }
+    },
+    "binary-inventory-24": {
+      "groups": [
+        "pass-off",
+        "pass-on"
+      ],
+      "metric": "prepare-ms",
+      "minBlocks": 12,
+      "pilotBaselineMs": [
+        33.144,
+        30.187
+      ],
+      "noise": 2.956999999999997,
+      "minGain": 2,
+      "costLimits": {
+        "first-draw-ms": 30,
+        "frame-ms": 20,
+        "static-memory-delta-b": 2097152
+      }
+    },
+    "wrappers": {
+      "groups": [
+        "pass-off",
+        "pass-on",
+        "manual-optimized"
+      ],
+      "metric": "prepare-ms",
+      "minBlocks": 12,
+      "pilotBaselineMs": [
+        5.299999997019768,
+        5.299999997019768
+      ],
+      "noise": 0.1,
+      "minGain": 0.3,
+      "costLimits": {
+        "first-draw-ms": 16.7,
+        "frame-ms": 8.3
+      }
+    }
+  },
+  "inputSha256": {
+    "games/assets/PROVENANCE.md": "8ded0b4430b4e12497f53f6184d596b8710c60d08f89c4b510eba5819e9b3b02",
+    "games/assets/effects/gold.png": "7c4ed9f0e6882d713a3a61e853bc348a9a8d5085470b2cca83f153cdb27dd2dd",
+    "games/assets/effects/hit.png": "2fedfd9a56a3c8149c0914514a99d571271b525914bdb014e9f6931d6396008c",
+    "games/assets/effects/slash.png": "e705ab09ef85a2fedc43d9a7f8829f343be950d94c259d0b102b88f68fa31bcd",
+    "games/assets/field-clean.png": "00d174d792c726452e0348307af9d0521dd64276275bc76841470d9d600e21e1",
+    "games/assets/field.png": "0bc69f5fd7d92da6143501c690c46b22b6c00d781cb2f89cb1eeb545221194c1",
+    "games/assets/fonts/Galmuri11-Bold.ttf": "45d901e379138dd91873af157640f60aa4cf6beaa885c3efd2a8c279e039a237",
+    "games/assets/fonts/LICENSE.txt": "76b3f3dd55b1f37c31e440e7224ef732f8d1d0db23ca9c4a610f575261c49a4c",
+    "games/assets/fonts/PROVENANCE.md": "51ab894b9aa74b1ff0806682b9025de5d90edbb013acedad24fad0ca435f5a88",
+    "games/assets/fonts/README.md": "257bc33d267dd497daea5ecc0b7db8ac08b2386ad0492254bd72a31fbf877a0e",
+    "games/assets/fonts/galmuri11-bold-24px.json": "ae2bf59ce433353e111a0afcaf9204129c72a89ceeb9674e0e8401647e89f7ef",
+    "games/assets/fonts/galmuri11-bold-24px.png": "4e035e45505390431a6c4be3e0caecf0696273aa07878f5119da807a91740aab",
+    "games/assets/fonts/galmuri11-bold-36px.json": "bb034fe425d18a447b2786e2bec05efebd3904184de042ba99f6a721d971a4a6",
+    "games/assets/fonts/galmuri11-bold-36px.png": "5a6ad03ee49e800e19f7eca800daafe584a58b17683d8e699811e9b662c07e83",
+    "games/assets/fonts/generate.py": "96f150934deb03ec93c2575435a5c2dac16f041984d348d5362fe20d0f9e6c3a",
+    "games/assets/fonts/sample.png": "cabefa852446c63a8a972fba2edbd1d831898b73bfe3685e76da6a2a32a98627",
+    "games/assets/goblin-atlas/goblin.json": "3638d282d971bb8c09c1e5027c20a92c7a8fa1ff749efda647cb4a28a21d1309",
+    "games/assets/goblin-atlas/goblin.png": "33d38ba43b9b633e8138b8bbb8b7059c826f7adbcb12005cfa9dce1f97413cf9",
+    "games/assets/goblin.png": "7ef3822a3931abc6de7b8b54fdd5dfce57b09a9b32be10eb71045a48cd5b2299",
+    "games/assets/hero-atlas/hero.json": "b2eff2f46554bacdcc8283d05d73f9b492c85672f577897136fbe75e2c185a6d",
+    "games/assets/hero-atlas/hero.png": "0c46832217f42afbb3d60c1a61343b4a106bc15dd79fd3fa35dd41f5c1fd1666",
+    "games/assets/hero.png": "0c46832217f42afbb3d60c1a61343b4a106bc15dd79fd3fa35dd41f5c1fd1666",
+    "games/assets/items/armor.png": "137a719f0cb79cfd141462aee3c83da6959349a42c0cf129c04b05a92c269e63",
+    "games/assets/items/axe.png": "c73026e47c3431b785ae70f8d365de42eff4162e9303ffc1c852dd70fea8e637",
+    "games/assets/items/belt.png": "0e85368c4b88a57632027a39e1f83128f526139f613a3cc03cb16e1b692a2e8d",
+    "games/assets/items/bomb.png": "93a1fb14e75ad9e065f5380583bb87d74342a59324ab535b3c66ef99db16b5de",
+    "games/assets/items/book.png": "0815802c79739df09f74fbb55aebff3036226085d2801b1ca6a398ec3622b983",
+    "games/assets/items/boots.png": "868a48b2359fb32759f19f1ad433553f071d2853697d739593f63ec04aac1cc6",
+    "games/assets/items/bow.png": "431048cccb7fbcb9766ae79ee36df3174768a51b55c80d3197fd1711bdc750c0",
+    "games/assets/items/bracelet.png": "f69ba276df884feff4cc7e6d2e0f75c3d229f5dbc8f2476e94110d43d557decd",
+    "games/assets/items/bread.png": "330e747f750309ee30afd7503d43dbb777a971008fba5f30e14fb7446e325743",
+    "games/assets/items/cheese.png": "bb364022449afcf55d38b5b1081384ae6edc5eb73589868cb53fac8bf70735a7",
+    "games/assets/items/cloak.png": "abd82b28df5196838e2196562bf2196734803f4310591b18f07210d006a4141a",
+    "games/assets/items/contact-sheet.png": "1b2b8d7368a0235c4cf079d96883e0c3af2375af15d6a4e2e74e3c9655782cd6",
+    "games/assets/items/crossbow.png": "822f110590e6b1b92aec9b2893dd62bec3e8daf03f590c3f300a95f6b611aa46",
+    "games/assets/items/crystal.png": "717d0e793847202fe007b014a4e1da155f44cb1d7ffd62acb38cdd347bbe4c74",
+    "games/assets/items/dagger.png": "97d32fb8196313ce55f1766ed46cd374d08f7105e18e882a4d8c23847d510d43",
+    "games/assets/items/feather.png": "a49746b44083aec6290330c1f9f54987610a17c09b10a7ac658d804ba797e348",
+    "games/assets/items/fish.png": "6e8cb0442d39e177187bd0ef2d9dc56cb525d03ae1537f208b2c2262e9c6ca7d",
+    "games/assets/items/gem.png": "4cab583f36e85c2c23cfa17d600ec84318f258fd8d8666cabb6c7fe6d8a7525b",
+    "games/assets/items/gloves.png": "6d24664de660b5546db9554985ffdb1c488d7237edb42fd9b3b01be91733f28e",
+    "games/assets/items/hammer.png": "c9bb9d88357e6f5ffe7e8f5e7c7233aa553f10a6f227158161fbcb85b549cc7f",
+    "games/assets/items/healthlarge.png": "8e8b9bf60969c6082cb284ee8ec842abd81f619ac004daeeb513e515de4d2c32",
+    "games/assets/items/healthmedium.png": "05cdfc99fe938ec200156e07556f4e73e594dc4198525e679b199c96cc5c457a",
+    "games/assets/items/healthsmall.png": "62d9b09b9ee1bbc7d2463fb3b3ccbad4d6ab8701c21ae2715bad2903dd1850a6",
+    "games/assets/items/helmet.png": "cffe8810b30bc5ad7999962fd1f29e6d0dad0a68f101fb59a36823b252de57d8",
+    "games/assets/items/herb.png": "06baf66c7a1c3a8897c2d939244726a5934258d52da3a1c2a8d4c77d44cdceb7",
+    "games/assets/items/index.json": "b1b8c391e771d150763284b45af81778ec502ec8ae7db37202427a9aefdfae4c",
+    "games/assets/items/ingot.png": "65cde86b7aa1ca2b1a87f0087c08f2c9c2d0e4e178bebdcd1304ec05d02f3478",
+    "games/assets/items/key.png": "4aa32997f4101a2b73371de8c45412f64690f3b264c3569ae001ff00620f3d05",
+    "games/assets/items/leather.png": "857f3dc0c7b8a9306b270509cfb2cfd629dec51e312f01c16202df198037ba77",
+    "games/assets/items/mana.png": "e4462f318f98597b55596d33ad52895f5fa496f7f554da0ee62608cfa96e7af3",
+    "games/assets/items/mushroom.png": "b9c919d03452ebfe85edc210c7ef7f64db648cdafb174ede026fc3797eea3562",
+    "games/assets/items/necklace.png": "6738af3c36c7a692793b1382151a855864b8d47b8477c6baa955fdf1151b9401",
+    "games/assets/items/ore.png": "2abff6052bb2bf931eb1a8434065cda5b33230dfd8a46f9f75ba5bb9bc8f881e",
+    "games/assets/items/potion.png": "fb2ef4062ffa8e6d74d2ed44c78ddfa1cc29bde08f1be93c34b08386a8378621",
+    "games/assets/items/ring.png": "857c6ec82d04eb22a84b5e07d4413c4df5ec829a6f480aea158f2932dbf1fc8f",
+    "games/assets/items/rune.png": "858ee074c006c03cae87afe2acb108d99b8774c16aac7a21330aecb607ace628",
+    "games/assets/items/scroll.png": "e3aef0ee40a561293acf5274e53a4210630f41ba146b3c6760dd7f64c0ac6db2",
+    "games/assets/items/shield.png": "48138fddf7cc7f3c92df27435ff1e015577512913fa22eb4eb62ca24b305a4c6",
+    "games/assets/items/spear.png": "44f5ac8bcb9e442d3f80015ce58b9bfb076378bbc2400be5c96b17800b421045",
+    "games/assets/items/staff.png": "f28104a5de000eeefb3b916f0b6a40d85f0bfd85cff6e43d1edcae5f084019e2",
+    "games/assets/items/sword.png": "d84648e12c1980ebf76c97c56142e51c13fff74481fd14e0adc85db047f62e1b",
+    "games/assets/items/wand.png": "f8efceba04e1434b2aa841d589309a87ff0368e75dae920bd539b4d7d8808ca7",
+    "games/assets/manifest.json": "5d4c35255d4fb4fea6b9f75d8509050af689a543179ca35cedcd35e0f657315a",
+    "games/assets/skeleton-atlas/skeleton.json": "78fec628f4bdee59402b65f989e2b43f37631f23e9cbba348063d2df6ac5d91e",
+    "games/assets/skeleton-atlas/skeleton.png": "24a8375710d936b0cc500afa45bc7a4aac8f70e51a6ae76355e2dd7344277e27",
+    "games/assets/skeleton.png": "bb1a909741043e8355ac191b408bf7b62d5f713955388a4e03adb7e7f38c53d2",
+    "games/assets/slime-atlas/slime.json": "8f0fd67085455c48f575bb59789ee51e2713587fa6aff4168d9437a0ee6314ab",
+    "games/assets/slime-atlas/slime.png": "acae9c5b00dccb16f99b128bb912a215a09daef6526d0b0cfa7c2b40fa871fe6",
+    "games/assets/slime.png": "b2cf2ab17c69279af421ac5f125233a6437c2b34ddcd0769e38e9fdb5d1a5963",
+    "games/assets/ui/button.png": "18eb38f8739d2985758160eadb4c428756b4dbff37f9d3bfad5026d12ba3a1a0",
+    "games/assets/ui/corner.png": "40e028ef82fabdeb008760c81a264fb645fe440e2b14b4176cf7f515b71843f7",
+    "games/assets/ui/gold.png": "8dc3dde770024bb8afbc0e157fb5b9405e31b18a105e45ab8c7950f69f05f299",
+    "games/assets/ui/health-bar.png": "8432055bcc24861f7f7299ce9aa9a53f6a9e097b55a3b6b7873c2f215ce42889",
+    "games/assets/ui/health-fill.png": "972dea5a8b6ca1dff7a303e8cea050feb4bee627d673ac79fbb3a859f4cbb0ab",
+    "games/assets/ui/hero-portrait.png": "4dd2fb69af8faba323cd44f35570bb433b9f5b1a4efd859b9ae6be1b6f6b412e",
+    "games/assets/ui/inventory.png": "37f5df7d43ba6ca8f1b937aca4055e87e293b9121c8d1b3b148d5487e4f04c4f",
+    "games/assets/ui/panel-frame-small.png": "d3cd9a54a33379387104a4e1ded9b391afa5595fab93ff020dd37ead14314afe",
+    "games/assets/ui/rarity.json": "e996151883816c3b145cc30abfee2c009119c3d03b94b7e4a09847bb2d967afd",
+    "games/assets/ui/rarity/common.png": "8accf90abb22ba99f1ac23a30c7f99ddcab79fac8d4cdee7bca4fda50c03f14b",
+    "games/assets/ui/rarity/epic.png": "e0f7bc3b7c789678501120449357e95544314c711c150706896ae213a53471e9",
+    "games/assets/ui/rarity/legendary.png": "59dc6d45ad46f4b71cdfacc12d32a8d0d1c1cb864ad757af257d588ce961c397",
+    "games/assets/ui/rarity/rare.png": "c683b6683c8a33cba2ef7c98d34c2a0372b1c0530b3bb57754c67d3ea8c0cc69",
+    "games/assets/ui/rarity/small-common.png": "d5bf8ab15b3d7c4305ac1745062feaa13bec382eeab29a11723b13624836131f",
+    "games/assets/ui/rarity/small-epic.png": "f5fe93a26a80e1e31b50ae033b65b9f47ad62e2c0bbd8ac4b20296e03a1fba5c",
+    "games/assets/ui/rarity/small-legendary.png": "8c6ff73a8837fd5a4c44de7746bbc3f6c2e1a0d309f65f67e565831fce54ff0c",
+    "games/assets/ui/rarity/small-rare.png": "4edb96a43f9dddf11d59e8495011c350df551737dd8c59dde4668a8e3bddab37",
+    "games/assets/ui/rarity/small-uncommon.png": "f4c35688dcfb3b62408d06dd573b47a3497293f4a11ede5450615651e62e18b4",
+    "games/assets/ui/rarity/uncommon.png": "19d27095979302854d72ba5a61de30682b00a50ee5b00472bb1df8cf1114b66b",
+    "games/assets/ui/slices.json": "5b09883a8d38d285cb3ad53234708cbc2d1eaeb0bb5f0cc06e5be14e376d1e11",
+    "tests/fixtures/inventory/100-10.json": "f5dd9f0ad02dc817cf39680a3b4a5eb68e927bf0d1d5e0599c9d879e2a86dbf1",
+    "tests/fixtures/inventory/24-6.json": "19e850c4f978c64cfbee6b20f63275a01c255e548cfa7ae2de0b4ca2bbde5b55",
+    "tests/fixtures/phase2/benchmark.json": "f7d150683dc1c27871911dc68ed1a8277c0b1609d798e9dcb65872f911019590",
+    "tests/fixtures/phase2/cases.json": "1a3c305845a06b597d8bc4468152db8510b16c5ef0ec046321588125042874a8",
+    "tests/fixtures/phase2/replay.json": "b24f9ddf5d5bb64de7231cdaa71c507cc2e5bcef9479336dcc4c4c8bbd07a693",
+    "tests/fixtures/phase2/wrappers.json": "ee88b8eba7706068aafc9ea99182f4b54cbabe9008b4d22ff17b12f95c362c74",
+    "tests/fixtures/uil-v1/hud.json": "8f890739c8e151ecee918e462e129f594c8bcfdda40c0a39843d40aacfc1f575"
+  }
+}

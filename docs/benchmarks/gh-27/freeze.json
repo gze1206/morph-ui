@@ -1,0 +1,7 @@
+{
+  "body": "GH-27 본 측정 계획을 확정한다. SHA-256 `8a63d35fce1e4f3556c61a43ad03fc1e75696a18525c13515dc19301af3c7fd1`. 계획 원본 https://github.com/gze1206/morph-ui/blob/bc42160f82004291d06f2397da3e2e1608202aaa/docs/benchmarks/gh-27/plan.json",
+  "timestamp": "2026-12-06T06:40:20Z",
+  "url": "https://github.com/gze1206/morph-ui/issues/27#issuecomment-7453136387",
+  "planId": "8a63d35fce1e4f3556c61a43ad03fc1e75696a18525c13515dc19301af3c7fd1",
+  "planCommit": "bc42160f82004291d06f2397da3e2e1608202aaa"
+}

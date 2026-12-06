@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,12 +8,11 @@ const project = fileURLToPath(new URL('./', import.meta.url));
 const generated = join(project, 'Assets', 'MorphGenerated');
 const documents = join(generated, 'Documents');
 const assets = join(generated, 'games', 'assets', 'ui');
+const benchmark = process.argv[2] === '--benchmark';
 mkdirSync(documents, { recursive: true });
 mkdirSync(assets, { recursive: true });
 
-for (const asset of readdirSync(join(root, 'games', 'assets', 'ui')).filter(name => name.endsWith('.png'))) {
-  copyFileSync(join(root, 'games', 'assets', 'ui', asset), join(assets, asset));
-}
+cpSync(join(root, 'games/assets/ui'), assets, {recursive: true});
 
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', timeout: 300_000 });
@@ -22,15 +21,27 @@ function run(command, args) {
 }
 
 const emitter = join(root, 'src', 'Morph.Emit.Uxml', 'Morph.Emit.Uxml.fsproj');
-for (const [fixture, source] of Object.entries({ behavior: 'uil-v1/behavior.json', hud: 'uil-v1/hud.json', wire: 'uil-v1/wire.json', 'inventory-24': 'inventory/24-6.json', 'inventory-100': 'inventory/100-10.json' })) {
-  const input = join(root, 'tests', 'fixtures', source);
+const fixtureRoot = join(root, 'tests', 'fixtures');
+const fixtures = benchmark
+  ? JSON.parse(readFileSync(join(fixtureRoot, 'phase2/cases.json'))).cases.filter(item => !item.variant)
+  : ['behavior', 'hud', 'wire'].map(id => ({id, source: `uil-v1/${id}.json`})).concat([{id: 'inventory-24', source: 'inventory/24-6.json'}, {id: 'inventory-100', source: 'inventory/100-10.json'}]);
+for (const {id, source} of fixtures) {
+  const input = join(fixtureRoot, source);
   const outputs = ['.uxml', '.uss', '.events.json', '.bindings.json', '.diagnostics.json']
-    .map(suffix => join(documents, fixture + suffix));
+    .map(suffix => join(documents, id + suffix));
   const status = run('dotnet', ['run', '--project', emitter, '--', input, ...outputs]);
   if (status !== 0) process.exit(status);
 }
 
-if (process.argv[2] !== '--prepare') {
+if (benchmark) {
+  if (!process.env.UNITY_EDITOR || !process.env.MORPH_BENCH_UNITY_OUTPUT) {
+    throw new Error('Set UNITY_EDITOR and MORPH_BENCH_UNITY_OUTPUT.');
+  }
+  process.exitCode = run(process.env.UNITY_EDITOR, [
+    '-batchmode', '-nographics', '-quit', '-projectPath', project,
+    '-executeMethod', 'MorphUI.Editor.Phase2Benchmark.Measure', '-logFile', '-'
+  ]);
+} else if (process.argv[2] !== '--prepare') {
   const editor = process.env.UNITY_EDITOR;
   if (!editor) throw new Error('Set UNITY_EDITOR to the Unity Editor executable.');
   const results = join(project, 'TestResults.xml');
@@ -54,4 +65,5 @@ if (process.argv[2] !== '--prepare') {
   }
   if (status !== 0) process.exitCode = status;
 }
+
 
