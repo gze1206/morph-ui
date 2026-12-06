@@ -1,4 +1,5 @@
 import { validateUil } from '../threejs/uil-loader.js';
+import { createResourceSlot } from './resources.mjs';
 
 // Experimental internal prototype. This is not a stable public API.
 const failure = (code, field, cause, nodeId = null) => ({
@@ -74,9 +75,24 @@ export function createCanvasBackend(document, { context, required = [], text } =
   let busy = false;
   let focusedId = null;
   const state = new Map();
+  const resourceSlots = new Map();
   const check = () => {
-    if (disposed) throw new Error('Canvas instance is disposed.');
     if (busy) throw new Error('Canvas instance does not support reentrant calls.');
+    if (disposed) throw new Error('Canvas instance is disposed.');
+  };
+  const resourceCall = (allowDisposed, action) => {
+    if (busy) throw new Error('Canvas instance does not support reentrant calls.');
+    if (disposed && !allowDisposed) throw new Error('Canvas instance is disposed.');
+    busy = true;
+    try { return action(); } finally { busy = false; }
+  };
+  const clearResources = disposeSlots => {
+    const errors = [];
+    for (const { slot } of resourceSlots.values()) {
+      try { if (disposeSlots) slot.dispose(); else slot.reset(); }
+      catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Resource cleanup failed.');
   };
   const widthFor = node => {
     const raw = node.bind?.width != null ? state.get(node.bind.width) : undefined;
@@ -124,6 +140,22 @@ export function createCanvasBackend(document, { context, required = [], text } =
     get document() { check(); return structuredClone(active); },
     setState(key, value) { check(); state.set(key, value); },
     getState(key) { check(); return state.get(key); },
+    resourcesFor(id) {
+      check();
+      if (typeof id !== 'string' || !id) throw new TypeError('A resource slot ID is required.');
+      if (!resourceSlots.has(id)) {
+        const slot = createResourceSlot();
+        const facade = {
+          get current() { return resourceCall(false, () => slot.current); },
+          get currentId() { return resourceCall(false, () => slot.currentId); },
+          begin(resourceId, options) { return resourceCall(false, () => slot.begin(resourceId, options)); },
+          complete(ticket, result) { return resourceCall(true, () => slot.complete(ticket, result)); },
+          cancel() { return resourceCall(false, () => slot.cancel()); },
+        };
+        resourceSlots.set(id, { slot, facade });
+      }
+      return resourceSlots.get(id).facade;
+    },
     render() {
       check();
       busy = true;
@@ -213,12 +245,20 @@ export function createCanvasBackend(document, { context, required = [], text } =
       try {
         const next = snapshot(candidate, textOptions !== null);
         if (!next.ok) return next;
+        clearResources(false);
         active = next.document;
         focusedId = null;
         return { ok: true };
       } finally { busy = false; }
     },
-    dispose() { if (disposed) return; check(); disposed = true; state.clear(); },
+    dispose() {
+      if (disposed && !busy) return;
+      check();
+      busy = true;
+      disposed = true;
+      try { clearResources(true); }
+      finally { state.clear(); busy = false; }
+    },
   };
   return { ok: true, instance };
 }
