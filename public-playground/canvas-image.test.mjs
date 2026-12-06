@@ -45,14 +45,28 @@ test('GH-46 AC-10 Canvas renders a borrowed image and releases its owned lease',
     const rendered = instance.render();
     const after = [...context.getImageData(15, 15, 1, 1).data];
     const outside = [...context.getImageData(45, 15, 1, 1).data];
+    const slicedDoc = structuredClone(doc);
+    slicedDoc.root.children[0].style.imageSlice = [1, 1, 1, 1];
+    if (!instance.replace(slicedDoc).ok) throw new Error('Nine-slice replacement failed.');
+    const sliced = document.createElement('canvas'); sliced.width = 4; sliced.height = 4;
+    const pixels = sliced.getContext('2d');
+    pixels.fillStyle = '#00ff00'; pixels.fillRect(0, 0, 4, 4);
+    for (const [x, y, color] of [[0, 0, '#ff0000'], [3, 0, '#0000ff'], [0, 3, '#ffff00'], [3, 3, '#ffffff']]) {
+      pixels.fillStyle = color; pixels.fillRect(x, y, 1, 1);
+    }
+    context.imageSmoothingEnabled = false;
+    slot.complete(slot.begin('green'), { kind: 'success', lease: { resource: sliced, release() { releases++; } } });
+    if (!instance.render().ok) throw new Error('Nine-slice rendering failed.');
+    const corners = [[10, 10], [39, 10], [10, 29], [39, 29], [20, 20]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
     instance.dispose();
     instance.dispose();
-    return { pending, before, rendered, after, outside, releases };
+    return { pending, before, rendered, after, outside, corners, releases };
   });
   assert.equal(observed.pending.diagnostic.code, 'resource-pending');
   assert.deepEqual(observed.before, [0, 0, 255, 255]);
   assert.equal(observed.rendered.ok, true);
   assert.deepEqual(observed.after, [0, 255, 0, 255]);
   assert.deepEqual(observed.outside, [0, 0, 0, 0]);
-  assert.equal(observed.releases, 1);
+  assert.deepEqual(observed.corners, [[255, 0, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255], [255, 255, 255, 255], [0, 255, 0, 255]]);
+  assert.equal(observed.releases, 2);
 });

@@ -539,3 +539,20 @@ test('GH-46 AC-10 Canvas draws nine-slice source and destination regions', () =>
   assert.deepEqual(draws[8], [image, 3, 3, 1, 1, 44, 25, 1, 1]);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas clamps oversized nine-slice margins and rejects invalid sizes', () => {
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 1, height: 1 }, style: { image: 'frame', imageSlice: [3, 2, 3, 2] }, children: [] }];
+  const draws = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
+  const instance = createCanvasBackend(source, { context, images: true }).instance;
+  const slot = instance.resourcesFor('art');
+  slot.complete(slot.begin('frame'), { kind: 'success', lease: { resource: { width: 4, height: 4 }, release() {} } });
+  assert.equal(instance.render().ok, true);
+  assert.equal(draws.length, 4);
+  assert.ok(draws.every(args => args[3] > 0 && args[4] > 0 && args[7] > 0 && args[8] > 0));
+  const invalid = structuredClone(source);
+  invalid.root.children[0].style.imageSlice[0] = 0.5;
+  assert.equal(instance.replace(invalid).diagnostic.field, 'style.imageSlice');
+  instance.dispose();
+});
