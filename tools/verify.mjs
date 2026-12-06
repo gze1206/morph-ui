@@ -44,7 +44,7 @@ function testFiles(directory, suffix) {
 
 const versionErrors = checkVersions(readFileSync(new URL('../mise.toml', import.meta.url), 'utf8'), readFileSync(new URL('../global.json', import.meta.url), 'utf8'), readFileSync(new URL('../.github/workflows/verify.yml', import.meta.url), 'utf8'));
 record('Tool versions', versionErrors.length ? 'FAIL' : 'PASS', versionErrors.join('; '));
-run('Toolchain tests', process.execPath, ['--test', 'tests/gh-42-toolchain.test.mjs']);
+run('Toolchain tests', process.execPath, ['--test', 'tests/gh-42-toolchain.test.mjs', 'tests/gh-42-docs.test.mjs']);
 
 const dotnet = version('dotnet');
 const hasSdk = dotnet.status === 0 && dotnet.stdout.trim() === sdk;
