@@ -159,6 +159,9 @@ type internal ResourceSession(gate: CallbackGate) =
             ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
     member _.Complete(ticket: ResourceTicket, result: ResourceResult) =
         checkThread ()
+        match result with
+        | ResourceSuccess lease when obj.ReferenceEquals(lease, null) -> nullArg "result"
+        | _ -> ()
         let currentRequest =
             match pending with
             | Some (active, _, _) -> obj.ReferenceEquals(ticket.Owner, owner) && ticket.Revision = active.Revision
@@ -172,12 +175,13 @@ type internal ResourceSession(gate: CallbackGate) =
         else
             let _, cancellation, fallback = Option.get pending
             match result with
+            | ResourceSuccess lease when wasReleased lease -> invalidArg "result" "Resource lease was already released."
+            | _ -> ()
+            match result with
             | ResourceCancelled -> cancelPending ()
             | _ -> pending <- None; cancellation.Dispose()
             match result with
             | ResourceSuccess lease ->
-                if obj.ReferenceEquals(lease, null) then nullArg "result"
-                if wasReleased lease then invalidArg "result" "Resource lease was already released."
                 match current with
                 | Some old when obj.ReferenceEquals(old, lease) -> ()
                 | _ ->
