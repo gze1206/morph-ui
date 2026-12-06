@@ -345,3 +345,17 @@ let ``GH-46 AC-5 prepared text preserves measured font across readiness changes`
     Assert.Equal(prepared.Size, drawnSize)
     let other = TextSession(host, policy)
     Assert.Throws<ArgumentException>(fun () -> other.DrawPrepared(prepared) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 host text failures return structured errors`` () =
+    let policy = { FontId = "ui"; Scale = 1.; WrapWidth = 40. }
+    let host failure =
+        { new ITextHost with
+            member _.FontStatus(_) = if failure = "status" then failwith "status failed" else FontReady
+            member _.Measure(_, _) = if failure = "measure" then failwith "measure failed" else { Width = 10.; Height = 10. }
+            member _.Draw(_, _, _) = if failure = "draw" then failwith "draw failed" }
+    for failure, expected in [ "status", "font-status-failed"; "measure", "text-measure-failed"; "draw", "text-draw-failed" ] do
+        let session = TextSession(host failure, policy)
+        match session.Draw("text") with
+        | Error diagnostic -> Assert.Equal(expected, diagnostic.Code); Assert.Equal("error", diagnostic.Severity)
+        | Ok () -> failwithf "Host %s failure must be reported." failure
