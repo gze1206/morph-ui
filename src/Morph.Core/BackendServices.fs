@@ -97,6 +97,7 @@ type internal ResourceSession(gate: CallbackGate) =
     let mutable revision = 0L
     let mutable pending: (ResourceTicket * Threading.CancellationTokenSource * string option) option = None
     let mutable current: IDisposable option = None
+    let mutable currentId: string = null
     let released = Runtime.CompilerServices.ConditionalWeakTable<IDisposable, obj>()
     let mutable disposed = false
     let checkThread () =
@@ -128,6 +129,7 @@ type internal ResourceSession(gate: CallbackGate) =
         match current with
         | Some lease ->
             current <- None
+            currentId <- null
             releaseLease lease
         | None -> ()
     let start id fallback =
@@ -136,6 +138,12 @@ type internal ResourceSession(gate: CallbackGate) =
         let ticket = ResourceTicket(owner, revision, id, cancellation.Token)
         pending <- Some (ticket, cancellation, fallback)
         ticket
+    member _.Current =
+        check ()
+        current
+    member _.CurrentId =
+        check ()
+        currentId
     member _.Begin(id: string, ?fallbackId: string) =
         check ()
         if String.IsNullOrEmpty(id) then invalidArg "id" "Resource ID is required."
@@ -179,6 +187,7 @@ type internal ResourceSession(gate: CallbackGate) =
                         with newError -> raise (AggregateException(previousError, newError))
                         reraise ()
                     current <- Some lease
+                currentId <- ticket.Id
                 ResourceApplied
             | ResourceFailure cause ->
                 match fallback with
