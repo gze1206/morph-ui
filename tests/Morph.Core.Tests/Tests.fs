@@ -816,3 +816,16 @@ let ``GH-46 AC-1 AC-2 AC-4 replacement replay preserves state and clip boundarie
     instance.SetState("open", "true")
     Assert.Equal("new.open", (instance.ClickAt(103., 60.) |> Option.get).Event)
     Assert.True(instance.ClickAt(104., 60.).IsNone)
+
+[<Fact>]
+let ``GH-46 AC-4 keyboard activation or unsupported input is explicit`` () =
+    let button = button 40. 30. "Open" "open" |> position 5. 5.
+    let doc = document "keyboard" 100. 80. (panel 100. 80. [button])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    instance.ClickAt(10., 10.) |> ignore
+    match instance.KeyDown("Enter") with
+    | Morph.Core.Backend.Handled(Some item) -> Assert.Equal("open", item.Event)
+    | other -> failwithf "Expected activation, got %A" other
+    match instance.KeyDown("Tab") with
+    | Morph.Core.Backend.Unsupported code -> Assert.Equal("unsupported-key", code)
+    | other -> failwithf "Expected diagnostic, got %A" other
