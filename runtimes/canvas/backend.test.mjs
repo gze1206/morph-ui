@@ -268,3 +268,167 @@ test('GH-46 AC-10 Canvas diagnoses null and undefined host exceptions', () => {
     instance.dispose();
   }
 });
+
+test('GH-46 AC-10 Canvas text reports readiness and preserves measured policy', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'Hello', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { fontSize: 12 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let status = 'pending';
+  const measured = [], drawn = [];
+  const host = {
+    status(id) { return id === 'fallback' ? 'ready' : status; },
+    measure(policy, text) { measured.push([policy, text]); return { width: 24, height: 12 }; },
+    draw(policy, text, size, box) { drawn.push([policy, text, size, box]); },
+  };
+  const result = createCanvasBackend(source, { context, required: ['text'], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
+  assert.equal(result.ok, true);
+  const instance = result.instance;
+  assert.equal(instance.render().diagnostic.code, 'font-pending');
+  assert.equal(measured.length, 0);
+  assert.equal(drawn.length, 0);
+  status = 'failed';
+  assert.equal(instance.render().ok, true);
+  assert.deepEqual(measured[0][0], { fontId: 'fallback', scale: 2, wrapWidth: 40, fontSize: 12 });
+  assert.equal(measured[0][1], 'Hello');
+  assert.equal(drawn[0][0], measured[0][0]);
+  assert.deepEqual(drawn[0][2], { width: 24, height: 12 });
+  assert.deepEqual(drawn[0][3], { x: 5, y: 6, width: 40, height: 20 });
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas passes text binding and presentation to the host', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: '', bind: { text: 'Gold {score}' }, layout: { x: 5, y: 6, width: 40, height: 20 }, style: { color: '#12345680', textAlign: 'right', verticalAlign: 'bottom' }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let observed;
+  const host = {
+    status() { return 'ready'; },
+    measure() { return { width: 10, height: 10 }; },
+    draw(policy, text, size, box, ctx, style) { observed = { text, ctx, style }; },
+  };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  instance.setState('score', '7');
+  assert.equal(instance.render().ok, true);
+  assert.equal(observed.text, 'Gold 7');
+  assert.equal(observed.ctx, context);
+  assert.deepEqual(observed.style, { color: '#12345680', textAlign: 'right', verticalAlign: 'bottom' });
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas clips text to its node bounds', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'Overflow', layout: { x: 5, y: 6, width: 40, height: 20 }, children: [] }];
+  const clips = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect(...rect) { clips.push(rect); }, clip() {}, fillRect() {} };
+  const host = { status() { return 'ready'; }, measure() { return { width: 100, height: 10 }; }, draw() { assert.deepEqual(clips.at(-1), [5, 6, 40, 20]); } };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas snapshots text metrics once before drawing', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let reads = 0, size;
+  const host = {
+    status() { return 'ready'; },
+    measure() { return { get width() { return ++reads === 1 ? 20 : 60; }, height: 10 }; },
+    draw(policy, text, measured) { size = measured; },
+  };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(reads, 1);
+  assert.deepEqual(size, { width: 20, height: 10 });
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas rejects font changes and host reentrancy during text', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let instance, checks = 0, draws = 0, blocked = false;
+  const host = {
+    status() { return ++checks === 1 ? 'ready' : 'failed'; },
+    measure() {
+      try { instance.setState('score', 'changed'); } catch (error) { blocked = /reentrant/i.test(error.message); }
+      return { width: 10, height: 10 };
+    },
+    draw() { draws++; },
+  };
+  instance = createCanvasBackend(source, { context, text: { host, fontId: 'main', fallbackFontId: 'fallback' } }).instance;
+  instance.setState('score', 'old');
+  const result = instance.render();
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'font-failed');
+  assert.equal(result.diagnostic.nodeId, 'caption');
+  assert.equal(draws, 0);
+  assert.equal(blocked, true);
+  assert.equal(instance.getState('score'), 'old');
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas ignores unknown panel text fields', () => {
+  const source = document();
+  source.root.text = 'Unknown extension';
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let measurements = 0;
+  const host = { status() { return 'ready'; }, measure() { measurements++; return { width: 1, height: 1 }; }, draw() {} };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(measurements, 0);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas text failures are diagnosed without disposing the host', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  const cases = [
+    [{ status: () => 'failed', measure() {}, draw() {} }, 'font-failed'],
+    [{ status: () => 'unknown', measure() {}, draw() {} }, 'font-status-failed'],
+    [{ status: () => { throw null; }, measure() {}, draw() {} }, 'font-status-failed'],
+    [{ status: () => 'ready', measure: () => ({ width: NaN, height: 1 }), draw() {} }, 'invalid-text-metrics'],
+    [{ status: () => 'ready', measure: () => { throw undefined; }, draw() {} }, 'text-measure-failed'],
+    [{ status: () => 'ready', measure: () => ({ width: 1, height: 1 }), draw: () => { throw null; } }, 'text-draw-failed'],
+  ];
+  for (const [host, code] of cases) {
+    let disposed = false;
+    host.dispose = () => { disposed = true; };
+    const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+    const result = instance.render();
+    assert.equal(result.ok, false, code);
+    assert.equal(result.diagnostic.code, code);
+    assert.equal(result.diagnostic.nodeId, 'caption');
+    assert.equal(result.diagnostic.field, code.startsWith('font-') ? 'font' : 'text');
+    instance.dispose();
+    assert.equal(disposed, false);
+  }
+});
+
+test('GH-46 AC-10 Canvas diagnoses invalid text host accessors', () => {
+  const host = { measure() {}, draw() {} };
+  Object.defineProperty(host, 'status', { get() { throw null; } });
+  const result = createCanvasBackend(document(), { context: {}, text: { host, fontId: 'main' } });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(result.diagnostic.field, 'text');
+  assert.equal(result.diagnostic.cause, 'null');
+});
+
+test('GH-46 AC-10 Canvas restores context changed by text measurement', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const stack = [];
+  const context = {
+    fillStyle: '#010203',
+    save() { stack.push(this.fillStyle); }, restore() { this.fillStyle = stack.pop(); },
+    clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {},
+  };
+  const host = { status() { return 'ready'; }, measure() { context.fillStyle = '#ff0000'; return { width: 1, height: 1 }; }, draw() {} };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(context.fillStyle, '#010203');
+  assert.equal(stack.length, 0);
+  instance.dispose();
+});
