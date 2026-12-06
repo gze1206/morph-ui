@@ -129,3 +129,20 @@ test('GH-46 AC-10 Canvas rejects invalid capability values', () => {
     assert.equal(result.diagnostic.field, 'capability');
   }
 });
+
+test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on rejection', () => {
+  const { instance } = createCanvasBackend(document(), { context: {} });
+  instance.setState('gold', '7');
+  for (const children of [undefined, null]) {
+    const candidate = document();
+    candidate.root.children = children;
+    const result = instance.replace(candidate);
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'invalid-document');
+    assert.equal(result.diagnostic.nodeId, 'root');
+    assert.equal(result.diagnostic.field, 'children');
+    assert.equal(instance.getState('gold'), '7');
+    assert.deepEqual(instance.document.root.children, []);
+  }
+  instance.dispose();
+});
