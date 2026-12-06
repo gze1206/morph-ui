@@ -56,7 +56,8 @@ module internal Snapshot =
 type internal FrameNode =
     { Id: string; Kind: string; X: float; Y: float; Width: float; Height: float
       ClipX: float; ClipY: float; ClipWidth: float; ClipHeight: float
-      Visible: bool; Background: string; Image: string; ImageSlice: float array; ImageTint: string; Text: string; Click: string }
+      Visible: bool; Background: string; Image: string; ImageSlice: float array; ImageTint: string; Text: string; Icon: string
+      Color: string; FontSize: Nullable<float>; TextAlign: string; VerticalAlign: string; Click: string }
 
 module internal Frame =
     let private state (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) key =
@@ -101,6 +102,10 @@ module internal Frame =
         let image = if String.IsNullOrEmpty(boundImage) then image else boundImage
         let background = if obj.ReferenceEquals(style, null) then null else style.background
         let imageTint = if obj.ReferenceEquals(style, null) then null else style.imageTint
+        let color = if obj.ReferenceEquals(style, null) then null else style.color
+        let fontSize = if obj.ReferenceEquals(style, null) then Nullable() else style.fontSize
+        let textAlign = if obj.ReferenceEquals(style, null) then null else style.textAlign
+        let verticalAlign = if obj.ReferenceEquals(style, null) then null else style.verticalAlign
         let text = if obj.ReferenceEquals(binding, null) || isNull binding.text then item.text else resolveText indices values binding.text
         let imageSlice = if obj.ReferenceEquals(style, null) || isNull style.imageSlice then null else Array.copy style.imageSlice
         let click = if obj.ReferenceEquals(item.events, null) then null else item.events.click
@@ -113,7 +118,8 @@ module internal Frame =
         let clipH = max 0. (bottom - top)
         output.Add({ Id = item.id; Kind = item.kind; X = x; Y = y; Width = width; Height = item.layout.height
                      ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
-                     Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; ImageTint = imageTint; Text = text; Click = click })
+                     Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; ImageTint = imageTint; Text = text
+                     Icon = item.icon; Color = color; FontSize = fontSize; TextAlign = textAlign; VerticalAlign = verticalAlign; Click = click })
         for child in item.children do visit output indices values child x y left top clipW clipH visible
 
     let build (document: Document) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) =
@@ -132,6 +138,11 @@ type internal DrawCommand =
     member this.Kind = this.Frame.Kind
     member this.Text = this.Frame.Text
     member this.ImageTint = this.Frame.ImageTint
+    member this.Icon = this.Frame.Icon
+    member this.Color = this.Frame.Color
+    member this.FontSize = this.Frame.FontSize
+    member this.TextAlign = this.Frame.TextAlign
+    member this.VerticalAlign = this.Frame.VerticalAlign
     member this.X = this.Frame.X
     member this.Y = this.Frame.Y
     member this.Width = this.Frame.Width
