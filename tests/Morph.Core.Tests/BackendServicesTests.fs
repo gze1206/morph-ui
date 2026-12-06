@@ -68,3 +68,37 @@ let ``GH-46 AC-5 explicit fallback retains policy for measurement and drawing`` 
     Assert.Equal(1.5, measuredPolicy.Scale)
     Assert.Equal(80., measuredPolicy.WrapWidth)
     Assert.Equal(measuredPolicy, drawnPolicy)
+
+type internal TestLease() =
+    let mutable releases = 0
+    member _.Releases = releases
+    interface IDisposable with member _.Dispose() = releases <- releases + 1
+
+[<Fact>]
+let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`` () =
+    let doc = Morph.Core.UI.document "resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let primary = resources.Begin("primary", fallbackId = "fallback")
+    Assert.Equal("primary", primary.Id)
+    let fallback =
+        match resources.Complete(primary, ResourceFailure "missing") with
+        | ResourceRetry ticket -> ticket
+        | other -> failwithf "Expected fallback request, got %A" other
+    Assert.Equal("fallback", fallback.Id)
+    let displayed = TestLease()
+    match resources.Complete(fallback, ResourceSuccess(displayed)) with
+    | ResourceApplied -> ()
+    | other -> failwithf "Expected applied resource, got %A" other
+    let pending = resources.Begin("next")
+    Assert.False(pending.Cancellation.IsCancellationRequested)
+    Assert.True(instance.Replace(doc))
+    Assert.True(pending.Cancellation.IsCancellationRequested)
+    Assert.Equal(1, displayed.Releases)
+    let late = TestLease()
+    match resources.Complete(pending, ResourceSuccess(late)) with
+    | ResourceIgnored -> ()
+    | other -> failwithf "Expected stale completion to be ignored, got %A" other
+    Assert.Equal(1, late.Releases)
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, displayed.Releases)
