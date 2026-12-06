@@ -371,3 +371,22 @@ let ``GH-46 AC-6 producer cancellation signals token and idle cancellation is a 
     | other -> failwithf "Expected cancellation, got %A" other
     Assert.True(ticket.Cancellation.IsCancellationRequested)
     Assert.Equal(ResourceIgnored, resources.Cancel())
+
+[<Fact>]
+let ``GH-46 AC-6 active fallback remains available until replacement`` () =
+    let doc = Morph.Core.UI.document "resource-view" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let primary = resources.Begin("primary", fallbackId = "fallback")
+    let retry = match resources.Complete(primary, ResourceFailure "missing") with ResourceRetry ticket -> ticket | _ -> failwith "Expected fallback."
+    let lease = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(retry, ResourceSuccess lease))
+    Assert.Equal("fallback", resources.CurrentId)
+    Assert.Same(lease, resources.Current.Value)
+    let failed = resources.Begin("other")
+    match resources.Complete(failed, ResourceFailure "missing") with ResourceRejected _ -> () | _ -> failwith "Expected failure."
+    Assert.Same(lease, resources.Current.Value)
+    Assert.True(instance.Replace(doc))
+    Assert.True(resources.Current.IsNone)
+    Assert.Null(resources.CurrentId)
+    Assert.Equal(1, lease.Releases)
