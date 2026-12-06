@@ -35,10 +35,15 @@ export function createPhaserBackend(document, { scene, required = [] } = {}) {
   try {
     if (!scene || typeof scene.add?.graphics !== 'function') throw new Error('A Phaser scene is required.');
     graphics = scene.add.graphics();
-    if (!graphics || typeof graphics.destroy !== 'function') throw new Error('The scene must create disposable graphics.');
+    if (!graphics || ['destroy', 'clear', 'fillStyle', 'fillRect'].some(name => typeof graphics[name] !== 'function')) {
+      throw new Error('The scene must create disposable graphics with drawing methods.');
+    }
   } catch (error) {
     core.dispose();
-    return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause: String(error?.message ?? error) } };
+    let cause = String(error?.message ?? error);
+    try { if (typeof graphics?.destroy === 'function') graphics.destroy(); }
+    catch (cleanup) { cause += `; cleanup failed: ${String(cleanup?.message ?? cleanup)}`; }
+    return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
   let disposed = false;
   const instance = {
