@@ -55,11 +55,35 @@ export function summarize(planBytes, freeze, run, workload) {
   };
 }
 
+export function summarizeEditor(editor, expected) {
+  for (const kind of ['declarations', 'diagnostics']) {
+    for (const entry of expected[kind]) {
+      if (!editor[kind].some(observed => observed.case === entry.case && observed.id === entry.id &&
+          observed.field === entry.field && (kind === 'diagnostics' || observed.value === entry.value))) {
+        throw new Error(`Missing Unity observation: ${entry.case} ${entry.id} ${entry.field}`);
+      }
+    }
+  }
+  const byCase = Map.groupBy(editor.samples, sample => sample.case);
+  return Object.fromEntries([...byCase].map(([workload, samples]) => {
+    const keys = ['importMs', 'cloneMs', 'nodes'];
+    if (samples.some(sample => !keys.every(key => Number.isFinite(sample[key]) && sample[key] >= 0))) {
+      throw new Error(`Unity samples are incomplete: ${workload}`);
+    }
+    return [workload, Object.fromEntries(keys.map(key => [key, percentiles(samples.map(sample => sample[key]))]))];
+  }));
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [planPath, freezePath, runPath] = process.argv.slice(2);
   const plan = readFileSync(planPath);
   const freeze = JSON.parse(readFileSync(freezePath));
   const run = JSON.parse(readFileSync(runPath));
   const summaries = Object.keys(run.workloads).map(key => [key, summarize(plan, freeze, run, key)]);
-  console.log(JSON.stringify(Object.fromEntries(summaries), null, 2));
+  const summary = Object.fromEntries(summaries);
+  if (run.editor?.status === 'ok') {
+    const replay = JSON.parse(readFileSync(new URL('../tests/fixtures/phase2/replay.json', import.meta.url)));
+    summary.unity = summarizeEditor(run.editor, replay.targets.unity);
+  }
+  console.log(JSON.stringify(summary, null, 2));
 }
