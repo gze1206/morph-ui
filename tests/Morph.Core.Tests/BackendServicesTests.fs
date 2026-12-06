@@ -359,3 +359,15 @@ let ``GH-46 AC-5 host text failures return structured errors`` () =
         match session.Draw("text") with
         | Error diagnostic -> Assert.Equal(expected, diagnostic.Code); Assert.Equal("error", diagnostic.Severity)
         | Ok () -> failwithf "Host %s failure must be reported." failure
+
+[<Fact>]
+let ``GH-46 AC-6 producer cancellation signals token and idle cancellation is a no-op`` () =
+    let doc = Morph.Core.UI.document "cancel-result" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("one")
+    match resources.Complete(ticket, ResourceCancelled) with
+    | ResourceRejected diagnostic -> Assert.Equal("resource-cancelled", diagnostic.Code)
+    | other -> failwithf "Expected cancellation, got %A" other
+    Assert.True(ticket.Cancellation.IsCancellationRequested)
+    Assert.Equal(ResourceIgnored, resources.Cancel())
