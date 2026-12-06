@@ -68,6 +68,7 @@ type internal ResourceSession(gate: CallbackGate) =
     let mutable revision = 0L
     let mutable pending: (ResourceTicket * Threading.CancellationTokenSource * string option) option = None
     let mutable current: IDisposable option = None
+    let released = Runtime.CompilerServices.ConditionalWeakTable<IDisposable, obj>()
     let mutable disposed = false
     let checkThread () =
         if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Resource session must be used on its creating thread."
@@ -85,10 +86,15 @@ type internal ResourceSession(gate: CallbackGate) =
                 gate.Exit()
                 cancellation.Dispose()
         | None -> ()
+    let wasReleased (lease: IDisposable) =
+        let mutable marker = Unchecked.defaultof<obj>
+        released.TryGetValue(lease, &marker)
     let releaseLease (lease: IDisposable) =
-        gate.Enter()
-        try lease.Dispose()
-        finally gate.Exit()
+        if not (wasReleased lease) then
+            released.Add(lease, obj())
+            gate.Enter()
+            try lease.Dispose()
+            finally gate.Exit()
     let releaseCurrent () =
         match current with
         | Some lease ->
@@ -119,7 +125,10 @@ type internal ResourceSession(gate: CallbackGate) =
             | Some (active, _, _) -> obj.ReferenceEquals(ticket.Owner, owner) && ticket.Revision = active.Revision
             | None -> false
         if not currentRequest || disposed then
-            match result with ResourceSuccess lease when not (obj.ReferenceEquals(lease, null)) -> releaseLease lease | _ -> ()
+            match result, current with
+            | ResourceSuccess lease, Some active when obj.ReferenceEquals(lease, active) -> ()
+            | ResourceSuccess lease, _ when not (obj.ReferenceEquals(lease, null)) -> releaseLease lease
+            | _ -> ()
             ResourceIgnored
         else
             let _, cancellation, fallback = Option.get pending
@@ -128,6 +137,7 @@ type internal ResourceSession(gate: CallbackGate) =
             match result with
             | ResourceSuccess lease ->
                 if obj.ReferenceEquals(lease, null) then nullArg "result"
+                if wasReleased lease then invalidArg "result" "Resource lease was already released."
                 match current with
                 | Some old when obj.ReferenceEquals(old, lease) -> ()
                 | _ ->
