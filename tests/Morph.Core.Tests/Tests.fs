@@ -857,3 +857,17 @@ let ``GH-46 AC-1 malformed styles are rejected without replacing document`` () =
         let invalid = { doc with name = "invalid"; root = { doc.root with style = style } }
         Assert.False(instance.Replace(invalid))
         Assert.Equal("valid", instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-3 render commands retain icon and text styling`` () =
+    let caption = label 40. 20. "Caption" |> color "#ff000080" |> fontSize 14. |> textAlign "center" |> verticalAlign "middle"
+    let doc = document "style" 100. 80. (panel 100. 80. [icon 10. 10. "gold"; caption])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+    let commands = sink.Snapshot()
+    Assert.Equal("gold", commands[1].Icon)
+    Assert.Equal("#ff000080", commands[2].Color)
+    Assert.Equal(Nullable 14., commands[2].FontSize)
+    Assert.Equal("center", commands[2].TextAlign)
+    Assert.Equal("middle", commands[2].VerticalAlign)
