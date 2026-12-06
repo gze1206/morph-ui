@@ -8,7 +8,7 @@ decisions: [0002, 0003]
 
 # GH-46 — 런타임·툴타임 백엔드 계약
 
-> 이슈: https://github.com/gze1206/morph-ui/issues/46  
+> 이슈: https://github.com/gze1206/morph-ui/issues/46
 > 입력: [설계 초안](../morph-ui-backend-draft.md), [패키지 이슈 #47](https://github.com/gze1206/morph-ui/issues/47), 각 이슈의 소유자 결정. 초안과 충돌하면 소유자 결정과 이 명세가 우선한다.
 
 ## 목표
