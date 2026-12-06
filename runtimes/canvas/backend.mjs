@@ -39,16 +39,24 @@ function validate(document) {
   }
 }
 
+function snapshot(document) {
+  let copy;
+  try { copy = structuredClone(document); }
+  catch (error) { return failure('invalid-document', 'document', String(error.message)); }
+  const problem = validate(copy);
+  return problem || { ok: true, document: copy };
+}
+
 export function createCanvasBackend(document, { context, required = [] } = {}) {
-  const invalid = validate(document);
-  if (invalid) return invalid;
+  const candidate = snapshot(document);
+  if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
   if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
   const supported = new Set(['render', 'pointer', 'keyboard.activate']);
   for (const capability of required) {
     if (!supported.has(capability)) return failure('unsupported-capability', 'capability', String(capability));
   }
-  let active = structuredClone(document);
+  let active = candidate.document;
   let disposed = false;
   let rendering = false;
   let focusedId = null;
@@ -135,9 +143,9 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
     },
     replace(candidate) {
       check();
-      const problem = validate(candidate);
-      if (problem) return problem;
-      active = structuredClone(candidate);
+      const next = snapshot(candidate);
+      if (!next.ok) return next;
+      active = next.document;
       focusedId = null;
       return { ok: true };
     },
