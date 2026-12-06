@@ -1,9 +1,35 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import test from 'node:test';
 
 const replay = JSON.parse(readFileSync(new URL('./fixtures/phase2/replay.json', import.meta.url)));
+
+test('GH-27 AC-2: measured source must match the frozen commit', async () => {
+  const {verifySource} = await import('../tools/phase2-benchmark.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'gh27-source-'));
+  const git = (...args) => execFileSync('git', args, {cwd: dir, stdio: 'pipe'}).toString().trim();
+  try {
+    git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+    mkdirSync(join(dir, 'runtimes')); mkdirSync(join(dir, 'docs'));
+    writeFileSync(join(dir, 'runtimes', 'bench.js'), 'original');
+    git('add', '.'); git('commit', '-m', 'base');
+    const commit = git('rev-parse', 'HEAD');
+    assert.doesNotThrow(() => verifySource(dir, commit));
+    writeFileSync(join(dir, 'docs', 'results.md'), 'report');
+    assert.doesNotThrow(() => verifySource(dir, commit));
+    writeFileSync(join(dir, 'runtimes', 'bench.js'), 'changed');
+    assert.throws(() => verifySource(dir, commit), /source/i);
+    git('add', '.'); git('commit', '-m', 'changed');
+    assert.throws(() => verifySource(dir, commit), /source/i);
+    writeFileSync(join(dir, 'runtimes', 'extra.js'), 'new');
+    assert.throws(() => verifySource(dir, git('rev-parse', 'HEAD')), /source/i);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
 
 test('GH-27 AC-1: manual wrappers implement the common clipped click and visibility replay', async () => {
   const {buildManualWrappers} = await import('../runtimes/threejs/benchmark-manual.js');
