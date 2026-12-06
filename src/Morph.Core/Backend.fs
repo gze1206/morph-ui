@@ -46,7 +46,7 @@ module internal Snapshot =
 // In-memory observations for fixture validation; not a public drawing protocol.
 [<Struct>]
 type internal FrameNode =
-    { Id: string; X: float; Y: float; Width: float; Height: float
+    { Id: string; Kind: string; X: float; Y: float; Width: float; Height: float
       ClipX: float; ClipY: float; ClipWidth: float; ClipHeight: float
       Visible: bool; Background: string; Image: string; ImageSlice: float array; Click: string }
 
@@ -83,12 +83,15 @@ module internal Frame =
             let bottom = if clipped then min (clipY + clipH) (y + item.layout.height) else clipY + clipH
             let clipW = max 0. (right - left)
             let clipH = max 0. (bottom - top)
-            output.Add({ Id = item.id; X = x; Y = y; Width = width; Height = item.layout.height
+            output.Add({ Id = item.id; Kind = item.kind; X = x; Y = y; Width = width; Height = item.layout.height
                          ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
                          Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; Click = click })
             for child in item.children do visit child x y left top clipW clipH visible
         visit document.root 0. 0. 0. 0. document.viewport.width document.viewport.height true
         output.ToArray()
+[<Struct>]
+type internal UiEvent = { Id: string; Event: string }
+
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
 type internal StateKey =
@@ -103,6 +106,7 @@ type internal MemoryInstance(initial: Document) =
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
     let mutable values: string array = Array.empty
     let mutable generation = 0L
+    let mutable focusedId: string = null
     let mutable active = Snapshot.document initial
     let mutable disposed = false
     let check () =
@@ -114,6 +118,34 @@ type internal MemoryInstance(initial: Document) =
     member _.SnapshotFrame() =
         check ()
         Frame.build active indices values
+    member _.FocusedId =
+        check ()
+        focusedId
+    member _.ClickAt(x: float, y: float) =
+        check ()
+        let frame = Frame.build active indices values
+        let mutable i = frame.Length - 1
+        let mutable found = None
+        while i >= 0 && found.IsNone do
+            let node = frame[i]
+            if node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty(node.Click))
+               && x >= node.X && x < node.X + node.Width && y >= node.Y && y < node.Y + node.Height
+               && x >= node.ClipX && x < node.ClipX + node.ClipWidth && y >= node.ClipY && y < node.ClipY + node.ClipHeight then
+                found <- Some { Id = node.Id; Event = node.Click }
+            i <- i - 1
+        focusedId <- match found with Some item -> item.Id | None -> null
+        found
+    member _.ActivateFocused() =
+        check ()
+        let frame = Frame.build active indices values
+        let mutable i = 0
+        let mutable found = None
+        while i < frame.Length && found.IsNone do
+            let node = frame[i]
+            if node.Id = focusedId && node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty(node.Click)) then
+                found <- Some { Id = node.Id; Event = node.Click }
+            i <- i + 1
+        found
     member _.Document =
         check ()
         Snapshot.document active
@@ -147,11 +179,13 @@ type internal MemoryInstance(initial: Document) =
         if not (Validation.valid document) then false
         else
             active <- Snapshot.document document
+            focusedId <- null
             generation <- generation + 1L
             true
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
+            focusedId <- null
             disposed <- true
 
 type internal MemoryBackend() =
