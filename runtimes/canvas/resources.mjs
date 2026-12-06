@@ -88,6 +88,12 @@ export function createResourceSlot() {
         return diagnostic('resource-cancelled', id, 'warning');
       });
     },
+    reset() {
+      return run(false, () => {
+        try { cancelPending(); }
+        finally { const old = current; current = null; if (old) release(old); }
+      });
+    },
     dispose() {
       if (disposed && !busy) return;
       run(false, () => {
