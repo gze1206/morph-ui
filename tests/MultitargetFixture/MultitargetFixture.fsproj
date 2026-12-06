@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RunnerTarget Condition="'$(RunnerTarget)' == ''">net11.0</RunnerTarget>
+    <TargetFramework>$(RunnerTarget)</TargetFramework>
+    <CoreTarget Condition="'$(CoreTarget)' == ''">net11.0</CoreTarget>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="Program.fs" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Morph.Core/Morph.Core.fsproj" SetTargetFramework="TargetFramework=$(CoreTarget)" />
+  </ItemGroup>
+</Project>

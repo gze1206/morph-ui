@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { checkVersions } from './check-tool-versions.mjs';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -41,6 +42,10 @@ function testFiles(directory, suffix) {
     .sort();
 }
 
+const versionErrors = checkVersions(readFileSync(new URL('../mise.toml', import.meta.url), 'utf8'), readFileSync(new URL('../global.json', import.meta.url), 'utf8'), readFileSync(new URL('../.github/workflows/verify.yml', import.meta.url), 'utf8'));
+record('Tool versions', versionErrors.length ? 'FAIL' : 'PASS', versionErrors.join('; '));
+run('Toolchain tests', process.execPath, ['--test', 'tests/gh-42-toolchain.test.mjs', 'tests/gh-42-docs.test.mjs']);
+
 const dotnet = version('dotnet');
 const hasSdk = dotnet.status === 0 && dotnet.stdout.trim() === sdk;
 const sdkRequired = `.NET SDK ${sdk} is required`;
@@ -56,6 +61,9 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
 
 run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
+if (hasSdk) run('Cross-target UIL', process.execPath, ['--test', 'tests/gh-42-output.test.mjs']);
+else record('Cross-target UIL', 'SKIP', sdkRequired);
+
 if (hasSdk) {
   const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);
   run('Playground', process.execPath, ['--test', ...playgroundTests]);
