@@ -67,6 +67,8 @@ if (hasSdk) run('Cross-target backend', process.execPath, ['--test', 'tests/gh-4
 else record('Cross-target backend', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend services', process.execPath, ['--test', 'tests/gh-46-services-cross-target.test.mjs']);
 else record('Cross-target backend services', 'SKIP', sdkRequired);
+if (hasSdk) run('Three.js backend baseline', process.execPath, ['--test', 'tests/gh-46-engine-baseline.test.mjs']);
+else record('Three.js backend baseline', 'SKIP', sdkRequired);
 
 if (hasSdk) {
   const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);
@@ -111,6 +113,15 @@ function verifyGodot() {
     }
     for (const file of testFiles('runtimes/godot/tests', '.gd')) {
       run(`Godot ${file}`, godot, [...projectArgs, '--script', `res://tests/${file}`], 120000);
+    }
+    const previousGodot = process.env.GODOT_BIN;
+    process.env.GODOT_BIN = godot;
+    try {
+      if (hasSdk) run('Godot backend baseline', process.execPath, ['--test', 'tests/gh-46-godot-baseline.test.mjs'], 240000);
+      else record('Godot backend baseline', 'SKIP', sdkRequired);
+    } finally {
+      if (previousGodot === undefined) delete process.env.GODOT_BIN;
+      else process.env.GODOT_BIN = previousGodot;
     }
   } catch (error) {
     record('Godot', 'FAIL', error.message);
