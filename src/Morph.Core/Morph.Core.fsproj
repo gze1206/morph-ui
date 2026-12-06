@@ -13,6 +13,7 @@
     <Compile Include="Layout.fs" />
     <Compile Include="SemanticIr.fs" />
     <Compile Include="Json.fs" />
+    <Compile Include="BackendTooling.fs" />
     <Compile Include="Dsl.fs" />
     <Compile Include="Widgets.fs" />
   </ItemGroup>
