@@ -45,6 +45,11 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
             let size = host.Measure(selected, text)
             host.Draw(selected, text, size)
             Ok ()
+type internal CallbackGate() =
+    let mutable entered = false
+    member _.Check() = if entered then invalidOp "Reentrant calls are not supported."
+    member this.Enter() = this.Check(); entered <- true
+    member _.Exit() = entered <- false
 [<Struct>]
 type internal ResourceTicket =
     val internal Owner: obj
@@ -57,7 +62,7 @@ type internal ResourceResult = ResourceSuccess of IDisposable | ResourceFailure 
 
 type internal ResourceCompletion = ResourceApplied | ResourceRetry of ResourceTicket | ResourceRejected of ServiceDiagnostic | ResourceIgnored
 
-type internal ResourceSession() =
+type internal ResourceSession(gate: CallbackGate) =
     let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
     let owner = obj()
     let mutable revision = 0L
@@ -66,6 +71,7 @@ type internal ResourceSession() =
     let mutable disposed = false
     let checkThread () =
         if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Resource session must be used on its creating thread."
+        gate.Check()
     let check () =
         checkThread ()
         if disposed then raise (ObjectDisposedException("ResourceSession"))
@@ -73,12 +79,19 @@ type internal ResourceSession() =
         match pending with
         | Some (_, cancellation, _) ->
             pending <- None
-            cancellation.Cancel()
-            cancellation.Dispose()
+            gate.Enter()
+            try cancellation.Cancel()
+            finally
+                gate.Exit()
+                cancellation.Dispose()
         | None -> ()
     let releaseCurrent () =
         match current with
-        | Some lease -> current <- None; lease.Dispose()
+        | Some lease ->
+            current <- None
+            gate.Enter()
+            try lease.Dispose()
+            finally gate.Exit()
         | None -> ()
     let start id fallback =
         revision <- revision + 1L
@@ -125,12 +138,12 @@ type internal ResourceSession() =
                 ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
     member internal _.Reset() =
         check ()
-        cancelPending ()
-        releaseCurrent ()
+        try cancelPending ()
+        finally releaseCurrent ()
     interface IDisposable with
         member _.Dispose() =
             checkThread ()
             if not disposed then
                 disposed <- true
-                cancelPending ()
-                releaseCurrent ()
+                try cancelPending ()
+                finally releaseCurrent ()
