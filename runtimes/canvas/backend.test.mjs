@@ -325,3 +325,20 @@ test('GH-46 AC-10 Canvas clips text to its node bounds', () => {
   assert.equal(instance.render().ok, true);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas snapshots text metrics once before drawing', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let reads = 0, size;
+  const host = {
+    status() { return 'ready'; },
+    measure() { return { get width() { return ++reads === 1 ? 20 : 60; }, height: 10 }; },
+    draw(policy, text, measured) { size = measured; },
+  };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(reads, 1);
+  assert.deepEqual(size, { width: 20, height: 10 });
+  instance.dispose();
+});
