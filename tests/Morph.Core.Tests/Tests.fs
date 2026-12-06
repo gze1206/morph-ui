@@ -936,3 +936,30 @@ let ``GH-46 AC-2 node handles are indexed and scoped to instance generation`` ()
     Assert.True(first.Replace(doc))
     Assert.Throws<ArgumentException>(fun () -> first.GetNode(key) |> ignore) |> ignore
     Assert.Equal(nodeId, first.GetNode(first.ResolveNode(nodeId)).Id)
+
+[<Fact>]
+let ``GH-46 AC-4 shared inventory and HUD click replays match event order`` () =
+    let root = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "phase2", "cases.json")))
+    use replay = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "phase2", "replay.json")))
+    let wanted = Set.ofList ["inventory-24-first-display"; "inventory-100-first-display"; "hud-updates"]
+    for sequence in replay.RootElement.GetProperty("sequences").EnumerateArray() do
+        if wanted.Contains(sequence.GetProperty("id").GetString()) then
+            let caseId = sequence.GetProperty("initial").GetString()
+            let fixture = cases.RootElement.GetProperty("cases").EnumerateArray() |> Seq.find (fun item -> item.GetProperty("id").GetString() = caseId)
+            let path = Path.Combine(root, fixture.GetProperty("source").GetString())
+            let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+            use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+            for step in sequence.GetProperty("steps").EnumerateArray() do
+                match step.GetProperty("action").GetString() with
+                | "state" ->
+                    for property in step.GetProperty("patch").EnumerateObject() do instance.SetState(property.Name, property.Value.ToString())
+                | "click" ->
+                    let point = step.GetProperty("point")
+                    let expected = step.GetProperty("expect").GetProperty("events")
+                    let actual = instance.ClickAt(point[0].GetDouble(), point[1].GetDouble())
+                    Assert.Equal(expected.GetArrayLength(), if actual.IsSome then 1 else 0)
+                    if actual.IsSome then
+                        Assert.Equal(expected[0].GetProperty("id").GetString(), actual.Value.Id)
+                        Assert.Equal(expected[0].GetProperty("event").GetString(), actual.Value.Event)
+                | action -> failwithf "Unexpected replay action: %s" action
