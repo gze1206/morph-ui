@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
@@ -19,4 +20,23 @@ test('GH-27 AC-1: manual wrappers implement the common clipped click and visibil
   } finally {
     ui.dispose();
   }
+});
+
+test('GH-27 AC-2: verifies the frozen plan and only compares complete, equivalent blocks', async () => {
+  const {summarize} = await import('../tools/phase2-benchmark.mjs');
+  const plan = JSON.stringify({groups: ['pass-off', 'pass-on'], metric: 'prepare-ms',
+    minBlocks: 2, noise: 0.5, minGain: 1});
+  const planId = createHash('sha256').update(plan).digest('hex');
+  const freeze = {planId, timestamp: '2026-12-06T00:00:00Z'};
+  const run = {planId, timestamp: '2026-12-06T00:01:00Z', conformant: true, blocks: [
+    {order: ['pass-off', 'pass-on'], samples: [{metrics: {'prepare-ms': 9}}, {metrics: {'prepare-ms': 6}}]},
+    {order: ['pass-on', 'pass-off'], samples: [{metrics: {'prepare-ms': 5}}, {metrics: {'prepare-ms': 7}}]},
+    {order: ['pass-off', 'pass-on'], samples: [{metrics: {'prepare-ms': 100}}, {status: 'failed'}]},
+  ]};
+  const result = summarize(plan, freeze, run);
+  assert.deepEqual(result.groups['pass-off'], {n: 2, p50: 7, p95: 9});
+  assert.deepEqual(result.gain, {n: 2, p50: 2, p95: 3});
+  assert.equal(result.decision, 'defer'); // Manual baseline absent.
+  assert.throws(() => summarize(plan + ' ', freeze, run), /plan ID/);
+  assert.throws(() => summarize(plan, {...freeze, timestamp: run.timestamp}, run), /before/);
 });
