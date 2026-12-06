@@ -734,3 +734,18 @@ let ``GH-46 AC-3 AC-4 hud replay tracks bound size visibility and clicks`` () =
     let health = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhealth-fill")
     Assert.Equal(345., health.Width)
     Assert.True(instance.ClickAt(1700., 956.).IsNone)
+
+[<Fact>]
+let ``GH-46 AC-3 submitted commands retain shared fixture visual observations`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "phase2", "wrappers.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+    let commands = sink.Snapshot()
+    Assert.Equal(5, commands.Length)
+    let upper = commands[4]
+    Assert.Equal("example/outer/inner/upper", upper.Id)
+    Assert.Equal((13.25, 11., 24., 20.), (upper.X, upper.Y, upper.Width, upper.Height))
+    Assert.Equal((3., 4., 30., 30.), (upper.ClipX, upper.ClipY, upper.ClipWidth, upper.ClipHeight))
+    Assert.Equal("#0000ff80", upper.Background)
