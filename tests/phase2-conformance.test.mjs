@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { resolveBinding } from '../runtimes/threejs/bindings.js';
+import { buildUil } from '../runtimes/threejs/builder.js';
 import { validateUil } from '../runtimes/threejs/uil-loader.js';
+import { Raycaster, Vector3 } from '../runtimes/threejs/vendor/three.module.min.js';
 
 const fixtureRoot = new URL('./fixtures/', import.meta.url);
 const readFixture = (path) => JSON.parse(readFileSync(new URL(path, fixtureRoot), 'utf8'));
@@ -67,10 +69,44 @@ test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declara
   }
 });
 
+function replayHit(document, state, [x, y]) {
+  // The builder needs canvas text surfaces even when only geometry is queried.
+  const noop = () => {};
+  const ctx = {
+    clearRect: noop, save: noop, beginPath: noop, rect: noop, clip: noop,
+    measureText: () => ({ width: 0 }), fillText: noop, restore: noop,
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  let ui;
+  try {
+    ui = buildUil(document, { state, resolveAsset: () => null, onDiagnostic: noop });
+    const from = ui.root.localToWorld(new Vector3(x, y, 5));
+    const hit = ui.pick(new Raycaster(from, new Vector3(0, 0, -1)));
+    return hit ? [hit] : [];
+  } finally {
+    ui?.dispose();
+    delete globalThis.document;
+  }
+}
+
+function expectedImage(node, reference) {
+  const path = reference === 'uil-fixture-missing.png' ? node.style?.image ?? null : reference;
+  if (path === null) return null;
+  const relative = path.replace(/^\.\.\/games\/assets\//, '');
+  assert.match(relative, /^(?:[a-z0-9_-]+\/)+[a-z0-9_-]+\.png$/i, `Invalid replay asset ${path}`);
+  const url = new URL(`../games/assets/${relative}`, import.meta.url);
+  assert.ok(statSync(url, { throwIfNoEntry: false })?.isFile(), `Missing replay asset ${path}`);
+  return path;
+}
+
 function assertReplay({ sequences, targets }, documents) {
   assert.deepEqual(Object.keys(targets).sort(), ['godot', 'threejs', 'unity']);
-  assert.equal(targets.godot.replay, 'runtime');
-  assert.equal(targets.threejs.replay, 'runtime');
+  assert.deepEqual(targets.godot, {
+    replay: 'runtime', focus: 'clicked-control', eventChannel: 'uil_event',
+  }, 'Godot target metadata');
+  assert.deepEqual(targets.threejs, {
+    replay: 'runtime', focus: 'host-tab-order', eventChannel: 'uil-event',
+  }, 'Three.js target metadata');
   assert.equal(targets.unity.replay, 'editor-import');
   const methods = new Set();
   const startCases = new Set();
@@ -109,18 +145,16 @@ function assertReplay({ sequences, targets }, documents) {
         assert.ok(point.every(Number.isFinite));
         assert.ok(point[0] >= 0 && point[0] < doc.viewport.width);
         assert.ok(point[1] >= 0 && point[1] < doc.viewport.height);
-        assert.ok(Array.isArray(expect.events));
-        for (const { id, event } of expect.events) {
-          assert.equal(nodes.get(id)?.node.events?.click, event, id);
-        }
+        assert.deepEqual(replayHit(doc, state, point), expect.events, `${id} click hit at ${point}`);
       }
       for (const observation of expect.bindings ?? []) {
         const node = nodes.get(observation.id)?.node;
         assert.equal(typeof node?.bind?.[observation.field], 'string', observation.id);
         assert.ok(Object.hasOwn(observation, 'value'));
-        if (observation.field !== 'image') {
-          assert.deepEqual(resolveBinding(node, state)[observation.field], observation.value, observation.id);
-        }
+        const bound = resolveBinding(node, state)[observation.field];
+        const isImage = observation.field === 'image';
+        const value = isImage ? expectedImage(node, bound) : bound;
+        assert.deepEqual(value, observation.value, `${observation.id} ${observation.field} binding`);
       }
       if (action === 'focus') {
         assert.equal(nodes.get(expect.godot)?.node.kind, 'button');

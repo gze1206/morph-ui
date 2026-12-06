@@ -1,10 +1,10 @@
 # 2단계 공통 적합성과 벤치마크 절차
 
-[공통 사례](../tests/fixtures/phase2/cases.json), [재생 자료](../tests/fixtures/phase2/replay.json), [측정 계약](../tests/fixtures/phase2/benchmark.json)을 같은 커밋에서 사용한다. 저장소 루트에서 `node --test tests/phase2-conformance.test.mjs`를 실행하면 입력 파일과 기대값의 참조를 확인할 수 있다. 엔진 결과에는 별도 실행 증거를 붙인다.
+[공통 사례](../tests/fixtures/phase2/cases.json), [재생 자료](../tests/fixtures/phase2/replay.json), [측정 계약](../tests/fixtures/phase2/benchmark.json)을 같은 커밋에서 사용한다. 저장소 루트에서 `node --test tests/phase2-conformance.test.mjs`를 실행하면 입력과 구조 기대값, 바인딩 값, 에셋 경로, Three.js 빌더의 히트를 확인할 수 있다. 실제 이미지 로드·포커스·이벤트 전달과 렌더링은 각 엔진에서 확인하고 실행 증거를 붙인다.
 
 ## 적합성 재생
 
-1. `cases.json`의 `source`를 `tests/fixtures/` 기준으로 읽는다. `variant`가 있으면 해당 필드를 문서로 사용한다. 에셋은 `games/assets`를 사용하고, 경로 별칭과 에셋 해석 방식을 실행 기록에 남긴다. fixture의 의도적인 누락 에셋도 그대로 둔다.
+1. `cases.json`의 `source`를 `tests/fixtures/` 기준으로 읽는다. `variant`가 있으면 해당 필드를 문서로 사용한다. 에셋은 `games/assets`를 사용하고, 경로 별칭과 에셋 해석 방식을 실행 기록에 남긴다. `uil-fixture-missing.png`는 의도적으로 빠진 이름이다. 유효한 대체 이미지가 선언돼 있으면 대체 이미지를 표시한다.
 2. 각 `sequence`를 초기 문서와 빈 바인딩 상태에서 시작한다. `state`는 기존 상태에 `patch`를 합친다. 이미지 해석이 끝난 뒤 `bindings`를 읽는다. 이미지의 `null`은 해당 이미지가 표시되지 않는 상태를 뜻한다. `click` 좌표는 UIL 뷰포트의 좌상단을 원점으로 한다. 매 단계의 이벤트 로그를 비운 다음 입력을 주고, 발행한 `{id, event}` 배열을 순서대로 비교한다. `replace`에서 승인 여부와 교체 뒤 활성 문서를 확인한다.
 3. Godot은 포커스 단계 직전의 클릭 뒤 포커스를 소유한 `Control`의 UIL ID를 확인한다. Three.js는 캔버스 바깥에 `host-before`, `host-after` 순서로 Tab 이동이 가능한 호스트 컨트롤을 두고, 캔버스를 두 컨트롤 사이에 배치한다. `host-before`에서 Tab 키로 이동한 뒤 `host-after`에 포커스가 있는지 확인한다. Unity는 에디터에서 기준 문서를 임포트하고 계층과 스타일을 확인한다. `declarations`는 사이드카와 미리 보기에서 확인할 값이다. `diagnostics`는 에미터가 보고하는 `id`와 `field`이며 `value`는 해당 UIL 입력값이다. Unity 미리 보기는 지원하는 선언과 실행 범위 안내를 표시한다.
 4. 최적화 전후 같은 엔진에서 노드 ID·형제 순서, 절대 좌표, 클립·가시성, 겹친 영역의 그리기 순서, 에셋과 폴백, 재생 로그를 비교한다. 에셋 치환과 폴백은 완료된 프레임에서 확인한다. 중첩 래퍼의 겹친 영역은 상단 버튼의 반투명 색이 하단 버튼을 덮고, 조상 클립 밖에서는 상단 버튼이 보이지 않아야 한다. Unity에서는 해당 클립의 누락을 진단으로 확인한다. 기준 해상도는 사례의 뷰포트, 기준 DPR은 1이다. 같은 엔진의 픽셀·좌표는 기준 경로와 일치해야 한다. 스냅 또는 글꼴 때문에 허용 차이가 필요하면 장치·글꼴과 비교 영역·허용치를 실행 계획에 미리 적는다. 엔진 간에는 기능과 논리 좌표를 비교하고 픽셀 스냅과 글꼴 차이를 기록한다.
