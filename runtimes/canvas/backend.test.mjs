@@ -379,3 +379,29 @@ test('GH-46 AC-10 Canvas ignores unknown panel text fields', () => {
   assert.equal(measurements, 0);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas text failures are diagnosed without disposing the host', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  const cases = [
+    [{ status: () => 'failed', measure() {}, draw() {} }, 'font-failed'],
+    [{ status: () => 'unknown', measure() {}, draw() {} }, 'font-status-failed'],
+    [{ status: () => { throw null; }, measure() {}, draw() {} }, 'font-status-failed'],
+    [{ status: () => 'ready', measure: () => ({ width: NaN, height: 1 }), draw() {} }, 'invalid-text-metrics'],
+    [{ status: () => 'ready', measure: () => { throw undefined; }, draw() {} }, 'text-measure-failed'],
+    [{ status: () => 'ready', measure: () => ({ width: 1, height: 1 }), draw: () => { throw null; } }, 'text-draw-failed'],
+  ];
+  for (const [host, code] of cases) {
+    let disposed = false;
+    host.dispose = () => { disposed = true; };
+    const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+    const result = instance.render();
+    assert.equal(result.ok, false, code);
+    assert.equal(result.diagnostic.code, code);
+    assert.equal(result.diagnostic.nodeId, 'caption');
+    assert.equal(result.diagnostic.field, code.startsWith('font-') ? 'font' : 'text');
+    instance.dispose();
+    assert.equal(disposed, false);
+  }
+});
