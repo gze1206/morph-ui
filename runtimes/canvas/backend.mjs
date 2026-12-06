@@ -14,6 +14,7 @@ function validate(document) {
   try {
     validateUil(document);
     function unsupported(node) {
+      if (!Array.isArray(node.children)) return failure('invalid-document', 'children', 'Children must be an array.', node.id);
       const field = node.kind === 'icon' ? 'icon'
         : node.style?.image != null ? 'style.image'
         : node.style?.imageSlice != null ? 'style.imageSlice'
