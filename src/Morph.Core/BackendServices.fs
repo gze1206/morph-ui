@@ -11,6 +11,13 @@ type internal FontStatus = FontPending | FontReady | FontFailed of string
 [<Struct>]
 type internal ServiceDiagnostic = { Code: string; Severity: string; NodeId: string; Field: string; Cause: string }
 
+[<AllowNullLiteral>]
+type internal IDiagnosticSink =
+    abstract Emit: ServiceDiagnostic -> unit
+
+module internal Diagnostics =
+    let report (sink: IDiagnosticSink) (diagnostic: ServiceDiagnostic) =
+        if not (obj.ReferenceEquals(sink, null)) then sink.Emit(diagnostic)
 type internal ITextHost =
     abstract FontStatus: string -> FontStatus
     abstract Measure: TextPolicy * string -> TextSize
