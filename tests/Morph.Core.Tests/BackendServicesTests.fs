@@ -576,3 +576,21 @@ let ``GH-46 AC-7 replacement reports invalid document and preserves active docum
     Assert.Equal("unsupported-version", seen[0].Code)
     Assert.Equal("version", seen[0].Field)
     Assert.Equal("99", seen[0].Cause)
+
+[<Fact>]
+let ``GH-46 AC-7 replacement returns diagnostic even without a working sink`` () =
+    let doc = Morph.Core.UI.document "active" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let sink = { new IDiagnosticSink with member _.Emit(_) = failwith "sink failed" }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    match instance.TryReplace({ doc with version = 99 }) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Equal("version", diagnostic.Field)
+        Assert.Contains("99", diagnostic.Cause)
+        Assert.Contains("sink failed", diagnostic.Cause)
+    | Ok () -> failwith "Invalid replacement must fail."
+    Assert.Equal("active", instance.Document.name)
+    use noSink = MemoryBackend().Create(doc)
+    match noSink.TryReplace({ doc with name = null }) with
+    | Error diagnostic -> Assert.Equal("name", diagnostic.Field); Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+    | Ok () -> failwith "Invalid replacement must return a diagnostic."

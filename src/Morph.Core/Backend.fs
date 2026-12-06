@@ -26,7 +26,8 @@ module internal Validation =
         else None
     let diagnose (document: Document) =
         if not (present document) then issue null "document" "Document is null."
-        elif document.version <> 1 then issue null "version" "Unsupported version."
+        elif document.version <> 1 then
+            Some { Code = "unsupported-version"; Severity = "error"; NodeId = null; Field = "version"; Cause = document.version.ToString(Globalization.CultureInfo.InvariantCulture) }
         elif isNull document.name then issue null "name" "Document name is required."
         elif not (present document.viewport) then issue null "viewport" "Viewport is required."
         elif not (finite document.viewport.width) || document.viewport.width <= 0. then issue null "viewport.width" "Viewport width must be finite and positive."
@@ -218,7 +219,7 @@ module internal NodeIndex =
             for child in item.children do visit child
         visit document.root
         indices, nodes.ToArray()
-type internal MemoryInstance(initial: Document) =
+type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink) =
     let ownerThread = Thread.CurrentThread.ManagedThreadId
     let identity = obj()
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
@@ -345,10 +346,18 @@ type internal MemoryInstance(initial: Document) =
         check ()
         let mutable index = 0
         if indices.TryGetValue(key, &index) then values[index] else null
-    member _.Replace(document: Document) =
+    member _.TryReplace(document: Document) =
         check ()
-        if not (Validation.valid document) then false
-        else
+        match Validation.diagnose document with
+        | Some diagnostic ->
+            try
+                if diagnosticSink.IsSome then
+                    gate.Enter()
+                    try Diagnostics.report diagnosticSink.Value diagnostic
+                    finally gate.Exit()
+                Error diagnostic
+            with error -> Error { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
+        | None ->
             let candidate = Snapshot.document document
             let newIndices, newValues = NodeIndex.create candidate
             resetResources false
@@ -358,7 +367,9 @@ type internal MemoryInstance(initial: Document) =
             focusedId <- null
             generation <- generation + 1L
             lifetime.Invalidate()
-            true
+            Ok ()
+    member this.Replace(document: Document) =
+        match this.TryReplace(document) with Ok () -> true | Error _ -> false
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
@@ -395,7 +406,7 @@ type internal MemoryBackend() =
                     missing <- if isNull capability then "<null>" else capability
                 i <- i + 1
             if not (isNull missing) then error "unsupported-capability" "capability" missing
-            else Ok (new MemoryInstance(document))
+            else Ok (new MemoryInstance(document, ?diagnosticSink = diagnosticSink))
     member this.Create(document: Document) =
         match this.TryCreate(document, Array.empty) with
         | Ok instance -> instance
