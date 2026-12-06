@@ -89,6 +89,37 @@ module internal Frame =
             for child in item.children do visit child x y left top clipW clipH visible
         visit document.root 0. 0. 0. 0. document.viewport.width document.viewport.height true
         output.ToArray()
+// Internal transport prototype; the sink may read the span only during Submit.
+[<Struct>]
+type internal DrawCommand =
+    val NodeIndex: int
+    val private Frame: FrameNode
+    new(index, x: float) = { NodeIndex = index; Frame = { Unchecked.defaultof<FrameNode> with X = x } }
+    new(index, frame: FrameNode) = { NodeIndex = index; Frame = frame }
+    member this.Id = this.Frame.Id
+    member this.X = this.Frame.X
+    member this.Y = this.Frame.Y
+    member this.Width = this.Frame.Width
+    member this.Height = this.Frame.Height
+    member this.ClipX = this.Frame.ClipX
+    member this.ClipY = this.Frame.ClipY
+    member this.ClipWidth = this.Frame.ClipWidth
+    member this.ClipHeight = this.Frame.ClipHeight
+    member this.Visible = this.Frame.Visible
+    member this.Background = this.Frame.Background
+    member this.Image = this.Frame.Image
+    member this.ImageSlice = this.Frame.ImageSlice
+
+type internal IRenderSink =
+    abstract Submit: ReadOnlySpan<DrawCommand> -> unit
+
+type internal MemoryRenderSink() =
+    let commands = System.Collections.Generic.List<DrawCommand>()
+    interface IRenderSink with
+        member _.Submit(batch: ReadOnlySpan<DrawCommand>) =
+            for i = 0 to batch.Length - 1 do
+                commands.Add(batch[i])
+    member _.Snapshot() = commands.ToArray()
 [<Struct>]
 type internal UiEvent = { Id: string; Event: string }
 
@@ -115,6 +146,13 @@ type internal MemoryInstance(initial: Document) =
     let checkKey (key: StateKey) =
         if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
             invalidArg "key" "State key is stale or belongs to another instance."
+    member _.SubmitFrame(sink: IRenderSink) =
+        check ()
+        if obj.ReferenceEquals(sink, null) then nullArg "sink"
+        let frame = Frame.build active indices values
+        let commands = Array.zeroCreate<DrawCommand> frame.Length
+        for i = 0 to frame.Length - 1 do commands[i] <- DrawCommand(i, frame[i])
+        sink.Submit(ReadOnlySpan<DrawCommand>(commands))
     member _.SnapshotFrame() =
         check ()
         Frame.build active indices values
@@ -192,20 +230,3 @@ type internal MemoryBackend() =
     member _.Create(document: Document) =
         if not (Validation.valid document) then invalidArg "document" "Invalid or unsupported document."
         new MemoryInstance(document)
-// A minimal transport experiment, not the complete UIL render representation.
-[<Struct>]
-type internal DrawCommand =
-    val NodeIndex: int
-    val X: float
-    new(nodeIndex, x) = { NodeIndex = nodeIndex; X = x }
-
-type internal IRenderSink =
-    abstract Submit: ReadOnlySpan<DrawCommand> -> unit
-
-type internal MemoryRenderSink() =
-    let commands = System.Collections.Generic.List<DrawCommand>()
-    interface IRenderSink with
-        member _.Submit(batch: ReadOnlySpan<DrawCommand>) =
-            for i = 0 to batch.Length - 1 do
-                commands.Add(batch[i])
-    member _.Snapshot() = commands.ToArray()
