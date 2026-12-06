@@ -697,7 +697,7 @@ let ``GH-46 AC-3 inventory fixture retains image and nine slice data`` () =
     let popup = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = "inventory/i0/npopup")
     Assert.Equal((421., 107., 438., 506.), (popup.X, popup.Y, popup.Width, popup.Height))
     Assert.Equal("../games/assets/ui/panel-frame-small.png", popup.Image)
-    Assert.Equal<float>([|43.; 60.; 43.; 55.|], popup.ImageSlice)
+    Assert.True(popup.ImageSlice = [|43.; 60.; 43.; 55.|])
     popup.ImageSlice[0] <- 0.
     let again = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = popup.Id)
     Assert.Equal(43., again.ImageSlice[0])

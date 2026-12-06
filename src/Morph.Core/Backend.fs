@@ -48,7 +48,7 @@ module internal Snapshot =
 type internal FrameNode =
     { Id: string; X: float; Y: float; Width: float; Height: float
       ClipX: float; ClipY: float; ClipWidth: float; ClipHeight: float
-      Visible: bool; Background: string; Image: string; Click: string }
+      Visible: bool; Background: string; Image: string; ImageSlice: float array; Click: string }
 
 module internal Frame =
     let build (document: Document) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) =
@@ -74,6 +74,7 @@ module internal Frame =
             let boundImage = if obj.ReferenceEquals(binding, null) then null else state binding.image
             let image = if String.IsNullOrEmpty(boundImage) then image else boundImage
             let background = if obj.ReferenceEquals(style, null) then null else style.background
+            let imageSlice = if obj.ReferenceEquals(style, null) || isNull style.imageSlice then null else Array.copy style.imageSlice
             let click = if obj.ReferenceEquals(item.events, null) then null else item.events.click
             let clipped = not (obj.ReferenceEquals(style, null)) && style.clip
             let left = if clipped then max clipX x else clipX
@@ -84,7 +85,7 @@ module internal Frame =
             let clipH = max 0. (bottom - top)
             output.Add({ Id = item.id; X = x; Y = y; Width = width; Height = item.layout.height
                          ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
-                         Visible = visible; Background = background; Image = image; Click = click })
+                         Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; Click = click })
             for child in item.children do visit child x y left top clipW clipH visible
         visit document.root 0. 0. 0. 0. document.viewport.width document.viewport.height true
         output.ToArray()
