@@ -485,3 +485,16 @@ let ``GH-46 AC-5 text host is borrowed and shares instance lifecycle`` () =
     (instance :> IDisposable).Dispose()
     Assert.False(hostDisposed)
     Assert.Throws<ObjectDisposedException>(fun () -> text.Prepare("hello") |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 text sessions expire on valid document replacement`` () =
+    let doc = Morph.Core.UI.document "text-generation" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let host = TextHost()
+    host.Status <- FontReady
+    let text = instance.CreateTextSession(host, { FontId = "ui"; Scale = 1.; WrapWidth = 40. })
+    let prepared = text.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.False(instance.Replace({ doc with version = 99 }))
+    text.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.True(instance.Replace(doc))
+    Assert.Throws<InvalidOperationException>(fun () -> text.DrawPrepared(prepared) |> ignore) |> ignore
