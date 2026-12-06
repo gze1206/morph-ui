@@ -8,6 +8,7 @@
   <ItemGroup>
     <None Include="hud-before.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="Tests.fs" />
+    <Compile Include="BackendServicesTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
