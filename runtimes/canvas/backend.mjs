@@ -155,11 +155,14 @@ export function createCanvasBackend(document, { context, required = [], text } =
               if (!fontId || !readiness(item.node, fontId)) textError('font-failed', item.node, fontId || textOptions.fontId);
             }
             const policy = Object.freeze({ fontId, scale: textOptions.scale, wrapWidth: item.width, fontSize: item.node.style?.fontSize ?? 16 });
-            let metrics;
-            try { metrics = textOptions.host.measure(policy, textValue); }
+            let width, height;
+            try {
+              const metrics = textOptions.host.measure(policy, textValue);
+              width = metrics?.width; height = metrics?.height;
+            }
             catch (error) { textError('text-measure-failed', item.node, errorCause(error)); }
-            if (!metrics || !Number.isFinite(metrics.width) || metrics.width < 0 || !Number.isFinite(metrics.height) || metrics.height < 0) textError('invalid-text-metrics', item.node, 'Measured dimensions must be finite and nonnegative.');
-            prepared.set(item.node.id, { policy, text: textValue, size: Object.freeze({ width: metrics.width, height: metrics.height }) });
+            if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) textError('invalid-text-metrics', item.node, 'Measured dimensions must be finite and nonnegative.');
+            prepared.set(item.node.id, { policy, text: textValue, size: Object.freeze({ width, height }) });
           }
         }
         context.save();
