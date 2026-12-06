@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import {validateUil} from './uil-loader.js';
+import {validatedBindingAnalysis} from './binding-analysis.js';
 import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 
 function reportDiagnostic({kind, id, url, error, event}) {
@@ -41,6 +42,7 @@ export function buildUil(doc, options = {}) {
   const objects = new Map();
   const deferredWrappers = new Map();
   const dependencies = new Map();
+  const compiledBindings = options.bindingAnalysis == null ? null : validatedBindingAnalysis(doc, options.bindingAnalysis);
   const targets = [];
   const loader = new THREE.TextureLoader();
   const diagnostic = options.onDiagnostic ?? reportDiagnostic;
@@ -170,7 +172,7 @@ export function buildUil(doc, options = {}) {
     if (event) targets.push({mesh, event, clip});
     const item = {mesh, children: [], ownVisible: true};
     if (parent) parent.children.push(item);
-    for (const key of bindingKeys(node.bind)) {
+    for (const key of compiledBindings ? (compiledBindings.get(node.id) ?? []) : bindingKeys(node.bind)) {
       if (!dependencies.has(key)) dependencies.set(key, new Set());
       dependencies.get(key).add(item);
     }
@@ -380,3 +382,4 @@ export function buildUil(doc, options = {}) {
     dispose,
   };
 }
+
