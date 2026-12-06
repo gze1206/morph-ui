@@ -63,6 +63,29 @@ let ``GH-26 AC-1 semantic IR checks logical identity within each parent`` () =
     Assert.Contains("duplicate node name: path/i0/nsame", error.Message)
 
 [<Fact>]
+let ``GH-26 AC-2 baseline lowering resolves authored constraints and emits UIL v1`` () =
+    let fixedChild = child 12. 10. |> named "fixed"
+    let fillChild = button 0. 8. "Open" "open" |> sizing (Morph.Core.Fill 1.) (Morph.Core.Fixed 8.)
+    let row =
+        rowPanel 4. [fixedChild; fillChild]
+        |> sizing (Morph.Core.Percent 0.5) Morph.Core.Hug
+        |> inset 3.
+        |> position 10. 6.
+    let root = panel 120. 80. [row]
+    let ir = Morph.Core.SemanticIr.normalize "lower" 120. 80. root
+    let result = Morph.Core.SemanticIr.lowerToUilV1 ir
+    let resolved = result.root.children[0]
+    let fill = resolved.children[1]
+    Assert.Equal(1, result.version)
+    Assert.Equal("lower/i0/i0", resolved.id)
+    Assert.Equal((10., 6., 60., 16.), (resolved.layout.x, resolved.layout.y, resolved.layout.width, resolved.layout.height))
+    Assert.Equal("lower/i0/i0/nfixed", resolved.children[0].id)
+    Assert.Equal("lower/i0/i0/i1", fill.id)
+    Assert.Equal((19., 3., 38., 8.), (fill.layout.x, fill.layout.y, fill.layout.width, fill.layout.height))
+    Assert.Equal("open", fill.events.click)
+    Assert.Equal(json result, json (document "lower" 120. 80. root))
+
+[<Fact>]
 let ``GH-1 AC-1 wire output retains resolved positions and logical child order`` () =
     let ordered =
         rowPanel 3. [ child 10. 5. |> named "a/b"; child 20. 7. ]
@@ -315,14 +338,14 @@ let ``widget image asset applies its path and slice`` () =
 [<Theory>]
 [<InlineData(24, 6, "24-6.json")>]
 [<InlineData(100, 10, "100-10.json")>]
-let ``inventory UIL matches viewport snapshot`` count columns filename =
+let ``GH-26 AC-2 inventory UIL matches viewport snapshot`` count columns filename =
     let fixture = System.IO.Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", filename)
     let expected = System.IO.File.ReadAllBytes(fixture)
     let actual = json (Inventory.inventory columns count) |> System.Text.Encoding.UTF8.GetBytes
     Assert.Equal<byte>(expected, actual)
 
 [<Fact>]
-let ``GH-1 AC-3 demo outputs match the shared consumer inputs`` () =
+let ``GH-1 AC-3 GH-26 AC-2 demo outputs match the shared consumer inputs`` () =
     let fixtures = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
     use manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtures, "uil-v1", "cases.json")))
     for id, output in ["inventory", Inventory.inventory 6 24; "hud", Hud.create ()] do
