@@ -41,8 +41,9 @@ export function createResourceSlot() {
   return {
     get current() { return run(false, () => current?.resource ?? null); },
     get currentId() { return run(false, () => current?.id ?? null); },
-    begin(id, { fallbackId } = {}) {
+    begin(id, options = {}) {
       return run(false, () => {
+        const fallbackId = options?.fallbackId;
         if (typeof id !== 'string' || !id) throw new TypeError('A resource ID is required.');
         if (fallbackId !== undefined && (typeof fallbackId !== 'string' || !fallbackId)) throw new TypeError('Fallback ID must be a nonempty string.');
         cancelPending();
