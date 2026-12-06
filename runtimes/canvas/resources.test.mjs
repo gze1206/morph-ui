@@ -89,3 +89,21 @@ test('GH-46 AC-10 resource completion snapshots its result discriminator once', 
   slot.dispose();
   assert.equal(active.releases, 1);
 });
+
+test('GH-46 AC-10 resource reset releases current, cancels pending and stays reusable', () => {
+  const slot = createResourceSlot();
+  const active = lease('active');
+  slot.complete(slot.begin('active'), { kind: 'success', lease: active });
+  const pending = slot.begin('pending');
+  slot.reset();
+  assert.equal(pending.signal.aborted, true);
+  assert.equal(active.releases, 1);
+  assert.equal(slot.current, null);
+  const late = lease('late');
+  assert.deepEqual(slot.complete(pending, { kind: 'success', lease: late }), { kind: 'ignored' });
+  assert.equal(late.releases, 1);
+  const next = lease('next');
+  assert.deepEqual(slot.complete(slot.begin('next'), { kind: 'success', lease: next }), { kind: 'applied' });
+  slot.dispose();
+  assert.equal(next.releases, 1);
+});
