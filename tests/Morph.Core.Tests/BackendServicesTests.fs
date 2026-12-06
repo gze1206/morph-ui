@@ -145,3 +145,22 @@ let ``GH-46 AC-6 cancellation callbacks cannot reenter resource or instance`` ()
     Assert.IsType<InvalidOperationException>(resourceError) |> ignore
     Assert.IsType<InvalidOperationException>(instanceError) |> ignore
     Assert.Null(instance.GetState("nested"))
+
+[<Fact>]
+let ``GH-46 AC-6 late lease release cannot reenter the instance`` () =
+    let doc = Morph.Core.UI.document "late-resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("pending")
+    resources.Cancel() |> ignore
+    let mutable caught: exn = null
+    let mutable released = 0
+    let late =
+        { new IDisposable with
+            member _.Dispose() =
+                released <- released + 1
+                try instance.SetState("nested", "value") with error -> caught <- error }
+    Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess late))
+    Assert.Equal(1, released)
+    Assert.IsType<InvalidOperationException>(caught) |> ignore
+    Assert.Null(instance.GetState("nested"))
