@@ -450,3 +450,14 @@ let ``GH-46 AC-7 creation reports diagnostics to optional sink and caller`` () =
         Assert.Single(seen) |> ignore
         Assert.Equal(diagnostic, seen[0])
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
+
+[<Fact>]
+let ``GH-46 AC-7 failing sink cannot hide creation error`` () =
+    let doc = Morph.Core.UI.document "sink-error" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let sink = { new IDiagnosticSink with member _.Emit(_) = failwith "sink failed" }
+    match MemoryBackend().TryCreate({ doc with version = 99 }, [||], diagnosticSink = sink) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Contains("99", diagnostic.Cause)
+        Assert.Contains("sink failed", diagnostic.Cause)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
