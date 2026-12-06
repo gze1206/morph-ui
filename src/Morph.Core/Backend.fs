@@ -4,6 +4,24 @@ open System
 open System.Threading
 open Morph.Core
 
+// Preliminary checks; full UIL validation and structured diagnostics are still pending.
+module internal Validation =
+    let valid (document: Document) =
+        let present value = not (obj.ReferenceEquals(value, null))
+        let finite value = Double.IsFinite value
+        let ids = System.Collections.Generic.HashSet<string>()
+        let rec node (item: Node) =
+            present item && present item.layout && present item.children
+            && not (String.IsNullOrWhiteSpace item.id) && ids.Add item.id
+            && List.contains item.kind ["panel"; "grid"; "label"; "button"; "icon"]
+            && finite item.layout.x && finite item.layout.y
+            && finite item.layout.width && item.layout.width >= 0.
+            && finite item.layout.height && item.layout.height >= 0.
+            && List.forall node item.children
+        present document && document.version = 1 && present document.viewport
+        && finite document.viewport.width && document.viewport.width > 0.
+        && finite document.viewport.height && document.viewport.height > 0.
+        && present document.root && document.root.kind = "panel" && node document.root
 // Internal prototype: the public contract is reviewed after browser prototypes.
 type internal MemoryInstance(initial: Document) =
     let owner = Thread.CurrentThread.ManagedThreadId
@@ -26,7 +44,7 @@ type internal MemoryInstance(initial: Document) =
         | false, _ -> null
     member _.Replace(document: Document) =
         check ()
-        if obj.ReferenceEquals(document, null) || document.version <> 1 then false
+        if not (Validation.valid document) then false
         else
             active <- document
             true
@@ -37,5 +55,5 @@ type internal MemoryInstance(initial: Document) =
 
 type internal MemoryBackend() =
     member _.Create(document: Document) =
-        if obj.ReferenceEquals(document, null) || document.version <> 1 then invalidArg "document" "Unsupported document."
+        if not (Validation.valid document) then invalidArg "document" "Invalid or unsupported document."
         new MemoryInstance(document)
