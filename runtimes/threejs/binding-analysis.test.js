@@ -9,3 +9,8 @@ test('GH-28 AC-3 accepts complete analysis and rejects invalid data', () => {
     assert.equal(validatedBindingAnalysis(doc,bad), null);
   }
 });
+
+test('GH-28 AC-3 rejects unrecognized binding properties', () => {
+  const future = {root:{id:'root',bind:{future:'some-key'},children:[]}};
+  assert.equal(validatedBindingAnalysis(future, []), null);
+});
