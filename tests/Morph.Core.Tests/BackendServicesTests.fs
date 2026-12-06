@@ -563,3 +563,16 @@ let ``GH-46 AC-7 invalid style and duplicate ID diagnostics identify fields`` ()
     match MemoryBackend().TryCreate(duplicate, [||]) with
     | Error diagnostic -> Assert.Equal(doc.root.id, diagnostic.NodeId); Assert.Equal("id", diagnostic.Field)
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Duplicate ID must be rejected."
+
+[<Fact>]
+let ``GH-46 AC-7 replacement reports invalid document and preserves active document`` () =
+    let doc = Morph.Core.UI.document "active" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(diagnostic) = seen.Add(diagnostic) }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    Assert.False(instance.Replace({ doc with version = 99 }))
+    Assert.Equal("active", instance.Document.name)
+    Assert.Single(seen) |> ignore
+    Assert.Equal("unsupported-version", seen[0].Code)
+    Assert.Equal("version", seen[0].Field)
+    Assert.Equal("99", seen[0].Cause)
