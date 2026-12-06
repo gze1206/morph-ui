@@ -9,6 +9,7 @@
     <Compile Include="Assets.fs" />
     <Compile Include="Uil.fs" />
     <Compile Include="Backend.fs" />
+    <Compile Include="BackendServices.fs" />
     <Compile Include="Layout.fs" />
     <Compile Include="SemanticIr.fs" />
     <Compile Include="Json.fs" />

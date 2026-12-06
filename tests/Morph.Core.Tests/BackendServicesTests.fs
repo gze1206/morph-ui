@@ -4,7 +4,7 @@ open System
 open Xunit
 open Morph.Core.Backend
 
-type TextHost() =
+type internal TextHost() =
     let mutable status = FontPending
     let measurements = Collections.Generic.List<TextPolicy * string>()
     let draws = Collections.Generic.List<TextPolicy * string * TextSize>()
