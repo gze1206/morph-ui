@@ -144,9 +144,11 @@ type internal ResourceSession(gate: CallbackGate) =
         start id fallbackId
     member _.Cancel() =
         check ()
-        let id = match pending with Some (ticket, _, _) -> ticket.Id | None -> null
-        cancelPending ()
-        ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = id }
+        match pending with
+        | None -> ResourceIgnored
+        | Some (ticket, _, _) ->
+            cancelPending ()
+            ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
     member _.Complete(ticket: ResourceTicket, result: ResourceResult) =
         checkThread ()
         let currentRequest =
@@ -161,8 +163,9 @@ type internal ResourceSession(gate: CallbackGate) =
             ResourceIgnored
         else
             let _, cancellation, fallback = Option.get pending
-            pending <- None
-            cancellation.Dispose()
+            match result with
+            | ResourceCancelled -> cancelPending ()
+            | _ -> pending <- None; cancellation.Dispose()
             match result with
             | ResourceSuccess lease ->
                 if obj.ReferenceEquals(lease, null) then nullArg "result"
