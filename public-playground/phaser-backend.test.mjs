@@ -9,6 +9,7 @@ test('GH-46 AC-10 Phaser scene renders clipped pixels and dispatches pointer inp
     ['/phaser.js', new URL('./node_modules/phaser/dist/phaser.min.js', import.meta.url)],
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
+    ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
