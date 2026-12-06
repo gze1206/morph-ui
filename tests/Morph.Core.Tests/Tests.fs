@@ -829,3 +829,21 @@ let ``GH-46 AC-4 keyboard activation or unsupported input is explicit`` () =
     match instance.KeyDown("Tab") with
     | Morph.Core.Backend.Unsupported code -> Assert.Equal("unsupported-key", code)
     | other -> failwithf "Expected diagnostic, got %A" other
+
+[<Fact>]
+let ``GH-46 AC-3 submitted HUD text and image tint retain declarations`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "hud.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    instance.SetState("hp", "75")
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+    let caption = sink.Snapshot() |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhp")
+    Assert.Equal("label", caption.Kind)
+    Assert.Equal("HP 75 / 100", caption.Text)
+    let tinted = panel 20. 20. [] |> image "image.png" |> tint "#ffffff80"
+    use tintedInstance = Morph.Core.Backend.MemoryBackend().Create(document "tint" 20. 20. tinted)
+    let tintedSink = Morph.Core.Backend.MemoryRenderSink()
+    tintedInstance.SubmitFrame(tintedSink :> Morph.Core.Backend.IRenderSink)
+    let tintedCommands = tintedSink.Snapshot()
+    Assert.Equal("#ffffff80", tintedCommands[0].ImageTint)
