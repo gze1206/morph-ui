@@ -268,3 +268,30 @@ test('GH-46 AC-10 Canvas diagnoses null and undefined host exceptions', () => {
     instance.dispose();
   }
 });
+
+test('GH-46 AC-10 Canvas text reports readiness and preserves measured policy', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'Hello', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { fontSize: 12 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let status = 'pending';
+  const measured = [], drawn = [];
+  const host = {
+    status(id) { return id === 'fallback' ? 'ready' : status; },
+    measure(policy, text) { measured.push([policy, text]); return { width: 24, height: 12 }; },
+    draw(policy, text, size, box) { drawn.push([policy, text, size, box]); },
+  };
+  const result = createCanvasBackend(source, { context, required: ['text'], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
+  assert.equal(result.ok, true);
+  const instance = result.instance;
+  assert.equal(instance.render().diagnostic.code, 'font-pending');
+  assert.equal(measured.length, 0);
+  assert.equal(drawn.length, 0);
+  status = 'failed';
+  assert.equal(instance.render().ok, true);
+  assert.deepEqual(measured[0][0], { fontId: 'fallback', scale: 2, wrapWidth: 40, fontSize: 12 });
+  assert.equal(measured[0][1], 'Hello');
+  assert.equal(drawn[0][0], measured[0][0]);
+  assert.deepEqual(drawn[0][2], { width: 24, height: 12 });
+  assert.deepEqual(drawn[0][3], { x: 5, y: 6, width: 40, height: 20 });
+  instance.dispose();
+});
