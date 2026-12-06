@@ -342,3 +342,40 @@ test('GH-46 AC-10 Canvas snapshots text metrics once before drawing', () => {
   assert.deepEqual(size, { width: 20, height: 10 });
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas rejects font changes and host reentrancy during text', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let instance, checks = 0, draws = 0, blocked = false;
+  const host = {
+    status() { return ++checks === 1 ? 'ready' : 'failed'; },
+    measure() {
+      try { instance.setState('score', 'changed'); } catch (error) { blocked = /reentrant/i.test(error.message); }
+      return { width: 10, height: 10 };
+    },
+    draw() { draws++; },
+  };
+  instance = createCanvasBackend(source, { context, text: { host, fontId: 'main', fallbackFontId: 'fallback' } }).instance;
+  instance.setState('score', 'old');
+  const result = instance.render();
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'font-failed');
+  assert.equal(result.diagnostic.nodeId, 'caption');
+  assert.equal(draws, 0);
+  assert.equal(blocked, true);
+  assert.equal(instance.getState('score'), 'old');
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas ignores unknown panel text fields', () => {
+  const source = document();
+  source.root.text = 'Unknown extension';
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let measurements = 0;
+  const host = { status() { return 'ready'; }, measure() { measurements++; return { width: 1, height: 1 }; }, draw() {} };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(measurements, 0);
+  instance.dispose();
+});
