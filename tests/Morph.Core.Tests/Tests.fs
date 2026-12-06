@@ -847,3 +847,13 @@ let ``GH-46 AC-3 submitted HUD text and image tint retain declarations`` () =
     tintedInstance.SubmitFrame(tintedSink :> Morph.Core.Backend.IRenderSink)
     let tintedCommands = tintedSink.Snapshot()
     Assert.Equal("#ffffff80", tintedCommands[0].ImageTint)
+
+[<Fact>]
+let ``GH-46 AC-1 malformed styles are rejected without replacing document`` () =
+    let doc = document "valid" 100. 80. (panel 100. 80. [])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let styles = [ { doc.root.style with background = "red" }; { doc.root.style with textAlign = "justify" }; { doc.root.style with fontSize = Nullable(-1.) } ]
+    for style in styles do
+        let invalid = { doc with name = "invalid"; root = { doc.root with style = style } }
+        Assert.False(instance.Replace(invalid))
+        Assert.Equal("valid", instance.Document.name)
