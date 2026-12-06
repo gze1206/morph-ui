@@ -14,6 +14,7 @@ test('GH-42 AC-4 both target assemblies produce identical UIL bytes', () => {
     assert.match(readFileSync(join(dir, 'net11.0.tfm'), 'utf8'), /\.NETCoreApp,Version=v11\.0/);
     assert.match(readFileSync(join(dir, 'netstandard2.1.tfm'), 'utf8'), /\.NETStandard,Version=v2\.1/);
     assert.deepEqual(readFileSync(join(dir, 'net11.0')), readFileSync(join(dir, 'netstandard2.1')));
+    assert.deepEqual(readFileSync(join(dir, 'net11.0.edge')), readFileSync(join(dir, 'netstandard2.1.edge')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
