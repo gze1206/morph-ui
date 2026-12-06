@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { resolveBinding } from '../runtimes/threejs/bindings.js';
+import { validateUil } from '../runtimes/threejs/uil-loader.js';
 
 const fixtureRoot = new URL('./fixtures/', import.meta.url);
 const readFixture = (path) => JSON.parse(readFileSync(new URL(path, fixtureRoot), 'utf8'));
@@ -39,7 +41,7 @@ test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declara
   for (const id of scenarios) {
     const entry = cases.find((candidate) => candidate.id === id);
     assert.ok(entry, `Missing common case ${id}`);
-    const document = documents.get(id);
+    const document = validateUil(documents.get(id));
     assert.equal(document.version, 1, id);
     assert.equal(document.root.id, entry.root, id);
     assert.deepEqual([document.viewport.width, document.viewport.height], entry.viewport, id);
@@ -75,21 +77,36 @@ test('GH-25 AC-2: replay inputs and target observations resolve against common U
   assert.equal(targets.unity.replay, 'editor-import');
   const methods = new Set();
   const startCases = new Set();
+  const sequenceIds = new Set();
+  const nodesByCase = new Map();
 
-  for (const { initial, steps } of sequences) {
+  for (const { id, initial, steps } of sequences) {
+    assert.ok(!sequenceIds.has(id), `Duplicate replay sequence ${id}`);
+    sequenceIds.add(id);
     let active = initial;
+    let state = {};
     startCases.add(initial);
-    for (const { action, case: candidate, point, expect } of steps) {
+    for (const { action, case: candidate, patch, point, expect } of steps) {
       methods.add(action);
+      if (action === 'state') {
+        assert.ok(patch && typeof patch === 'object' && !Array.isArray(patch), `Invalid state patch in ${id}`);
+        state = { ...state, ...patch };
+      }
       if (action === 'replace') {
         assert.ok(documents.has(candidate), `Unknown replacement ${candidate}`);
         assert.equal(typeof expect.accepted, 'boolean');
-        if (expect.accepted) active = candidate;
-        else assert.equal(expect.active, active, 'Rejected replacement must leave active case intact');
+        if (expect.accepted) {
+          validateUil(documents.get(candidate));
+          active = candidate;
+        } else {
+          assert.throws(() => validateUil(documents.get(candidate)), /Invalid UIL:/);
+        }
+        assert.equal(expect.active, active, 'Unexpected active case after replacement');
       }
       const doc = documents.get(active);
       assert.ok(doc, `Unknown active case ${active}`);
-      const nodes = indexNodes(doc.root);
+      if (!nodesByCase.has(active)) nodesByCase.set(active, indexNodes(doc.root));
+      const nodes = nodesByCase.get(active);
       if (action === 'click') {
         assert.equal(point.length, 2);
         assert.ok(point.every(Number.isFinite));
@@ -101,8 +118,12 @@ test('GH-25 AC-2: replay inputs and target observations resolve against common U
         }
       }
       for (const observation of expect.bindings ?? []) {
-        assert.equal(typeof nodes.get(observation.id)?.node.bind?.[observation.field], 'string', observation.id);
+        const node = nodes.get(observation.id)?.node;
+        assert.equal(typeof node?.bind?.[observation.field], 'string', observation.id);
         assert.ok(Object.hasOwn(observation, 'value'));
+        if (observation.field !== 'image') {
+          assert.deepEqual(resolveBinding(node, state)[observation.field], observation.value, observation.id);
+        }
       }
       if (action === 'focus') {
         assert.equal(nodes.get(expect.godot)?.node.kind, 'button');
