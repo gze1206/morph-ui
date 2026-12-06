@@ -256,3 +256,15 @@ test('GH-46 AC-10 Canvas diagnoses null and undefined snapshot exceptions', () =
     instance.dispose();
   }
 });
+
+test('GH-46 AC-10 Canvas diagnoses null and undefined host exceptions', () => {
+  for (const thrown of [null, undefined]) {
+    const context = { save() { throw thrown; } };
+    const instance = createCanvasBackend(document(), { context }).instance;
+    const result = instance.render();
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'render-failed');
+    assert.equal(result.diagnostic.cause, String(thrown));
+    instance.dispose();
+  }
+});
