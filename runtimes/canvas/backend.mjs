@@ -21,7 +21,7 @@ function validate(document) {
         : node.bind?.image != null ? 'bind.image'
         : node.bind?.text != null ? 'bind.text'
         : node.text ? 'text'
-        : node.events && Object.keys(node.events).length ? 'events'
+        : node.events && (node.kind !== 'button' || Object.keys(node.events).some(key => key !== 'click')) ? 'events'
         : null;
       if (field) return failure('unsupported-feature', field, 'Canvas prototype does not support this field.', node.id);
       for (const child of node.children || []) {
@@ -43,15 +43,38 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
   if (invalid) return invalid;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
   if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
-  const unsupported = required.find(capability => capability !== 'render');
+  const supported = new Set(['render', 'pointer', 'keyboard.activate']);
+  const unsupported = required.find(capability => !supported.has(capability));
   if (unsupported !== undefined) return failure('unsupported-capability', 'capability', String(unsupported));
   let active = structuredClone(document);
   let disposed = false;
   let rendering = false;
+  let focusedId = null;
   const state = new Map();
   const check = () => {
     if (disposed) throw new Error('Canvas instance is disposed.');
     if (rendering) throw new Error('Canvas instance does not support reentrant calls.');
+  };
+  const widthFor = node => {
+    const raw = node.bind?.width != null ? state.get(node.bind.width) : undefined;
+    const factor = raw === undefined || raw === '' || !Number.isFinite(Number(raw)) ? 1 : Math.max(0, Math.min(1, Number(raw)));
+    return node.layout.width * factor;
+  };
+  const visible = node => node.bind?.visible == null || String(state.get(node.bind.visible)).toLowerCase() !== 'false';
+  const frame = () => {
+    const nodes = [];
+    const visit = (node, parentX, parentY, clip, parentVisible) => {
+      const x = parentX + node.layout.x, y = parentY + node.layout.y;
+      const width = widthFor(node), height = node.layout.height;
+      const ownVisible = parentVisible && visible(node);
+      const clipped = node.style?.clip
+        ? { left: Math.max(clip.left, x), top: Math.max(clip.top, y), right: Math.min(clip.right, x + width), bottom: Math.min(clip.bottom, y + height) }
+        : clip;
+      nodes.push({ node, x, y, width, height, clip: clipped, visible: ownVisible });
+      for (const child of node.children || []) visit(child, x, y, clipped, ownVisible);
+    };
+    visit(active.root, 0, 0, { left: 0, top: 0, right: active.viewport.width, bottom: active.viewport.height }, true);
+    return nodes;
   };
   const instance = {
     get document() { check(); return structuredClone(active); },
@@ -61,12 +84,10 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
       check();
       rendering = true;
       function draw(node, parentX, parentY) {
-        if (node.bind?.visible && String(state.get(node.bind.visible)).toLowerCase() === 'false') return;
-        const { x: localX, y: localY, width, height } = node.layout;
+        if (!visible(node)) return;
+        const { x: localX, y: localY, height } = node.layout;
         const x = parentX + localX, y = parentY + localY;
-        const rawWidth = node.bind?.width ? state.get(node.bind.width) : undefined;
-        const factor = rawWidth === undefined || rawWidth === '' || !Number.isFinite(Number(rawWidth)) ? 1 : Math.max(0, Math.min(1, Number(rawWidth)));
-        const actualWidth = width * factor;
+        const actualWidth = widthFor(node);
         context.save();
         try {
           if (node.style?.clip) { context.beginPath(); context.rect(x, y, actualWidth, height); context.clip(); }
@@ -82,14 +103,34 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
         return failure('render-failed', 'context', String(error.message));
       } finally { rendering = false; }
     },
+    clickAt(x, y) {
+      check();
+      const nodes = frame();
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const item = nodes[i], event = item.node.events?.click;
+        if (item.visible && item.node.kind === 'button' && event && x >= item.x && x < item.x + item.width && y >= item.y && y < item.y + item.height && x >= item.clip.left && x < item.clip.right && y >= item.clip.top && y < item.clip.bottom) {
+          focusedId = item.node.id;
+          return { id: focusedId, event };
+        }
+      }
+      focusedId = null;
+      return null;
+    },
+    keyDown(key) {
+      check();
+      if (key !== 'Enter' && key !== ' ') return failure('unsupported-key', 'key', String(key));
+      const item = frame().find(entry => entry.visible && entry.node.id === focusedId && entry.node.kind === 'button' && entry.node.events?.click);
+      return { ok: true, event: item ? { id: item.node.id, event: item.node.events.click } : null };
+    },
     replace(candidate) {
       check();
       const problem = validate(candidate);
       if (problem) return problem;
       active = structuredClone(candidate);
+      focusedId = null;
       return { ok: true };
     },
-    dispose() { disposed = true; state.clear(); },
+    dispose() { if (disposed) return; check(); disposed = true; state.clear(); },
   };
   return { ok: true, instance };
 }
