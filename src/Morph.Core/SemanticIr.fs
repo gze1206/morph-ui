@@ -53,6 +53,25 @@ module internal SemanticIr =
           Viewport = { width = width; height = height }
           Root = visit (Uri.EscapeDataString name) 0 root }
 
+    let analyzeBindings (document: SemanticDocument) =
+        let rec visit (node: SemanticNode) =
+            let binding = node.Bind
+            let own =
+                if isNull (box binding) then []
+                else
+                    let text =
+                        if isNull binding.text then []
+                        else
+                            System.Text.RegularExpressions.Regex.Matches(binding.text, @"\{([^{}]+)\}")
+                            |> Seq.cast<System.Text.RegularExpressions.Match>
+                            |> Seq.map (fun m -> m.Groups[1].Value)
+                            |> Seq.distinct
+                            |> Seq.map (fun key -> key, node.Id, "text")
+                            |> Seq.toList
+                    let field name value = if isNull value then [] else [value, node.Id, name]
+                    text @ field "width" binding.width @ field "visible" binding.visible @ field "image" binding.image
+            own @ (node.Children |> List.collect visit)
+        visit document.Root
     let lowerToUilV1 (document: SemanticDocument) =
         let rec toLayoutNode (node: SemanticNode) : Node =
             { spec = node.LayoutSpec
@@ -77,3 +96,4 @@ module internal SemanticIr =
           name = document.Name
           viewport = viewport
           root = root }
+
