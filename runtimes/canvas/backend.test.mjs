@@ -174,3 +174,26 @@ test('GH-46 AC-10 Canvas reports snapshot failure without replacing the active d
   assert.equal(createCanvasBackend(candidate, { context: {} }).ok, false);
   created.instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas rejects host reentrancy and reports host failure', () => {
+  let instance;
+  let reentrant;
+  const context = {
+    save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {},
+    fillRect() {
+      try { instance.setState('gold', '2'); } catch (error) { reentrant = error.message; }
+      throw new Error('host failed');
+    },
+  };
+  const source = document();
+  source.root.style = { background: '#112233' };
+  instance = createCanvasBackend(source, { context }).instance;
+  const result = instance.render();
+  assert.match(reentrant, /reentrant/i);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'render-failed');
+  assert.match(result.diagnostic.cause, /host failed/);
+  instance.setState('gold', '7');
+  assert.equal(instance.getState('gold'), '7');
+  instance.dispose();
+});

@@ -61,6 +61,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backe
 
 run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
+run('Canvas backend prototype', process.execPath, ['--test', 'runtimes/canvas/backend.test.mjs']);
 if (hasSdk) run('Cross-target UIL', process.execPath, ['--test', 'tests/gh-42-output.test.mjs']);
 else record('Cross-target UIL', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend', process.execPath, ['--test', 'tests/gh-46-cross-target.test.mjs']);
