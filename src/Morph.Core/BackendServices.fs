@@ -54,6 +54,7 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
     do
         if obj.ReferenceEquals(host, null) then nullArg "host"
         if String.IsNullOrEmpty(policy.FontId) then invalidArg "policy" "A font ID is required."
+        if fallbackFontId |> Option.exists String.IsNullOrEmpty then invalidArg "fallbackFontId" "Fallback font ID must not be empty."
         if not (Double.IsFinite(policy.Scale)) || policy.Scale <= 0. then invalidArg "policy" "Scale must be finite and positive."
         if not (Double.IsFinite(policy.WrapWidth)) || policy.WrapWidth < 0. then invalidArg "policy" "Wrap width must be finite and nonnegative."
     let status selected =
