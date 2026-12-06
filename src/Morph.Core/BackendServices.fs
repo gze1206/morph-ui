@@ -85,13 +85,15 @@ type internal ResourceSession(gate: CallbackGate) =
                 gate.Exit()
                 cancellation.Dispose()
         | None -> ()
+    let releaseLease (lease: IDisposable) =
+        gate.Enter()
+        try lease.Dispose()
+        finally gate.Exit()
     let releaseCurrent () =
         match current with
         | Some lease ->
             current <- None
-            gate.Enter()
-            try lease.Dispose()
-            finally gate.Exit()
+            releaseLease lease
         | None -> ()
     let start id fallback =
         revision <- revision + 1L
@@ -117,7 +119,7 @@ type internal ResourceSession(gate: CallbackGate) =
             | Some (active, _, _) -> obj.ReferenceEquals(ticket.Owner, owner) && ticket.Revision = active.Revision
             | None -> false
         if not currentRequest || disposed then
-            match result with ResourceSuccess lease when not (obj.ReferenceEquals(lease, null)) -> lease.Dispose() | _ -> ()
+            match result with ResourceSuccess lease when not (obj.ReferenceEquals(lease, null)) -> releaseLease lease | _ -> ()
             ResourceIgnored
         else
             let _, cancellation, fallback = Option.get pending
