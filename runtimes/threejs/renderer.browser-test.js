@@ -552,6 +552,88 @@ function flatteningPixels() {
   }
 }
 
+// GH-31 AC-2: logical IDs remain addressable after static wrapper flattening.
+async function phase2WrapperIds() {
+  const doc = await readFixture('phase2/wrappers.json');
+  const ids = ['example', 'example/outer', 'example/outer/inner',
+    'example/outer/inner/lower', 'example/outer/inner/upper'];
+  for (const flattenStaticWrappers of [false, true]) {
+    const ui = buildUil(doc, {flattenStaticWrappers, state: {open: true}});
+    try {
+      for (const id of ids) {
+        const object = ui.getObjectByUilId(id);
+        equal(object?.userData.uilId, id, `${id} logical lookup`);
+        equal(ui.getObjectByUilId(id) === object, true, `${id} lookup identity`);
+      }
+      equal(ui.getObjectByUilId('missing'), undefined, 'missing logical ID');
+    } finally {
+      ui.dispose();
+    }
+  }
+}
+
+// GH-31 AC-1: compare real WebGL frames for all common inventory and HUD fixtures.
+async function phase2Frames() {
+  for (const path of ['inventory/24-6.json', 'inventory/100-10.json', 'uil-v1/hud.json']) {
+    const doc = await readFixture(path);
+    const renderer = new THREE.WebGLRenderer({alpha: true, preserveDrawingBuffer: true});
+    const {width, height} = doc.viewport;
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height);
+    renderer.localClippingEnabled = true;
+    const camera = new THREE.OrthographicCamera(0, width, 0, height, 0, 100);
+    camera.position.z = 10;
+    const load = THREE.TextureLoader.prototype.load;
+    let pending = 0;
+    const imageErrors = [];
+    THREE.TextureLoader.prototype.load = function (url, onLoad, onProgress, onError) {
+      pending++;
+      return load.call(this, url, texture => { pending--; onLoad?.(texture); }, onProgress,
+        error => { pending--; imageErrors.push(url); onError?.(error); });
+    };
+    async function frame(flattenStaticWrappers) {
+      const ui = buildUil(doc, {flattenStaticWrappers, assetBase: '/runtimes/'});
+      try {
+        const deadline = performance.now() + 10000;
+        while (pending && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+        equal(pending, 0, `${path} images settled`);
+        equal(imageErrors, [], `${path} image requests`);
+        const scene = new THREE.Scene();
+        scene.add(ui.root);
+        renderer.render(scene, camera);
+        const gl = renderer.getContext();
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        equal(pixels.some((value, index) => index % 4 === 3 && value > 0), true, `${path} visible pixels`);
+        if (flattenStaticWrappers) {
+          const capture = document.createElement('canvas');
+          capture.width = width;
+          capture.height = height;
+          capture.style.width = '640px';
+          const context = capture.getContext('2d');
+          const image = context.createImageData(width, height);
+          for (let y = 0; y < height; y++) {
+            image.data.set(pixels.subarray((height - y - 1) * width * 4, (height - y) * width * 4), y * width * 4);
+          }
+          context.putImageData(image, 0, 0);
+          const heading = document.createElement('p');
+          heading.textContent = `${path}: flattened WebGL frame`;
+          document.body.append(heading, capture);
+        }
+        return pixels;
+      } finally { ui.dispose(); }
+    }
+    try {
+      const baseline = await frame(false);
+      const flattened = await frame(true);
+      equal(flattened.every((value, index) => value === baseline[index]), true, `${path} equal frames`);
+    } finally {
+      THREE.TextureLoader.prototype.load = load;
+      renderer.dispose();
+    }
+  }
+}
+
 async function waitForTab(before, after, mode) {
   results.append(`INPUT ${mode}: press Tab from Before UIL to After UIL.\n`);
   before.focus();
@@ -638,10 +720,12 @@ for (const [name, run] of [
   ['GH-3 AC-1 shows text placed outside the UIL viewport after host translation', hostText],
   ['GH-3 AC-1 resolves and releases browser image assets', hostAssets],
   ['GH-3 AC-2 mounts inventory and HUD with builder objects', mountInventoryAndHud],
+  ['GH-31 AC-1 compares common inventory and HUD frames', phase2Frames],
   ['GH-4 AC-1 keeps replacement state and preserves the active tree on failure', replacementConformance],
-  ['GH-4 AC-2 releases retired trees and ignores late image completion', replacementDisposal],
+  ['GH-31 AC-3 releases retired trees and ignores late image completion', replacementDisposal],
   ['GH-4 AC-3 applies fallbacks, clipping and unsupported event diagnostics', replacementFallbackAndClip],
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
+  ['GH-31 AC-2 resolves common wrapper logical IDs in both modes', phase2WrapperIds],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
 ]) {
   try {

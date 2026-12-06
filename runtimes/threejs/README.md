@@ -56,4 +56,6 @@ ui.dispose();
 
 `cd runtimes/threejs && npm test`로 로더와 객체 수명주기를 검사한다. 브라우저 검증은 저장소 루트에서 `python -m http.server 8000`을 실행하고 `http://localhost:8000/runtimes/threejs/renderer.browser-test.html`을 연다. 포커스 검증은 기본 경로와 평탄화 경로에서 한 번씩 `INPUT` 안내를 표시한다. 각 안내에서 30초 안에 Tab을 눌러 포커스가 Before UIL에서 After UIL로 이동하는지 확인한다. 결과에 모든 항목의 `PASS`가 표시되면 검증이 끝난다.
 
+Playwright Core로 실제 WebGL과 Tab 입력을 자동 검증하는 명령과 실행 결과는 [2단계 Three.js 검증 기록](../../docs/phase2-threejs-validation.md)에 있다.
+
 Three.js 0.170.0을 `vendor`에 포함하며 라이선스는 `vendor/LICENSE`에 있다.

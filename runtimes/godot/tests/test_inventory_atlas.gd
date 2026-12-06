@@ -163,6 +163,10 @@ func _compare_drawn_pixels(baseline: Control, atlas: Control) -> bool:
 		return _fail("Godot produced no comparison frame", 2)
 	if original.get_data() != packed.get_data():
 		return _fail("rendered Godot frame differs", 2)
+	var frame_dir := OS.get_environment("MORPH_FRAME_DIR")
+	if not frame_dir.is_empty():
+		if original.save_png(frame_dir.path_join("original.png")) != OK or packed.save_png(frame_dir.path_join("atlas.png")) != OK:
+			return _fail("could not save comparison frames", 2)
 	print("GH-8 AC-2: Godot 400x360 rendered frames match byte-for-byte")
 	return true
 
