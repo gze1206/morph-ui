@@ -601,3 +601,11 @@ let ``GH-46 AC-2 state keys are scoped to instance and replacement generation`` 
     Assert.True(first.Replace(doc))
     Assert.Throws<ArgumentException>(fun () -> first.GetValue(key) |> ignore) |> ignore
     Assert.Equal("42", first.GetValue(first.ResolveKey("score")))
+
+[<Fact>]
+let ``GH-46 AC-3 render batches retain order and are copied when retained`` () =
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    let commands = [| Morph.Core.Backend.DrawCommand(1, 2.); Morph.Core.Backend.DrawCommand(2, 3.) |]
+    (sink :> Morph.Core.Backend.IRenderSink).Submit(System.ReadOnlySpan<_>(commands))
+    commands[0] <- Morph.Core.Backend.DrawCommand(9, 0.)
+    Assert.Equal<int>([| 1; 2 |], sink.Snapshot() |> Array.map (fun command -> command.NodeIndex))
