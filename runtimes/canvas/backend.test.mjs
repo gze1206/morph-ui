@@ -415,3 +415,20 @@ test('GH-46 AC-10 Canvas diagnoses invalid text host accessors', () => {
   assert.equal(result.diagnostic.field, 'text');
   assert.equal(result.diagnostic.cause, 'null');
 });
+
+test('GH-46 AC-10 Canvas restores context changed by text measurement', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 40, height: 20 }, children: [] }];
+  const stack = [];
+  const context = {
+    fillStyle: '#010203',
+    save() { stack.push(this.fillStyle); }, restore() { this.fillStyle = stack.pop(); },
+    clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {},
+  };
+  const host = { status() { return 'ready'; }, measure() { context.fillStyle = '#ff0000'; return { width: 1, height: 1 }; }, draw() {} };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(context.fillStyle, '#010203');
+  assert.equal(stack.length, 0);
+  instance.dispose();
+});
