@@ -749,3 +749,14 @@ let ``GH-46 AC-3 submitted commands retain shared fixture visual observations`` 
     Assert.Equal((13.25, 11., 24., 20.), (upper.X, upper.Y, upper.Width, upper.Height))
     Assert.Equal((3., 4., 30., 30.), (upper.ClipX, upper.ClipY, upper.ClipWidth, upper.ClipHeight))
     Assert.Equal("#0000ff80", upper.Background)
+
+[<Fact>]
+let ``GH-46 AC-1 render callback cannot reenter and failure restores instance`` () =
+    let doc = document "reentrant" 100. 80. (panel 100. 80. [])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink =
+        { new Morph.Core.Backend.IRenderSink with
+            member _.Submit(_batch) = instance.SetState("score", "nested") }
+    Assert.Throws<InvalidOperationException>(fun () -> instance.SubmitFrame(sink)) |> ignore
+    instance.SetState("score", "after")
+    Assert.Equal("after", instance.GetState("score"))
