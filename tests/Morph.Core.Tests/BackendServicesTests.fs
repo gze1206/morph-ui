@@ -24,6 +24,18 @@ type internal TextHost() =
         member _.Draw(policy, text, size) = draws.Add(policy, text, size)
 
 [<Fact>]
+let ``GH-46 AC-5 prepared text cannot be copied with unmeasured values`` () =
+    let host = TextHost()
+    host.Status <- FontReady
+    let session = TextSession(host, { FontId = "ui"; Scale = 1.; WrapWidth = 20. })
+    let prepared = session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    let preparedType = prepared.GetType()
+    let flags = Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic
+    Assert.False(Microsoft.FSharp.Reflection.FSharpType.IsRecord(preparedType, flags), "Prepared text must not support record copying.")
+    for property in preparedType.GetProperties() do
+        Assert.False(property.CanWrite, property.Name + " must be read-only.")
+
+[<Fact>]
 let ``GH-46 AC-5 text readiness and matching measure draw policy`` () =
     let host = TextHost()
     let policy = { FontId = "ui"; Scale = 2.; WrapWidth = 40. }
