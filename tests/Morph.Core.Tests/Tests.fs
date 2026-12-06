@@ -584,3 +584,19 @@ let ``GH-46 AC-1 replacement rejects invalid node dimensions without changing ac
     let active = instanceType.GetProperty("Document", flags).GetValue(instance) :?> Morph.Core.Document
     Assert.Equal("original", active.name)
     (instance :?> IDisposable).Dispose()
+
+[<Fact>]
+let ``GH-46 AC-2 state keys are scoped to instance and replacement generation`` () =
+    let doc = document "keys" 100. 80. (panel 100. 80. [])
+    let backend = Morph.Core.Backend.MemoryBackend()
+    use first = backend.Create(doc)
+    use second = backend.Create(doc)
+    let key = first.ResolveKey("score")
+    first.SetValue(key, "42")
+    Assert.Equal("42", first.GetValue(key))
+    Assert.Throws<ArgumentException>(fun () -> second.GetValue(key) |> ignore) |> ignore
+    let invalid = { doc with version = 999 }
+    Assert.False(first.Replace(invalid))
+    Assert.Equal("42", first.GetValue(key))
+    Assert.True(first.Replace(doc))
+    Assert.Throws<ArgumentException>(fun () -> first.GetValue(key) |> ignore) |> ignore
