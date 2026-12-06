@@ -19,6 +19,7 @@ import { Raycaster, Vector3 } from './vendor/three.module.min.js';
 
 test('GH-29 AC-2: shared background descriptors preserve layout, clipping, visibility and hits', () => {
   const doc = flatteningFixture().document;
+  doc.root.bind.width = 'width';
   const off = buildUil(doc);
   const on = buildUil(doc, {shareStaticBackgrounds: true});
   const observe = ui => {
@@ -30,7 +31,7 @@ test('GH-29 AC-2: shared background descriptors preserve layout, clipping, visib
     assert.deepEqual(observe(on), observe(off));
     off.updateState({open:false}); on.updateState({open:false});
     assert.deepEqual(observe(on), observe(off));
-    off.updateState({open:true}); on.updateState({open:true});
+    off.updateState({open:true, width:0.5}); on.updateState({open:true, width:0.5});
     assert.deepEqual(observe(on), observe(off));
   } finally { off.dispose(); on.dispose(); }
 });
