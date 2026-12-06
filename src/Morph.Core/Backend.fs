@@ -140,9 +140,11 @@ type internal MemoryInstance(initial: Document) =
     let mutable focusedId: string = null
     let mutable active = Snapshot.document initial
     let mutable disposed = false
+    let mutable inCallback = false
     let check () =
         if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
         if disposed then raise (ObjectDisposedException("MemoryInstance"))
+        if inCallback then invalidOp "Reentrant calls are not supported."
     let checkKey (key: StateKey) =
         if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
             invalidArg "key" "State key is stale or belongs to another instance."
@@ -152,7 +154,9 @@ type internal MemoryInstance(initial: Document) =
         let frame = Frame.build active indices values
         let commands = Array.zeroCreate<DrawCommand> frame.Length
         for i = 0 to frame.Length - 1 do commands[i] <- DrawCommand(i, frame[i])
-        sink.Submit(ReadOnlySpan<DrawCommand>(commands))
+        inCallback <- true
+        try sink.Submit(ReadOnlySpan<DrawCommand>(commands))
+        finally inCallback <- false
     member _.SnapshotFrame() =
         check ()
         Frame.build active indices values
@@ -223,6 +227,7 @@ type internal MemoryInstance(initial: Document) =
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
+            if inCallback then invalidOp "Reentrant calls are not supported."
             focusedId <- null
             disposed <- true
 
