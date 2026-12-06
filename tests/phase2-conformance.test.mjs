@@ -36,8 +36,7 @@ function indexNodes(root) {
   return nodes;
 }
 
-test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declarations', () => {
-  const { cases } = readFixture('phase2/cases.json');
+function assertCaseObservations(cases) {
   const documents = loadCaseDocuments(cases);
   const scenarios = ['inventory-24', 'inventory-100', 'hud', 'wrappers'];
   for (const id of scenarios) {
@@ -66,6 +65,25 @@ test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declara
       assert.deepEqual(grid.children.map((node) => node.id),
         Array.from({ length: Number(id.split('-')[1]) }, (_, index) => `${entry.slots}/nslot-${index}`));
     }
+  }
+}
+
+test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declarations', () => {
+  assertCaseObservations(readFixture('phase2/cases.json').cases);
+});
+
+test('GH-25 AC-1: rejects duplicate observations and missing hierarchy or style coverage', () => {
+  const { cases } = readFixture('phase2/cases.json');
+  const mutations = [
+    [(nodes) => [nodes[0], nodes[0], nodes[0]], /Duplicate observation/],
+    [(nodes) => nodes.map(({ id, absolute, style }) => ({ id, absolute, style })), /Missing child order/],
+    [(nodes) => nodes.map(({ id, absolute, children }) => ({ id, absolute, children })), /Missing visual style/],
+  ];
+  for (const [mutate, expectedError] of mutations) {
+    const invalid = cases.map((entry) => entry.id === 'inventory-24'
+      ? { ...entry, nodes: mutate(entry.nodes) }
+      : entry);
+    assert.throws(() => assertCaseObservations(invalid), expectedError);
   }
 });
 
