@@ -19,7 +19,7 @@ function validate(document, textEnabled, imagesEnabled) {
       if (!Array.isArray(node.children)) return failure('invalid-document', 'children', 'Children must be an array.', node.id);
       const field = node.kind === 'icon' ? 'icon'
         : !imagesEnabled && node.style?.image != null ? 'style.image'
-        : node.style?.imageSlice != null ? 'style.imageSlice'
+        : !imagesEnabled && node.style?.imageSlice != null ? 'style.imageSlice'
         : node.style?.imageTint != null ? 'style.imageTint'
         : !imagesEnabled && node.bind?.image != null ? 'bind.image'
         : !textEnabled && ['label', 'button'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
@@ -27,6 +27,9 @@ function validate(document, textEnabled, imagesEnabled) {
         : node.events && (node.kind !== 'button' || Object.keys(node.events).some(key => key !== 'click')) ? 'events'
         : null;
       if (field) return failure('unsupported-feature', field, 'Canvas prototype does not support this field.', node.id);
+      if (node.style?.imageSlice && node.style.imageSlice.some(value => !Number.isInteger(value) || value > 2147483647)) {
+        return failure('invalid-document', 'style.imageSlice', 'Image slice must contain nonnegative integers.', node.id);
+      }
       for (const child of node.children || []) {
         const issue = unsupported(child);
         if (issue) return issue;
@@ -127,6 +130,12 @@ export function createCanvasBackend(document, { context, required = [], text, im
     const bound = node.bind?.image == null ? undefined : state.get(node.bind.image);
     return typeof bound === 'string' && bound.length ? bound : node.style?.image;
   };
+  const sliceAxis = (size, source, start, end) => {
+    const sourceScale = start + end > source ? source / (start + end) : 1;
+    start *= sourceScale; end *= sourceScale;
+    const targetScale = start + end > size ? size / (start + end) : 1;
+    return { source: [0, start, source - end, source], target: [0, start * targetScale, size - end * targetScale, size] };
+  };
   const frame = () => {
     const nodes = [];
     const visit = (node, parentX, parentY, clip, parentVisible) => {
@@ -175,7 +184,19 @@ export function createCanvasBackend(document, { context, required = [], text, im
         try {
           if (node.style?.clip) { context.beginPath(); context.rect(x, y, actualWidth, height); context.clip(); }
           if (node.style?.background) { context.fillStyle = node.style.background; context.fillRect(x, y, actualWidth, height); }
-          if (prepared.images.has(node.id)) context.drawImage(prepared.images.get(node.id), x, y, actualWidth, height);
+          if (prepared.images.has(node.id)) {
+            const image = prepared.images.get(node.id);
+            if (!image.slice) context.drawImage(image.source, x, y, actualWidth, height);
+            else {
+              const horizontal = sliceAxis(actualWidth, image.width, image.slice[0], image.slice[2]);
+              const vertical = sliceAxis(height, image.height, image.slice[1], image.slice[3]);
+              for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
+                const sw = horizontal.source[column + 1] - horizontal.source[column], sh = vertical.source[row + 1] - vertical.source[row];
+                const dw = horizontal.target[column + 1] - horizontal.target[column], dh = vertical.target[row + 1] - vertical.target[row];
+                if (sw > 0 && sh > 0 && dw > 0 && dh > 0) context.drawImage(image.source, horizontal.source[column], vertical.source[row], sw, sh, x + horizontal.target[column], y + vertical.target[row], dw, dh);
+              }
+            }
+          }
           const item = prepared.text.get(node.id);
           if (item) {
             if (!readiness(node, item.policy.fontId)) textError('font-failed', node, item.policy.fontId);
@@ -202,7 +223,17 @@ export function createCanvasBackend(document, { context, required = [], text, im
               result.diagnostic.severity = 'warning';
               throw new RenderFailure(result);
             }
-            prepared.images.set(item.node.id, entry.slot.current);
+            const image = entry.slot.current;
+            const slice = item.node.style?.imageSlice;
+            let width, height;
+            if (slice) {
+              width = image.naturalWidth ?? image.videoWidth ?? image.width;
+              height = image.naturalHeight ?? image.videoHeight ?? image.height;
+              if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+                throw new RenderFailure(failure('invalid-image-size', 'image', 'Image dimensions must be finite and positive.', item.node.id));
+              }
+            }
+            prepared.images.set(item.node.id, { source: image, slice, width, height });
           }
         }
         if (textOptions) {
