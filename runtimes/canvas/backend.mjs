@@ -153,7 +153,8 @@ export function createCanvasBackend(document, { context, required = [], text } =
       try {
         const prepared = new Map();
         if (textOptions) {
-          for (const item of frame()) {
+          context.save();
+          try { for (const item of frame()) {
             if (item.node.kind !== 'label' && item.node.kind !== 'button') continue;
             const textValue = textFor(item.node);
             if (!item.visible || !textValue) continue;
@@ -171,7 +172,7 @@ export function createCanvasBackend(document, { context, required = [], text } =
             catch (error) { textError('text-measure-failed', item.node, errorCause(error)); }
             if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) textError('invalid-text-metrics', item.node, 'Measured dimensions must be finite and nonnegative.');
             prepared.set(item.node.id, { policy, text: textValue, size: Object.freeze({ width, height }) });
-          }
+          } } finally { context.restore(); }
         }
         context.save();
         try {
