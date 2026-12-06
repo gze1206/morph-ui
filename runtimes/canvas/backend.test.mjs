@@ -146,3 +146,18 @@ test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on r
   }
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas width binding uses invariant finite decimal strings', () => {
+  const widths = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect(x, y, width) { widths.push(width); } };
+  const source = document();
+  source.root.style = { background: '#112233' };
+  source.root.bind = { width: 'ratio' };
+  const { instance } = createCanvasBackend(source, { context });
+  for (const [value, expected] of [['   ', 100], ['0x1', 100], ['.25', 25], ['-1', 0], ['2', 100]]) {
+    instance.setState('ratio', value);
+    assert.equal(instance.render().ok, true);
+    assert.equal(widths.at(-1), expected, value);
+  }
+  instance.dispose();
+});
