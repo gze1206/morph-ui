@@ -305,3 +305,20 @@ let ``GH-46 AC-5 invalid host text metrics are diagnosed before drawing`` () =
     | Error diagnostic -> Assert.Equal("invalid-text-metrics", diagnostic.Code)
     | Ok () -> failwith "Invalid measurement must not be drawn."
     Assert.Equal(0, draws)
+
+[<Fact>]
+let ``GH-46 AC-8 invalid paths failures and artifact order are explicit`` () =
+    let doc = Morph.Core.UI.document "tool-errors" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let env = { Target = "memory" }
+    for path in [ "../outside"; "/absolute"; "a\\b"; "C:/absolute"; "a//b" ] do
+        let emitter = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = path; Bytes = [||] } |] }
+        match Tooling.emit emitter doc env with
+        | Error diagnostic -> Assert.Equal("invalid-artifact-path", diagnostic.Code)
+        | Ok _ -> failwithf "Path must be rejected: %s" path
+    let throws = { new IArtifactEmitter with member _.Emit(_, _) = failwith "emit failed" }
+    match Tooling.emit throws doc env with
+    | Error diagnostic -> Assert.Equal("emitter-failed", diagnostic.Code); Assert.Equal("emit failed", diagnostic.Cause)
+    | Ok _ -> failwith "Emitter failure must not publish partial output."
+    let unordered = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = "z.txt"; Bytes = [| 2uy |] }; { Path = "a.txt"; Bytes = [| 1uy |] } |] }
+    let output = Tooling.emit unordered doc env |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal<string>([| "a.txt"; "z.txt" |], output |> Array.map (fun artifact -> artifact.Path))
