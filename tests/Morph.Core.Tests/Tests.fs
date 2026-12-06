@@ -528,3 +528,23 @@ let ``GH-28 AC-2 compiled analysis matches Three.js subscription keys`` () =
         child.WaitForExit()
         Assert.Equal(0, child.ExitCode)
     finally File.Delete(path)
+
+[<Fact>]
+let ``GH-46 AC-1 invalid replacement preserves active document and disposal ends updates`` () =
+    let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
+    Assert.NotNull(backendType)
+    let backend = Activator.CreateInstance(backendType)
+    let create = backendType.GetMethod("Create")
+    Assert.NotNull(create)
+    let original = document "original" 100. 80. (panel 100. 80. [])
+    let instance = create.Invoke(backend, [| box original |])
+    let instanceType = instance.GetType()
+    let invalid = { original with version = 999; name = "invalid" }
+    let replace = instanceType.GetMethod("Replace")
+    Assert.False(unbox<bool> (replace.Invoke(instance, [| box invalid |])))
+    let active = instanceType.GetProperty("Document").GetValue(instance) :?> Morph.Core.Document
+    Assert.Equal("original", active.name)
+    (instance :?> IDisposable).Dispose()
+    (instance :?> IDisposable).Dispose()
+    let error = Assert.Throws<System.Reflection.TargetInvocationException>(fun () -> replace.Invoke(instance, [| box original |]) |> ignore)
+    Assert.IsType<ObjectDisposedException>(error.InnerException) |> ignore
