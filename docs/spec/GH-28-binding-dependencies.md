@@ -63,7 +63,8 @@ decisions: []
 | AC-1 | 의미 IR 분석 테스트 | red 970d231, green c966d94 |
 | AC-2 | F# 산출과 Three.js 키 비교 | red 997c230, green 41bd639 |
 | AC-3 | 완전성 및 미지원 필드 검사 | red 94967e9·eaef7ef, green e175d84·6b4bf0d |
-| AC-4 | 상태·클립·교체의 세 경로 비교 | e175d84의 공통 갱신 경로로 인해 처음부터 통과했다. 코디네이터가 인위적인 red 대신 이 결과를 기록하도록 승인했다. |
+| AC-4 | 상태·클립·교체의 세 경로 비교 | e175d84의 공통 갱신 경로 검사는 처음부터 통과했다. 마운트 교체 검증을 red fc3de4f, green 2fe0b12로 보강했다. |
 | AC-5 | 실패 뒤 다른 경로와 원래 경로를 순서대로 요청 | e175d84의 공통 이미지 경로로 인해 처음부터 통과했다. 같은 경로 재입력은 기존처럼 재요청하지 않는다. 코디네이터가 이 범위와 통과 기록을 승인했다. |
-| AC-6 | 사전 계획 및 실측 | docs/benchmarks/gh-28/results.md: defer |
+| AC-6 | 사전 계획 및 실측 | red 1c0fcb4, green f9bb7d7. docs/benchmarks/gh-28/results.md: defer |
+
 
