@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { checkVersions } from './check-tool-versions.mjs';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -40,6 +41,10 @@ function testFiles(directory, suffix) {
     .filter(name => name.endsWith(suffix))
     .sort();
 }
+
+const versionErrors = checkVersions(readFileSync(new URL('../mise.toml', import.meta.url), 'utf8'), readFileSync(new URL('../global.json', import.meta.url), 'utf8'), readFileSync(new URL('../.github/workflows/verify.yml', import.meta.url), 'utf8'));
+record('Tool versions', versionErrors.length ? 'FAIL' : 'PASS', versionErrors.join('; '));
+run('Toolchain tests', process.execPath, ['--test', 'tests/gh-42-toolchain.test.mjs']);
 
 const dotnet = version('dotnet');
 const hasSdk = dotnet.status === 0 && dotnet.stdout.trim() === sdk;
