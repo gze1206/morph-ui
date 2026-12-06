@@ -238,3 +238,21 @@ test('GH-46 AC-10 Canvas releases replacement guard after a throwing getter', ()
   assert.equal(instance.replace(document()).ok, true);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas diagnoses null and undefined snapshot exceptions', () => {
+  for (const thrown of [null, undefined]) {
+    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    instance.setState('score', 'old');
+    const candidate = document();
+    Object.defineProperty(candidate, 'name', { enumerable: true, get() { throw thrown; } });
+    const result = instance.replace(candidate);
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'invalid-document');
+    assert.equal(result.diagnostic.field, 'document');
+    assert.equal(result.diagnostic.cause, String(thrown));
+    assert.equal(instance.getState('score'), 'old');
+    assert.equal(instance.document.name, 'canvas');
+    assert.equal(instance.replace(document()).ok, true);
+    instance.dispose();
+  }
+});
