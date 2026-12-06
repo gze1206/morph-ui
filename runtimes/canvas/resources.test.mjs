@@ -29,3 +29,63 @@ test('GH-46 AC-10 resource slot handles fallback and late completion ownership',
   assert.equal(late.releases, 1);
   assert.throws(() => slot.begin('after'), /disposed/i);
 });
+
+test('GH-46 AC-10 resource failures and cancellation retain the active lease', () => {
+  const slot = createResourceSlot();
+  const active = lease('active');
+  const first = slot.begin('active');
+  slot.complete(first, { kind: 'success', lease: active });
+  assert.deepEqual(slot.complete(first, { kind: 'success', lease: active }), { kind: 'ignored' });
+  assert.equal(active.releases, 0);
+  const failed = slot.begin('missing');
+  const error = slot.complete(failed, { kind: 'failure', cause: 'not found' });
+  assert.equal(error.diagnostic.code, 'resource-failed');
+  assert.equal(error.diagnostic.cause, 'not found');
+  assert.equal(slot.current, active.resource);
+  const cancelled = slot.begin('cancelled');
+  assert.equal(slot.cancel().diagnostic.code, 'resource-cancelled');
+  assert.equal(cancelled.signal.aborted, true);
+  assert.equal(slot.current, active.resource);
+  slot.dispose();
+  assert.equal(active.releases, 1);
+});
+
+test('GH-46 AC-10 resource callbacks cannot reenter the slot', () => {
+  const slot = createResourceSlot();
+  const pending = slot.begin('pending');
+  let cancelError, releaseError;
+  pending.signal.addEventListener('abort', () => { try { slot.begin('nested'); } catch (error) { cancelError = error.message; } });
+  slot.cancel();
+  assert.match(cancelError, /reentrant/i);
+  const active = lease('active');
+  active.release = () => { try { slot.dispose(); } catch (error) { releaseError = error.message; } active.releases++; };
+  slot.complete(slot.begin('active'), { kind: 'success', lease: active });
+  slot.dispose();
+  assert.match(releaseError, /reentrant/i);
+  assert.equal(active.releases, 1);
+});
+
+test('GH-46 AC-10 failed release also releases incoming owned lease', () => {
+  const slot = createResourceSlot();
+  const old = lease('old');
+  old.release = () => { old.releases++; throw new Error('release failed'); };
+  slot.complete(slot.begin('old'), { kind: 'success', lease: old });
+  const next = lease('next');
+  assert.throws(() => slot.complete(slot.begin('next'), { kind: 'success', lease: next }), /release failed/);
+  assert.equal(old.releases, 1);
+  assert.equal(next.releases, 1);
+  slot.dispose();
+});
+
+test('GH-46 AC-10 resource completion snapshots its result discriminator once', () => {
+  const slot = createResourceSlot();
+  const ticket = slot.begin('image');
+  const active = lease('image');
+  let reads = 0;
+  const result = { get kind() { return ++reads === 1 ? 'success' : 'failure'; }, lease: active };
+  assert.deepEqual(slot.complete(ticket, result), { kind: 'applied' });
+  assert.equal(reads, 1);
+  assert.equal(slot.current, active.resource);
+  slot.dispose();
+  assert.equal(active.releases, 1);
+});
