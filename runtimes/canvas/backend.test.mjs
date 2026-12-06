@@ -488,6 +488,8 @@ test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
   let releases = 0;
   const fallback = { resource: { name: 'fallback' }, release() { releases++; } };
   slot.complete(retry.ticket, { kind: 'success', lease: fallback });
+  assert.equal(slot.currentId, 'fallback');
+  assert.equal(slot.currentRequestId, 'main');
   assert.equal(instance.render().ok, true);
   assert.deepEqual(draws[0], [fallback.resource, 5, 6, 40, 20]);
   instance.setState('artId', 'next');
