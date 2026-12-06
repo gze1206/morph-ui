@@ -39,19 +39,23 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         | Error error, Some fallback when error.Code = "font-failed" && not (String.IsNullOrEmpty(fallback)) ->
             status { policy with FontId = fallback }
         | result, _ -> result
+    let measure selected text =
+        let size = host.Measure(selected, text)
+        if Double.IsFinite(size.Width) && size.Width >= 0. && Double.IsFinite(size.Height) && size.Height >= 0. then Ok size
+        else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
     member _.Measure(text: string) =
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
-        | Ok selected -> Ok (host.Measure(selected, text))
+        | Ok selected -> measure selected text
     member _.Draw(text: string) =
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
         | Ok selected ->
-            let size = host.Measure(selected, text)
-            host.Draw(selected, text, size)
-            Ok ()
+            match measure selected text with
+            | Error error -> Error error
+            | Ok size -> host.Draw(selected, text, size); Ok ()
 type internal CallbackGate() =
     let mutable entered = false
     member _.Check() = if entered then invalidOp "Reentrant calls are not supported."
