@@ -220,3 +220,24 @@ let ``GH-46 AC-6 independent slots load concurrently and release on instance exi
     (instance :> IDisposable).Dispose()
     Assert.Equal(1, leftLease.Releases)
     Assert.Equal(1, rightLease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-7 unsupported version and required capability return structured errors`` () =
+    let doc = Morph.Core.UI.document "capability" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = MemoryBackend()
+    match backend.TryCreate({ doc with version = 99 }, [||]) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Equal("error", diagnostic.Severity)
+        Assert.Equal("version", diagnostic.Field)
+        Assert.Equal("99", diagnostic.Cause)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
+    match backend.TryCreate(doc, [| "render"; "unsupported-feature" |]) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-capability", diagnostic.Code)
+        Assert.Equal("capability", diagnostic.Field)
+        Assert.Equal("unsupported-feature", diagnostic.Cause)
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing required capability must fail."
+    match backend.TryCreate(doc, [| "render"; "pointer" |]) with
+    | Ok instance -> (instance :> IDisposable).Dispose()
+    | Error error -> failwith error.Code
