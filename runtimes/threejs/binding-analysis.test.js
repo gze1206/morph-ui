@@ -16,6 +16,7 @@ test('GH-28 AC-3 rejects unrecognized binding properties', () => {
 });
 
 import {buildUil} from './builder.js';
+import * as runtimeMount from './renderer.js';
 import * as THREE from './vendor/three.module.min.js';
 
 test('GH-28 AC-4 state, clipping, fallback and replacement match the baseline', () => {
@@ -69,3 +70,42 @@ test('GH-28 AC-5 retries an image after its path changes in both paths', () => {
     }
   } finally { THREE.TextureLoader.prototype.load = original; }
 });
+
+test('GH-28 AC-4 mount replacement retains state, clipping and disposal with stale analysis', () => {
+  const sceneAdd = THREE.Scene.prototype.add;
+  const previous = {document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver,getComputedStyle:globalThis.getComputedStyle};
+  const groups = [];
+  THREE.Scene.prototype.add = function(object) { if (object.isGroup) groups.push(object); return sceneAdd.call(this,object); };
+  const element = () => ({style:{},addEventListener(){},removeEventListener(){},remove(){}});
+  globalThis.document = {createElement:element};
+  globalThis.window = {devicePixelRatio:1};
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.getComputedStyle = () => ({position:'relative'});
+  const renderer = {domElement:element(),setPixelRatio(){},setSize(){},setViewport(){},setScissor(){},setScissorTest(){},render(){},dispose(){}};
+  const container = {style:{},clientWidth:100,clientHeight:100,appendChild(){}};
+  const doc = key => ({version:1,name:'mount',viewport:{width:100,height:100},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:100},style:{clip:true},bind:{width:key},children:[{id:'child',kind:'panel',layout:{x:70,y:10,width:20,height:20},events:{click:'hit'},children:[]}]}});
+  const originalDoc = doc('old');
+  const newDoc = doc('new');
+  const snapshots = [];
+  try {
+    for (const bindingAnalysis of [undefined,[['old','root','width']]]) {
+      const mount = runtimeMount.mountUilWithRenderer(container,{document:originalDoc,bindingAnalysis},() => renderer);
+      mount.setState({old:0.5,new:0.25});
+      const oldGroup = groups.at(-1), oldRoot = oldGroup.children.find(x=>x.userData.uilId==='root');
+      let disposed = false; oldRoot.material.addEventListener('dispose',()=>{disposed=true;});
+      mount.setDocument(newDoc);
+      const current = groups.at(-1), root = current.children.find(x=>x.userData.uilId==='root');
+      const clip = current.children.find(x=>x.userData.uilId==='child').material.clippingPlanes;
+      snapshots.push({state:mount.getState(),width:root.scale.x,oldDetached:oldGroup.parent===null,disposed,clipRight:clip[1].constant});
+      mount.setState({new:0.75});
+      snapshots.at(-1).updated = root.scale.x;
+      mount.dispose();
+    }
+  } finally {
+    THREE.Scene.prototype.add = sceneAdd;
+    for (const [key,value] of Object.entries(previous)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; }
+  }
+  const expected = {state:{old:0.5,new:0.25},width:25,oldDetached:true,disposed:true,clipRight:25,updated:75};
+  assert.deepEqual(snapshots,[expected,expected]);
+});
+
