@@ -1,9 +1,9 @@
 import { validateUil } from '../threejs/uil-loader.js';
 
 // Experimental internal prototype. This is not a stable public API.
-const failure = (code, field, cause) => ({
+const failure = (code, field, cause, nodeId = null) => ({
   ok: false,
-  diagnostic: { code, severity: 'error', nodeId: null, field, cause },
+  diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
 
 function validate(document) {
@@ -13,6 +13,25 @@ function validate(document) {
   if (document.version !== 1) return failure('unsupported-version', 'version', String(document.version));
   try {
     validateUil(document);
+    function unsupported(node) {
+      const field = node.kind === 'icon' ? 'icon'
+        : node.style?.image != null ? 'style.image'
+        : node.style?.imageSlice != null ? 'style.imageSlice'
+        : node.style?.imageTint != null ? 'style.imageTint'
+        : node.bind?.image != null ? 'bind.image'
+        : node.bind?.text != null ? 'bind.text'
+        : node.text ? 'text'
+        : node.events && Object.keys(node.events).length ? 'events'
+        : null;
+      if (field) return failure('unsupported-feature', field, 'Canvas prototype does not support this field.', node.id);
+      for (const child of node.children || []) {
+        const issue = unsupported(child);
+        if (issue) return issue;
+      }
+      return null;
+    }
+    const issue = unsupported(document.root);
+    if (issue) return issue;
     return null;
   } catch (error) {
     return failure('invalid-document', 'document', String(error.message));
