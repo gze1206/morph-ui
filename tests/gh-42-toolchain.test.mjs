@@ -46,3 +46,17 @@ test('GH-42 AC-8 rejects a version under another step key', async () => {
   const ci = read('.github/workflows/verify.yml').replace("node-version: '22.14.0'", "unrelated: true\n        env:\n          node-version: '22.14.0'");
   assert.notDeepEqual(checkVersions(read('mise.toml'), read('global.json'), ci), []);
 });
+
+test('GH-42 AC-8 checks setup actions in named steps', async () => {
+  const { checkVersions } = await import('../tools/check-tool-versions.mjs');
+  const mise = read('mise.toml'), global = read('global.json'), original = read('.github/workflows/verify.yml');
+  const marker = '- uses: actions/setup-node@';
+  const index = original.lastIndexOf(marker);
+  const named = original.slice(0, index) + original.slice(index).replace(marker, '- name: setup node\n        uses: actions/setup-node@');
+  assert.deepEqual(checkVersions(mise, global, named), []);
+  const changed = named.slice(0, named.lastIndexOf("node-version: '22.14.0'")) + named.slice(named.lastIndexOf("node-version: '22.14.0'")).replace("node-version: '22.14.0'", "node-version: '18.0.0'");
+  assert.notDeepEqual(checkVersions(mise, global, changed), []);
+  const namedDotnet = original.replace('- uses: actions/setup-dotnet@', '- name: setup dotnet\n        uses: actions/setup-dotnet@');
+  assert.deepEqual(checkVersions(mise, global, namedDotnet), []);
+  assert.notDeepEqual(checkVersions(mise, global, namedDotnet.replace('global-json-file: global.json', 'dotnet-version: 10.0.300')), []);
+});
