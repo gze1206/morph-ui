@@ -52,3 +52,28 @@ module internal SemanticIr =
         { Name = name
           Viewport = { width = width; height = height }
           Root = visit (Uri.EscapeDataString name) 0 root }
+
+    let lowerToUilV1 (document: SemanticDocument) =
+        let rec toLayoutNode (node: SemanticNode) : Node =
+            { spec = node.LayoutSpec
+              id = node.Id
+              kind = node.Kind
+              // Measurement computes both dimensions from the layout spec.
+              layout = { x = node.OffsetX; y = node.OffsetY; width = 0.; height = 0. }
+              style = node.Style
+              text = node.Text
+              icon = node.Icon
+              events = node.Events
+              grid = node.Grid
+              bind = node.Bind
+              children = List.map toLayoutNode node.Children }
+
+        let viewport = document.Viewport
+        let root =
+            document.Root
+            |> toLayoutNode
+            |> LayoutCombinators.resolve viewport.width viewport.height
+        { version = 1
+          name = document.Name
+          viewport = viewport
+          root = root }

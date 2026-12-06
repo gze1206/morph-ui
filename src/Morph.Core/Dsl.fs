@@ -89,15 +89,8 @@ module UI =
             grid = { columns = columns; cellWidth = cellWidth; cellHeight = cellHeight; gapX = gapX; gapY = gapY } }
 
     let document name width height root =
-        if root.kind <> "panel" then invalidArg "root" "root must be a panel"
-        let seen = System.Collections.Generic.HashSet<string>()
-        let rec assign parent index node =
-            let part = if node.id = "" then "i" + string index else "n" + System.Uri.EscapeDataString node.id
-            let path = parent + "/" + part
-            if not (seen.Add path) then invalidArg "root" ("duplicate node name: " + path)
-            { node with id = path; children = node.children |> List.mapi (assign path) }
-        { version = 1; name = name; viewport = { width = width; height = height }
-          root = assign (System.Uri.EscapeDataString name) 0 (LayoutCombinators.resolve width height root) }
+        SemanticIr.normalize name width height root
+        |> SemanticIr.lowerToUilV1
 
     let json document = Json.serialize document
 
