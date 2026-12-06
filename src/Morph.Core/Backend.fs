@@ -348,8 +348,12 @@ type internal MemoryInstance(initial: Document) =
             resetResources true
 
 type internal MemoryBackend() =
-    member _.TryCreate(document: Document, required: string array) =
-        let error code field cause = Error { Code = code; Severity = "error"; NodeId = null; Field = field; Cause = cause }
+    member _.TryCreate(document: Document, required: string array, ?diagnosticSink: IDiagnosticSink) =
+        let sink = defaultArg diagnosticSink null
+        let error code field cause : Result<MemoryInstance, ServiceDiagnostic> =
+            let diagnostic: ServiceDiagnostic = { Code = code; Severity = "error"; NodeId = null; Field = field; Cause = cause }
+            Diagnostics.report sink diagnostic
+            Error diagnostic
         if obj.ReferenceEquals(document, null) then error "invalid-document" "document" "Document is null."
         elif document.version <> 1 then error "unsupported-version" "version" (document.version.ToString(Globalization.CultureInfo.InvariantCulture))
         elif not (Validation.valid document) then error "invalid-document" "document" "Document does not satisfy UIL v1."
