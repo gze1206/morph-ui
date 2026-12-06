@@ -241,3 +241,18 @@ let ``GH-46 AC-7 unsupported version and required capability return structured e
     match backend.TryCreate(doc, [| "render"; "pointer" |]) with
     | Ok instance -> (instance :> IDisposable).Dispose()
     | Error error -> failwith error.Code
+
+[<Fact>]
+let ``GH-46 AC-7 disabled diagnostic sink does not allocate`` () =
+    let diagnostic = { Code = "unsupported"; Severity = "error"; NodeId = "node"; Field = "field"; Cause = "reason" }
+    let disabled: IDiagnosticSink = null
+    for _ = 1 to 1000 do Diagnostics.report disabled diagnostic
+    let before = GC.GetAllocatedBytesForCurrentThread()
+    for _ = 1 to 10000 do Diagnostics.report disabled diagnostic
+    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+    Assert.Equal(0L, allocated)
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    Diagnostics.report sink diagnostic
+    Assert.Single(seen) |> ignore
+    Assert.Equal("unsupported", seen[0].Code)
