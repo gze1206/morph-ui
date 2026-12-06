@@ -326,7 +326,7 @@ let ``image assets apply path and slice and fit aspect ratio`` () =
     let asset: Morph.Core.Assets.ImageAsset = { Path = "ui/frame.png"; Width = 200; Height = 100; Slice = Some (10, 20, 30, 40) }
     let node = panel 50. 50. [] |> useImage asset
     Assert.Equal("ui/frame.png", node.style.image)
-    Assert.Equal<float>([|10.; 20.; 30.; 40.|], node.style.imageSlice)
+    Assert.True([|10.; 20.; 30.; 40.|] = node.style.imageSlice)
     Assert.Equal((50., 25.), aspectFit (50., 50., asset))
 
 [<Fact>]
@@ -334,7 +334,7 @@ let ``widget image asset applies its path and slice`` () =
     let asset: Morph.Core.Assets.ImageAsset = { Path = "ui/frame.png"; Width = 200; Height = 100; Slice = Some (1, 2, 3, 4) }
     let node = Morph.Core.Widgets.Panel [Morph.Core.Widgets.imageOf asset] []
     Assert.Equal("ui/frame.png", node.style.image)
-    Assert.Equal<float>([|1.; 2.; 3.; 4.|], node.style.imageSlice)
+    Assert.True([|1.; 2.; 3.; 4.|] = node.style.imageSlice)
 [<Theory>]
 [<InlineData(24, 6, "24-6.json")>]
 [<InlineData(100, 10, "100-10.json")>]

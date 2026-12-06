@@ -2,9 +2,15 @@
 
 morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 실험 프로젝트다. F# DSL과 브라우저용 공개 DSL은 배치를 계산해 [UIL v1 JSON](docs/uil-v1.md)을 만든다. Godot과 Three.js는 UIL을 런타임에서 그린다. Unity UI Toolkit은 변환한 UXML·USS를 에디터에서 임포트한다. [엔진별 기능 표](docs/uil-v1.md#엔진별-기능)에서 지원 범위와 검증 근거를 확인할 수 있다.
 
+## 개발 도구와 지원 타깃
+
+`mise.toml`은 .NET SDK 11.0.100과 Node.js 22.14.0을 고정한다. `mise install`로 사용자 영역에 설치하고 `mise exec -- node tools/verify.mjs`로 검증한다. `global.json`과 CI의 도구 버전은 검증 과정에서 mise 설정과 비교한다. Windows에서는 mise의 PATH가 8191자를 넘으면 cmd.exe가 PATH를 무시할 수 있다. 현재 셸에서 필요한 경로만 남기는 방법을 사용하며 시스템 전역 PATH를 수정하지 않는다.
+
+Morph.Core는 `net11.0`과 `netstandard2.1`을 빌드한다. 표준 타깃은 `System.Text.Json` 10.0.0 패키지에 의존한다. 도구, 데모와 테스트는 .NET 11에서 실행한다. 두 어셈블리는 .NET 11 호스트에서 같은 fixture의 UIL v1 출력 바이트를 비교한다. .NET 10 런타임이 있으면 표준 타깃을 해당 호스트에서도 비교한다. 런타임이 없으면 이 추가 검사를 건너뛴다. .NET Standard 빌드는 Unity 등 호스트에서의 실제 로딩 검증을 대신하지 않는다.
+
 ## F#에서 UIL 빌드
 
-저장소 루트에서 `global.json`의 .NET SDK 10.0.300을 사용한다. 인벤토리 명령의 첫 번째 인자는 슬롯 수이고, 두 번째는 출력 경로, 세 번째는 열 수다. 열 수를 생략하면 10을 사용한다.
+저장소 루트에서 `global.json`의 .NET SDK 11.0.100을 사용한다. 인벤토리 명령의 첫 번째 인자는 슬롯 수이고, 두 번째는 출력 경로, 세 번째는 열 수다. 열 수를 생략하면 10을 사용한다.
 
 ```sh
 dotnet run --project demo/inventory -- 24 out/inventory.json 6
@@ -102,6 +108,6 @@ node playground/server.js
 
 ## 기준 검증
 
-.NET SDK 10.0.300과 Node.js 22.14.0 이상으로 저장소 루트에서 `node tools/verify.mjs`를 실행한다. 코어·UXML, Three.js, 로컬 편집기, 에셋과 공개 DSL을 검사한다. Godot 4.5.1 stable을 `PATH`의 `godot` 또는 `GODOT_BIN`으로 제공하면 Godot 헤드리스 검사도 실행한다. Windows에서는 Godot 콘솔 실행 파일을 사용한다.
+.NET SDK 11.0.100과 Node.js 22.14.0으로 저장소 루트에서 `node tools/verify.mjs`를 실행한다. 코어·UXML, Three.js, 로컬 편집기, 에셋과 공개 DSL을 검사한다. Godot 4.5.1 stable을 `PATH`의 `godot` 또는 `GODOT_BIN`으로 제공하면 Godot 헤드리스 검사도 실행한다. Windows에서는 Godot 콘솔 실행 파일을 사용한다.
 
 Windows와 Ubuntu의 CI는 `--skip-godot`으로 기본 검증을 실행하고, 별도 Ubuntu 작업에서 공개 플레이그라운드의 Chromium 검증을 실행한다. Unity EditMode와 Three.js 런타임 브라우저 검증은 각 엔진 문서의 절차를 따른다. [CI 설정](.github/workflows/verify.yml)
