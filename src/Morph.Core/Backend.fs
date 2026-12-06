@@ -51,44 +51,47 @@ type internal FrameNode =
       Visible: bool; Background: string; Image: string; ImageSlice: float array; Click: string }
 
 module internal Frame =
+    let private state (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) key =
+        let mutable index = 0
+        if not (isNull key) && indices.TryGetValue(key, &index) then values[index] else null
+
+    let rec private visit (output: System.Collections.Generic.List<FrameNode>) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) (item: Node) x y clipX clipY clipW clipH parentVisible =
+        let x = x + item.layout.x
+        let y = y + item.layout.y
+        let binding = item.bind
+        let boundWidth = if obj.ReferenceEquals(binding, null) then null else state indices values binding.width
+        let mutable factor = 1.
+        if not (isNull boundWidth) then
+            let mutable parsed = 0.
+            if Double.TryParse(boundWidth, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture, &parsed) && Double.IsFinite(parsed) then
+                factor <- Math.Clamp(parsed, 0., 1.)
+        let width = item.layout.width * factor
+        let visibleValue = if obj.ReferenceEquals(binding, null) then null else state indices values binding.visible
+        let visible = parentVisible && not (String.Equals(visibleValue, "false", StringComparison.OrdinalIgnoreCase))
+        let style = item.style
+        let image = if obj.ReferenceEquals(style, null) then null else style.image
+        let boundImage = if obj.ReferenceEquals(binding, null) then null else state indices values binding.image
+        let image = if String.IsNullOrEmpty(boundImage) then image else boundImage
+        let background = if obj.ReferenceEquals(style, null) then null else style.background
+        let imageSlice = if obj.ReferenceEquals(style, null) || isNull style.imageSlice then null else Array.copy style.imageSlice
+        let click = if obj.ReferenceEquals(item.events, null) then null else item.events.click
+        let clipped = not (obj.ReferenceEquals(style, null)) && style.clip
+        let left = if clipped then max clipX x else clipX
+        let top = if clipped then max clipY y else clipY
+        let right = if clipped then min (clipX + clipW) (x + width) else clipX + clipW
+        let bottom = if clipped then min (clipY + clipH) (y + item.layout.height) else clipY + clipH
+        let clipW = max 0. (right - left)
+        let clipH = max 0. (bottom - top)
+        output.Add({ Id = item.id; Kind = item.kind; X = x; Y = y; Width = width; Height = item.layout.height
+                     ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
+                     Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; Click = click })
+        for child in item.children do visit output indices values child x y left top clipW clipH visible
+
     let build (document: Document) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) =
         let output = System.Collections.Generic.List<FrameNode>()
-        let state key =
-            let mutable index = 0
-            if not (isNull key) && indices.TryGetValue(key, &index) then values[index] else null
-        let rec visit (item: Node) x y clipX clipY clipW clipH parentVisible =
-            let x = x + item.layout.x
-            let y = y + item.layout.y
-            let binding = item.bind
-            let boundWidth = if obj.ReferenceEquals(binding, null) then null else state binding.width
-            let mutable factor = 1.
-            if not (isNull boundWidth) then
-                let mutable parsed = 0.
-                if Double.TryParse(boundWidth, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture, &parsed) && Double.IsFinite(parsed) then
-                    factor <- Math.Clamp(parsed, 0., 1.)
-            let width = item.layout.width * factor
-            let visibleValue = if obj.ReferenceEquals(binding, null) then null else state binding.visible
-            let visible = parentVisible && not (String.Equals(visibleValue, "false", StringComparison.OrdinalIgnoreCase))
-            let style = item.style
-            let image = if obj.ReferenceEquals(style, null) then null else style.image
-            let boundImage = if obj.ReferenceEquals(binding, null) then null else state binding.image
-            let image = if String.IsNullOrEmpty(boundImage) then image else boundImage
-            let background = if obj.ReferenceEquals(style, null) then null else style.background
-            let imageSlice = if obj.ReferenceEquals(style, null) || isNull style.imageSlice then null else Array.copy style.imageSlice
-            let click = if obj.ReferenceEquals(item.events, null) then null else item.events.click
-            let clipped = not (obj.ReferenceEquals(style, null)) && style.clip
-            let left = if clipped then max clipX x else clipX
-            let top = if clipped then max clipY y else clipY
-            let right = if clipped then min (clipX + clipW) (x + width) else clipX + clipW
-            let bottom = if clipped then min (clipY + clipH) (y + item.layout.height) else clipY + clipH
-            let clipW = max 0. (right - left)
-            let clipH = max 0. (bottom - top)
-            output.Add({ Id = item.id; Kind = item.kind; X = x; Y = y; Width = width; Height = item.layout.height
-                         ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
-                         Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; Click = click })
-            for child in item.children do visit child x y left top clipW clipH visible
-        visit document.root 0. 0. 0. 0. document.viewport.width document.viewport.height true
+        visit output indices values document.root 0. 0. 0. 0. document.viewport.width document.viewport.height true
         output.ToArray()
+
 // Internal transport prototype; the sink may read the span only during Submit.
 [<Struct>]
 type internal DrawCommand =
