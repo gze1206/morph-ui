@@ -609,3 +609,16 @@ let ``GH-46 AC-3 render batches retain order and are copied when retained`` () =
     (sink :> Morph.Core.Backend.IRenderSink).Submit(System.ReadOnlySpan<_>(commands))
     commands[0] <- Morph.Core.Backend.DrawCommand(9, 0.)
     Assert.Equal<int>([| 1; 2 |], sink.Snapshot() |> Array.map (fun command -> command.NodeIndex))
+
+[<Fact>]
+let ``GH-46 AC-1 invalid label replacement leaves document and state unchanged`` () =
+    let original = document "original" 100. 80. (panel 100. 80. [label 10. 10. "ok"])
+    let instance = Morph.Core.Backend.MemoryBackend().Create(original)
+    use lifetime = instance
+    instance.SetState("score", "42")
+    let label = { original.root.children.Head with text = null }
+    let invalid = { original with name = "invalid"; root = { original.root with children = [label] } }
+    Assert.False(instance.Replace(invalid))
+    Assert.Equal("original", instance.Document.name)
+    Assert.Equal("42", instance.GetState("score"))
+    Assert.Throws<ArgumentException>(fun () -> Morph.Core.Backend.MemoryBackend().Create(invalid) |> ignore) |> ignore
