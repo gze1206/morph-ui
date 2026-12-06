@@ -23,7 +23,11 @@ type internal ITextHost =
     abstract Measure: TextPolicy * string -> TextSize
     abstract Draw: TextPolicy * string * TextSize -> unit
 
+[<Struct>]
+type internal PreparedText = { Owner: obj; Policy: TextPolicy; Text: string; Size: TextSize }
+
 type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
+    let identity = obj()
     do
         if obj.ReferenceEquals(host, null) then nullArg "host"
         if String.IsNullOrEmpty(policy.FontId) then invalidArg "policy" "A font ID is required."
@@ -43,19 +47,27 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         let size = host.Measure(selected, text)
         if Double.IsFinite(size.Width) && size.Width >= 0. && Double.IsFinite(size.Height) && size.Height >= 0. then Ok size
         else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
-    member _.Measure(text: string) =
-        if isNull text then nullArg "text"
-        match readiness () with
-        | Error error -> Error error
-        | Ok selected -> measure selected text
-    member _.Draw(text: string) =
+    member _.Prepare(text: string) =
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
         | Ok selected ->
             match measure selected text with
             | Error error -> Error error
-            | Ok size -> host.Draw(selected, text, size); Ok ()
+            | Ok size -> Ok { Owner = identity; Policy = selected; Text = text; Size = size }
+    member _.DrawPrepared(prepared: PreparedText) =
+        if not (obj.ReferenceEquals(prepared.Owner, identity)) then invalidArg "prepared" "Text belongs to another session."
+        match status prepared.Policy with
+        | Error error -> Error error
+        | Ok selected -> host.Draw(selected, prepared.Text, prepared.Size); Ok ()
+    member this.Measure(text: string) =
+        match this.Prepare(text) with
+        | Error error -> Error error
+        | Ok prepared -> Ok prepared.Size
+    member this.Draw(text: string) =
+        match this.Prepare(text) with
+        | Error error -> Error error
+        | Ok prepared -> this.DrawPrepared(prepared)
 type internal CallbackGate() =
     let mutable entered = false
     member _.Check() = if entered then invalidOp "Reentrant calls are not supported."
