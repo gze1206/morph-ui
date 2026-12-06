@@ -95,7 +95,9 @@ test('GH-28 AC-4 mount replacement retains state, clipping and disposal with sta
       let disposed = false; oldRoot.material.addEventListener('dispose',()=>{disposed=true;});
       mount.setDocument(newDoc);
       const current = groups.at(-1), root = current.children.find(x=>x.userData.uilId==='root');
-      const clip = current.children.find(x=>x.userData.uilId==='child').material.clippingPlanes;
+      const child = current.children.find(x=>x.userData.uilId==='child');
+      current.updateWorldMatrix(true,true); child.onBeforeRender();
+      const clip = child.material.clippingPlanes;
       snapshots.push({state:mount.getState(),width:root.scale.x,oldDetached:oldGroup.parent===null,disposed,clipRight:clip[1].constant});
       mount.setState({new:0.75});
       snapshots.at(-1).updated = root.scale.x;
@@ -108,4 +110,5 @@ test('GH-28 AC-4 mount replacement retains state, clipping and disposal with sta
   const expected = {state:{old:0.5,new:0.25},width:25,oldDetached:true,disposed:true,clipRight:25,updated:75};
   assert.deepEqual(snapshots,[expected,expected]);
 });
+
 

@@ -5,7 +5,11 @@ import {buildUil} from './builder.js';
 export {buildUil} from './builder.js';
 
 export function mountUil(container, options = {}) {
-  const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
+  return mountUilWithRenderer(container, options, () => new THREE.WebGLRenderer({antialias: true, alpha: true}));
+}
+
+export function mountUilWithRenderer(container, options, createRenderer) {
+  const renderer = createRenderer();
   renderer.localClippingEnabled = true;
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.domElement.style.cssText = 'width:100%;height:100%;display:block';
@@ -127,3 +131,5 @@ export function mountUil(container, options = {}) {
     dispose,
   };
 }
+
+
