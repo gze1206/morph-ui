@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createPhaserBackend } from './backend.mjs';
 
 const document = () => ({
@@ -7,7 +8,7 @@ const document = () => ({
   root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [] },
 });
 function host() {
-  const graphics = { destroyed: 0, destroy() { this.destroyed++; } };
+  const graphics = { destroyed: 0, clear() {}, fillStyle() {}, fillRect() {}, destroy() { this.destroyed++; } };
   return { graphics, scene: { add: { graphics: () => graphics } } };
 }
 
@@ -49,4 +50,34 @@ test('GH-46 AC-10 Phaser draws clipped backgrounds in order', () => {
     ['style', 0xff0000, 128 / 255], ['fill', 8, 10, 25, 20],
   ]);
   created.instance.dispose();
+});
+
+test('GH-46 AC-10 Phaser replays shared clipped input and keyboard fixture', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
+  const { scene } = host();
+  const result = createPhaserBackend(fixture, { scene, required: ['pointer', 'keyboard.activate'] });
+  assert.equal(result.ok, true);
+  const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
+  const expected = [
+    { id: 'example/outer/inner/lower', event: 'lower.click' },
+    { id: 'example/outer/inner/upper', event: 'upper.click' },
+    { id: 'example/outer/inner/upper', event: 'upper.click' }, null, null,
+  ];
+  const instance = result.instance;
+  assert.deepEqual(points.map(([x, y]) => instance.clickAt(x, y)), expected);
+  instance.clickAt(16, 15);
+  assert.deepEqual(instance.keyDown('Enter'), { ok: true, event: expected[1] });
+  instance.setState('open', 'false');
+  assert.deepEqual(points.map(([x, y]) => instance.clickAt(x, y)), points.map(() => null));
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Phaser rejects an incomplete graphics host and releases it', () => {
+  let disposed = 0;
+  const scene = { add: { graphics: () => ({ destroy() { disposed++; } }) } };
+  const result = createPhaserBackend(document(), { scene, required: ['render'] });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(result.diagnostic.field, 'scene');
+  assert.equal(disposed, 1);
 });
