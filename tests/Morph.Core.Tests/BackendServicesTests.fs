@@ -129,3 +129,19 @@ let ``GH-46 AC-6 failed cancelled and disposed requests report and release owned
     Assert.Equal(ResourceIgnored, resources.Complete(pending, ResourceSuccess late))
     Assert.Equal(1, late.Releases)
     Assert.Throws<ObjectDisposedException>(fun () -> resources.Begin("after") |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-6 cancellation callbacks cannot reenter resource or instance`` () =
+    let doc = Morph.Core.UI.document "reentrant-resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("pending")
+    let mutable resourceError: exn = null
+    let mutable instanceError: exn = null
+    use registration = ticket.Cancellation.Register(Action(fun () ->
+        try resources.Begin("nested") |> ignore with error -> resourceError <- error
+        try instance.SetState("nested", "value") with error -> instanceError <- error))
+    Assert.True(instance.Replace(doc))
+    Assert.IsType<InvalidOperationException>(resourceError) |> ignore
+    Assert.IsType<InvalidOperationException>(instanceError) |> ignore
+    Assert.Null(instance.GetState("nested"))
