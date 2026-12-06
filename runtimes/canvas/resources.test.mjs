@@ -17,6 +17,7 @@ test('GH-46 AC-10 resource slot handles fallback and late completion ownership',
   assert.deepEqual(slot.complete(retry.ticket, { kind: 'success', lease: active }), { kind: 'applied' });
   assert.equal(slot.current, active.resource);
   assert.equal(slot.currentId, 'fallback');
+  assert.equal(slot.currentRequestId, 'primary');
   const pending = slot.begin('next');
   slot.dispose();
   slot.dispose();
