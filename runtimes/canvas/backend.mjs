@@ -154,6 +154,7 @@ export function createCanvasBackend(document, { context, required = [], text, im
         const facade = {
           get current() { return resourceCall(false, () => slot.current); },
           get currentId() { return resourceCall(false, () => slot.currentId); },
+          get currentRequestId() { return resourceCall(false, () => slot.currentRequestId); },
           begin(resourceId, options) { return resourceCall(false, () => slot.begin(resourceId, options)); },
           complete(ticket, result) { return resourceCall(true, () => slot.complete(ticket, result)); },
           cancel() { return resourceCall(false, () => slot.cancel()); },
