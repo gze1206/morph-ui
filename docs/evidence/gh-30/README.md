@@ -6,7 +6,7 @@
 | --- | --- |
 | 씬 생성·저장·재개방과 호스트 재연결 | 헤드리스 테스트 통과. 에디터 프로세스를 자동 실행하고 저장 씬을 다시 읽으며 별도 인스턴스의 바인딩과 시그널을 검사했다. 실제 메뉴 클릭과 눈으로 본 에디터 확인은 미실행이다. [로그](test_tool_time_scene.log) |
 | JSON과 아틀라스 프레임 | 비헤드리스 Godot 테스트의 400×360 SubViewport에서 원본과 아틀라스의 픽셀 바이트 일치. 이 테스트는 자체 인벤토리 이미지 fixture를 사용하며 공통 24·100칸 전체 재생을 증명하지 않는다. [로그](capture.log), [원본](original.png), [아틀라스](atlas.png). 두 PNG의 SHA-256은 `c34eb39cc5d867a15775e3e6b3b70a419e07e9a46c6e5d6e08fe99a0f994d1be`다. PNG는 화면 스크린샷이 아닌 렌더 텍스처다. |
-| 바이너리 | 헤드리스에서 직렬화 왕복과 원본·아틀라스 트리 동등성 통과. 실제 바이너리 공통 화면 프레임은 미실행이다. [로그](test_binary_uil.log) |
+| 바이너리 | 헤드리스에서 직렬화 왕복과 원본·아틀라스 트리 동등성 통과. 공통 인벤토리 24·100칸의 비헤드리스 비교는 아래 추가 실행에 기록한다. HUD 프레임은 미실행이다. [로그](test_binary_uil.log) |
 | 상태·클립 입력·교체·해제 | 비헤드리스 Godot에서 기존 교체 fixture로 바인딩, 클립 안팎의 `SubViewport.push_input` 합성 입력, 무효 교체 거부와 이전 트리 유지, 시그널·트리·텍스처 해제를 검사해 통과했다. OS 물리 입력과 공통 재생 전체의 확인은 아니다. [로그](replacement-graphics.log) |
 | 직접 GUI 조작 | 미실행. `orca computer capabilities` 실행 시 Windows 보안 검사가 컴퓨터 제어 런타임을 `ScriptContainedMaliciousContent`로 차단했다. 에디터 메뉴 조작, 직접 클릭 및 화면 캡처는 확인하지 않았다. |
 
@@ -28,4 +28,20 @@ $env:MORPH_FRAME_DIR = (Resolve-Path docs/evidence/gh-30).Path
 
 ## 공통 인벤토리 재생 추가 실행
 
-기존 `benchmark_phase2.gd`를 24·100칸 JSON, 생성한 아틀라스와 바이너리로 비헤드리스 실행했다. 최초 실행은 Godot 4.5.1에서 변수 타입 추론 오류로 실패했으며 [로그](common-parse-failure.log)에 남겼다. 형식을 지정한 뒤 실행은 종료 코드 0이었다. 4회 예열 후 비교 블록 2회에서 100칸 아틀라스, 24·100칸 바이너리는 각 블록의 프레임 해시와 검사한 재생 값이 일치했다. **24칸 아틀라스는 두 블록 모두 프레임 해시가 달라 부적합이다.** 재생의 관찰값은 일치했으나 픽셀 차이의 원인은 아직 확인하지 않았다. [원시 로그](common-graphics.log)는 자체 계측값도 포함하지만 이번 실행은 사전 확정된 성능 측정이 아니므로 성능 결론을 내리지 않는다. 이 스크립트는 인벤토리 상태·합성 클릭만 재생하며 HUD, 교체 및 모든 공통 사례를 확인하지 않는다.
+기존 `benchmark_phase2.gd`를 24·100칸 JSON, 생성한 아틀라스와 바이너리로 비헤드리스 실행했다. 최초 실행은 Godot 4.5.1에서 변수 타입 추론 오류로 실패했으며 [로그](common-parse-failure.log)에 남겼다. 형식을 지정한 뒤 실행은 종료 코드 0이었다. 4회 예열 후 비교 블록 2회에서 100칸 아틀라스, 24·100칸 바이너리는 각 블록의 프레임 해시와 검사한 재생 값이 일치했다. **24칸 아틀라스는 두 블록 모두 프레임 해시가 달라 부적합이다.** 재생의 관찰값은 일치했으나 픽셀 차이의 원인은 아직 확인하지 않았다. 두 해시는 기존 [GH-27 기록](../../benchmarks/gh-27/results.md)과 같다. [원시 로그](common-graphics.log)는 자체 계측값도 포함하지만 이번 실행은 사전 확정된 성능 측정이 아니므로 성능 결론을 내리지 않는다. 이 스크립트는 인벤토리 상태·합성 클릭만 재생하며 HUD, 교체 및 모든 공통 사례를 확인하지 않는다.
+
+아래는 추가 실행의 PowerShell 명령이다. 임시 디렉터리는 새로 만들고 `$g`는 앞서 지정한 Godot 실행 파일이다.
+
+```powershell
+$fixtures = (Resolve-Path tests/fixtures).Path
+$assets = (Resolve-Path games/assets).Path
+$scratch = Join-Path $env:TEMP ('gh30-' + [guid]::NewGuid())
+New-Item -ItemType Directory $scratch | Out-Null
+$atlas = Join-Path $scratch 'atlas'
+& $g --headless --path runtimes/godot --script res://atlas/pack_inventory.gd -- $assets $atlas
+foreach ($layout in @('24-6', '100-10')) {
+    $id = $layout.Split('-')[0]
+    & $g --headless --path runtimes/godot --script res://binary/emit_uil.gd -- $assets (Join-Path $fixtures "inventory/$layout.json") (Join-Path $scratch "inventory-$id.muil")
+}
+& $g --resolution 1280x720 --disable-vsync --max-fps 0 --audio-driver Dummy --path runtimes/godot --script res://benchmark_phase2.gd -- $fixtures $assets $atlas $scratch 2
+```
