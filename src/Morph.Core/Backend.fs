@@ -208,6 +208,7 @@ type internal MemoryInstance(initial: Document) =
     let identity = obj()
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
     let mutable values: string array = Array.empty
+    let resources = new ResourceSession()
     let mutable generation = 0L
     let mutable focusedId: string = null
     let mutable active = Snapshot.document initial
@@ -221,6 +222,9 @@ type internal MemoryInstance(initial: Document) =
     let checkKey (key: StateKey) =
         if not (obj.ReferenceEquals(key.Owner, identity)) || key.Generation <> generation || key.Index < 0 || key.Index >= indices.Count then
             invalidArg "key" "State key is stale or belongs to another instance."
+    member _.Resources =
+        check ()
+        resources
     member _.SubmitFrame(sink: IRenderSink) =
         check ()
         if obj.ReferenceEquals(sink, null) then nullArg "sink"
@@ -310,6 +314,7 @@ type internal MemoryInstance(initial: Document) =
         else
             let candidate = Snapshot.document document
             let newIndices, newValues = NodeIndex.create candidate
+            resources.Reset()
             active <- candidate
             nodeIndices <- newIndices
             nodeValues <- newValues
@@ -322,6 +327,7 @@ type internal MemoryInstance(initial: Document) =
             if inCallback then invalidOp "Reentrant calls are not supported."
             focusedId <- null
             disposed <- true
+            (resources :> IDisposable).Dispose()
 
 type internal MemoryBackend() =
     member _.Create(document: Document) =

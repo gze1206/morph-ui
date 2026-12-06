@@ -86,7 +86,7 @@ let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`
         | ResourceRetry ticket -> ticket
         | other -> failwithf "Expected fallback request, got %A" other
     Assert.Equal("fallback", fallback.Id)
-    let displayed = TestLease()
+    let displayed = new TestLease()
     match resources.Complete(fallback, ResourceSuccess(displayed)) with
     | ResourceApplied -> ()
     | other -> failwithf "Expected applied resource, got %A" other
@@ -95,7 +95,7 @@ let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`
     Assert.True(instance.Replace(doc))
     Assert.True(pending.Cancellation.IsCancellationRequested)
     Assert.Equal(1, displayed.Releases)
-    let late = TestLease()
+    let late = new TestLease()
     match resources.Complete(pending, ResourceSuccess(late)) with
     | ResourceIgnored -> ()
     | other -> failwithf "Expected stale completion to be ignored, got %A" other

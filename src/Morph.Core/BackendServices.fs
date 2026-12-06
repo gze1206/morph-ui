@@ -45,3 +45,90 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
             let size = host.Measure(selected, text)
             host.Draw(selected, text, size)
             Ok ()
+[<Struct>]
+type internal ResourceTicket =
+    val internal Owner: obj
+    val internal Revision: int64
+    val Id: string
+    val Cancellation: Threading.CancellationToken
+    new(owner, revision, id, cancellation) = { Owner = owner; Revision = revision; Id = id; Cancellation = cancellation }
+
+type internal ResourceResult = ResourceSuccess of IDisposable | ResourceFailure of string | ResourceCancelled
+
+type internal ResourceCompletion = ResourceApplied | ResourceRetry of ResourceTicket | ResourceRejected of ServiceDiagnostic | ResourceIgnored
+
+type internal ResourceSession() =
+    let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
+    let owner = obj()
+    let mutable revision = 0L
+    let mutable pending: (ResourceTicket * Threading.CancellationTokenSource * string option) option = None
+    let mutable current: IDisposable option = None
+    let mutable disposed = false
+    let checkThread () =
+        if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Resource session must be used on its creating thread."
+    let check () =
+        checkThread ()
+        if disposed then raise (ObjectDisposedException("ResourceSession"))
+    let cancelPending () =
+        match pending with
+        | Some (_, cancellation, _) ->
+            pending <- None
+            cancellation.Cancel()
+            cancellation.Dispose()
+        | None -> ()
+    let releaseCurrent () =
+        match current with
+        | Some lease -> current <- None; lease.Dispose()
+        | None -> ()
+    let start id fallback =
+        revision <- revision + 1L
+        let cancellation = new Threading.CancellationTokenSource()
+        let ticket = ResourceTicket(owner, revision, id, cancellation.Token)
+        pending <- Some (ticket, cancellation, fallback)
+        ticket
+    member _.Begin(id: string, ?fallbackId: string) =
+        check ()
+        if String.IsNullOrEmpty(id) then invalidArg "id" "Resource ID is required."
+        if fallbackId |> Option.exists String.IsNullOrEmpty then invalidArg "fallbackId" "Fallback ID must not be empty."
+        cancelPending ()
+        start id fallbackId
+    member _.Cancel() =
+        check ()
+        cancelPending ()
+    member _.Complete(ticket: ResourceTicket, result: ResourceResult) =
+        checkThread ()
+        let currentRequest =
+            match pending with
+            | Some (active, _, _) -> obj.ReferenceEquals(ticket.Owner, owner) && ticket.Revision = active.Revision
+            | None -> false
+        if not currentRequest || disposed then
+            match result with ResourceSuccess lease when not (obj.ReferenceEquals(lease, null)) -> lease.Dispose() | _ -> ()
+            ResourceIgnored
+        else
+            let _, cancellation, fallback = Option.get pending
+            pending <- None
+            cancellation.Dispose()
+            match result with
+            | ResourceSuccess lease ->
+                if obj.ReferenceEquals(lease, null) then nullArg "result"
+                match current with
+                | Some old when obj.ReferenceEquals(old, lease) -> ()
+                | _ -> releaseCurrent (); current <- Some lease
+                ResourceApplied
+            | ResourceFailure cause ->
+                match fallback with
+                | Some id -> ResourceRetry (start id None)
+                | None -> ResourceRejected { Code = "resource-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = cause }
+            | ResourceCancelled ->
+                ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
+    member internal _.Reset() =
+        check ()
+        cancelPending ()
+        releaseCurrent ()
+    interface IDisposable with
+        member _.Dispose() =
+            checkThread ()
+            if not disposed then
+                disposed <- true
+                cancelPending ()
+                releaseCurrent ()
