@@ -352,8 +352,11 @@ type internal MemoryBackend() =
         let sink = defaultArg diagnosticSink null
         let error code field cause : Result<MemoryInstance, ServiceDiagnostic> =
             let diagnostic: ServiceDiagnostic = { Code = code; Severity = "error"; NodeId = null; Field = field; Cause = cause }
-            Diagnostics.report sink diagnostic
-            Error diagnostic
+            try
+                Diagnostics.report sink diagnostic
+                Error diagnostic
+            with error ->
+                Error { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
         if obj.ReferenceEquals(document, null) then error "invalid-document" "document" "Document is null."
         elif document.version <> 1 then error "unsupported-version" "version" (document.version.ToString(Globalization.CultureInfo.InvariantCulture))
         elif not (Validation.valid document) then error "invalid-document" "document" "Document does not satisfy UIL v1."
