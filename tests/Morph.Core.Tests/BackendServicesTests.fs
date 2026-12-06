@@ -402,3 +402,21 @@ let ``GH-46 AC-6 invalid completion leaves pending request intact`` () =
     let lease = new TestLease()
     Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
     Assert.Same(lease, resources.Current.Value)
+
+[<Fact>]
+let ``GH-46 AC-6 background completion is marshalled before ownership transfer`` () =
+    let doc = Morph.Core.UI.document "async" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("image")
+    let lease = new TestLease()
+    let mutable caught: exn = null
+    let worker = Threading.Thread(Threading.ThreadStart(fun () ->
+        try resources.Complete(ticket, ResourceSuccess lease) |> ignore with error -> caught <- error))
+    worker.Start()
+    worker.Join()
+    Assert.IsType<InvalidOperationException>(caught) |> ignore
+    Assert.Equal(0, lease.Releases)
+    Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, lease.Releases)
