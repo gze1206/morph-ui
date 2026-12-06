@@ -643,3 +643,12 @@ let ``GH-46 AC-1 invalid image slice does not replace the active document`` () =
     let bad = { doc with name = "bad"; root = { doc.root with style = style } }
     Assert.False(instance.Replace(bad))
     Assert.Equal("before", instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-1 creates instances for shared UIL fixtures`` () =
+    let fixtures = [ "inventory/24-6.json"; "uil-v1/hud.json"; "phase2/wrappers.json" ]
+    for path in fixtures do
+        let fullPath = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", path)
+        let input = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(fullPath))
+        use instance = Morph.Core.Backend.MemoryBackend().Create(input)
+        Assert.Equal(input.name, instance.Document.name)
