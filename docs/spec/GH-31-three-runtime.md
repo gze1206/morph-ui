@@ -1,7 +1,7 @@
 ---
 issue: GH-31
 title: Three.js 브라우저 객체와 런타임 실기 검증
-status: in-progress
+status: done
 decisions: []
 ---
 
@@ -45,4 +45,6 @@ decisions: []
 ## 완료 조건
 
 수용 기준별 실행 결과를 기록하고 검증과 독립 검수 결과를 PR에 남긴다.
+
+실행 결과: [Three.js 검증 기록](../phase2-threejs-validation.md). 실제 사용자 수동 입력과 화면이 표시된 브라우저는 미실행이다.
 
