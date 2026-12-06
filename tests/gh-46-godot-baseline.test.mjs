@@ -21,7 +21,10 @@ test('GH-46 AC-9 Godot and memory agree on shared clipping and visibility', { sk
     assert.ok(observation, godot.stdout);
     const memory = spawnSync('dotnet', ['run', '--project', 'benchmarks/backend-probe', '-c', 'Release', '--', '--engine-baseline'], { encoding: 'utf8', timeout: 120000 });
     assert.equal(memory.status, 0, memory.stderr + memory.stdout);
-    assert.deepEqual(JSON.parse(observation.slice('GH46_OBSERVATION='.length)), JSON.parse(memory.stdout.trim().split(/\r?\n/).at(-1)));
+    const actual = JSON.parse(observation.slice('GH46_OBSERVATION='.length));
+    assert.ok(actual.visible.some(Boolean), 'fixture must exercise a hit');
+    assert.ok(actual.hidden.every(hit => hit === null), 'fixture must exercise visibility');
+    assert.deepEqual(actual, JSON.parse(memory.stdout.trim().split(/\r?\n/).at(-1)));
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
