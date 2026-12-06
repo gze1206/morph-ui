@@ -164,3 +164,25 @@ let ``GH-46 AC-6 late lease release cannot reenter the instance`` () =
     Assert.Equal(1, released)
     Assert.IsType<InvalidOperationException>(caught) |> ignore
     Assert.Null(instance.GetState("nested"))
+
+type internal ThrowingLease() =
+    let mutable releases = 0
+    member _.Releases = releases
+    interface IDisposable with
+        member _.Dispose() =
+            releases <- releases + 1
+            invalidOp "release failed"
+
+[<Fact>]
+let ``GH-46 AC-6 replacement release failure does not leak incoming lease`` () =
+    let doc = Morph.Core.UI.document "release-failure" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let oldTicket = resources.Begin("old")
+    let oldLease = new ThrowingLease()
+    Assert.Equal(ResourceApplied, resources.Complete(oldTicket, ResourceSuccess oldLease))
+    let newTicket = resources.Begin("new")
+    let newLease = new TestLease()
+    Assert.Throws<InvalidOperationException>(fun () -> resources.Complete(newTicket, ResourceSuccess newLease) |> ignore) |> ignore
+    Assert.Equal(1, oldLease.Releases)
+    Assert.Equal(1, newLease.Releases)
