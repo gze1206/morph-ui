@@ -67,10 +67,7 @@ test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declara
   }
 });
 
-test('GH-25 AC-2: replay inputs and target observations resolve against common UIL', () => {
-  const { cases } = readFixture('phase2/cases.json');
-  const documents = loadCaseDocuments(cases);
-  const { sequences, targets } = readFixture('phase2/replay.json');
+function assertReplay({ sequences, targets }, documents) {
   assert.deepEqual(Object.keys(targets).sort(), ['godot', 'threejs', 'unity']);
   assert.equal(targets.godot.replay, 'runtime');
   assert.equal(targets.threejs.replay, 'runtime');
@@ -141,6 +138,30 @@ test('GH-25 AC-2: replay inputs and target observations resolve against common U
       const [group, key] = expected.field.split('.');
       assert.deepEqual(node?.[group]?.[key], expected.value, expected.id);
     }
+  }
+}
+
+test('GH-25 AC-2: replay inputs and target observations resolve against common UIL', () => {
+  const { cases } = readFixture('phase2/cases.json');
+  assertReplay(readFixture('phase2/replay.json'), loadCaseDocuments(cases));
+});
+
+test('GH-25 AC-2: rejects wrong hits, image values and incomplete target metadata', async (t) => {
+  const { cases } = readFixture('phase2/cases.json');
+  const documents = loadCaseDocuments(cases);
+  const mutations = [
+    ['click position', (replay) => { replay.sequences[0].steps[1].point = [0, 0]; }, /click hit/],
+    ['image value', (replay) => { replay.sequences[0].steps[0].expect.bindings[1].value = 123; }, /image binding/],
+    ['image path', (replay) => { replay.sequences[0].steps[0].patch.slotIcon0 = '../games/assets/items/absent.png'; }, /Missing replay asset/],
+    ['Godot event channel', (replay) => { delete replay.targets.godot.eventChannel; }, /Godot target metadata/],
+    ['Three.js focus', (replay) => { delete replay.targets.threejs.focus; }, /Three.js target metadata/],
+  ];
+  for (const [name, mutate, expectedError] of mutations) {
+    await t.test(name, () => {
+      const replay = readFixture('phase2/replay.json');
+      mutate(replay);
+      assert.throws(() => assertReplay(replay, documents), expectedError);
+    });
   }
 });
 
