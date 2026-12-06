@@ -652,3 +652,23 @@ let ``GH-46 AC-1 creates instances for shared UIL fixtures`` () =
         let input = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(fullPath))
         use instance = Morph.Core.Backend.MemoryBackend().Create(input)
         Assert.Equal(input.name, instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-1 AC-2 lifetime guards reject other threads and disposed calls`` () =
+    let doc = document "thread" 100. 80. (panel 100. 80. [])
+    let instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let key = instance.ResolveKey("score")
+    let mutable threadError: exn = null
+    let otherThread = System.Threading.Thread(System.Threading.ThreadStart(fun () ->
+        try instance.GetValue(key) |> ignore with error -> threadError <- error))
+    otherThread.Start()
+    otherThread.Join()
+    Assert.IsType<InvalidOperationException>(threadError) |> ignore
+    instance.SetValue(key, "1")
+    (instance :> IDisposable).Dispose()
+    (instance :> IDisposable).Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.Document |> ignore) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.ResolveKey("x") |> ignore) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.SetValue(key, "x")) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.GetValue(key) |> ignore) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.Replace(doc) |> ignore) |> ignore
