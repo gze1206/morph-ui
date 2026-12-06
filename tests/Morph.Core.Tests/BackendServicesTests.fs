@@ -437,3 +437,16 @@ let ``GH-46 AC-6 one throwing slot does not prevent other releases`` () =
     (instance :> IDisposable).Dispose()
     Assert.Equal(1, badLease.Releases)
     Assert.Equal(1, goodLease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-7 creation reports diagnostics to optional sink and caller`` () =
+    let doc = Morph.Core.UI.document "diagnostics" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    let backend = MemoryBackend()
+    match backend.TryCreate({ doc with version = 99 }, [||], diagnosticSink = sink) with
+    | Error diagnostic ->
+        Assert.Equal("unsupported-version", diagnostic.Code)
+        Assert.Single(seen) |> ignore
+        Assert.Equal(diagnostic, seen[0])
+    | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
