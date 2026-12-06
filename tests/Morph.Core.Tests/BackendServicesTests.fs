@@ -287,3 +287,21 @@ let ``GH-46 AC-8 artifact file and descendant paths conflict regardless of case`
     match Tooling.emit collision doc env with
     | Error diagnostic -> Assert.Equal("artifact-collision", diagnostic.Code)
     | Ok _ -> failwith "A file and its descendant cannot be published together."
+
+[<Fact>]
+let ``GH-46 AC-5 invalid host text metrics are diagnosed before drawing`` () =
+    let mutable draws = 0
+    let host =
+        { new ITextHost with
+            member _.FontStatus(_) = FontReady
+            member _.Measure(_, _) = { Width = Double.NaN; Height = 10. }
+            member _.Draw(_, _, _) = draws <- draws + 1 }
+    let policy = { FontId = "ui"; Scale = 1.; WrapWidth = 40. }
+    let session = TextSession(host, policy)
+    match session.Measure("text") with
+    | Error diagnostic -> Assert.Equal("invalid-text-metrics", diagnostic.Code)
+    | Ok _ -> failwith "Invalid measurement must be rejected."
+    match session.Draw("text") with
+    | Error diagnostic -> Assert.Equal("invalid-text-metrics", diagnostic.Code)
+    | Ok () -> failwith "Invalid measurement must not be drawn."
+    Assert.Equal(0, draws)
