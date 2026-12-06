@@ -276,3 +276,14 @@ let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` (
     match Tooling.emit collision doc env with
     | Error diagnostic -> Assert.Equal("artifact-collision", diagnostic.Code); Assert.Equal("same.txt", diagnostic.Cause)
     | Ok _ -> failwith "Collision must not return partial artifacts."
+
+[<Fact>]
+let ``GH-46 AC-8 artifact file and descendant paths conflict regardless of case`` () =
+    let doc = Morph.Core.UI.document "artifact-conflict" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let env = { Target = "memory" }
+    let collision =
+        { new IArtifactEmitter with
+            member _.Emit(_, _) = Ok [| { Path = "Dir/file.txt"; Bytes = [| 1uy |] }; { Path = "dir"; Bytes = [| 2uy |] } |] }
+    match Tooling.emit collision doc env with
+    | Error diagnostic -> Assert.Equal("artifact-collision", diagnostic.Code)
+    | Ok _ -> failwith "A file and its descendant cannot be published together."
