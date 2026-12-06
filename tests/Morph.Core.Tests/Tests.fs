@@ -797,3 +797,22 @@ let ``GH-46 AC-4 replays shared nested wrapper pointer and focus sequence`` () =
             for property in step.GetProperty("patch").EnumerateObject() do
                 instance.SetState(property.Name, property.Value.ToString())
         | action -> failwithf "Unexpected replay action: %s" action
+
+[<Fact>]
+let ``GH-46 AC-1 AC-2 AC-4 replacement replay preserves state and clip boundaries`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "replacement.json")
+    use fixture = JsonDocument.Parse(File.ReadAllText(path))
+    let read (name: string) = JsonSerializer.Deserialize<Morph.Core.Document>(fixture.RootElement.GetProperty(name).GetRawText())
+    let before, after, invalid = read "before", read "after", read "invalid"
+    use instance = Morph.Core.Backend.MemoryBackend().Create(before)
+    Assert.Equal("old.open", (instance.ClickAt(30., 60.) |> Option.get).Event)
+    instance.SetState("open", "false")
+    instance.SetState("gold", "11")
+    Assert.True(instance.Replace(after))
+    Assert.Equal("11", instance.GetState("gold"))
+    Assert.True(instance.ClickAt(103., 60.).IsNone)
+    Assert.False(instance.Replace(invalid))
+    Assert.Equal("Replacement after", instance.Document.name)
+    instance.SetState("open", "true")
+    Assert.Equal("new.open", (instance.ClickAt(103., 60.) |> Option.get).Event)
+    Assert.True(instance.ClickAt(104., 60.).IsNone)
