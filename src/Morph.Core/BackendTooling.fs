@@ -39,6 +39,14 @@ module internal Tooling =
                         elif isNull artifact.Bytes then failure <- Some ("invalid-artifact", "bytes", artifact.Path)
                         elif not (names.Add(artifact.Path)) then failure <- Some ("artifact-collision", "path", artifact.Path)
                         i <- i + 1
+                    let mutable j = 0
+                    while j < artifacts.Length && failure.IsNone do
+                        let path = artifacts[j].Path
+                        let mutable slash = path.IndexOf('/')
+                        while slash >= 0 && failure.IsNone do
+                            if names.Contains(path.Substring(0, slash)) then failure <- Some ("artifact-collision", "path", path)
+                            slash <- path.IndexOf('/', slash + 1)
+                        j <- j + 1
                     match failure with
                     | Some (code, field, cause) -> error code field cause
                     | None ->
