@@ -107,3 +107,17 @@ test('GH-46 AC-10 resource reset releases current, cancels pending and stays reu
   slot.dispose();
   assert.equal(next.releases, 1);
 });
+
+test('GH-46 AC-10 resource options access cannot reenter the slot', () => {
+  const slot = createResourceSlot();
+  let blocked = false;
+  const options = { get fallbackId() {
+    try { slot.dispose(); } catch (error) { blocked = /reentrant/i.test(error.message); }
+    return 'fallback';
+  } };
+  const ticket = slot.begin('primary', options);
+  assert.equal(blocked, true);
+  assert.equal(ticket.id, 'primary');
+  assert.equal(slot.cancel().diagnostic.code, 'resource-cancelled');
+  slot.dispose();
+});
