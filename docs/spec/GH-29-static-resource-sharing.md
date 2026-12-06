@@ -1,7 +1,7 @@
 ---
 issue: GH-29
 title: 정적 스타일·리소스 공유 실험
-status: in-progress
+status: done
 decisions: []
 ---
 
