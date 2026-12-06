@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="Assets.fs" />
     <Compile Include="Uil.fs" />
+    <Compile Include="Backend.fs" />
     <Compile Include="Layout.fs" />
     <Compile Include="SemanticIr.fs" />
     <Compile Include="Json.fs" />
@@ -21,6 +22,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Morph.Core.Tests" />
+    <InternalsVisibleTo Include="Morph.Backend.Probe" />
   </ItemGroup>
 
 </Project>

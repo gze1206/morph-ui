@@ -528,3 +528,457 @@ let ``GH-28 AC-2 compiled analysis matches Three.js subscription keys`` () =
         child.WaitForExit()
         Assert.Equal(0, child.ExitCode)
     finally File.Delete(path)
+
+[<Fact>]
+let ``GH-46 AC-1 invalid replacement preserves active document and disposal ends updates`` () =
+    let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
+    Assert.NotNull(backendType)
+    let backend = Activator.CreateInstance(backendType)
+    let create = backendType.GetMethod("Create", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(create)
+    let original = document "original" 100. 80. (panel 100. 80. [])
+    let instance = create.Invoke(backend, [| box original |])
+    let instanceType = instance.GetType()
+    let invalid = { original with version = 999; name = "invalid" }
+    let replace = instanceType.GetMethod("Replace", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.False(unbox<bool> (replace.Invoke(instance, [| box invalid |])))
+    let active = instanceType.GetProperty("Document", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic).GetValue(instance) :?> Morph.Core.Document
+    Assert.Equal("original", active.name)
+    (instance :?> IDisposable).Dispose()
+    (instance :?> IDisposable).Dispose()
+    let error = Assert.Throws<System.Reflection.TargetInvocationException>(fun () -> replace.Invoke(instance, [| box original |]) |> ignore)
+    Assert.IsType<ObjectDisposedException>(error.InnerException) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-2 instances isolate state and disposed instances reject reads`` () =
+    let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
+    let flags = System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic
+    let backend = Activator.CreateInstance(backendType)
+    let doc = document "isolation" 100. 80. (panel 100. 80. [])
+    let first = backendType.GetMethod("Create", flags).Invoke(backend, [| box doc |])
+    let second = backendType.GetMethod("Create", flags).Invoke(backend, [| box doc |])
+    let instanceType = first.GetType()
+    let setState = instanceType.GetMethod("SetState", flags)
+    let getState = instanceType.GetMethod("GetState", flags)
+    Assert.NotNull(setState)
+    Assert.NotNull(getState)
+    setState.Invoke(first, [| box "score"; box "42" |]) |> ignore
+    Assert.Equal("42", getState.Invoke(first, [| box "score" |]) :?> string)
+    Assert.Null(getState.Invoke(second, [| box "score" |]))
+    (first :?> IDisposable).Dispose()
+    let error = Assert.Throws<System.Reflection.TargetInvocationException>(fun () -> getState.Invoke(first, [| box "score" |]) |> ignore)
+    Assert.IsType<ObjectDisposedException>(error.InnerException) |> ignore
+    (second :?> IDisposable).Dispose()
+
+[<Fact>]
+let ``GH-46 AC-1 replacement rejects invalid node dimensions without changing active document`` () =
+    let flags = System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic
+    let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
+    let backend = Activator.CreateInstance(backendType)
+    let original = document "original" 100. 80. (panel 100. 80. [])
+    let instance = backendType.GetMethod("Create", flags).Invoke(backend, [| box original |])
+    let instanceType = instance.GetType()
+    let badRoot = { original.root with layout = { original.root.layout with width = -1. } }
+    let invalid = { original with root = badRoot; name = "invalid" }
+    Assert.False(unbox<bool> (instanceType.GetMethod("Replace", flags).Invoke(instance, [| box invalid |])))
+    let active = instanceType.GetProperty("Document", flags).GetValue(instance) :?> Morph.Core.Document
+    Assert.Equal("original", active.name)
+    (instance :?> IDisposable).Dispose()
+
+[<Fact>]
+let ``GH-46 AC-2 state keys are scoped to instance and replacement generation`` () =
+    let doc = document "keys" 100. 80. (panel 100. 80. [])
+    let backend = Morph.Core.Backend.MemoryBackend()
+    use first = backend.Create(doc)
+    use second = backend.Create(doc)
+    let key = first.ResolveKey("score")
+    first.SetValue(key, "42")
+    Assert.Equal("42", first.GetValue(key))
+    Assert.Throws<ArgumentException>(fun () -> second.GetValue(key) |> ignore) |> ignore
+    let invalid = { doc with version = 999 }
+    Assert.False(first.Replace(invalid))
+    Assert.Equal("42", first.GetValue(key))
+    Assert.True(first.Replace(doc))
+    Assert.Throws<ArgumentException>(fun () -> first.GetValue(key) |> ignore) |> ignore
+    Assert.Equal("42", first.GetValue(first.ResolveKey("score")))
+
+[<Fact>]
+let ``GH-46 AC-3 render batches retain order and are copied when retained`` () =
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    let commands = [| Morph.Core.Backend.DrawCommand(1, 2.); Morph.Core.Backend.DrawCommand(2, 3.) |]
+    (sink :> Morph.Core.Backend.IRenderSink).Submit(System.ReadOnlySpan<_>(commands))
+    commands[0] <- Morph.Core.Backend.DrawCommand(9, 0.)
+    Assert.Equal<int>([| 1; 2 |], sink.Snapshot() |> Array.map (fun command -> command.NodeIndex))
+
+[<Fact>]
+let ``GH-46 AC-1 invalid label replacement leaves document and state unchanged`` () =
+    let original = document "original" 100. 80. (panel 100. 80. [label 10. 10. "ok"])
+    let instance = Morph.Core.Backend.MemoryBackend().Create(original)
+    use lifetime = instance
+    instance.SetState("score", "42")
+    let label = { original.root.children.Head with text = null }
+    let invalid = { original with name = "invalid"; root = { original.root with children = [label] } }
+    Assert.False(instance.Replace(invalid))
+    Assert.Equal("original", instance.Document.name)
+    Assert.Equal("42", instance.GetState("score"))
+    Assert.Throws<ArgumentException>(fun () -> Morph.Core.Backend.MemoryBackend().Create(invalid) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-1 caller mutation cannot change an active document`` () =
+    let input = document "stable" 100. 80. (panel 100. 80. [label 10. 10. "before"])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(input)
+    typeof<Morph.Core.Document>.GetProperty("name").SetValue(input, "mutated")
+    typeof<Morph.Core.Node>.GetProperty("text").SetValue(input.root.children.Head, "mutated")
+    Assert.Equal("stable", instance.Document.name)
+    Assert.Equal("before", instance.Document.root.children.Head.text)
+    let exposed = instance.Document
+    typeof<Morph.Core.Document>.GetProperty("name").SetValue(exposed, "mutated again")
+    Assert.Equal("stable", instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-1 invalid image slice does not replace the active document`` () =
+    let doc = document "before" 100. 80. (panel 100. 80. [])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let style = { doc.root.style with image = "image.png"; imageSlice = [| 1.; -1.; 1.; 1. |] }
+    let bad = { doc with name = "bad"; root = { doc.root with style = style } }
+    Assert.False(instance.Replace(bad))
+    Assert.Equal("before", instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-1 creates instances for shared UIL fixtures`` () =
+    let fixtures = [ "inventory/24-6.json"; "uil-v1/hud.json"; "phase2/wrappers.json" ]
+    for path in fixtures do
+        let fullPath = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", path)
+        let input = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(fullPath))
+        use instance = Morph.Core.Backend.MemoryBackend().Create(input)
+        Assert.Equal(input.name, instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-1 AC-2 lifetime guards reject other threads and disposed calls`` () =
+    let doc = document "thread" 100. 80. (panel 100. 80. [])
+    let instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let key = instance.ResolveKey("score")
+    let mutable threadError: exn = null
+    let otherThread = System.Threading.Thread(System.Threading.ThreadStart(fun () ->
+        try instance.GetValue(key) |> ignore with error -> threadError <- error))
+    otherThread.Start()
+    otherThread.Join()
+    Assert.IsType<InvalidOperationException>(threadError) |> ignore
+    instance.SetValue(key, "1")
+    (instance :> IDisposable).Dispose()
+    (instance :> IDisposable).Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.Document |> ignore) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.ResolveKey("x") |> ignore) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.SetValue(key, "x")) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.GetValue(key) |> ignore) |> ignore
+    Assert.Throws<ObjectDisposedException>(fun () -> instance.Replace(doc) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-3 wrappers fixture preserves bounds order clipping and visibility`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "phase2", "wrappers.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let frame = instance.SnapshotFrame()
+    Assert.Equal<string>([| "example"; "example/outer"; "example/outer/inner"; "example/outer/inner/lower"; "example/outer/inner/upper" |], frame |> Array.map (fun node -> node.Id))
+    let upper = frame[4]
+    Assert.Equal((13.25, 11., 24., 20.), (upper.X, upper.Y, upper.Width, upper.Height))
+    Assert.Equal((3., 4., 30., 30.), (upper.ClipX, upper.ClipY, upper.ClipWidth, upper.ClipHeight))
+    Assert.Equal("#0000ff80", upper.Background)
+    Assert.True(upper.Visible)
+    instance.SetState("open", "false")
+    let hidden = instance.SnapshotFrame()
+    Assert.All(hidden, fun node -> Assert.False(node.Visible))
+
+[<Fact>]
+let ``GH-46 AC-3 inventory fixture retains image and nine slice data`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", "24-6.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let popup = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = "inventory/i0/npopup")
+    Assert.Equal((421., 107., 438., 506.), (popup.X, popup.Y, popup.Width, popup.Height))
+    Assert.Equal("../games/assets/ui/panel-frame-small.png", popup.Image)
+    Assert.True(popup.ImageSlice = [|43.; 60.; 43.; 55.|])
+    popup.ImageSlice[0] <- 0.
+    let again = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = popup.Id)
+    Assert.Equal(43., again.ImageSlice[0])
+
+[<Fact>]
+let ``GH-46 AC-4 wrapper replay selects topmost clipped button and updates focus`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "phase2", "wrappers.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let lower = instance.ClickAt(8., 13.) |> Option.get
+    Assert.Equal(("example/outer/inner/lower", "lower.click"), (lower.Id, lower.Event))
+    let upper = instance.ClickAt(16., 16.) |> Option.get
+    Assert.Equal(("example/outer/inner/upper", "upper.click"), (upper.Id, upper.Event))
+    Assert.Equal(upper.Id, instance.FocusedId)
+    Assert.Equal(upper.Event, (instance.ActivateFocused() |> Option.get).Event)
+    Assert.True(instance.ClickAt(34., 16.).IsNone)
+    instance.SetState("open", "false")
+    Assert.True(instance.ClickAt(16., 16.).IsNone)
+
+[<Fact>]
+let ``GH-46 AC-3 AC-4 hud replay tracks bound size visibility and clicks`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "hud.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    instance.SetState("hpRatio", "0.25")
+    instance.SetState("inventoryButtonVisible", "true")
+    let frame = instance.SnapshotFrame()
+    let health = frame |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhealth-fill")
+    Assert.Equal(86.25, health.Width)
+    let selected = instance.ClickAt(1700., 956.) |> Option.get
+    Assert.Equal(("hud/i0/ninventory", "toggleInventory"), (selected.Id, selected.Event))
+    instance.SetState("hpRatio", "2")
+    instance.SetState("inventoryButtonVisible", "false")
+    let health = instance.SnapshotFrame() |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhealth-fill")
+    Assert.Equal(345., health.Width)
+    Assert.True(instance.ClickAt(1700., 956.).IsNone)
+
+[<Fact>]
+let ``GH-46 AC-3 submitted commands retain shared fixture visual observations`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "phase2", "wrappers.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+    let commands = sink.Snapshot()
+    Assert.Equal(5, commands.Length)
+    let upper = commands[4]
+    Assert.Equal("example/outer/inner/upper", upper.Id)
+    Assert.Equal((13.25, 11., 24., 20.), (upper.X, upper.Y, upper.Width, upper.Height))
+    Assert.Equal((3., 4., 30., 30.), (upper.ClipX, upper.ClipY, upper.ClipWidth, upper.ClipHeight))
+    Assert.Equal("#0000ff80", upper.Background)
+
+[<Fact>]
+let ``GH-46 AC-1 render callback cannot reenter and failure restores instance`` () =
+    let doc = document "reentrant" 100. 80. (panel 100. 80. [])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink =
+        { new Morph.Core.Backend.IRenderSink with
+            member _.Submit(_batch) = instance.SetState("score", "nested") }
+    Assert.Throws<InvalidOperationException>(fun () -> instance.SubmitFrame(sink)) |> ignore
+    instance.SetState("score", "after")
+    Assert.Equal("after", instance.GetState("score"))
+
+[<Fact>]
+let ``GH-46 AC-3 inventory image binding updates and falls back`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", "24-6.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let image () =
+        instance.SnapshotFrame()
+        |> Array.find (fun node -> node.Id = "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon")
+        |> fun node -> node.Image
+    instance.SetState("slotIcon0", "../games/assets/items/sword.png")
+    Assert.Equal("../games/assets/items/sword.png", image ())
+    instance.SetState("slotIcon0", "")
+    Assert.Null(image ())
+
+[<Fact>]
+let ``GH-46 AC-4 replays shared nested wrapper pointer and focus sequence`` () =
+    let fixtureRoot = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(Path.Combine(fixtureRoot, "phase2", "wrappers.json")))
+    use replay = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtureRoot, "phase2", "replay.json")))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sequence = replay.RootElement.GetProperty("sequences").EnumerateArray() |> Seq.find (fun item -> item.GetProperty("id").GetString() = "nested-wrappers")
+    for step in sequence.GetProperty("steps").EnumerateArray() do
+        match step.GetProperty("action").GetString() with
+        | "click" ->
+            let point = step.GetProperty("point")
+            let expected = step.GetProperty("expect").GetProperty("events")
+            let actual = instance.ClickAt(point[0].GetDouble(), point[1].GetDouble())
+            Assert.Equal(expected.GetArrayLength(), if actual.IsSome then 1 else 0)
+            if actual.IsSome then
+                Assert.Equal(expected[0].GetProperty("id").GetString(), actual.Value.Id)
+                Assert.Equal(expected[0].GetProperty("event").GetString(), actual.Value.Event)
+        | "focus" -> Assert.Equal(step.GetProperty("expect").GetProperty("godot").GetString(), instance.FocusedId)
+        | "state" ->
+            for property in step.GetProperty("patch").EnumerateObject() do
+                instance.SetState(property.Name, property.Value.ToString())
+        | action -> failwithf "Unexpected replay action: %s" action
+
+[<Fact>]
+let ``GH-46 AC-1 AC-2 AC-4 replacement replay preserves state and clip boundaries`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "replacement.json")
+    use fixture = JsonDocument.Parse(File.ReadAllText(path))
+    let read (name: string) = JsonSerializer.Deserialize<Morph.Core.Document>(fixture.RootElement.GetProperty(name).GetRawText())
+    let before, after, invalid = read "before", read "after", read "invalid"
+    use instance = Morph.Core.Backend.MemoryBackend().Create(before)
+    Assert.Equal("old.open", (instance.ClickAt(30., 60.) |> Option.get).Event)
+    instance.SetState("open", "false")
+    instance.SetState("gold", "11")
+    Assert.True(instance.Replace(after))
+    Assert.Equal("11", instance.GetState("gold"))
+    Assert.True(instance.ClickAt(103., 60.).IsNone)
+    Assert.False(instance.Replace(invalid))
+    Assert.Equal("Replacement after", instance.Document.name)
+    instance.SetState("open", "true")
+    Assert.Equal("new.open", (instance.ClickAt(103., 60.) |> Option.get).Event)
+    Assert.True(instance.ClickAt(104., 60.).IsNone)
+
+[<Fact>]
+let ``GH-46 AC-4 keyboard activation or unsupported input is explicit`` () =
+    let button = button 40. 30. "Open" "open" |> position 5. 5.
+    let doc = document "keyboard" 100. 80. (panel 100. 80. [button])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    instance.ClickAt(10., 10.) |> ignore
+    match instance.KeyDown("Enter") with
+    | Morph.Core.Backend.Handled(Some item) -> Assert.Equal("open", item.Event)
+    | other -> failwithf "Expected activation, got %A" other
+    match instance.KeyDown("Tab") with
+    | Morph.Core.Backend.Unsupported diagnostic ->
+        Assert.Equal("unsupported-key", diagnostic.Code)
+        Assert.Equal("warning", diagnostic.Severity)
+        Assert.Equal("key", diagnostic.Field)
+        Assert.Equal("Tab", diagnostic.Cause)
+    | other -> failwithf "Expected diagnostic, got %A" other
+
+[<Fact>]
+let ``GH-46 AC-3 submitted HUD text and image tint retain declarations`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", "hud.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    instance.SetState("hp", "75")
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+    let caption = sink.Snapshot() |> Array.find (fun node -> node.Id = "hud/i0/nhealth/nhp")
+    Assert.Equal("label", caption.Kind)
+    Assert.Equal("HP 75 / 100", caption.Text)
+    let tinted = panel 20. 20. [] |> image "image.png" |> tint "#ffffff80"
+    use tintedInstance = Morph.Core.Backend.MemoryBackend().Create(document "tint" 20. 20. tinted)
+    let tintedSink = Morph.Core.Backend.MemoryRenderSink()
+    tintedInstance.SubmitFrame(tintedSink :> Morph.Core.Backend.IRenderSink)
+    let tintedCommands = tintedSink.Snapshot()
+    Assert.Equal("#ffffff80", tintedCommands[0].ImageTint)
+
+[<Fact>]
+let ``GH-46 AC-1 malformed styles are rejected without replacing document`` () =
+    let doc = document "valid" 100. 80. (panel 100. 80. [])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let styles = [ { doc.root.style with background = "red" }; { doc.root.style with textAlign = "justify" }; { doc.root.style with fontSize = Nullable(-1.) } ]
+    for style in styles do
+        let invalid = { doc with name = "invalid"; root = { doc.root with style = style } }
+        Assert.False(instance.Replace(invalid))
+        Assert.Equal("valid", instance.Document.name)
+
+[<Fact>]
+let ``GH-46 AC-3 render commands retain icon and text styling`` () =
+    let caption = label 40. 20. "Caption" |> color "#ff000080" |> fontSize 14. |> textAlign "center" |> verticalAlign "middle"
+    let doc = document "style" 100. 80. (panel 100. 80. [icon 10. 10. "gold"; caption])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+    let commands = sink.Snapshot()
+    Assert.Equal("gold", commands[1].Icon)
+    Assert.Equal("#ff000080", commands[2].Color)
+    Assert.Equal(Nullable 14., commands[2].FontSize)
+    Assert.Equal("center", commands[2].TextAlign)
+    Assert.Equal("middle", commands[2].VerticalAlign)
+
+[<Fact>]
+let ``GH-46 AC-1 AC-3 successive frames replace sink observations`` () =
+    let doc = document "frames" 100. 80. (panel 100. 80. [button 20. 10. "Open" "open" |> bindVisible "open"])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    let renderer = sink :> Morph.Core.Backend.IRenderSink
+    instance.SetState("open", "true")
+    instance.SubmitFrame(renderer)
+    let first = sink.Snapshot()
+    Assert.True(first[1].Visible)
+    instance.SetState("open", "false")
+    instance.SubmitFrame(renderer)
+    let latest = sink.Snapshot()
+    Assert.Equal(2, latest.Length)
+    Assert.False(latest[1].Visible)
+
+[<Fact>]
+let ``GH-46 AC-3 shared phase two fixtures match recorded absolute geometry and images`` () =
+    let root = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "phase2", "cases.json")))
+    for fixture in cases.RootElement.GetProperty("cases").EnumerateArray() do
+        let mutable nodes = Unchecked.defaultof<JsonElement>
+        if fixture.TryGetProperty("nodes", &nodes) then
+            let path = Path.Combine(root, fixture.GetProperty("source").GetString())
+            let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+            use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+            let sink = Morph.Core.Backend.MemoryRenderSink()
+            instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+            let commands = sink.Snapshot()
+            for expected in nodes.EnumerateArray() do
+                let id = expected.GetProperty("id").GetString()
+                let actual = commands |> Array.find (fun command -> command.Id = id)
+                let bounds = expected.GetProperty("absolute")
+                Assert.Equal((bounds[0].GetDouble(), bounds[1].GetDouble(), bounds[2].GetDouble(), bounds[3].GetDouble()), (actual.X, actual.Y, actual.Width, actual.Height))
+                let mutable style = Unchecked.defaultof<JsonElement>
+                if expected.TryGetProperty("style", &style) then
+                    let mutable image = Unchecked.defaultof<JsonElement>
+                    if style.TryGetProperty("image", &image) then Assert.Equal(image.GetString(), actual.Image)
+                    let mutable background = Unchecked.defaultof<JsonElement>
+                    if style.TryGetProperty("background", &background) then Assert.Equal(background.GetString(), actual.Background)
+                    let mutable slice = Unchecked.defaultof<JsonElement>
+                    if style.TryGetProperty("imageSlice", &slice) then
+                        let values = slice.EnumerateArray() |> Seq.map (fun value -> value.GetDouble()) |> Seq.toArray
+                        Assert.True((values = actual.ImageSlice))
+
+[<Fact>]
+let ``GH-46 AC-2 node handles are indexed and scoped to instance generation`` () =
+    let doc = document "node-index" 100. 80. (panel 100. 80. [label 10. 10. "text" |> named "caption"])
+    use first = Morph.Core.Backend.MemoryBackend().Create(doc)
+    use second = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let nodeId = doc.root.children.Head.id
+    let key = first.ResolveNode(nodeId)
+    Assert.Equal(nodeId, first.GetNode(key).Id)
+    Assert.Throws<ArgumentException>(fun () -> second.GetNode(key) |> ignore) |> ignore
+    Assert.Throws<ArgumentException>(fun () -> first.ResolveNode("unknown") |> ignore) |> ignore
+    Assert.False(first.Replace({ doc with version = 999 }))
+    Assert.Equal(nodeId, first.GetNode(key).Id)
+    Assert.True(first.Replace(doc))
+    Assert.Throws<ArgumentException>(fun () -> first.GetNode(key) |> ignore) |> ignore
+    Assert.Equal(nodeId, first.GetNode(first.ResolveNode(nodeId)).Id)
+
+[<Fact>]
+let ``GH-46 AC-4 shared inventory and HUD click replays match event order`` () =
+    let root = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "phase2", "cases.json")))
+    use replay = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "phase2", "replay.json")))
+    let wanted = Set.ofList ["inventory-24-first-display"; "inventory-100-first-display"; "hud-updates"]
+    for sequence in replay.RootElement.GetProperty("sequences").EnumerateArray() do
+        if wanted.Contains(sequence.GetProperty("id").GetString()) then
+            let caseId = sequence.GetProperty("initial").GetString()
+            let fixture = cases.RootElement.GetProperty("cases").EnumerateArray() |> Seq.find (fun item -> item.GetProperty("id").GetString() = caseId)
+            let path = Path.Combine(root, fixture.GetProperty("source").GetString())
+            let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+            use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+            for step in sequence.GetProperty("steps").EnumerateArray() do
+                match step.GetProperty("action").GetString() with
+                | "state" ->
+                    for property in step.GetProperty("patch").EnumerateObject() do instance.SetState(property.Name, property.Value.ToString())
+                | "click" ->
+                    let point = step.GetProperty("point")
+                    let expected = step.GetProperty("expect").GetProperty("events")
+                    let actual = instance.ClickAt(point[0].GetDouble(), point[1].GetDouble())
+                    Assert.Equal(expected.GetArrayLength(), if actual.IsSome then 1 else 0)
+                    if actual.IsSome then
+                        Assert.Equal(expected[0].GetProperty("id").GetString(), actual.Value.Id)
+                        Assert.Equal(expected[0].GetProperty("event").GetString(), actual.Value.Event)
+                | action -> failwithf "Unexpected replay action: %s" action
+
+[<Fact>]
+let ``GH-46 AC-1 nonempty whitespace UIL IDs remain valid`` () =
+    let doc = document "ids" 100. 80. (panel 100. 80. [])
+    let valid = { doc with root = { doc.root with id = " " } }
+    use instance = Morph.Core.Backend.MemoryBackend().Create(valid)
+    Assert.Equal(" ", instance.GetNode(instance.ResolveNode(" ")).Id)
+
+[<Fact>]
+let ``GH-46 AC-1 null document name is rejected on create and replacement`` () =
+    let valid = document "before" 100. 80. (panel 100. 80. [])
+    let invalid = { valid with name = null }
+    let backend = Morph.Core.Backend.MemoryBackend()
+    Assert.Throws<ArgumentException>(fun () -> backend.Create(invalid) |> ignore) |> ignore
+    use instance = backend.Create(valid)
+    instance.SetState("score", "42")
+    Assert.False(instance.Replace(invalid))
+    Assert.Equal("before", instance.Document.name)
+    Assert.Equal("42", instance.GetState("score"))
