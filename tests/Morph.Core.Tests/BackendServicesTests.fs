@@ -390,3 +390,15 @@ let ``GH-46 AC-6 active fallback remains available until replacement`` () =
     Assert.True(resources.Current.IsNone)
     Assert.Null(resources.CurrentId)
     Assert.Equal(1, lease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 invalid completion leaves pending request intact`` () =
+    let doc = Morph.Core.UI.document "invalid-result" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(doc)
+    let resources = instance.Resources
+    let ticket = resources.Begin("image")
+    Assert.Throws<ArgumentNullException>(fun () -> resources.Complete(ticket, ResourceSuccess null) |> ignore) |> ignore
+    Assert.False(ticket.Cancellation.IsCancellationRequested)
+    let lease = new TestLease()
+    Assert.Equal(ResourceApplied, resources.Complete(ticket, ResourceSuccess lease))
+    Assert.Same(lease, resources.Current.Value)
