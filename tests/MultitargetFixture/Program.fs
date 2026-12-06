@@ -10,6 +10,7 @@ let main args =
     let value = document "fixture" 120. 80. root |> json
     let framework = typeof<Morph.Core.Node>.Assembly.GetCustomAttributes(typeof<System.Runtime.Versioning.TargetFrameworkAttribute>, false)[0] :?> System.Runtime.Versioning.TargetFrameworkAttribute
     File.WriteAllText(args[0] + ".tfm", framework.FrameworkName)
+    File.WriteAllText(args[0] + ".host", string Environment.Version.Major)
     let edge = panel 10. 10. [label 2. 3. "" |> position 2.5 0.] |> document "edge" 10. 10. |> json
     File.WriteAllText(args[0] + ".edge", edge, UTF8Encoding(false))
     File.WriteAllText(args[0], value, UTF8Encoding(false))

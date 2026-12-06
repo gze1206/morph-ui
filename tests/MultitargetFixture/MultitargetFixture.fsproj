@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
+    <RunnerTarget Condition="'$(RunnerTarget)' == ''">net11.0</RunnerTarget>
+    <TargetFramework>$(RunnerTarget)</TargetFramework>
     <CoreTarget Condition="'$(CoreTarget)' == ''">net11.0</CoreTarget>
   </PropertyGroup>
   <ItemGroup><Compile Include="Program.fs" /></ItemGroup>
