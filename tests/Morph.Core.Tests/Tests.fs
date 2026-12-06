@@ -622,3 +622,15 @@ let ``GH-46 AC-1 invalid label replacement leaves document and state unchanged``
     Assert.Equal("original", instance.Document.name)
     Assert.Equal("42", instance.GetState("score"))
     Assert.Throws<ArgumentException>(fun () -> Morph.Core.Backend.MemoryBackend().Create(invalid) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-1 caller mutation cannot change an active document`` () =
+    let input = document "stable" 100. 80. (panel 100. 80. [label 10. 10. "before"])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(input)
+    typeof<Morph.Core.Document>.GetProperty("name").SetValue(input, "mutated")
+    typeof<Morph.Core.Node>.GetProperty("text").SetValue(input.root.children.Head, "mutated")
+    Assert.Equal("stable", instance.Document.name)
+    Assert.Equal("before", instance.Document.root.children.Head.text)
+    let exposed = instance.Document
+    typeof<Morph.Core.Document>.GetProperty("name").SetValue(exposed, "mutated again")
+    Assert.Equal("stable", instance.Document.name)
