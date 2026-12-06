@@ -2,7 +2,7 @@
 issue: GH-46
 title: 런타임·툴타임 백엔드 계약
 author: morph-ui
-status: approved
+status: in-progress
 decisions: [0002, 0003]
 ---
 
@@ -84,4 +84,4 @@ AC-1~8은 인메모리 계약 테스트와 공통 재생 fixture로 검증한다
 
 ## 완료 조건
 
-모든 AC의 증거와 미지원 범위, 측정 판정, 패키지 호환성 결과가 기록되고 독립 검수를 통과한다. 이 문서와 ADR은 승인 전까지 각각 draft와 proposed다.
+모든 AC의 증거와 미지원 범위, 측정 판정, 패키지 호환성 결과가 기록되고 독립 검수를 통과한다. 명세와 ADR의 승인 및 채택은 구현에 앞서 기록한다.
