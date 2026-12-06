@@ -44,9 +44,47 @@ let conformance () =
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
     0
 
+type internal ProbeTextHost() =
+    let mutable draws = 0
+    member _.Draws = draws
+    interface ITextHost with
+        member _.FontStatus(_) = FontReady
+        member _.Measure(policy, text) = { Width = float text.Length * policy.Scale; Height = policy.WrapWidth }
+        member _.Draw(_, _, _) = draws <- draws + 1
+
+type internal ProbeLease() =
+    let mutable releases = 0
+    member _.Releases = releases
+    interface IDisposable with member _.Dispose() = releases <- releases + 1
+
+let serviceConformance () =
+    let document = Morph.Core.UI.document "services" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = MemoryBackend()
+    let instance = backend.Create(document)
+    let host = ProbeTextHost()
+    let text = instance.CreateTextSession(host, { FontId = "ui"; Scale = 2.; WrapWidth = 40. })
+    let prepared = text.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    text.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    let resource = instance.Resources
+    let ticket = resource.Begin("image")
+    let lease = new ProbeLease()
+    match resource.Complete(ticket, ResourceSuccess lease) with
+    | ResourceApplied -> ()
+    | other -> failwithf "Unexpected resource result: %A" other
+    let unsupported =
+        match backend.TryCreate({ document with version = 99 }, [||]) with
+        | Error diagnostic -> diagnostic.Code
+        | Ok unexpected -> (unexpected :> IDisposable).Dispose(); failwith "Unsupported version accepted."
+    let artifacts = Tooling.emit (MemoryArtifactEmitter()) document { Target = "memory" } |> Result.defaultWith (fun error -> failwith error.Code)
+    (instance :> IDisposable).Dispose()
+    let framework = typeof<Morph.Core.Node>.Assembly.GetCustomAttributes(typeof<System.Runtime.Versioning.TargetFrameworkAttribute>, false)[0] :?> System.Runtime.Versioning.TargetFrameworkAttribute
+    let behavior = {| textWidth = prepared.Size.Width; draws = host.Draws; releases = lease.Releases; unsupported = unsupported; path = artifacts[0].Path; bytes = Convert.ToBase64String(artifacts[0].Bytes) |}
+    printfn "%s" (System.Text.Json.JsonSerializer.Serialize({| framework = framework.FrameworkName; behavior = behavior |}))
+    0
 [<EntryPoint>]
 let main args =
     if args = [| "--conformance" |] then conformance ()
+    elif args = [| "--services-conformance" |] then serviceConformance ()
     else
         let commands = Array.init 16 (fun index -> DrawCommand(index, float index))
         let count = 10000
