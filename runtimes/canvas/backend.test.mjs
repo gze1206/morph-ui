@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createCanvasBackend } from './backend.mjs';
 
 const document = () => ({
@@ -82,4 +83,25 @@ test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the act
     assert.equal(created.instance.document.name, 'canvas');
   }
   created.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
+  const created = createCanvasBackend(fixture, { context: {}, required: ['pointer', 'keyboard.activate'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
+  const expected = [
+    { id: 'example/outer/inner/lower', event: 'lower.click' },
+    { id: 'example/outer/inner/upper', event: 'upper.click' },
+    { id: 'example/outer/inner/upper', event: 'upper.click' }, null, null,
+  ];
+  assert.deepEqual(points.map(([x, y]) => instance.clickAt(x, y)), expected);
+  assert.deepEqual(instance.clickAt(16, 15), expected[1]);
+  assert.deepEqual(instance.keyDown('Enter'), { ok: true, event: expected[1] });
+  assert.equal(instance.keyDown('Tab').diagnostic.code, 'unsupported-key');
+  instance.setState('open', 'false');
+  assert.deepEqual(points.map(([x, y]) => instance.clickAt(x, y)), points.map(() => null));
+  assert.deepEqual(instance.keyDown('Enter'), { ok: true, event: null });
+  instance.dispose();
 });
