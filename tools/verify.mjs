@@ -54,7 +54,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
   else record(project, 'SKIP', sdkRequired);
 }
 
-run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js']);
+run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
 if (hasSdk) {
   const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);
@@ -65,7 +65,7 @@ if (hasSdk) {
 run('Assets', process.execPath, ['--test', 'tools/assets/test.cjs']);
 run('Public DSL', process.execPath, ['--test', 'public-dsl/compiler.test.mjs']);
 run('Phase 2 fixture contracts', process.execPath, ['--test', 'tests/phase2-conformance.test.mjs']);
-run('Phase 2 benchmark evidence', process.execPath, ['--test', 'tests/phase2-benchmark.test.mjs']);
+run('Phase 2 benchmark evidence', process.execPath, ['--test', 'tests/phase2-benchmark.test.mjs', 'tests/gh-28-benchmark.test.mjs', 'tests/gh-28-public-build.test.mjs']);
 
 function verifyGodot() {
   if (args.includes('--skip-godot')) return record('Godot', 'SKIP', '--skip-godot was specified');
@@ -114,3 +114,6 @@ for (const { name, status, detail } of results) {
   console.log(`${status} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 if (results.some(({ status }) => status === 'FAIL')) process.exitCode = 1;
+
+
+
