@@ -1,0 +1,98 @@
+{
+  "targets": {
+    "godot": { "replay": "runtime", "focus": "clicked-control", "eventChannel": "uil_event" },
+    "threejs": { "replay": "runtime", "focus": "host-tab-order", "eventChannel": "uil-event" },
+    "unity": {
+      "replay": "editor-import",
+      "declarations": [
+        { "case": "inventory-24", "id": "inventory/i0/npopup/nsort-options/nsort-0", "field": "events.click", "value": "sort:name" },
+        { "case": "hud", "id": "hud/i0/nhealth/nhp", "field": "bind.text", "value": "HP {hp} / 100" },
+        { "case": "hud", "id": "hud/i0/nhealth/nhealth-fill", "field": "bind.width", "value": "hpRatio" },
+        { "case": "hud", "id": "hud/i0/ninventory", "field": "bind.visible", "value": "inventoryButtonVisible" },
+        { "case": "wrappers", "id": "example/outer/inner/upper", "field": "events.click", "value": "upper.click" }
+      ],
+      "diagnostics": [
+        { "case": "inventory-100", "id": "inventory/i0/npopup/ngrid-viewport", "field": "style.clip", "value": true },
+        { "case": "inventory-24", "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon", "field": "bind.image", "value": "slotIcon0" },
+        { "case": "wrappers", "id": "example", "field": "style.clip", "value": true }
+      ]
+    }
+  },
+  "sequences": [
+    {
+      "id": "inventory-24-first-display", "initial": "inventory-24",
+      "steps": [
+        { "action": "state", "patch": { "sortLabel": "Name", "slotIcon0": "../games/assets/items/sword.png" }, "expect": { "bindings": [
+          { "id": "inventory/i0/npopup/nsort-direction", "field": "text", "value": "Name" },
+          { "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon", "field": "image", "value": "../games/assets/items/sword.png" }
+        ] } },
+        { "action": "click", "point": [582, 233], "expect": { "events": [{ "id": "inventory/i0/npopup/nsort-options/nsort-0", "event": "sort:name" }] } },
+        { "action": "state", "patch": { "slotIcon0": "" }, "expect": { "bindings": [
+          { "id": "inventory/i0/npopup/nsort-direction", "field": "text", "value": "Name" },
+          { "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon", "field": "image", "value": null }
+        ] } }
+      ]
+    },
+    {
+      "id": "inventory-100-first-display", "initial": "inventory-100",
+      "steps": [
+        { "action": "state", "patch": { "sortLabel": "Quantity", "slotIcon0": "uil-fixture-missing.png" }, "expect": { "bindings": [
+          { "id": "inventory/i0/npopup/nsort-direction", "field": "text", "value": "Quantity" },
+          { "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon", "field": "image", "value": null }
+        ] } },
+        { "action": "click", "point": [415, 292], "expect": { "events": [{ "id": "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0", "event": "inventory.select.0" }] } },
+        { "action": "click", "point": [415, 656], "expect": { "events": [] } }
+      ]
+    },
+    {
+      "id": "hud-updates", "initial": "hud",
+      "steps": [
+        { "action": "state", "patch": { "hp": 75, "hpRatio": 0.25, "inventoryButtonVisible": true }, "expect": { "bindings": [
+          { "id": "hud/i0/nhealth/nhp", "field": "text", "value": "HP 75 / 100" },
+          { "id": "hud/i0/nhealth/nhealth-fill", "field": "width", "value": 86.25 },
+          { "id": "hud/i0/ninventory", "field": "visible", "value": true }
+        ] } },
+        { "action": "click", "point": [1700, 956], "expect": { "events": [{ "id": "hud/i0/ninventory", "event": "toggleInventory" }] } },
+        { "action": "state", "patch": { "hpRatio": 2, "inventoryButtonVisible": false }, "expect": { "bindings": [
+          { "id": "hud/i0/nhealth/nhp", "field": "text", "value": "HP 75 / 100" },
+          { "id": "hud/i0/nhealth/nhealth-fill", "field": "width", "value": 345 },
+          { "id": "hud/i0/ninventory", "field": "visible", "value": false }
+        ] } },
+        { "action": "click", "point": [1700, 956], "expect": { "events": [] } }
+      ]
+    },
+    {
+      "id": "nested-wrappers", "initial": "wrappers",
+      "steps": [
+        { "action": "click", "point": [8, 13], "expect": { "events": [{ "id": "example/outer/inner/lower", "event": "lower.click" }] } },
+        { "action": "click", "point": [16, 16], "expect": { "events": [{ "id": "example/outer/inner/upper", "event": "upper.click" }] } },
+        { "action": "focus", "expect": { "godot": "example/outer/inner/upper", "threejs": "host-after" } },
+        { "action": "click", "point": [32, 16], "expect": { "events": [{ "id": "example/outer/inner/upper", "event": "upper.click" }] } },
+        { "action": "click", "point": [34, 16], "expect": { "events": [] } },
+        { "action": "state", "patch": { "open": false }, "expect": { "bindings": [{ "id": "example", "field": "visible", "value": false }] } },
+        { "action": "click", "point": [16, 16], "expect": { "events": [] } }
+      ]
+    },
+    {
+      "id": "document-replacement", "initial": "replacement-before",
+      "steps": [
+        { "action": "click", "point": [30, 60], "expect": { "events": [{ "id": "open", "event": "old.open" }] } },
+        { "action": "state", "patch": { "gold": "7", "open": false }, "expect": { "bindings": [{ "id": "caption", "field": "text", "value": "Old 7" }] } },
+        { "action": "state", "patch": { "gold": "11" }, "expect": { "bindings": [{ "id": "caption", "field": "text", "value": "Old 11" }] } },
+        { "action": "replace", "case": "replacement-after", "expect": { "accepted": true, "active": "replacement-after", "bindings": [
+          { "id": "caption", "field": "text", "value": "New 11" },
+          { "id": "open", "field": "visible", "value": false }
+        ] } },
+        { "action": "click", "point": [103, 60], "expect": { "events": [] } },
+        { "action": "replace", "case": "replacement-invalid", "expect": { "accepted": false, "active": "replacement-after" } },
+        { "action": "state", "patch": { "open": true, "art": "uil-fixture-missing.png" }, "expect": { "bindings": [
+          { "id": "open", "field": "visible", "value": true },
+          { "id": "art", "field": "image", "value": "ui/button.png" }
+        ] } },
+        { "action": "click", "point": [103, 60], "expect": { "events": [{ "id": "open", "event": "new.open" }] } },
+        { "action": "click", "point": [104, 60], "expect": { "events": [] } },
+        { "action": "state", "patch": { "art": "ui/health-bar.png" }, "expect": { "bindings": [{ "id": "art", "field": "image", "value": "ui/health-bar.png" }] } }
+      ]
+    }
+  ]
+}
