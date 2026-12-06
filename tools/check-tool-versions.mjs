@@ -26,9 +26,15 @@ export function checkVersions(mise, globalJson, ci) {
     const withLines = section.filter(x => x.padding === indent + 2 && /^\s*with:\s*(?:#.*)?$/.test(x.line));
     const key = kind === 'dotnet' ? 'global-json-file' : 'node-version';
     const pattern = new RegExp(`^\\s*${key}:\\s*['"]?([^'"\\s#]+)['"]?\\s*(?:#.*)?$`);
-    const values = section.filter(x => x.padding === indent + 4).map(x => pattern.exec(x.line)).filter(Boolean);
+    const withIndex = section.findIndex(x => x.padding === indent + 2 && /^\s*with:\s*(?:#.*)?$/.test(x.line));
+    const inputs = [];
+    if (withIndex >= 0) for (const entry of section.slice(withIndex + 1)) {
+      if (entry.padding <= indent + 2) break;
+      inputs.push(entry);
+    }
+    const values = inputs.filter(x => x.padding === indent + 4).map(x => pattern.exec(x.line)).filter(Boolean);
     const expected = kind === 'dotnet' ? 'global.json' : node;
-    const overrides = kind === 'dotnet' && section.some(x => x.padding === indent + 4 && /^\s*dotnet-version:/.test(x.line));
+    const overrides = kind === 'dotnet' && inputs.some(x => x.padding === indent + 4 && /^\s*dotnet-version:/.test(x.line));
     if (withLines.length !== 1 || values.length !== 1 || values[0][1] !== expected || overrides)
       errors.push(`CI setup-${kind} input differs from the pinned version`);
   }
