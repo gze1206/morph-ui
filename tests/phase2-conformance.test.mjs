@@ -122,3 +122,29 @@ test('GH-25 AC-2: replay inputs and target observations resolve against common U
     }
   }
 });
+
+test('GH-25 AC-3: measurement contract fixes workloads and requires a predeclared plan', () => {
+  const { sequences } = readFixture('phase2/replay.json');
+  const contract = readFixture('phase2/benchmark.json');
+  assert.deepEqual(contract.workloads.map(({ sequence }) => sequence), sequences.map(({ id }) => id));
+  const ids = new Set();
+  for (const { id, stage, metrics } of contract.workloads) {
+    assert.ok(!ids.has(id), `Duplicate workload ${id}`);
+    ids.add(id);
+    assert.ok(['first-draw', 'update-and-frame'].includes(stage), id);
+    assert.ok(metrics.includes('frame-ms'), id);
+  }
+  assert.deepEqual(contract.runtimeGroups, ['pass-off', 'pass-on', 'manual-optimized']);
+  assert.deepEqual(contract.editorScope, { target: 'unity', stage: 'editor-import-and-clone' });
+  assert.deepEqual(contract.predeclare, [
+    'groups', 'environment', 'workload-and-readiness', 'cache-policy', 'timed-intervals',
+    'warmups', 'sample-count', 'group-order', 'primary-metric', 'noise-and-adoption-thresholds',
+  ]);
+  assert.deepEqual(contract.environment, [
+    'commit', 'command', 'fixture-sha256', 'asset-sha256', 'os', 'cpu', 'gpu', 'driver',
+    'engine-and-browser', 'renderer', 'build-mode', 'resolution-and-dpr', 'font',
+    'vsync-and-frame-limit', 'background-load', 'process-engine-file-cache',
+  ]);
+  assert.deepEqual(contract.report, ['unit', 'interval', 'n', 'p50', 'p95', 'raw-samples', 'missing-and-excluded', 'reproduction']);
+  assert.deepEqual(contract.decisions, ['adopt', 'defer', 'reject']);
+});
