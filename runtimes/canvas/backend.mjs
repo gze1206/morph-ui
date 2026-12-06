@@ -132,7 +132,8 @@ export function createCanvasBackend(document, { context, required = [], text } =
           const item = prepared.get(node.id);
           if (item) {
             if (!readiness(node, item.policy.fontId)) textError('font-failed', node, item.policy.fontId);
-            try { textOptions.host.draw(item.policy, item.text, item.size, Object.freeze({ x, y, width: actualWidth, height }), context); }
+            const style = Object.freeze({ color: node.style?.color ?? '#ffffff', textAlign: node.style?.textAlign ?? 'left', verticalAlign: node.style?.verticalAlign ?? 'top' });
+            try { textOptions.host.draw(item.policy, item.text, item.size, Object.freeze({ x, y, width: actualWidth, height }), context, style); }
             catch (error) { textError('text-draw-failed', node, errorCause(error)); }
           }
           for (const child of node.children || []) draw(child, x, y, prepared);
