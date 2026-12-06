@@ -24,3 +24,19 @@ bench "serialize" (fun () -> json doc |> box)
 bench "json-parse" (fun () -> use parsed = JsonDocument.Parse(jsonText) in parsed.RootElement.ValueKind |> box)
 bench "escape-ids" (fun () -> nodes |> List.map (fun n -> Uri.EscapeDataString n.id) |> box)
 
+let options = JsonSerializerOptions(WriteIndented = true, NewLine = "\n")
+let existing () = JsonSerializer.Serialize(doc, JsonSerializerOptions(WriteIndented = true, NewLine = "\n"))
+let reuse () = JsonSerializer.Serialize(doc, options)
+if existing() <> reuse() then failwith "serialization mismatch"
+bench "candidate-serialize-new-options" (fun () -> existing() |> box)
+bench "candidate-serialize-reuse-options" (fun () -> reuse() |> box)
+let escapeExisting (value:string) = Uri.EscapeDataString value
+let escapeFast (value:string) =
+    let mutable safe = true
+    for c in value do
+        if not ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '-' || c = '_' || c = '.' || c = '~') then safe <- false
+    if safe then value else Uri.EscapeDataString value
+let ids = ["inventory"; "a-b_1"; "a/b"; "한글"; "hello world"; ""; "~"]
+if ids |> List.exists (fun id -> escapeExisting id <> escapeFast id) then failwith "escape mismatch"
+bench "candidate-escape-existing" (fun () -> nodes |> List.map (fun n -> escapeExisting n.id) |> box)
+bench "candidate-escape-fast" (fun () -> nodes |> List.map (fun n -> escapeFast n.id) |> box)
