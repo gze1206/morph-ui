@@ -44,8 +44,9 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
   if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
   const supported = new Set(['render', 'pointer', 'keyboard.activate']);
-  const unsupported = required.find(capability => !supported.has(capability));
-  if (unsupported !== undefined) return failure('unsupported-capability', 'capability', String(unsupported));
+  for (const capability of required) {
+    if (!supported.has(capability)) return failure('unsupported-capability', 'capability', String(capability));
+  }
   let active = structuredClone(document);
   let disposed = false;
   let rendering = false;
