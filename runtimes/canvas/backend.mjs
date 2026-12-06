@@ -58,12 +58,12 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
   }
   let active = candidate.document;
   let disposed = false;
-  let rendering = false;
+  let busy = false;
   let focusedId = null;
   const state = new Map();
   const check = () => {
     if (disposed) throw new Error('Canvas instance is disposed.');
-    if (rendering) throw new Error('Canvas instance does not support reentrant calls.');
+    if (busy) throw new Error('Canvas instance does not support reentrant calls.');
   };
   const widthFor = node => {
     const raw = node.bind?.width != null ? state.get(node.bind.width) : undefined;
@@ -95,7 +95,7 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
     getState(key) { check(); return state.get(key); },
     render() {
       check();
-      rendering = true;
+      busy = true;
       function draw(node, parentX, parentY) {
         if (!visible(node)) return;
         const { x: localX, y: localY, height } = node.layout;
@@ -120,7 +120,7 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
         return { ok: true };
       } catch (error) {
         return failure('render-failed', 'context', String(error.message));
-      } finally { rendering = false; }
+      } finally { busy = false; }
     },
     clickAt(x, y) {
       check();
@@ -143,11 +143,14 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
     },
     replace(candidate) {
       check();
-      const next = snapshot(candidate);
-      if (!next.ok) return next;
-      active = next.document;
-      focusedId = null;
-      return { ok: true };
+      busy = true;
+      try {
+        const next = snapshot(candidate);
+        if (!next.ok) return next;
+        active = next.document;
+        focusedId = null;
+        return { ok: true };
+      } finally { busy = false; }
     },
     dispose() { if (disposed) return; check(); disposed = true; state.clear(); },
   };

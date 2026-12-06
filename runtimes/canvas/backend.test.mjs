@@ -224,3 +224,17 @@ test('GH-46 AC-10 Canvas guards replacement snapshot callbacks', () => {
     instance.dispose();
   }
 });
+
+test('GH-46 AC-10 Canvas releases replacement guard after a throwing getter', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  instance.setState('score', 'old');
+  const candidate = document();
+  Object.defineProperty(candidate, 'name', { enumerable: true, get() { instance.setState('score', 'changed'); return 'candidate'; } });
+  const result = instance.replace(candidate);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-document');
+  assert.match(result.diagnostic.cause, /reentrant/i);
+  assert.equal(instance.getState('score'), 'old');
+  assert.equal(instance.replace(document()).ok, true);
+  instance.dispose();
+});
