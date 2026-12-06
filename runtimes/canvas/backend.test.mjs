@@ -520,3 +520,22 @@ test('GH-46 AC-10 Canvas attempts every resource cleanup when a lease fails', ()
   assert.equal(leftReleases, 1);
   assert.equal(rightReleases, 1);
 });
+
+test('GH-46 AC-10 Canvas draws nine-slice source and destination regions', () => {
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'frame', imageSlice: [1, 1, 1, 1] }, children: [] }];
+  const draws = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
+  const result = createCanvasBackend(source, { context, images: true, required: ['image'] });
+  assert.equal(result.ok, true);
+  const instance = result.instance;
+  const image = { width: 4, height: 4 };
+  const slot = instance.resourcesFor('art');
+  slot.complete(slot.begin('frame'), { kind: 'success', lease: { resource: image, release() {} } });
+  assert.equal(instance.render().ok, true);
+  assert.equal(draws.length, 9);
+  assert.deepEqual(draws[0], [image, 0, 0, 1, 1, 5, 6, 1, 1]);
+  assert.deepEqual(draws[4], [image, 1, 1, 2, 2, 6, 7, 38, 18]);
+  assert.deepEqual(draws[8], [image, 3, 3, 1, 1, 44, 25, 1, 1]);
+  instance.dispose();
+});
