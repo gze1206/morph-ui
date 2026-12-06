@@ -39,13 +39,46 @@
 | 바이너리 UIL v1 | `.muil` 출력과 호스트 로드 지원 | 미지원 | 미지원 |
 | 정적 래퍼 평탄화 | 미지원 | `buildUil`·`mountUil`에서 선택. 기본값 꺼짐 | 미지원 |
 
-공통 fixture 외에 각 엔진이 제공하는 검증 범위는 다음과 같다.
+공통 fixture 외의 실행 증거와 재현 절차는 다음과 같다. 결과는 기록된 환경과 사례에 한정한다.
 
-| 엔진 | 검증 근거 |
+| 엔진 | 실행 증거와 재현 |
 | --- | --- |
-| Godot 4.5.1 | [헤드리스 테스트](../runtimes/godot/tests)는 JSON 로드, 이미지·정렬, 씬 저장과 재연결, 런타임 교체, 아틀라스 폴백, 바이너리 검증을 검사한다. [런타임·아틀라스 절차](../runtimes/godot/README.md) · [바이너리 절차](../runtimes/godot/binary/README.md) |
-| Three.js | [로더 테스트](../runtimes/threejs/uil-loader.test.js)는 UIL 검증과 배치·입력 계산을 검사한다. [런타임 브라우저 검증](../runtimes/threejs/README.md#검증)은 객체 생성과 해제, 교체, 평탄화 시 렌더링과 클릭·포커스를 확인한다. |
-| Unity UI Toolkit 6000.4.9f1 | [UXML 골든 테스트](../tests/Morph.Emit.Uxml.Tests)로 내보낸 파일을 비교한다. [Unity EditMode 테스트](../runtimes/unity/README.md#editmode-검증)로 임포트한 트리, 위치와 스타일, 사이드카 선언과 진단을 확인한다. 공통 인벤토리·HUD의 실제 미리 보기와 캡처는 컴퓨터 제어 런타임이 Windows 보안 검사에 차단되어 미실행이다. [실행 기록](phase2-unity-validation.md) |
+| Godot 4.5.1 | [GH-30 실행 기록](evidence/gh-30/README.md): Windows, OpenGL 3.3의 렌더 텍스처, 합성 입력 및 헤드리스 테스트와 명령. 공통 24칸 아틀라스 프레임은 불일치했다. [런타임 절차](../runtimes/godot/README.md) · [바이너리 절차](../runtimes/godot/binary/README.md) |
+| Three.js 0.170.0 | [GH-31 브라우저 실행 기록](phase2-threejs-validation.md): Windows, Edge 158 헤드리스 WebGL 2에서 24·100칸과 HUD 프레임, 합성 클릭과 자동화된 Tab, 교체·해제를 확인했다. 실행 명령과 캡처를 제공한다. [런타임 절차](../runtimes/threejs/README.md#검증) |
+| Unity UI Toolkit 6000.4.9f1 | [GH-32 실행 기록](phase2-unity-validation.md): Windows EditMode 12개 통과. 임포트된 계층·스타일과 사이드카 선언·진단을 검사했다. 재현 명령은 기록과 [Unity 절차](../runtimes/unity/README.md#editmode-검증)에 있다. |
+
+### 패스와 측정 결과
+
+현재 측정에서 성능 이득이 입증되어 채택된 패스는 없다. 아래의 선택 기능 구현과 벤치마크 채택 판정은 별개다. 조건·원시 표본·재현 명령은 결과 문서에 있다.
+
+| 패스 | 구현 범위와 판정 | 근거 |
+| --- | --- | --- |
+| Godot 아틀라스 | JSON·바이너리에서 선택 가능. GH-27의 24·100칸은 각각 프레임 불일치 또는 비용 상한 초과로 reject. | [GH-27](benchmarks/gh-27/results.md) · [GH-44 조사](benchmarks/gh-44/results.md) |
+| Godot 바이너리 UIL | 선택 가능. GH-27의 24칸은 비교군·이득 부족으로 defer, 100칸은 비용 상한 초과로 reject. | [GH-27](benchmarks/gh-27/results.md) |
+| Three.js 정적 래퍼 평탄화 | 선택 가능, 기본 꺼짐. GH-27의 래퍼 부하는 프레임 비용 상한 초과로 reject. | [GH-27](benchmarks/gh-27/results.md) |
+| Three.js 바인딩 의존성 분석 | 실험 옵션, 기본 꺼짐. 100개 패널 합성 부하에서 이득 미확인과 비교군·계측 부족으로 defer. | [GH-28](benchmarks/gh-28/results.md) |
+| Three.js 정적 배경 기술자 공유 | 색상·불투명도 기술자만 공유하는 실험 옵션, 기본 꺼짐. 101개 패널 합성 부하에서 이득 미확인과 비교군·계측 부족으로 defer. | [GH-29](benchmarks/gh-29/results.md) |
+
+GH-27은 Windows 11, Ryzen 7 3700X, RTX 2080 SUPER에서 예열한 실행의 12개 블록을 측정했다. Godot 원본 실행의 이미지 검사는 노드 존재만 확인해 이미지 동등성을 입증하지 못하며 공통 인벤토리의 수작업 비교군도 없다. Unity 수치는 에디터 임포트·복제에 한정한다. GH-28·29는 같은 CPU의 Node.js 헤드리스 합성 부하에서 각 10회 예열, 30개 교대 블록을 사용했다. 두 결과의 경과 시간은 CPU 사용 시간이 아니다. [공통 측정 절차](phase2-benchmark.md)
+
+### 알려진 한계
+
+- Godot 공통 24칸 아틀라스의 첫 프레임은 원본과 다르다. [#44 조사](benchmarks/gh-44/results.md)는 GPU 한 대에서 검 아이콘 픽셀 206개 차이를 관찰했으며 원인은 확정하지 못했다.
+- Godot GUI 직접 조작과 Unity 미리 보기 캡처는 컴퓨터 제어 런타임이 Windows 보안 검사에 차단되어 미실행이다. [#30](https://github.com/gze1206/morph-ui/issues/30)과 [#32](https://github.com/gze1206/morph-ui/issues/32)는 열려 있다.
+- 실제 사용자의 수동 입력은 실행하지 않았다. Godot과 Three.js의 입력 기록은 합성 입력 또는 브라우저 자동화다.
+- GH-27은 차가운 실행, HUD 갱신·교체 성능과 Unity 런타임을 측정하지 않았다. GH-28·29는 실제 프레임과 동등한 수작업 비교군을 측정하지 않았다. 각 결과 문서의 추가 제한을 따른다.
+- 진행 중인 [#42](https://github.com/gze1206/morph-ui/issues/42)의 .NET 11·netstandard2.1과 [#46](https://github.com/gze1206/morph-ui/issues/46)의 백엔드 계약은 이 기능 표에 반영하지 않았다.
+
+### 선행 PR의 Godot 검증 기록
+
+다음은 각 PR 본문에 기록된 작성자 로컬 실행 여부다. CI는 Godot을 생략하므로 로컬 실행을 대신하지 않는다. 후속 실행이 선행 PR 자체의 검증 기록을 바꾸지는 않는다.
+
+| PR | Godot 실행 기록 |
+| --- | --- |
+| [#35](https://github.com/gze1206/morph-ui/pull/35) (#20), [#37](https://github.com/gze1206/morph-ui/pull/37) (#26), [#40](https://github.com/gze1206/morph-ui/pull/40) (#28), [#41](https://github.com/gze1206/morph-ui/pull/41) (#29) | 공통 검증에서 생략했다. |
+| [#39](https://github.com/gze1206/morph-ui/pull/39) (#32) | main 통합 전 전체 검증에서 미실행. 통합 후 Unity 관련 검증만 재실행했다. |
+| [#36](https://github.com/gze1206/morph-ui/pull/36) (#25), [#38](https://github.com/gze1206/morph-ui/pull/38) (#27), [#43](https://github.com/gze1206/morph-ui/pull/43) (#30), [#45](https://github.com/gze1206/morph-ui/pull/45) (#31) | Godot 4.5.1을 포함한 공통 검증 통과를 기록했다. #38의 독립 검수자는 Godot을 실행하지 못했다. |
+| [#48](https://github.com/gze1206/morph-ui/pull/48) (#44) | 작성자가 그래픽 프레임 캡처를 실행했다. 독립 검수자는 그래픽 실행을 재현하지 못했다. 공통 Godot 검증 통과는 기록하지 않았다. |
 
 ## 진단과 허용 차이
 
@@ -87,4 +120,3 @@ godot --headless --path runtimes/godot --script res://tests/test_uil_v1.gd
 코어 검사는 인벤토리와 HUD 출력이 공유 입력과 일치하는지 비교한다. Godot은 생성된 객체의 속성과 클릭 시그널을 확인하고, Three.js는 검증기와 좌표·이벤트·바인딩·9-slice 계산을 검사한다. UXML은 텍스트 출력과 사이드카를 비교한다. Unity EditMode 테스트는 공통 fixture를 변환한 뒤 임포트된 트리와 배치·스타일, 사이드카 선언과 진단을 확인한다. 공통 사례는 구조와 동작을 비교하며 엔진 간 픽셀 일치는 검사하지 않는다.
 
 [교체 fixture](../tests/fixtures/uil-v1/replacement.json)는 사전 빌드와 런타임에서 같은 문서를 실행한다. 좌표, 상태 병합, 이전 트리 유지, 리스너·자원 해제, 이미지 폴백, 클립 안팎과 경계의 입력, 미지원 이벤트 진단을 비교한다. Godot 4.5.1 stable에서 `godot --headless --path runtimes/godot --script res://tests/test_replacement_conformance.gd`로 실행한다. Three.js는 [브라우저 검증 절차](../runtimes/threejs/README.md#검증)에 따라 실행하고 GH-4 항목 세 개의 `PASS`를 확인한다.
-
