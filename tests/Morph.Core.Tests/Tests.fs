@@ -672,3 +672,19 @@ let ``GH-46 AC-1 AC-2 lifetime guards reject other threads and disposed calls`` 
     Assert.Throws<ObjectDisposedException>(fun () -> instance.SetValue(key, "x")) |> ignore
     Assert.Throws<ObjectDisposedException>(fun () -> instance.GetValue(key) |> ignore) |> ignore
     Assert.Throws<ObjectDisposedException>(fun () -> instance.Replace(doc) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-3 wrappers fixture preserves bounds order clipping and visibility`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "phase2", "wrappers.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let frame = instance.SnapshotFrame()
+    Assert.Equal<string>([| "example"; "example/outer"; "example/outer/inner"; "example/outer/inner/lower"; "example/outer/inner/upper" |], frame |> Array.map (fun node -> node.Id))
+    let upper = frame[4]
+    Assert.Equal((13.25, 11., 24., 20.), (upper.X, upper.Y, upper.Width, upper.Height))
+    Assert.Equal((3., 4., 30., 30.), (upper.ClipX, upper.ClipY, upper.ClipWidth, upper.ClipHeight))
+    Assert.Equal("#0000ff80", upper.Background)
+    Assert.True(upper.Visible)
+    instance.SetState("open", "false")
+    let hidden = instance.SnapshotFrame()
+    Assert.All(hidden, fun node -> Assert.False(node.Visible))
