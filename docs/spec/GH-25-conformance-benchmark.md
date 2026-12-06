@@ -1,7 +1,7 @@
 ---
 issue: GH-25
 title: 공통 적합성 fixture와 벤치마크 기준 확정
-status: in-progress
+status: done
 decisions: []
 ---
 
