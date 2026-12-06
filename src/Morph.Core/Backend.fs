@@ -88,3 +88,20 @@ type internal MemoryBackend() =
     member _.Create(document: Document) =
         if not (Validation.valid document) then invalidArg "document" "Invalid or unsupported document."
         new MemoryInstance(document)
+// A minimal transport experiment, not the complete UIL render representation.
+[<Struct>]
+type internal DrawCommand =
+    val NodeIndex: int
+    val X: float
+    new(nodeIndex, x) = { NodeIndex = nodeIndex; X = x }
+
+type internal IRenderSink =
+    abstract Submit: ReadOnlySpan<DrawCommand> -> unit
+
+type internal MemoryRenderSink() =
+    let commands = System.Collections.Generic.List<DrawCommand>()
+    interface IRenderSink with
+        member _.Submit(batch: ReadOnlySpan<DrawCommand>) =
+            for i = 0 to batch.Length - 1 do
+                commands.Add(batch[i])
+    member _.Snapshot() = commands.ToArray()
