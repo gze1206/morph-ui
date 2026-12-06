@@ -871,3 +871,19 @@ let ``GH-46 AC-3 render commands retain icon and text styling`` () =
     Assert.Equal(Nullable 14., commands[2].FontSize)
     Assert.Equal("center", commands[2].TextAlign)
     Assert.Equal("middle", commands[2].VerticalAlign)
+
+[<Fact>]
+let ``GH-46 AC-1 AC-3 successive frames replace sink observations`` () =
+    let doc = document "frames" 100. 80. (panel 100. 80. [button 20. 10. "Open" "open" |> bindVisible "open"])
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let sink = Morph.Core.Backend.MemoryRenderSink()
+    let renderer = sink :> Morph.Core.Backend.IRenderSink
+    instance.SetState("open", "true")
+    instance.SubmitFrame(renderer)
+    let first = sink.Snapshot()
+    Assert.True(first[1].Visible)
+    instance.SetState("open", "false")
+    instance.SubmitFrame(renderer)
+    let latest = sink.Snapshot()
+    Assert.Equal(2, latest.Length)
+    Assert.False(latest[1].Visible)
