@@ -256,3 +256,23 @@ let ``GH-46 AC-7 disabled diagnostic sink does not allocate`` () =
     Diagnostics.report sink diagnostic
     Assert.Single(seen) |> ignore
     Assert.Equal("unsupported", seen[0].Code)
+
+[<Fact>]
+let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` () =
+    let doc = Morph.Core.UI.document "artifact" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let env = { Target = "memory" }
+    let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
+    let first = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    let second = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    Assert.Equal(1, first.Length)
+    Assert.Equal("document.uil.json", first[0].Path)
+    Assert.True((first[0].Bytes = second[0].Bytes))
+    first[0].Bytes[0] <- 0uy
+    let again = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
+    Assert.True((again[0].Bytes = second[0].Bytes))
+    let collision =
+        { new IArtifactEmitter with
+            member _.Emit(_, _) = Ok [| { Path = "same.txt"; Bytes = [| 1uy |] }; { Path = "same.txt"; Bytes = [| 2uy |] } |] }
+    match Tooling.emit collision doc env with
+    | Error diagnostic -> Assert.Equal("artifact-collision", diagnostic.Code); Assert.Equal("same.txt", diagnostic.Cause)
+    | Ok _ -> failwith "Collision must not return partial artifacts."
