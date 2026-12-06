@@ -197,3 +197,30 @@ test('GH-46 AC-10 Canvas rejects host reentrancy and reports host failure', () =
   assert.equal(instance.getState('gold'), '7');
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas guards replacement snapshot callbacks', () => {
+  for (const operation of ['state', 'dispose']) {
+    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    instance.setState('score', 'old');
+    const candidate = document();
+    if (operation === 'state') candidate.version = 99;
+    let rejected = false;
+    Object.defineProperty(candidate, 'name', {
+      enumerable: true,
+      get() {
+        try {
+          if (operation === 'state') instance.setState('score', 'changed');
+          else instance.dispose();
+        } catch (error) { rejected = /reentrant/i.test(error.message); }
+        return 'candidate';
+      },
+    });
+    const result = instance.replace(candidate);
+    assert.equal(rejected, true, operation);
+    assert.equal(result.ok, operation === 'dispose');
+    if (operation === 'state') assert.equal(result.diagnostic.code, 'unsupported-version');
+    assert.equal(instance.getState('score'), 'old');
+    assert.equal(instance.document.name, operation === 'dispose' ? 'candidate' : 'canvas');
+    instance.dispose();
+  }
+});
