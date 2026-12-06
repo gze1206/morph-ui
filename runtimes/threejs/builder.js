@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {validateUil} from './uil-loader.js';
 import {validatedBindingAnalysis} from './binding-analysis.js';
-import {bindingKeys, resolveBinding, parseColor, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
+import {bindingKeys, resolveBinding, parseColor, createBackgroundPool, absoluteLayout, clickEvent, sliceAxis, textLayout} from './bindings.js';
 
 function reportDiagnostic({kind, id, url, error, event}) {
   if (kind === 'image') console.warn('UIL 이미지 로드 실패:', url, error);
@@ -47,6 +47,7 @@ export function buildUil(doc, options = {}) {
   const loader = new THREE.TextureLoader();
   const diagnostic = options.onDiagnostic ?? reportDiagnostic;
   const asset = options.resolveAsset ?? (path => resolveAsset(path, options.assetBase));
+  const backgroundColor = options.shareStaticBackgrounds === true ? createBackgroundPool() : parseColor;
   let order = 0;
   let disposed = false;
   let state = options.state ?? {};
@@ -161,7 +162,8 @@ export function buildUil(doc, options = {}) {
       return;
     }
 
-    const fill = parseColor(node.style?.background);
+    const fill = backgroundColor(node.style?.background);
+    options.onBackgroundDescriptor?.(node.id, fill);
     const mesh = makeBackground(node.id, left, top, w, h, fill, backgroundOrder, clip);
     root.add(mesh);
 
