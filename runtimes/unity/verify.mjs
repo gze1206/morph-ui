@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,8 +11,8 @@ const assets = join(generated, 'games', 'assets', 'ui');
 mkdirSync(documents, { recursive: true });
 mkdirSync(assets, { recursive: true });
 
-for (const asset of ['button', 'corner', 'gold', 'health-bar', 'health-fill', 'hero-portrait']) {
-  copyFileSync(join(root, 'games', 'assets', 'ui', asset + '.png'), join(assets, asset + '.png'));
+for (const asset of readdirSync(join(root, 'games', 'assets', 'ui')).filter(name => name.endsWith('.png'))) {
+  copyFileSync(join(root, 'games', 'assets', 'ui', asset), join(assets, asset));
 }
 
 function run(command, args) {
@@ -22,8 +22,8 @@ function run(command, args) {
 }
 
 const emitter = join(root, 'src', 'Morph.Emit.Uxml', 'Morph.Emit.Uxml.fsproj');
-for (const fixture of ['behavior', 'hud', 'wire']) {
-  const input = join(root, 'tests', 'fixtures', 'uil-v1', fixture + '.json');
+for (const [fixture, source] of Object.entries({ behavior: 'uil-v1/behavior.json', hud: 'uil-v1/hud.json', wire: 'uil-v1/wire.json', 'inventory-24': 'inventory/24-6.json', 'inventory-100': 'inventory/100-10.json' })) {
+  const input = join(root, 'tests', 'fixtures', source);
   const outputs = ['.uxml', '.uss', '.events.json', '.bindings.json', '.diagnostics.json']
     .map(suffix => join(documents, fixture + suffix));
   const status = run('dotnet', ['run', '--project', emitter, '--', input, ...outputs]);
@@ -54,3 +54,4 @@ if (process.argv[2] !== '--prepare') {
   }
   if (status !== 0) process.exitCode = status;
 }
+
