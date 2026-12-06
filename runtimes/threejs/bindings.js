@@ -60,3 +60,12 @@ export function textLayout(node, width, height, sourceWidth=Infinity, sourceHeig
   const y=valign==='middle'?(top+bottom)/2:valign==='bottom'?bottom:top;
   return {left,top,width:Math.max(0,right-left),height:Math.max(0,bottom-top),x,y,align,valign};
 }
+
+export function createBackgroundPool() {
+  const colors = new Map();
+  return value => {
+    const key = value || '#00000000';
+    if (!colors.has(key)) colors.set(key, Object.freeze(parseColor(key)));
+    return colors.get(key);
+  };
+}
