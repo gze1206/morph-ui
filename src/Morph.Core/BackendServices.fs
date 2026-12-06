@@ -130,7 +130,13 @@ type internal ResourceSession(gate: CallbackGate) =
                 if obj.ReferenceEquals(lease, null) then nullArg "result"
                 match current with
                 | Some old when obj.ReferenceEquals(old, lease) -> ()
-                | _ -> releaseCurrent (); current <- Some lease
+                | _ ->
+                    try releaseCurrent ()
+                    with previousError ->
+                        try releaseLease lease
+                        with newError -> raise (AggregateException(previousError, newError))
+                        reraise ()
+                    current <- Some lease
                 ResourceApplied
             | ResourceFailure cause ->
                 match fallback with
