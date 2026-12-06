@@ -569,3 +569,18 @@ let ``GH-46 AC-2 instances isolate state and disposed instances reject reads`` (
     let error = Assert.Throws<System.Reflection.TargetInvocationException>(fun () -> getState.Invoke(first, [| box "score" |]) |> ignore)
     Assert.IsType<ObjectDisposedException>(error.InnerException) |> ignore
     (second :?> IDisposable).Dispose()
+
+[<Fact>]
+let ``GH-46 AC-1 replacement rejects invalid node dimensions without changing active document`` () =
+    let flags = System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic
+    let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
+    let backend = Activator.CreateInstance(backendType)
+    let original = document "original" 100. 80. (panel 100. 80. [])
+    let instance = backendType.GetMethod("Create", flags).Invoke(backend, [| box original |])
+    let instanceType = instance.GetType()
+    let badRoot = { original.root with layout = { original.root.layout with width = -1. } }
+    let invalid = { original with root = badRoot; name = "invalid" }
+    Assert.False(unbox<bool> (instanceType.GetMethod("Replace", flags).Invoke(instance, [| box invalid |])))
+    let active = instanceType.GetProperty("Document", flags).GetValue(instance) :?> Morph.Core.Document
+    Assert.Equal("original", active.name)
+    (instance :?> IDisposable).Dispose()
