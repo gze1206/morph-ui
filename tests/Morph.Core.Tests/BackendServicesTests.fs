@@ -498,3 +498,9 @@ let ``GH-46 AC-5 text sessions expire on valid document replacement`` () =
     text.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
     Assert.True(instance.Replace(doc))
     Assert.Throws<InvalidOperationException>(fun () -> text.DrawPrepared(prepared) |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 empty explicit font fallback is rejected`` () =
+    let host = TextHost()
+    let policy = { FontId = "primary"; Scale = 1.; WrapWidth = 40. }
+    Assert.Throws<ArgumentException>(fun () -> TextSession(host, policy, fallbackFontId = "") |> ignore) |> ignore
