@@ -16,3 +16,19 @@ test('GH-42 AC-4 both target assemblies produce identical UIL bytes', () => {
     assert.deepEqual(readFileSync(join(dir, 'net11.0')), readFileSync(join(dir, 'netstandard2.1')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('GH-42 AC-4 fixture covers null, default and fractional values', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'morph-gh42-edge-'));
+  try {
+    const output = join(dir, 'edge');
+    const result = spawnSync('dotnet', ['run', '--project', 'tests/MultitargetFixture', '-p:CoreTarget=net11.0', '--', output], { encoding: 'utf8', timeout: 120000 });
+    assert.equal(result.status, 0, result.stderr);
+    const raw = readFileSync(output + '.edge', 'utf8');
+    assert.ok(!raw.includes('\r'));
+    const doc = JSON.parse(raw);
+    assert.equal(doc.root.children[0].layout.x, 2.5);
+    assert.equal(doc.root.children[0].text, '');
+    assert.ok(!Object.hasOwn(doc.root.children[0], 'icon'));
+    assert.ok(!Object.hasOwn(doc.root.style, 'clip'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
