@@ -1,0 +1,101 @@
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+export function verifySource(root, commit) {
+  if (typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('Invalid source commit');
+  const paths = ['src', 'runtimes', 'tools', 'tests', 'games', 'playground', 'public-dsl',
+    'global.json', '.gitattributes', ':(exclude)tests/**/TestResults/**'];
+  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+  try {
+    git('diff', '--quiet', commit, '--', ...paths);
+    if (git('ls-files', '--others', '--exclude-standard', '--', ...paths).trim()) throw new Error('untracked source');
+  } catch (error) { throw new Error(`Benchmark source differs from frozen commit: ${error.message}`); }
+}
+
+export function percentiles(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  const at = p => sorted[Math.ceil(p * sorted.length) - 1] ?? null;
+  return {n: sorted.length, p50: at(0.5), p95: at(0.95)};
+}
+
+export function verifyEvidence(planBytes, freeze, run) {
+  const planId = createHash('sha256').update(planBytes).digest('hex');
+  if (freeze.planId !== planId || run.planId !== planId) throw new Error('Benchmark plan ID does not match');
+  if (!(Date.parse(freeze.timestamp) < Date.parse(run.timestamp))) {
+    throw new Error('The plan must be frozen before the run starts');
+  }
+  return JSON.parse(planBytes);
+}
+
+export function summarize(planBytes, freeze, run, workload) {
+  const fullPlan = verifyEvidence(planBytes, freeze, run);
+  const plan = workload ? fullPlan.workloads[workload] : fullPlan;
+  const active = workload ? run.workloads[workload] : run;
+  const {groups, metric, minBlocks, noise, minGain} = plan;
+  function paired(key) {
+    return active.blocks.flatMap(({order, samples}) => {
+      if (order.length !== groups.length || samples.length !== groups.length ||
+          !groups.every(group => order.filter(item => item === group).length === 1)) return [];
+      const values = groups.map(group => {
+        const sample = samples[order.indexOf(group)];
+        return sample.status && sample.status !== 'ok' ? undefined : sample.metrics?.[key];
+      });
+      return values.every(Number.isFinite) ? [values] : [];
+    });
+  }
+  const off = groups.indexOf('pass-off');
+  const on = groups.indexOf('pass-on');
+  const complete = paired(metric);
+  const gain = percentiles(complete.map(row => row[off] - row[on]));
+  const costs = Object.fromEntries(Object.keys(plan.costLimits ?? {}).map(key => {
+    return [key, percentiles(paired(key).map(row => row[on] - row[off]))];
+  }));
+  const overLimit = Object.entries(costs).some(([key, delta]) =>
+    delta.n >= minBlocks && delta.p95 > plan.costLimits[key]);
+  const costsReady = Object.values(costs).every(delta => delta.n >= minBlocks);
+  let decision = 'defer';
+  if (active.conformant === false || overLimit) decision = 'reject';
+  else if (active.conformant === true && groups.includes('manual-optimized') && costsReady &&
+      gain.n >= minBlocks && gain.p50 > Math.max(noise, minGain)) decision = 'adopt';
+  return {
+    groups: Object.fromEntries(groups.map((group, index) =>
+      [group, percentiles(complete.map(row => row[index]))])),
+    gain, costs, decision, excluded: active.blocks.length - complete.length,
+  };
+}
+
+export function summarizeEditor(editor, expected) {
+  for (const kind of ['declarations', 'diagnostics']) {
+    for (const entry of expected[kind]) {
+      if (!editor[kind].some(observed => observed.case === entry.case && observed.id === entry.id &&
+          observed.field === entry.field && (kind === 'diagnostics' || observed.value === entry.value))) {
+        throw new Error(`Missing Unity observation: ${entry.case} ${entry.id} ${entry.field}`);
+      }
+    }
+  }
+  const byCase = Map.groupBy(editor.samples, sample => sample.case);
+  return Object.fromEntries([...byCase].map(([workload, samples]) => {
+    const keys = ['importMs', 'cloneMs', 'nodes'];
+    if (samples.some(sample => !keys.every(key => Number.isFinite(sample[key]) && sample[key] >= 0))) {
+      throw new Error(`Unity samples are incomplete: ${workload}`);
+    }
+    return [workload, Object.fromEntries(keys.map(key => [key, percentiles(samples.map(sample => sample[key]))]))];
+  }));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [planPath, freezePath, runPath] = process.argv.slice(2);
+  const plan = readFileSync(planPath);
+  const freeze = JSON.parse(readFileSync(freezePath));
+  const run = JSON.parse(readFileSync(runPath));
+  const summaries = Object.keys(run.workloads).map(key => [key, summarize(plan, freeze, run, key)]);
+  const summary = Object.fromEntries(summaries);
+  if (run.editor?.status === 'ok') {
+    const replay = JSON.parse(readFileSync(new URL('../tests/fixtures/phase2/replay.json', import.meta.url)));
+    summary.unity = summarizeEditor(run.editor, replay.targets.unity);
+  }
+  console.log(JSON.stringify(summary, null, 2));
+}
