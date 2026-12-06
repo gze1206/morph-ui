@@ -106,7 +106,7 @@ func _replay(viewport: SubViewport, tree: Control, loader: RefCounted, state: Di
 				var observed: Variant = null
 				if control != null:
 					if expected.field == "text": observed = control.text
-				var ok := observed == expected.value
+				var ok: bool = observed == expected.value
 				if expected.field == "image":
 					ok = ImageCheck.new().matches(control, expected.value, assets)
 					observed = expected.value if ok else "image mismatch"
