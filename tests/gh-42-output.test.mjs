@@ -33,3 +33,18 @@ test('GH-42 AC-4 fixture covers null, default and fractional values', () => {
     assert.ok(!Object.hasOwn(doc.root.style, 'clip'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('GH-42 AC-4 standard assembly works on .NET 10 host', t => {
+  const runtimes = spawnSync('dotnet', ['--list-runtimes'], { encoding: 'utf8' });
+  if (!/^Microsoft\.NETCore\.App 10\./m.test(runtimes.stdout)) return t.skip('.NET 10 runtime is not installed');
+  const dir = mkdtempSync(join(tmpdir(), 'morph-gh42-host-'));
+  try {
+    for (const [runner, core] of [['net11.0', 'net11.0'], ['net10.0', 'netstandard2.1']]) {
+      const result = spawnSync('dotnet', ['run', '--project', 'tests/MultitargetFixture', `-p:RunnerTarget=${runner}`, `-p:CoreTarget=${core}`, '--', join(dir, runner)], { encoding: 'utf8', timeout: 120000 });
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+    }
+    assert.equal(readFileSync(join(dir, 'net10.0.host'), 'utf8'), '10');
+    assert.match(readFileSync(join(dir, 'net10.0.tfm'), 'utf8'), /\.NETStandard,Version=v2\.1/);
+    for (const suffix of ['', '.edge']) assert.deepEqual(readFileSync(join(dir, 'net11.0' + suffix)), readFileSync(join(dir, 'net10.0' + suffix)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
