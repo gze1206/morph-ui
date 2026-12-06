@@ -548,3 +548,24 @@ let ``GH-46 AC-1 invalid replacement preserves active document and disposal ends
     (instance :?> IDisposable).Dispose()
     let error = Assert.Throws<System.Reflection.TargetInvocationException>(fun () -> replace.Invoke(instance, [| box original |]) |> ignore)
     Assert.IsType<ObjectDisposedException>(error.InnerException) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-2 instances isolate state and disposed instances reject reads`` () =
+    let backendType = typeof<Morph.Core.Document>.Assembly.GetType("Morph.Core.Backend.MemoryBackend")
+    let flags = System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic
+    let backend = Activator.CreateInstance(backendType)
+    let doc = document "isolation" 100. 80. (panel 100. 80. [])
+    let first = backendType.GetMethod("Create", flags).Invoke(backend, [| box doc |])
+    let second = backendType.GetMethod("Create", flags).Invoke(backend, [| box doc |])
+    let instanceType = first.GetType()
+    let setState = instanceType.GetMethod("SetState", flags)
+    let getState = instanceType.GetMethod("GetState", flags)
+    Assert.NotNull(setState)
+    Assert.NotNull(getState)
+    setState.Invoke(first, [| box "score"; box "42" |]) |> ignore
+    Assert.Equal("42", getState.Invoke(first, [| box "score" |]) :?> string)
+    Assert.Null(getState.Invoke(second, [| box "score" |]))
+    (first :?> IDisposable).Dispose()
+    let error = Assert.Throws<System.Reflection.TargetInvocationException>(fun () -> getState.Invoke(first, [| box "score" |]) |> ignore)
+    Assert.IsType<ObjectDisposedException>(error.InnerException) |> ignore
+    (second :?> IDisposable).Dispose()
