@@ -49,10 +49,17 @@ function snapshot(document, textEnabled) {
 }
 
 export function createCanvasBackend(document, { context, required = [], text } = {}) {
-  if (text !== undefined && (!text || typeof text.fontId !== 'string' || !text.fontId || !text.host || ['status', 'measure', 'draw'].some(name => typeof text.host[name] !== 'function') || (text.fallbackFontId !== undefined && (typeof text.fallbackFontId !== 'string' || !text.fallbackFontId)) || (text.scale !== undefined && (!Number.isFinite(text.scale) || text.scale <= 0)))) {
-    return failure('invalid-host', 'text', 'A text host, font ID and positive finite scale are required.');
-  }
-  const textOptions = text === undefined ? null : { host: text.host, fontId: text.fontId, fallbackFontId: text.fallbackFontId, scale: text.scale ?? 1 };
+  let textOptions = null;
+  try {
+    if (text !== undefined) {
+      if (!text) return failure('invalid-host', 'text', 'A text host, font ID and positive finite scale are required.');
+      const { host, fontId, fallbackFontId, scale } = text;
+      if (typeof fontId !== 'string' || !fontId || !host || ['status', 'measure', 'draw'].some(name => typeof host[name] !== 'function') || (fallbackFontId !== undefined && (typeof fallbackFontId !== 'string' || !fallbackFontId)) || (scale !== undefined && (!Number.isFinite(scale) || scale <= 0))) {
+        return failure('invalid-host', 'text', 'A text host, font ID and positive finite scale are required.');
+      }
+      textOptions = { host, fontId, fallbackFontId, scale: scale ?? 1 };
+    }
+  } catch (error) { return failure('invalid-host', 'text', errorCause(error)); }
   const candidate = snapshot(document, textOptions !== null);
   if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
