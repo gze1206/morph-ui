@@ -920,3 +920,19 @@ let ``GH-46 AC-3 shared phase two fixtures match recorded absolute geometry and 
                     if style.TryGetProperty("imageSlice", &slice) then
                         let values = slice.EnumerateArray() |> Seq.map (fun value -> value.GetDouble()) |> Seq.toArray
                         Assert.True((values = actual.ImageSlice))
+
+[<Fact>]
+let ``GH-46 AC-2 node handles are indexed and scoped to instance generation`` () =
+    let doc = document "node-index" 100. 80. (panel 100. 80. [label 10. 10. "text" |> named "caption"])
+    use first = Morph.Core.Backend.MemoryBackend().Create(doc)
+    use second = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let nodeId = doc.root.children.Head.id
+    let key = first.ResolveNode(nodeId)
+    Assert.Equal(nodeId, first.GetNode(key).id)
+    Assert.Throws<ArgumentException>(fun () -> second.GetNode(key) |> ignore) |> ignore
+    Assert.Throws<ArgumentException>(fun () -> first.ResolveNode("unknown") |> ignore) |> ignore
+    Assert.False(first.Replace({ doc with version = 999 }))
+    Assert.Equal(nodeId, first.GetNode(key).id)
+    Assert.True(first.Replace(doc))
+    Assert.Throws<ArgumentException>(fun () -> first.GetNode(key) |> ignore) |> ignore
+    Assert.Equal(nodeId, first.GetNode(first.ResolveNode(nodeId)).id)
