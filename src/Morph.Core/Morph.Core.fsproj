@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Morph.Core.Tests" />
+    <InternalsVisibleTo Include="Morph.Backend.Standard.Tests" />
     <InternalsVisibleTo Include="Morph.Backend.Probe" />
   </ItemGroup>
 

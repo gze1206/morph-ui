@@ -54,7 +54,7 @@ if (!hasSdk) {
   record('.NET SDK', 'FAIL', reason ? `${sdkRequired}\n    ${reason}` : sdkRequired);
 }
 
-for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
+for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backend.Standard.Tests']) {
   if (hasSdk) run(project, 'dotnet', ['test', `tests/${project}`, '--disable-build-servers']);
   else record(project, 'SKIP', sdkRequired);
 }

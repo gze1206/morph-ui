@@ -5,6 +5,7 @@
     <AssemblyName>Morph.Backend.Standard.Tests</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="TargetTests.fs" />
     <Compile Include="../Morph.Core.Tests/BackendServicesTests.fs" Link="BackendServicesTests.fs" />
   </ItemGroup>
   <ItemGroup>
