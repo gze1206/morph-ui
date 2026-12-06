@@ -499,3 +499,13 @@ let ``inventory clip retains expanded frames when grid fits`` () =
         let x = grid.layout.x + slot.layout.x + frame.layout.x
         let y = grid.layout.y + slot.layout.y + frame.layout.y
         Assert.True(x >= 0. && y >= 0. && x + frame.layout.width <= viewport.layout.width && y + frame.layout.height <= viewport.layout.height)
+
+[<Fact>]
+let ``GH-28 AC-1 semantic binding analysis reports key id and property`` () =
+    let node = label 10. 5. "" |> named "label" |> bindText "{a} {b} {a}" |> bindWidth "a" |> bindVisible "" |> bindImage "art"
+    let ir = Morph.Core.SemanticIr.normalize "binding" 100. 80. (panel 100. 80. [node])
+    let moduleType = typeof<Morph.Core.SemanticIr.SemanticDocument>.Assembly.GetType("Morph.Core.SemanticIr")
+    let methodInfo = moduleType.GetMethod("analyzeBindings", System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(methodInfo)
+    let result = methodInfo.Invoke(null, [|box ir|]) :?> (string * string * string) list
+    Assert.Equal<(string * string * string)>([|("a", "binding/i0/nlabel", "text"); ("b", "binding/i0/nlabel", "text"); ("a", "binding/i0/nlabel", "width"); ("", "binding/i0/nlabel", "visible"); ("art", "binding/i0/nlabel", "image")|], result |> List.toArray)
