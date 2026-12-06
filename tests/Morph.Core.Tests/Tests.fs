@@ -760,3 +760,17 @@ let ``GH-46 AC-1 render callback cannot reenter and failure restores instance`` 
     Assert.Throws<InvalidOperationException>(fun () -> instance.SubmitFrame(sink)) |> ignore
     instance.SetState("score", "after")
     Assert.Equal("after", instance.GetState("score"))
+
+[<Fact>]
+let ``GH-46 AC-3 inventory image binding updates and falls back`` () =
+    let path = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "inventory", "24-6.json")
+    let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+    use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+    let image () =
+        instance.SnapshotFrame()
+        |> Array.find (fun node -> node.Id = "inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon")
+        |> fun node -> node.Image
+    instance.SetState("slotIcon0", "../games/assets/items/sword.png")
+    Assert.Equal("../games/assets/items/sword.png", image ())
+    instance.SetState("slotIcon0", "")
+    Assert.Null(image ())
