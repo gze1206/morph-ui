@@ -34,3 +34,30 @@ test('GH-46 AC-10 Canvas lifecycle rejects invalid creation and replacement', ()
   instance.dispose();
   assert.throws(() => instance.getState('gold'), /disposed/i);
 });
+
+test('GH-46 AC-10 Canvas paints in order with inherited clip and visibility', () => {
+  const calls = [];
+  const context = {
+    save() { calls.push(['save']); }, restore() { calls.push(['restore']); },
+    clearRect(...rect) { calls.push(['clear', ...rect]); },
+    beginPath() {}, rect(...rect) { calls.push(['clip-rect', ...rect]); }, clip() {},
+    fillRect(...rect) { calls.push(['fill', this.fillStyle, ...rect]); },
+  };
+  const source = document();
+  source.root.style = { background: '#112233', clip: true };
+  source.root.layout = { x: 3, y: 4, width: 30, height: 30 };
+  source.root.children = [{ id: 'child', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { background: '#ff000080' }, bind: { visible: 'open' }, children: [] }];
+  const created = createCanvasBackend(source, { context, required: ['render'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  assert.deepEqual(instance.render(), { ok: true });
+  assert.deepEqual(calls.filter(call => call[0] === 'fill'), [
+    ['fill', '#112233', 3, 4, 30, 30], ['fill', '#ff000080', 8, 10, 40, 20],
+  ]);
+  assert.ok(calls.some(call => JSON.stringify(call) === JSON.stringify(['clip-rect', 3, 4, 30, 30])));
+  calls.length = 0;
+  instance.setState('open', 'false');
+  instance.render();
+  assert.deepEqual(calls.filter(call => call[0] === 'fill'), [['fill', '#112233', 3, 4, 30, 30]]);
+  instance.dispose();
+});
