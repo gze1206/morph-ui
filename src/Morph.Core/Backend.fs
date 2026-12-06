@@ -24,6 +24,21 @@ module internal Validation =
         && finite document.viewport.width && document.viewport.width > 0.
         && finite document.viewport.height && document.viewport.height > 0.
         && present document.root && document.root.kind = "panel" && node document.root
+// UIL records are mutable from C#; instance snapshots must not alias caller data.
+module internal Snapshot =
+    let copyOptional (value: 'a) (copy: 'a -> 'a) =
+        if obj.ReferenceEquals(value, null) then value else copy value
+    let rec node (item: Node) =
+        { item with
+            layout = { item.layout with x = item.layout.x }
+            style = copyOptional item.style (fun style ->
+                { style with imageSlice = if isNull style.imageSlice then null else Array.copy style.imageSlice })
+            events = copyOptional item.events (fun events -> { events with click = events.click })
+            grid = copyOptional item.grid (fun grid -> { grid with columns = grid.columns })
+            bind = copyOptional item.bind (fun binding -> { binding with text = binding.text })
+            children = List.map node item.children }
+    let document (item: Document) =
+        { item with viewport = { item.viewport with width = item.viewport.width }; root = node item.root }
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
 type internal StateKey =
@@ -38,7 +53,7 @@ type internal MemoryInstance(initial: Document) =
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
     let mutable values: string array = Array.empty
     let mutable generation = 0L
-    let mutable active = initial
+    let mutable active = Snapshot.document initial
     let mutable disposed = false
     let check () =
         if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
@@ -48,7 +63,7 @@ type internal MemoryInstance(initial: Document) =
             invalidArg "key" "State key is stale or belongs to another instance."
     member _.Document =
         check ()
-        active
+        Snapshot.document active
     member _.ResolveKey(key: string) =
         check ()
         if isNull key then nullArg "key"
@@ -78,7 +93,7 @@ type internal MemoryInstance(initial: Document) =
         check ()
         if not (Validation.valid document) then false
         else
-            active <- document
+            active <- Snapshot.document document
             generation <- generation + 1L
             true
     interface IDisposable with
