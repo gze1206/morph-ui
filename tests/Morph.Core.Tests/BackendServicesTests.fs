@@ -504,3 +504,23 @@ let ``GH-46 AC-5 empty explicit font fallback is rejected`` () =
     let host = TextHost()
     let policy = { FontId = "primary"; Scale = 1.; WrapWidth = 40. }
     Assert.Throws<ArgumentException>(fun () -> TextSession(host, policy, fallbackFontId = "") |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-5 frame text uses host font scale and wrap policy`` () =
+    let label = Morph.Core.UI.label 40. 20. "" |> Morph.Core.UI.named "caption" |> Morph.Core.UI.bindText "Gold {gold}"
+    let doc = Morph.Core.UI.document "text-frame" 100. 80. (Morph.Core.UI.panel 100. 80. [label])
+    use instance = MemoryBackend().Create(doc)
+    instance.SetState("gold", "7")
+    let sink = MemoryRenderSink()
+    instance.SubmitFrame(sink :> IRenderSink)
+    let caption = sink.Snapshot()[1]
+    let host = TextHost()
+    host.Status <- FontReady
+    let policy = { FontId = "ui"; Scale = 1.5; WrapWidth = caption.Width }
+    let text = instance.CreateTextSession(host, policy)
+    let prepared = text.Prepare(caption.Text) |> Result.defaultWith (fun error -> failwith error.Code)
+    text.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    let drawnPolicy, drawnText, drawnSize = host.Draws[0]
+    Assert.Equal("Gold 7", drawnText)
+    Assert.Equal(policy, drawnPolicy)
+    Assert.Equal(prepared.Size, drawnSize)
