@@ -1,0 +1,13 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+WARNING: UIL event 'click' is unsupported on node 'example/panel-click'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_document (res://uil_loader.gd:196)
+       [3] _verify_fixtures (res://tests/test_uil_v1.gd:28)
+       [4] _run (res://tests/test_uil_v1.gd:9)
+UIL event: inventory.open (example/open)
+UIL event:  (example/empty-click)
+GH-1 AC-3 Godot UIL v1: 18 shared cases passed

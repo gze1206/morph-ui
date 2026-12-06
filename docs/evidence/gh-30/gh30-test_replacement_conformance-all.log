@@ -1,0 +1,90 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+WARNING: UIL event 'hover' is unsupported on node 'missing'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_document (res://uil_loader.gd:196)
+       [3] save_scene (res://addons/morph_uil_scene/scene_exporter.gd:12)
+       [4] _run (res://tests/test_replacement_conformance.gd:40)
+WARNING: UIL image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _add_image (res://uil_loader.gd:407)
+       [1] _make (res://uil_loader.gd:336)
+       [2] _load_document (res://uil_loader.gd:217)
+       [3] load_document (res://uil_loader.gd:196)
+       [4] save_scene (res://addons/morph_uil_scene/scene_exporter.gd:12)
+       [5] _run (res://tests/test_replacement_conformance.gd:40)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] _register_binding (res://uil_loader.gd:116)
+       [3] bind_scene (res://uil_loader.gd:156)
+       [4] _run (res://tests/test_replacement_conformance.gd:50)
+UIL event: new.open (open)
+UIL event: new.open (open)
+UIL event: new.open (open)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _run (res://tests/test_replacement_conformance.gd:73)
+17:44:34 | 20.24 ms
+UIL event: old.open (open)
+WARNING: UIL event 'hover' is unsupported on node 'missing'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_document (res://uil_loader.gd:196)
+       [3] reload (res://main.gd:55)
+       [4] _run (res://tests/test_replacement_conformance.gd:98)
+WARNING: UIL image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _add_image (res://uil_loader.gd:407)
+       [1] _make (res://uil_loader.gd:336)
+       [2] _load_document (res://uil_loader.gd:217)
+       [3] load_document (res://uil_loader.gd:196)
+       [4] reload (res://main.gd:55)
+       [5] _run (res://tests/test_replacement_conformance.gd:98)
+17:44:34 | 16.21 ms
+ERROR: UIL error: Root must be a panel
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] reload (res://main.gd:57)
+       [1] _run (res://tests/test_replacement_conformance.gd:111)
+ERROR: UIL error: Invalid node fields
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] reload (res://main.gd:57)
+       [1] _run (res://tests/test_replacement_conformance.gd:118)
+ERROR: UIL error: Invalid node fields
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] reload (res://main.gd:57)
+       [1] _run (res://tests/test_replacement_conformance.gd:118)
+ERROR: UIL error: Invalid event
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] reload (res://main.gd:57)
+       [1] _run (res://tests/test_replacement_conformance.gd:118)
+WARNING: UIL bound image could not be loaded: uil-fixture-missing.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _run (res://tests/test_replacement_conformance.gd:121)
+UIL event: new.open (open)
+UIL event: new.open (open)
+UIL event: new.open (open)
+GH-4 AC-1: saved scene, replacement, merged state and rejected candidate passed
+GH-4 AC-2: listeners, trees and textures released
+GH-4 AC-3: image fallbacks, clipped input and unsupported event diagnostic passed

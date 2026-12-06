@@ -1,0 +1,85 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+WARNING: UIL bound image could not be loaded: unregistered.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _compare_trees (res://tests/test_binary_uil.gd:90)
+       [4] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [5] _run (res://tests/test_binary_uil.gd:24)
+WARNING: UIL bound image could not be loaded: unregistered.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _compare_trees (res://tests/test_binary_uil.gd:91)
+       [4] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [5] _run (res://tests/test_binary_uil.gd:24)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+WARNING: UIL event 'click' is unsupported on node 'example/panel-click'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_document (res://uil_loader.gd:196)
+       [3] _compare_trees (res://tests/test_binary_uil.gd:78)
+       [4] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [5] _run (res://tests/test_binary_uil.gd:24)
+WARNING: UIL event 'click' is unsupported on node 'example/panel-click'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_binary_document (res://uil_loader.gd:199)
+       [3] build (res://binary/uil_binary.gd:193)
+       [4] _compare_trees (res://tests/test_binary_uil.gd:79)
+       [5] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [6] _run (res://tests/test_binary_uil.gd:24)
+UIL event: inventory.open (example/open)
+UIL event: inventory.open (example/open)
+WARNING: UIL bound image could not be loaded: unregistered.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _compare_trees (res://tests/test_binary_uil.gd:90)
+       [4] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [5] _run (res://tests/test_binary_uil.gd:24)
+WARNING: UIL bound image could not be loaded: unregistered.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _apply_image_binding (res://uil_loader.gd:90)
+       [1] _apply_binding (res://uil_loader.gd:53)
+       [2] set_state (res://uil_loader.gd:37)
+       [3] _compare_trees (res://tests/test_binary_uil.gd:91)
+       [4] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [5] _run (res://tests/test_binary_uil.gd:24)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+UIL event: sort:name (inventory/i0/npopup/nsort-options/nsort-0)
+WARNING: UIL event 'click' is unsupported on node 'example/panel-click'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_document (res://uil_loader.gd:196)
+       [3] _compare_trees (res://tests/test_binary_uil.gd:78)
+       [4] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [5] _run (res://tests/test_binary_uil.gd:24)
+WARNING: UIL event 'click' is unsupported on node 'example/panel-click'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_binary_document (res://uil_loader.gd:199)
+       [3] build (res://binary/uil_binary.gd:193)
+       [4] _compare_trees (res://tests/test_binary_uil.gd:79)
+       [5] _verify_equivalence (res://tests/test_binary_uil.gd:67)
+       [6] _run (res://tests/test_binary_uil.gd:24)
+UIL event: inventory.open (example/open)
+UIL event: inventory.open (example/open)
+GH-9 AC-1: binary round trip, original and atlas passed
