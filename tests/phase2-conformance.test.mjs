@@ -64,3 +64,61 @@ test('GH-25 AC-1: common UIL cases preserve layout, hierarchy and visual declara
     }
   }
 });
+
+test('GH-25 AC-2: replay inputs and target observations resolve against common UIL', () => {
+  const { cases } = readFixture('phase2/cases.json');
+  const documents = loadCaseDocuments(cases);
+  const { sequences, targets } = readFixture('phase2/replay.json');
+  assert.deepEqual(Object.keys(targets).sort(), ['godot', 'threejs', 'unity']);
+  assert.equal(targets.godot.replay, 'runtime');
+  assert.equal(targets.threejs.replay, 'runtime');
+  assert.equal(targets.unity.replay, 'editor-import');
+  const methods = new Set();
+  const startCases = new Set();
+
+  for (const { initial, steps } of sequences) {
+    let active = initial;
+    startCases.add(initial);
+    for (const { action, case: candidate, point, expect } of steps) {
+      methods.add(action);
+      if (action === 'replace') {
+        assert.ok(documents.has(candidate), `Unknown replacement ${candidate}`);
+        assert.equal(typeof expect.accepted, 'boolean');
+        if (expect.accepted) active = candidate;
+        else assert.equal(expect.active, active, 'Rejected replacement must leave active case intact');
+      }
+      const doc = documents.get(active);
+      assert.ok(doc, `Unknown active case ${active}`);
+      const nodes = indexNodes(doc.root);
+      if (action === 'click') {
+        assert.equal(point.length, 2);
+        assert.ok(point.every(Number.isFinite));
+        assert.ok(point[0] >= 0 && point[0] < doc.viewport.width);
+        assert.ok(point[1] >= 0 && point[1] < doc.viewport.height);
+        assert.ok(Array.isArray(expect.events));
+        for (const { id, event } of expect.events) {
+          assert.equal(nodes.get(id)?.node.events?.click, event, id);
+        }
+      }
+      for (const observation of expect.bindings ?? []) {
+        assert.equal(typeof nodes.get(observation.id)?.node.bind?.[observation.field], 'string', observation.id);
+        assert.ok(Object.hasOwn(observation, 'value'));
+      }
+      if (action === 'focus') {
+        assert.equal(nodes.get(expect.godot)?.node.kind, 'button');
+        assert.equal(expect.threejs, 'host-after');
+      }
+    }
+  }
+  assert.deepEqual([...startCases].sort(), ['hud', 'inventory-100', 'inventory-24', 'replacement-before', 'wrappers']);
+  assert.deepEqual([...methods].sort(), ['click', 'focus', 'replace', 'state']);
+
+  for (const field of ['declarations', 'diagnostics']) {
+    assert.ok(targets.unity[field].length > 0, `Unity must name ${field}`);
+    for (const expected of targets.unity[field]) {
+      const node = indexNodes(documents.get(expected.case).root).get(expected.id)?.node;
+      const [group, key] = expected.field.split('.');
+      assert.deepEqual(node?.[group]?.[key], expected.value, expected.id);
+    }
+  }
+});
