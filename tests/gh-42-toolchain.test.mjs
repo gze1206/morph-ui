@@ -40,3 +40,9 @@ test('GH-42 AC-8 rejects commented or unrelated setup inputs', async () => {
   const unrelated = ci.replace("node-version: '22.14.0'", "# node-version: '22.14.0'");
   assert.notDeepEqual(checkVersions(mise, global, unrelated), []);
 });
+
+test('GH-42 AC-8 rejects a version under another step key', async () => {
+  const { checkVersions } = await import('../tools/check-tool-versions.mjs');
+  const ci = read('.github/workflows/verify.yml').replace("node-version: '22.14.0'", "unrelated: true\n        env:\n          node-version: '22.14.0'");
+  assert.notDeepEqual(checkVersions(read('mise.toml'), read('global.json'), ci), []);
+});
