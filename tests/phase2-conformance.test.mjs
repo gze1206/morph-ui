@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveBinding } from '../runtimes/threejs/bindings.js';
@@ -11,6 +11,8 @@ import { Raycaster, Vector3 } from '../runtimes/threejs/vendor/three.module.min.
 
 const fixtureRoot = new URL('./fixtures/', import.meta.url);
 const readFixture = (path) => JSON.parse(readFileSync(new URL(path, fixtureRoot), 'utf8'));
+const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+const missingImage = 'uil-fixture-missing.png';
 
 function loadCaseDocuments(cases) {
   const documents = new Map();
@@ -114,17 +116,30 @@ function replayHit(document, state, [x, y]) {
   }
 }
 
-function expectedImage(node, reference) {
-  const path = reference === 'uil-fixture-missing.png' ? node.style?.image ?? null : reference;
+function assertInside(root, target, message) {
+  const fromRoot = relative(root, target);
+  assert.ok(fromRoot && !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`), message);
+}
+
+function expectedImage(node, reference, assetRoot) {
+  const path = reference === missingImage ? node.style?.image ?? null : reference;
   if (path === null) return null;
-  const relative = path.replace(/^\.\.\/games\/assets\//, '');
-  assert.match(relative, /^(?:[a-z0-9_-]+\/)+[a-z0-9_-]+\.png$/i, `Invalid replay asset ${path}`);
-  const url = new URL(`../games/assets/${relative}`, import.meta.url);
-  assert.ok(statSync(url, { throwIfNoEntry: false })?.isFile(), `Missing replay asset ${path}`);
+  const relativePath = path.replace(/^\.\.\/games\/assets\//, '');
+  assert.match(relativePath, /^(?:[a-z0-9_-]+\/)+[a-z0-9_-]+\.png$/i, `Invalid replay asset ${path}`);
+  const file = join(assetRoot, relativePath);
+  assert.ok(lstatSync(file, { throwIfNoEntry: false }), `Missing replay asset ${path}`);
+  const resolved = realpathSync.native(file);
+  assertInside(assetRoot, resolved, `Replay asset escapes asset root: ${path}`);
+  assert.ok(statSync(resolved).isFile(), `Replay asset is not a file: ${path}`);
   return path;
 }
 
-function assertReplay({ sequences, targets }, documents) {
+function assertReplay({ sequences, targets }, documents, repository = repositoryRoot) {
+  const root = realpathSync.native(repository);
+  const assetRoot = realpathSync.native(join(root, 'games', 'assets'));
+  assertInside(root, assetRoot, 'Asset root escapes repository');
+  assert.equal(lstatSync(join(assetRoot, missingImage), { throwIfNoEntry: false }), undefined,
+    'Missing-image sentinel must stay absent');
   assert.deepEqual(Object.keys(targets).sort(), ['godot', 'threejs', 'unity']);
   assert.deepEqual(targets.godot, {
     replay: 'runtime', focus: 'clicked-control', eventChannel: 'uil_event',
@@ -143,6 +158,7 @@ function assertReplay({ sequences, targets }, documents) {
     sequenceIds.add(id);
     let active = initial;
     let state = {};
+    let precedingHit;
     startCases.add(initial);
     for (const { action, case: candidate, patch, point, expect } of steps) {
       methods.add(action);
@@ -165,26 +181,40 @@ function assertReplay({ sequences, targets }, documents) {
       assert.ok(doc, `Unknown active case ${active}`);
       if (!nodesByCase.has(active)) nodesByCase.set(active, indexNodes(doc.root));
       const nodes = nodesByCase.get(active);
+      const bindings = expect.bindings ?? [];
+      if (action === 'state') {
+        for (const { node } of nodes.values()) {
+          const key = node.bind?.image;
+          if (key != null && Object.hasOwn(patch, key)) {
+            assert.ok(bindings.some(({ id, field }) => id === node.id && field === 'image'),
+              `Missing image observation for ${node.id} after patching ${key}`);
+          }
+        }
+      }
+      let hit = [];
       if (action === 'click') {
         assert.equal(point.length, 2);
         assert.ok(point.every(Number.isFinite));
         assert.ok(point[0] >= 0 && point[0] < doc.viewport.width);
         assert.ok(point[1] >= 0 && point[1] < doc.viewport.height);
-        assert.deepEqual(replayHit(doc, state, point), expect.events, `${id} click hit at ${point}`);
+        hit = replayHit(doc, state, point);
+        assert.deepEqual(hit, expect.events, `${id} click hit at ${point}`);
       }
-      for (const observation of expect.bindings ?? []) {
+      for (const observation of bindings) {
         const node = nodes.get(observation.id)?.node;
         assert.equal(typeof node?.bind?.[observation.field], 'string', observation.id);
         assert.ok(Object.hasOwn(observation, 'value'));
         const bound = resolveBinding(node, state)[observation.field];
         const isImage = observation.field === 'image';
-        const value = isImage ? expectedImage(node, bound) : bound;
+        const value = isImage ? expectedImage(node, bound, assetRoot) : bound;
         assert.deepEqual(value, observation.value, `${observation.id} ${observation.field} binding`);
       }
       if (action === 'focus') {
+        assert.equal(expect.godot, precedingHit, 'Godot focus must match preceding click');
         assert.equal(nodes.get(expect.godot)?.node.kind, 'button');
         assert.equal(expect.threejs, 'host-after');
       }
+      precedingHit = hit[0]?.id;
     }
   }
   assert.deepEqual([...startCases].sort(), ['hud', 'inventory-100', 'inventory-24', 'replacement-before', 'wrappers']);
@@ -237,7 +267,6 @@ test('GH-25 AC-2: requires an observation for an image patched by state', () => 
   delete imageStep.expect.bindings;
   imageStep.patch.art = 'ui/absent.png';
   assert.throws(() => assertReplay(invalidImage, documents), /Missing image observation/);
-
 });
 
 test('GH-25 AC-2: rejects a present fallback sentinel and assets outside the asset root', async (t) => {
