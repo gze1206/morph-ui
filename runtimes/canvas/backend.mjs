@@ -5,6 +5,7 @@ const failure = (code, field, cause, nodeId = null) => ({
   ok: false,
   diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
+const errorCause = error => String(error?.message ?? error);
 
 function validate(document) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -35,14 +36,14 @@ function validate(document) {
     if (issue) return issue;
     return null;
   } catch (error) {
-    return failure('invalid-document', 'document', String(error.message));
+    return failure('invalid-document', 'document', errorCause(error));
   }
 }
 
 function snapshot(document) {
   let copy;
   try { copy = structuredClone(document); }
-  catch (error) { return failure('invalid-document', 'document', String(error.message)); }
+  catch (error) { return failure('invalid-document', 'document', errorCause(error)); }
   const problem = validate(copy);
   return problem || { ok: true, document: copy };
 }
@@ -119,7 +120,7 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
         } finally { context.restore(); }
         return { ok: true };
       } catch (error) {
-        return failure('render-failed', 'context', String(error.message));
+        return failure('render-failed', 'context', errorCause(error));
       } finally { busy = false; }
     },
     clickAt(x, y) {
