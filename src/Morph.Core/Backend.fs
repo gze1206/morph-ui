@@ -10,9 +10,17 @@ module internal Validation =
         let present value = not (obj.ReferenceEquals(value, null))
         let finite value = Double.IsFinite value
         let ids = System.Collections.Generic.HashSet<string>()
+        let validColor (value: string) =
+            isNull value ||
+            ((value.Length = 7 || value.Length = 9) && value[0] = '#' &&
+                value.AsSpan(1).ToString() |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
         let validStyle (style: Style) =
-            not (present style) || isNull style.imageSlice ||
-            (style.imageSlice.Length = 4 && style.imageSlice |> Array.forall (fun n -> finite n && n >= 0. && n <= float Int32.MaxValue && Math.Floor(n) = n))
+            not (present style) ||
+            (validColor style.background && validColor style.color && validColor style.imageTint
+             && (isNull style.textAlign || List.contains style.textAlign ["left"; "center"; "right"])
+             && (isNull style.verticalAlign || List.contains style.verticalAlign ["top"; "middle"; "bottom"])
+             && (not style.fontSize.HasValue || (finite style.fontSize.Value && style.fontSize.Value > 0.))
+             && (isNull style.imageSlice || (style.imageSlice.Length = 4 && style.imageSlice |> Array.forall (fun n -> finite n && n >= 0. && n <= float Int32.MaxValue && Math.Floor(n) = n))))
         let rec node (item: Node) =
             present item && present item.layout && present item.children
             && not (String.IsNullOrWhiteSpace item.id) && ids.Add item.id
