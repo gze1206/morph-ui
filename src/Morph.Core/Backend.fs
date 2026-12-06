@@ -163,6 +163,7 @@ type internal MemoryRenderSink() =
     let commands = System.Collections.Generic.List<DrawCommand>()
     interface IRenderSink with
         member _.Submit(batch: ReadOnlySpan<DrawCommand>) =
+            commands.Clear()
             for i = 0 to batch.Length - 1 do
                 commands.Add(batch[i])
     member _.Snapshot() = commands.ToArray()
