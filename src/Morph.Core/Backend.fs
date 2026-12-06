@@ -10,12 +10,16 @@ module internal Validation =
         let present value = not (obj.ReferenceEquals(value, null))
         let finite value = Double.IsFinite value
         let ids = System.Collections.Generic.HashSet<string>()
+        let validStyle (style: Style) =
+            not (present style) || isNull style.imageSlice ||
+            (style.imageSlice.Length = 4 && style.imageSlice |> Array.forall (fun n -> finite n && n >= 0. && n <= float Int32.MaxValue && Math.Floor(n) = n))
         let rec node (item: Node) =
             present item && present item.layout && present item.children
             && not (String.IsNullOrWhiteSpace item.id) && ids.Add item.id
             && List.contains item.kind ["panel"; "grid"; "label"; "button"; "icon"]
             && (item.kind <> "label" && item.kind <> "button" || not (isNull item.text))
             && (item.kind <> "icon" || not (isNull item.icon))
+            && validStyle item.style
             && finite item.layout.x && finite item.layout.y
             && finite item.layout.width && item.layout.width >= 0.
             && finite item.layout.height && item.layout.height >= 0.
