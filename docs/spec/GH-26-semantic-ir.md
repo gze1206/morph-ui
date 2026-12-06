@@ -1,7 +1,7 @@
 ---
 issue: GH-26
 title: 의미 IR에서 UIL v1로 내리는 기준 경로
-status: in-progress
+status: done
 decisions: [0001]
 ---
 
