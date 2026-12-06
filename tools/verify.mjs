@@ -54,7 +54,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests']) {
   else record(project, 'SKIP', sdkRequired);
 }
 
-run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js']);
+run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
 if (hasSdk) {
   const playgroundTests = testFiles('playground', '.test.js').map(name => `playground/${name}`);
@@ -114,3 +114,4 @@ for (const { name, status, detail } of results) {
   console.log(`${status} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 if (results.some(({ status }) => status === 'FAIL')) process.exitCode = 1;
+
