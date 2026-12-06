@@ -4,6 +4,8 @@ open System
 open System.IO
 open System.Text.Json
 open System.Globalization
+open System.ComponentModel
+open System.Runtime.InteropServices
 open System.Xml.Linq
 open Xunit
 
@@ -15,7 +17,7 @@ let fixture name = File.ReadAllText(fixturePath name)
 [<InlineData("hud")>]
 [<InlineData("wire")>]
 [<InlineData("3")>]
-let ``GH-7 AC-3 optional diagnostics preserve the original outputs`` name =
+let ``GH-7 AC-3 and GH-20 AC-3 optional diagnostics preserve the original outputs`` name =
     let input =
         if name = "3" then fixturePath "3.json"
         else Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "uil-v1", name + ".json")
@@ -29,6 +31,8 @@ let ``GH-7 AC-3 optional diagnostics preserve the original outputs`` name =
         Assert.Equal(0, Program.main args)
         let original = outputs |> Array.map File.ReadAllBytes
         Assert.False(File.Exists diagnostics)
+        Assert.Equal(0, Program.main (Array.append args [| diagnostics |]))
+        File.Copy(input, diagnostics, overwrite = true)
         Assert.Equal(0, Program.main (Array.append args [| diagnostics |]))
         Array.iter2 (fun path (bytes: byte array) -> Assert.Equal<byte>(bytes, File.ReadAllBytes path)) outputs original
         use json = JsonDocument.Parse(File.ReadAllText diagnostics)
@@ -45,6 +49,58 @@ let ``GH-7 AC-3 optional diagnostics preserve the original outputs`` name =
         Assert.Equal<(string * string) list>(expected, observed)
     finally
         directory.Delete(true)
+
+[<DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern bool private createWindowsHardLink(string linkPath, string targetPath, nativeint reserved)
+
+[<DllImport("libc", EntryPoint = "link", SetLastError = true)>]
+extern int private createUnixHardLink(string targetPath, string linkPath)
+
+let private createHardLink linkPath targetPath =
+    let succeeded =
+        if OperatingSystem.IsWindows() then createWindowsHardLink(linkPath, targetPath, 0n)
+        else createUnixHardLink(targetPath, linkPath) = 0
+    if not succeeded then raise (Win32Exception(Marshal.GetLastPInvokeError()))
+
+let private withDiagnosticAlias targetIndex symbolic verify =
+    let directory = Directory.CreateTempSubdirectory()
+    try
+        let paths =
+            [| "input.json"; "document.uxml"; "document.uss"; "document.events.json"; "document.bindings.json" |]
+            |> Array.map (fun name -> Path.Combine(directory.FullName, name))
+        File.Copy(fixturePath "3.json", paths[0])
+        for path in paths[1..] do File.WriteAllText(path, "original output")
+        let before = paths |> Array.map File.ReadAllBytes
+        let alias = Path.Combine(directory.FullName, "document.diagnostics.json")
+        if symbolic then File.CreateSymbolicLink(alias, paths[targetIndex]) |> ignore
+        else createHardLink alias paths[targetIndex]
+        let exitCode = Program.main (Array.append paths [| alias |])
+        verify exitCode paths before
+    finally
+        directory.Delete(true)
+
+[<Theory>]
+[<InlineData(0)>]
+[<InlineData(1)>]
+[<InlineData(2)>]
+[<InlineData(3)>]
+[<InlineData(4)>]
+let ``GH-20 AC-1 rejects diagnostic aliases of the input and every existing output`` targetIndex =
+    let verify exitCode _ _ = Assert.Equal(1, exitCode)
+    withDiagnosticAlias targetIndex false verify
+    if not (OperatingSystem.IsWindows()) then withDiagnosticAlias targetIndex true verify
+
+[<Theory>]
+[<InlineData(0)>]
+[<InlineData(1)>]
+[<InlineData(2)>]
+[<InlineData(3)>]
+[<InlineData(4)>]
+let ``GH-20 AC-2 leaves the input and every existing output untouched on collision`` targetIndex =
+    let verify _ paths before =
+        Array.iter2 (fun path (bytes: byte array) -> Assert.Equal<byte>(bytes, File.ReadAllBytes path)) paths before
+    withDiagnosticAlias targetIndex false verify
+    if not (OperatingSystem.IsWindows()) then withDiagnosticAlias targetIndex true verify
 
 [<Fact>]
 let ``GH-7 AC-3 rejects a diagnostic destination that resolves to an existing argument`` () =

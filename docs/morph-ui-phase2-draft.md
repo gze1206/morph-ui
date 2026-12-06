@@ -19,7 +19,7 @@
 | F# DSL과 UIL | `UI.document`가 배치를 풀고 경로 기반 ID를 부여한다. `Node.spec`은 직렬화에서 빠진다. 따라서 확정 좌표가 같은 고정 크기와 `Hug`의 차이는 저작 트리에서 가져와야 한다. [Dsl.fs](../src/Morph.Core/Dsl.fs) · [Uil.fs](../src/Morph.Core/Uil.fs) · [UIL v1 소비 계약](uil-v1.md) |
 | Godot | JSON을 `Control` 트리로 만들고 에디터에서 씬 저장·재연결 경로를 제공한다. 아틀라스와 바이너리는 Godot 전용 검증 경로다. 기존 아틀라스 측정은 헤드리스 CPU 준비 비용을, 바이너리 측정은 수작업 대조군을 포함한 첫 그리기와 정적 메모리 등을 다룬다. 두 측정의 지표와 범위가 다르다. [Godot 런타임](../runtimes/godot/README.md) · [바이너리 실측](../runtimes/godot/binary/README.md) |
 | Three.js | `buildUil`로 객체를 만들고 `mountUil`이 렌더링과 문서 교체를 맡는다. 정적 래퍼 평탄화는 기본값이 꺼져 있다. 조건부로 투명 메시 생성을 미루며 논리 ID로 조회할 때 메시를 만든다. [객체 빌더](../runtimes/threejs/builder.js) · [Three.js 런타임](../runtimes/threejs/README.md) |
-| Unity | 에미터가 UXML·USS 및 이벤트·바인딩 선언을 출력한다. UI Toolkit 에디터는 에셋을 임포트하고 트리와 진단을 표시한다. 클릭과 바인딩의 실행은 현재 지원 범위 밖이다. 선택 진단 경로는 정규화한 문자열로 검사하므로 기존 파일의 별칭을 놓치는 경우가 남아 있다. [에미터](../src/Morph.Emit.Uxml/Program.fs) · [Unity 임포트](../runtimes/unity/README.md) |
+| Unity | 에미터가 UXML·USS 및 이벤트·바인딩 선언을 출력한다. UI Toolkit 에디터는 에셋을 임포트하고 트리와 진단을 표시한다. 클릭과 바인딩의 실행은 현재 지원 범위 밖이다. 선택 진단 경로가 입력이나 기존 출력과 같은 파일을 가리키면 에미터가 파일을 쓰기 전에 오류를 반환한다. [에미터](../src/Morph.Emit.Uxml/Program.fs) · [Unity 임포트](../runtimes/unity/README.md) |
 | 공개 플레이그라운드 | 제한된 DSL을 Worker에서 컴파일하는 정적 빌드, 등록 에셋 미리 보기, 세션 편집 및 UIL 다운로드 경로가 있다. 공개 URL과 운영 환경의 검증은 이번 로드맵의 끝에 둔다. [공개판 빌드·정책](../public-playground/README.md) |
 
 ## 접근안과 대안
