@@ -97,11 +97,23 @@ let engineBaseline () =
     let hidden = hits ()
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize({| visible = visible; hidden = hidden |}))
     0
+
+let unityBaseline () =
+    let fixture = System.IO.File.ReadAllText("tests/fixtures/uil-v1/behavior.json")
+    let document = System.Text.Json.JsonSerializer.Deserialize<Morph.Core.Document>(fixture)
+    use instance = MemoryBackend().Create(document)
+    let frame = instance.SnapshotFrame()
+    let geometry id =
+        let node = frame |> Array.find (fun node -> node.Id = id)
+        [| node.X; node.Y; node.Width; node.Height |]
+    printfn "%s" (System.Text.Json.JsonSerializer.Serialize({| button = geometry "example/open"; counter = geometry "example/counter" |}))
+    0
 [<EntryPoint>]
 let main args =
     if args = [| "--conformance" |] then conformance ()
     elif args = [| "--services-conformance" |] then serviceConformance ()
     elif args = [| "--engine-baseline" |] then engineBaseline ()
+    elif args = [| "--unity-baseline" |] then unityBaseline ()
     else
         let commands = Array.init 16 (fun index -> DrawCommand(index, float index))
         let count = 10000

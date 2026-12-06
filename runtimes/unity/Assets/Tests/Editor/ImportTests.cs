@@ -14,6 +14,45 @@ namespace MorphUI.Editor.Tests
     {
         private const string Fixtures = "Assets/MorphGenerated/Documents/";
 
+        [Serializable]
+        private sealed class MemoryBaseline
+        {
+            public float[] button;
+            public float[] counter;
+        }
+
+        // GH-46 AC-9: compare the actual editor layout with the memory backend observation.
+        [UnityTest]
+        public IEnumerator Gh46EditorGeometryAndOmissions()
+        {
+            var baselinePath = Environment.GetEnvironmentVariable("MORPH_GH46_UNITY_BASELINE");
+            if (string.IsNullOrEmpty(baselinePath)) Assert.Ignore("Memory baseline was not supplied.");
+            var baseline = JsonUtility.FromJson<MemoryBaseline>(File.ReadAllText(baselinePath));
+            var tree = DocumentImporter.Instantiate(Fixtures + "behavior.uxml");
+            var window = ScriptableObject.CreateInstance<FixtureWindow>();
+            try
+            {
+                window.rootVisualElement.Add(tree);
+                window.Show();
+                yield return null;
+                yield return null;
+                var root = tree.Q("example");
+                foreach (var entry in new[] { (Key: "button", Id: "example/open"), (Key: "counter", Id: "example/counter") })
+                {
+                    var rect = root.Q(entry.Id).layout;
+                    var expected = entry.Key == "button" ? baseline.button : baseline.counter;
+                    Assert.That(new[] { rect.x + root.layout.x, rect.y + root.layout.y, rect.width, rect.height }, Is.EqualTo(expected).Within(0.51f));
+                }
+                var diagnostics = DocumentImporter.ReadDiagnostics(Fixtures + "behavior.uxml");
+                Assert.That(diagnostics.Any(item => item.NodeId == "example" && item.Field == "style.clip"), Is.True);
+                Assert.That(diagnostics.Any(item => item.NodeId == "example/frame" && item.Field == "bind.image"), Is.True);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         // GH-7 AC-1
         [Test]
         public void InstantiateNativeTreeAndAttachStyleSheet()
