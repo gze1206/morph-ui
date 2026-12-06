@@ -23,7 +23,7 @@ module internal Validation =
              && (isNull style.imageSlice || (style.imageSlice.Length = 4 && style.imageSlice |> Array.forall (fun n -> finite n && n >= 0. && n <= float Int32.MaxValue && Math.Floor(n) = n))))
         let rec node (item: Node) =
             present item && present item.layout && present item.children
-            && not (String.IsNullOrWhiteSpace item.id) && ids.Add item.id
+            && not (String.IsNullOrEmpty item.id) && ids.Add item.id
             && List.contains item.kind ["panel"; "grid"; "label"; "button"; "icon"]
             && (item.kind <> "label" && item.kind <> "button" || not (isNull item.text))
             && (item.kind <> "icon" || not (isNull item.icon))
