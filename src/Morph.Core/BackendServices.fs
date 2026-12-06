@@ -34,19 +34,23 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         if not (Double.IsFinite(policy.Scale)) || policy.Scale <= 0. then invalidArg "policy" "Scale must be finite and positive."
         if not (Double.IsFinite(policy.WrapWidth)) || policy.WrapWidth < 0. then invalidArg "policy" "Wrap width must be finite and nonnegative."
     let status selected =
-        match host.FontStatus(selected.FontId) with
-        | FontReady -> Ok selected
-        | FontPending -> Error { Code = "font-pending"; Severity = "warning"; NodeId = null; Field = "font"; Cause = selected.FontId }
-        | FontFailed cause -> Error { Code = "font-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = cause }
+        try
+            match host.FontStatus(selected.FontId) with
+            | FontReady -> Ok selected
+            | FontPending -> Error { Code = "font-pending"; Severity = "warning"; NodeId = null; Field = "font"; Cause = selected.FontId }
+            | FontFailed cause -> Error { Code = "font-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = cause }
+        with error -> Error { Code = "font-status-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = error.Message }
     let readiness () =
         match status policy, fallbackFontId with
         | Error error, Some fallback when error.Code = "font-failed" && not (String.IsNullOrEmpty(fallback)) ->
             status { policy with FontId = fallback }
         | result, _ -> result
     let measure selected text =
-        let size = host.Measure(selected, text)
-        if Double.IsFinite(size.Width) && size.Width >= 0. && Double.IsFinite(size.Height) && size.Height >= 0. then Ok size
-        else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
+        try
+            let size = host.Measure(selected, text)
+            if Double.IsFinite(size.Width) && size.Width >= 0. && Double.IsFinite(size.Height) && size.Height >= 0. then Ok size
+            else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
+        with error -> Error { Code = "text-measure-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
     member _.Prepare(text: string) =
         if isNull text then nullArg "text"
         match readiness () with
@@ -59,7 +63,9 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         if not (obj.ReferenceEquals(prepared.Owner, identity)) then invalidArg "prepared" "Text belongs to another session."
         match status prepared.Policy with
         | Error error -> Error error
-        | Ok selected -> host.Draw(selected, prepared.Text, prepared.Size); Ok ()
+        | Ok selected ->
+            try host.Draw(selected, prepared.Text, prepared.Size); Ok ()
+            with error -> Error { Code = "text-draw-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
     member this.Measure(text: string) =
         match this.Prepare(text) with
         | Error error -> Error error
