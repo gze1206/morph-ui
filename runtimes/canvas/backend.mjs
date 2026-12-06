@@ -96,8 +96,14 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
         } finally { context.restore(); }
       }
       try {
-        context.clearRect(0, 0, active.viewport.width, active.viewport.height);
-        draw(active.root, 0, 0);
+        context.save();
+        try {
+          context.beginPath();
+          context.rect(0, 0, active.viewport.width, active.viewport.height);
+          context.clip();
+          context.clearRect(0, 0, active.viewport.width, active.viewport.height);
+          draw(active.root, 0, 0);
+        } finally { context.restore(); }
         return { ok: true };
       } catch (error) {
         return failure('render-failed', 'context', String(error.message));
