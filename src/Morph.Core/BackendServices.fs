@@ -41,8 +41,12 @@ type internal InstanceLifetime(gate: CallbackGate) =
     member this.Enter() = this.Check(); gate.Enter()
     member _.Exit() = gate.Exit()
     member _.MarkDisposed() = disposed <- true
-[<Struct>]
-type internal PreparedText = { Owner: obj; Policy: TextPolicy; Text: string; Size: TextSize }
+[<Sealed>]
+type internal PreparedText(owner: obj, policy: TextPolicy, text: string, size: TextSize) =
+    member _.BelongsTo(candidate: obj) = obj.ReferenceEquals(owner, candidate)
+    member _.Policy = policy
+    member _.Text = text
+    member _.Size = size
 
 type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime) =
     let identity = obj()
@@ -90,10 +94,10 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         | Ok selected ->
             match measure selected text with
             | Error error -> Error error
-            | Ok size -> Ok { Owner = identity; Policy = selected; Text = text; Size = size }
+            | Ok size -> Ok (PreparedText(identity, selected, text, size))
     member _.DrawPrepared(prepared: PreparedText) =
         checkGeneration ()
-        if not (obj.ReferenceEquals(prepared.Owner, identity)) then invalidArg "prepared" "Text belongs to another session."
+        if obj.ReferenceEquals(prepared, null) || not (prepared.BelongsTo(identity)) then invalidArg "prepared" "Text belongs to another session."
         match status prepared.Policy with
         | Error error -> Error error
         | Ok selected ->
