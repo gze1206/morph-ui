@@ -32,6 +32,8 @@ let ``GH-7 AC-3 and GH-20 AC-3 optional diagnostics preserve the original output
         let original = outputs |> Array.map File.ReadAllBytes
         Assert.False(File.Exists diagnostics)
         Assert.Equal(0, Program.main (Array.append args [| diagnostics |]))
+        File.Copy(input, diagnostics, overwrite = true)
+        Assert.Equal(0, Program.main (Array.append args [| diagnostics |]))
         Array.iter2 (fun path (bytes: byte array) -> Assert.Equal<byte>(bytes, File.ReadAllBytes path)) outputs original
         use json = JsonDocument.Parse(File.ReadAllText diagnostics)
         let observed =
