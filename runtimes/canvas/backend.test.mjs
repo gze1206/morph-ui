@@ -405,3 +405,13 @@ test('GH-46 AC-10 Canvas text failures are diagnosed without disposing the host'
     assert.equal(disposed, false);
   }
 });
+
+test('GH-46 AC-10 Canvas diagnoses invalid text host accessors', () => {
+  const host = { measure() {}, draw() {} };
+  Object.defineProperty(host, 'status', { get() { throw null; } });
+  const result = createCanvasBackend(document(), { context: {}, text: { host, fontId: 'main' } });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(result.diagnostic.field, 'text');
+  assert.equal(result.diagnostic.cause, 'null');
+});
