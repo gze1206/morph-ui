@@ -11,9 +11,21 @@ export function checkVersions(mise, globalJson, ci) {
   const lines = ci.split(/\r?\n/);
   const found = { dotnet: 0, node: 0 };
   for (let i = 0; i < lines.length; i++) {
-    const match = /^( *)(?:- )uses:\s*actions\/setup-(dotnet|node)@\S+\s*(?:#.*)?$/.exec(lines[i]);
-    if (!match) continue;
-    const indent = match[1].length, kind = match[2];
+    const match = /^( *)(- )?uses:\s*actions\/setup-(dotnet|node)@\S+\s*(?:#.*)?$/.exec(lines[i]);
+    if (!match) {
+      if (/^\s*(?:- )?uses:\s*['\"]?actions\/setup-(?:dotnet|node)@/.test(lines[i])) errors.push('CI setup action uses an unsupported form');
+      continue;
+    }
+    const kind = match[3];
+    const indent = match[1].length - (match[2] ? 0 : 2);
+    if (!match[2]) {
+      let step = i - 1;
+      while (step >= 0 && (!lines[step].trim() || /^\s*#/.test(lines[step]))) step--;
+      if (indent < 0 || step < 0 || !lines[step].startsWith(' '.repeat(indent) + '- name: ')) {
+        errors.push(`CI setup-${kind} uses an unsupported step form`);
+        continue;
+      }
+    }
     found[kind]++;
     const section = [];
     for (let j = i + 1; j < lines.length; j++) {
