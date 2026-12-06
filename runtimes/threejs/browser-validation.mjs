@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {readFile, writeFile} from 'node:fs/promises';
+import {open, readFile, unlink} from 'node:fs/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {resolve, sep, extname} from 'node:path';
 
@@ -35,8 +35,24 @@ try {
     return {userAgent: navigator.userAgent, vendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : null,
       renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : null, version: gl?.getParameter(gl.VERSION)};
   });
-  await page.screenshot({path: `${outputPrefix}.png`, fullPage: true});
-  await writeFile(`${outputPrefix}.json`, JSON.stringify({browser: browser.version(), environment, status, results}, null, 2) + '\n', {flag: 'wx'});
+  const screenshot = await page.screenshot({fullPage: true});
+  const pngPath = `${outputPrefix}.png`;
+  const png = await open(pngPath, 'wx');
+  let json;
+  try {
+    json = await open(`${outputPrefix}.json`, 'wx');
+  } catch (error) {
+    await png.close();
+    await unlink(pngPath);
+    throw error;
+  }
+  try {
+    await png.writeFile(screenshot);
+    await json.writeFile(JSON.stringify({browser: browser.version(), environment, status, results}, null, 2) + '\n');
+  } finally {
+    await png.close();
+    await json.close();
+  }
   console.log(results);
   if (status !== 'passed') process.exitCode = 1;
 } finally {
