@@ -6,11 +6,11 @@ morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 �
 
 `mise.toml`은 .NET SDK 11.0.100과 Node.js 22.14.0을 고정한다. `mise install`로 사용자 영역에 설치하고 `mise exec -- node tools/verify.mjs`로 검증한다. `global.json`과 CI의 도구 버전은 검증 과정에서 mise 설정과 비교한다. Windows에서는 mise의 PATH가 8191자를 넘으면 cmd.exe가 PATH를 무시할 수 있다. 현재 셸에서 필요한 경로만 남기는 방법을 사용하며 시스템 전역 PATH를 수정하지 않는다.
 
-Morph.Core는 `net11.0`과 `netstandard2.1`을 빌드한다. 표준 타깃은 `System.Text.Json` 10.0.0 패키지에 의존한다. 도구, 데모와 테스트는 .NET 11에서 실행한다. 두 어셈블리는 같은 fixture의 UIL v1 출력 바이트를 비교한다. .NET Standard 빌드는 Unity 등 호스트에서의 실제 로딩 검증을 대신하지 않는다.
+Morph.Core는 `net11.0`과 `netstandard2.1`을 빌드한다. 표준 타깃은 `System.Text.Json` 10.0.0 패키지에 의존한다. 도구, 데모와 테스트는 .NET 11에서 실행한다. 두 어셈블리는 .NET 11 호스트에서 같은 fixture의 UIL v1 출력 바이트를 비교한다. .NET 10 런타임이 있으면 표준 타깃을 해당 호스트에서도 비교한다. 런타임이 없으면 이 추가 검사를 건너뛴다. .NET Standard 빌드는 Unity 등 호스트에서의 실제 로딩 검증을 대신하지 않는다.
 
 ## F#에서 UIL 빌드
 
-저장소 루트에서 `global.json`의 .NET SDK 10.0.300을 사용한다. 인벤토리 명령의 첫 번째 인자는 슬롯 수이고, 두 번째는 출력 경로, 세 번째는 열 수다. 열 수를 생략하면 10을 사용한다.
+저장소 루트에서 `global.json`의 .NET SDK 11.0.100을 사용한다. 인벤토리 명령의 첫 번째 인자는 슬롯 수이고, 두 번째는 출력 경로, 세 번째는 열 수다. 열 수를 생략하면 10을 사용한다.
 
 ```sh
 dotnet run --project demo/inventory -- 24 out/inventory.json 6
