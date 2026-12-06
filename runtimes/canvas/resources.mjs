@@ -51,8 +51,9 @@ export function createResourceSlot() {
     },
     complete(ticket, result) {
       return run(true, () => {
-        if (!result || !['success', 'failure', 'cancelled'].includes(result.kind)) throw new TypeError('A valid resource result is required.');
-        const handle = result.kind === 'success' ? take(result.lease) : null;
+        const kind = result?.kind;
+        if (!['success', 'failure', 'cancelled'].includes(kind)) throw new TypeError('A valid resource result is required.');
+        const handle = kind === 'success' ? take(result.lease) : null;
         if (disposed || !pending || pending.ticket !== ticket) {
           if (handle && current?.lease !== handle.lease) release(handle);
           return { kind: 'ignored' };
@@ -60,7 +61,7 @@ export function createResourceSlot() {
         if (handle && released.has(handle.lease)) throw new TypeError('The resource lease was already released.');
         const request = pending;
         pending = null;
-        if (result.kind === 'success') {
+        if (kind === 'success') {
           if (current?.lease !== handle.lease) {
             const previous = current;
             current = null;
@@ -71,7 +72,7 @@ export function createResourceSlot() {
           current.id = request.ticket.id;
           return { kind: 'applied' };
         }
-        if (result.kind === 'cancelled') {
+        if (kind === 'cancelled') {
           request.controller.abort();
           return diagnostic('resource-cancelled', request.ticket.id, 'warning');
         }
