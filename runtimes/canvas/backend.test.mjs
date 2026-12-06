@@ -295,3 +295,22 @@ test('GH-46 AC-10 Canvas text reports readiness and preserves measured policy', 
   assert.deepEqual(drawn[0][3], { x: 5, y: 6, width: 40, height: 20 });
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas passes text binding and presentation to the host', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: '', bind: { text: 'Gold {score}' }, layout: { x: 5, y: 6, width: 40, height: 20 }, style: { color: '#12345680', textAlign: 'right', verticalAlign: 'bottom' }, children: [] }];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  let observed;
+  const host = {
+    status() { return 'ready'; },
+    measure() { return { width: 10, height: 10 }; },
+    draw(policy, text, size, box, ctx, style) { observed = { text, ctx, style }; },
+  };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  instance.setState('score', '7');
+  assert.equal(instance.render().ok, true);
+  assert.equal(observed.text, 'Gold 7');
+  assert.equal(observed.ctx, context);
+  assert.deepEqual(observed.style, { color: '#12345680', textAlign: 'right', verticalAlign: 'bottom' });
+  instance.dispose();
+});
