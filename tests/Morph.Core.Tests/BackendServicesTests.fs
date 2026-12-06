@@ -201,3 +201,22 @@ let ``GH-46 AC-6 duplicate completion cannot release an owned lease twice`` () =
     Assert.Equal(1, lease.Releases)
     Assert.Equal(ResourceIgnored, resources.Complete(ticket, ResourceSuccess lease))
     Assert.Equal(1, lease.Releases)
+
+[<Fact>]
+let ``GH-46 AC-6 independent slots load concurrently and release on instance exit`` () =
+    let doc = Morph.Core.UI.document "two-resources" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let instance = MemoryBackend().Create(doc)
+    let left = instance.ResourcesFor("left")
+    let right = instance.ResourcesFor("right")
+    Assert.Same(left, instance.ResourcesFor("left"))
+    let leftTicket = left.Begin("left.png")
+    let rightTicket = right.Begin("right.png")
+    Assert.False(leftTicket.Cancellation.IsCancellationRequested)
+    Assert.False(rightTicket.Cancellation.IsCancellationRequested)
+    let leftLease = new TestLease()
+    let rightLease = new TestLease()
+    Assert.Equal(ResourceApplied, right.Complete(rightTicket, ResourceSuccess rightLease))
+    Assert.Equal(ResourceApplied, left.Complete(leftTicket, ResourceSuccess leftLease))
+    (instance :> IDisposable).Dispose()
+    Assert.Equal(1, leftLease.Releases)
+    Assert.Equal(1, rightLease.Releases)
