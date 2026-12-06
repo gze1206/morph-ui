@@ -29,10 +29,10 @@ export function createResourceSlot() {
     if (resource == null || typeof releaseMethod !== 'function') throw new TypeError('A resource and release function are required.');
     return { lease, resource, release: releaseMethod };
   }
-  function start(id, fallbackId) {
+  function start(id, fallbackId, requestId = id) {
     const controller = new AbortController();
     const ticket = Object.freeze({ id, signal: controller.signal });
-    pending = { ticket, controller, fallbackId };
+    pending = { ticket, controller, fallbackId, requestId };
     return ticket;
   }
   const diagnostic = (code, cause, severity = 'error') => ({
@@ -41,6 +41,7 @@ export function createResourceSlot() {
   return {
     get current() { return run(false, () => current?.resource ?? null); },
     get currentId() { return run(false, () => current?.id ?? null); },
+    get currentRequestId() { return run(false, () => current?.requestId ?? null); },
     begin(id, options = {}) {
       return run(false, () => {
         const fallbackId = options?.fallbackId;
@@ -71,13 +72,14 @@ export function createResourceSlot() {
             current = handle;
           }
           current.id = request.ticket.id;
+          current.requestId = request.requestId;
           return { kind: 'applied' };
         }
         if (kind === 'cancelled') {
           request.controller.abort();
           return diagnostic('resource-cancelled', request.ticket.id, 'warning');
         }
-        if (request.fallbackId !== undefined) return { kind: 'retry', ticket: start(request.fallbackId, undefined) };
+        if (request.fallbackId !== undefined) return { kind: 'retry', ticket: start(request.fallbackId, undefined, request.requestId) };
         return diagnostic('resource-failed', String(result.cause));
       });
     },
