@@ -31,6 +31,9 @@ type internal CallbackGate() =
 type internal InstanceLifetime(gate: CallbackGate) =
     let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
     let mutable disposed = false
+    let mutable generation = 0L
+    member _.Generation = generation
+    member _.Invalidate() = generation <- generation + 1L
     member _.Check() =
         if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
         if disposed then raise (ObjectDisposedException("MemoryInstance"))
@@ -44,6 +47,10 @@ type internal PreparedText = { Owner: obj; Policy: TextPolicy; Text: string; Siz
 type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime) =
     let identity = obj()
     let guard = match lifetime with Some value -> value | None -> InstanceLifetime(CallbackGate())
+    let generation = guard.Generation
+    let checkGeneration () =
+        guard.Check()
+        if guard.Generation <> generation then invalidOp "Text session belongs to a previous document."
     do
         if obj.ReferenceEquals(host, null) then nullArg "host"
         if String.IsNullOrEmpty(policy.FontId) then invalidArg "policy" "A font ID is required."
@@ -75,7 +82,7 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
             else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
         with error -> Error { Code = "text-measure-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
     member _.Prepare(text: string) =
-        guard.Check()
+        checkGeneration ()
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
@@ -84,7 +91,7 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
             | Error error -> Error error
             | Ok size -> Ok { Owner = identity; Policy = selected; Text = text; Size = size }
     member _.DrawPrepared(prepared: PreparedText) =
-        guard.Check()
+        checkGeneration ()
         if not (obj.ReferenceEquals(prepared.Owner, identity)) then invalidArg "prepared" "Text belongs to another session."
         match status prepared.Policy with
         | Error error -> Error error

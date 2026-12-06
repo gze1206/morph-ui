@@ -342,6 +342,7 @@ type internal MemoryInstance(initial: Document) =
             nodeValues <- newValues
             focusedId <- null
             generation <- generation + 1L
+            lifetime.Invalidate()
             true
     interface IDisposable with
         member _.Dispose() =
