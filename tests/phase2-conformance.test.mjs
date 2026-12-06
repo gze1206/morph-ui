@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { resolveBinding } from '../runtimes/threejs/bindings.js';
 import { buildUil } from '../runtimes/threejs/builder.js';
 import { validateUil } from '../runtimes/threejs/uil-loader.js';
@@ -211,6 +214,10 @@ test('GH-25 AC-2: rejects wrong hits, image values and incomplete target metadat
     ['image path', (replay) => { replay.sequences[0].steps[0].patch.slotIcon0 = '../games/assets/items/absent.png'; }, /Missing replay asset/],
     ['Godot event channel', (replay) => { delete replay.targets.godot.eventChannel; }, /Godot target metadata/],
     ['Three.js focus', (replay) => { delete replay.targets.threejs.focus; }, /Three.js target metadata/],
+    ['Godot focus target', (replay) => {
+      const wrappers = replay.sequences.find(({ id }) => id === 'nested-wrappers');
+      wrappers.steps.find(({ action }) => action === 'focus').expect.godot = 'example/outer/inner/lower';
+    }, /Godot focus must match preceding click/],
   ];
   for (const [name, mutate, expectedError] of mutations) {
     await t.test(name, () => {
@@ -219,6 +226,48 @@ test('GH-25 AC-2: rejects wrong hits, image values and incomplete target metadat
       assert.throws(() => assertReplay(replay, documents), expectedError);
     });
   }
+});
+
+test('GH-25 AC-2: requires an observation for an image patched by state', () => {
+  const { cases } = readFixture('phase2/cases.json');
+  const documents = loadCaseDocuments(cases);
+  const invalidImage = readFixture('phase2/replay.json');
+  const replace = invalidImage.sequences.find(({ id }) => id === 'document-replacement');
+  const imageStep = replace.steps.at(-1);
+  delete imageStep.expect.bindings;
+  imageStep.patch.art = 'ui/absent.png';
+  assert.throws(() => assertReplay(invalidImage, documents), /Missing image observation/);
+
+});
+
+test('GH-25 AC-2: rejects a present fallback sentinel and assets outside the asset root', async (t) => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'morph-phase2-assets-'));
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }));
+  const repository = join(sandbox, 'repo');
+  const assetRoot = join(repository, 'games', 'assets');
+  const { cases } = readFixture('phase2/cases.json');
+  const documents = loadCaseDocuments(cases);
+  const replay = readFixture('phase2/replay.json');
+  const sword = fileURLToPath(new URL('../games/assets/items/sword.png', import.meta.url));
+  mkdirSync(assetRoot, { recursive: true });
+
+  await t.test('present missing-image sentinel', () => {
+    const sentinel = join(assetRoot, 'uil-fixture-missing.png');
+    copyFileSync(sword, sentinel);
+    try {
+      assert.throws(() => assertReplay(replay, documents, repository), /Missing-image sentinel must stay absent/);
+    } finally {
+      rmSync(sentinel);
+    }
+  });
+
+  await t.test('junction or symlink escaping the asset root', () => {
+    const external = join(sandbox, 'external');
+    mkdirSync(external);
+    copyFileSync(sword, join(external, 'sword.png'));
+    symlinkSync(external, join(assetRoot, 'items'), process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => assertReplay(replay, documents, repository), /Replay asset escapes asset root/);
+  });
 });
 
 test('GH-25 AC-3: measurement contract fixes workloads and requires a predeclared plan', () => {
