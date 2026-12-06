@@ -209,6 +209,7 @@ type internal MemoryInstance(initial: Document) =
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
     let mutable values: string array = Array.empty
     let gate = CallbackGate()
+    let lifetime = InstanceLifetime(gate)
     let resources = new ResourceSession(gate)
     let resourceSlots = System.Collections.Generic.Dictionary<string, ResourceSession>(StringComparer.Ordinal)
     let mutable generation = 0L
@@ -232,6 +233,9 @@ type internal MemoryInstance(initial: Document) =
         apply resources
         for slot in resourceSlots.Values do apply slot
         if failures.Count > 0 then raise (AggregateException(failures))
+    member _.CreateTextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
+        check ()
+        TextSession(host, policy, ?fallbackFontId = fallbackFontId, lifetime = lifetime)
     member _.ResourcesFor(slot: string) =
         check ()
         if String.IsNullOrEmpty(slot) then invalidArg "slot" "Resource slot is required."
@@ -345,6 +349,7 @@ type internal MemoryInstance(initial: Document) =
             gate.Check()
             focusedId <- null
             disposed <- true
+            lifetime.MarkDisposed()
             resetResources true
 
 type internal MemoryBackend() =

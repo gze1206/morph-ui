@@ -23,11 +23,27 @@ type internal ITextHost =
     abstract Measure: TextPolicy * string -> TextSize
     abstract Draw: TextPolicy * string * TextSize -> unit
 
+type internal CallbackGate() =
+    let mutable entered = false
+    member _.Check() = if entered then invalidOp "Reentrant calls are not supported."
+    member this.Enter() = this.Check(); entered <- true
+    member _.Exit() = entered <- false
+type internal InstanceLifetime(gate: CallbackGate) =
+    let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
+    let mutable disposed = false
+    member _.Check() =
+        if Threading.Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
+        if disposed then raise (ObjectDisposedException("MemoryInstance"))
+        gate.Check()
+    member this.Enter() = this.Check(); gate.Enter()
+    member _.Exit() = gate.Exit()
+    member _.MarkDisposed() = disposed <- true
 [<Struct>]
 type internal PreparedText = { Owner: obj; Policy: TextPolicy; Text: string; Size: TextSize }
 
-type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
+type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime) =
     let identity = obj()
+    let guard = match lifetime with Some value -> value | None -> InstanceLifetime(CallbackGate())
     do
         if obj.ReferenceEquals(host, null) then nullArg "host"
         if String.IsNullOrEmpty(policy.FontId) then invalidArg "policy" "A font ID is required."
@@ -35,7 +51,11 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         if not (Double.IsFinite(policy.WrapWidth)) || policy.WrapWidth < 0. then invalidArg "policy" "Wrap width must be finite and nonnegative."
     let status selected =
         try
-            match host.FontStatus(selected.FontId) with
+            guard.Enter()
+            let fontStatus =
+                try host.FontStatus(selected.FontId)
+                finally guard.Exit()
+            match fontStatus with
             | FontReady -> Ok selected
             | FontPending -> Error { Code = "font-pending"; Severity = "warning"; NodeId = null; Field = "font"; Cause = selected.FontId }
             | FontFailed cause -> Error { Code = "font-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = cause }
@@ -47,11 +67,15 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         | result, _ -> result
     let measure selected text =
         try
-            let size = host.Measure(selected, text)
+            guard.Enter()
+            let size =
+                try host.Measure(selected, text)
+                finally guard.Exit()
             if Double.IsFinite(size.Width) && size.Width >= 0. && Double.IsFinite(size.Height) && size.Height >= 0. then Ok size
             else Error { Code = "invalid-text-metrics"; Severity = "error"; NodeId = null; Field = "text"; Cause = "Measured dimensions must be finite and nonnegative." }
         with error -> Error { Code = "text-measure-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
     member _.Prepare(text: string) =
+        guard.Check()
         if isNull text then nullArg "text"
         match readiness () with
         | Error error -> Error error
@@ -60,11 +84,16 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
             | Error error -> Error error
             | Ok size -> Ok { Owner = identity; Policy = selected; Text = text; Size = size }
     member _.DrawPrepared(prepared: PreparedText) =
+        guard.Check()
         if not (obj.ReferenceEquals(prepared.Owner, identity)) then invalidArg "prepared" "Text belongs to another session."
         match status prepared.Policy with
         | Error error -> Error error
         | Ok selected ->
-            try host.Draw(selected, prepared.Text, prepared.Size); Ok ()
+            try
+                guard.Enter()
+                try host.Draw(selected, prepared.Text, prepared.Size)
+                finally guard.Exit()
+                Ok ()
             with error -> Error { Code = "text-draw-failed"; Severity = "error"; NodeId = null; Field = "text"; Cause = error.Message }
     member this.Measure(text: string) =
         match this.Prepare(text) with
@@ -74,11 +103,6 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
         match this.Prepare(text) with
         | Error error -> Error error
         | Ok prepared -> this.DrawPrepared(prepared)
-type internal CallbackGate() =
-    let mutable entered = false
-    member _.Check() = if entered then invalidOp "Reentrant calls are not supported."
-    member this.Enter() = this.Check(); entered <- true
-    member _.Exit() = entered <- false
 [<Struct>]
 type internal ResourceTicket =
     val internal Owner: obj
