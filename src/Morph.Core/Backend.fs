@@ -348,6 +348,23 @@ type internal MemoryInstance(initial: Document) =
             resetResources true
 
 type internal MemoryBackend() =
-    member _.Create(document: Document) =
-        if not (Validation.valid document) then invalidArg "document" "Invalid or unsupported document."
-        new MemoryInstance(document)
+    member _.TryCreate(document: Document, required: string array) =
+        let error code field cause = Error { Code = code; Severity = "error"; NodeId = null; Field = field; Cause = cause }
+        if obj.ReferenceEquals(document, null) then error "invalid-document" "document" "Document is null."
+        elif document.version <> 1 then error "unsupported-version" "version" (document.version.ToString(Globalization.CultureInfo.InvariantCulture))
+        elif not (Validation.valid document) then error "invalid-document" "document" "Document does not satisfy UIL v1."
+        elif isNull required then error "invalid-capabilities" "capability" "Required capabilities are null."
+        else
+            let mutable missing = null
+            let mutable i = 0
+            while i < required.Length && isNull missing do
+                let capability = required[i]
+                if capability <> "render" && capability <> "pointer" && capability <> "keyboard.activate" then
+                    missing <- if isNull capability then "<null>" else capability
+                i <- i + 1
+            if not (isNull missing) then error "unsupported-capability" "capability" missing
+            else Ok (new MemoryInstance(document))
+    member this.Create(document: Document) =
+        match this.TryCreate(document, Array.empty) with
+        | Ok instance -> instance
+        | Error diagnostic -> invalidArg "document" diagnostic.Code
