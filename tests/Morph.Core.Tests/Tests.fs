@@ -891,3 +891,32 @@ let ``GH-46 AC-1 AC-3 successive frames replace sink observations`` () =
     let latest = sink.Snapshot()
     Assert.Equal(2, latest.Length)
     Assert.False(latest[1].Visible)
+
+[<Fact>]
+let ``GH-46 AC-3 shared phase two fixtures match recorded absolute geometry and images`` () =
+    let root = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures")
+    use cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "phase2", "cases.json")))
+    for fixture in cases.RootElement.GetProperty("cases").EnumerateArray() do
+        let mutable nodes = Unchecked.defaultof<JsonElement>
+        if fixture.TryGetProperty("nodes", &nodes) then
+            let path = Path.Combine(root, fixture.GetProperty("source").GetString())
+            let doc = JsonSerializer.Deserialize<Morph.Core.Document>(File.ReadAllText(path))
+            use instance = Morph.Core.Backend.MemoryBackend().Create(doc)
+            let sink = Morph.Core.Backend.MemoryRenderSink()
+            instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
+            let commands = sink.Snapshot()
+            for expected in nodes.EnumerateArray() do
+                let id = expected.GetProperty("id").GetString()
+                let actual = commands |> Array.find (fun command -> command.Id = id)
+                let bounds = expected.GetProperty("absolute")
+                Assert.Equal((bounds[0].GetDouble(), bounds[1].GetDouble(), bounds[2].GetDouble(), bounds[3].GetDouble()), (actual.X, actual.Y, actual.Width, actual.Height))
+                let mutable style = Unchecked.defaultof<JsonElement>
+                if expected.TryGetProperty("style", &style) then
+                    let mutable image = Unchecked.defaultof<JsonElement>
+                    if style.TryGetProperty("image", &image) then Assert.Equal(image.GetString(), actual.Image)
+                    let mutable background = Unchecked.defaultof<JsonElement>
+                    if style.TryGetProperty("background", &background) then Assert.Equal(background.GetString(), actual.Background)
+                    let mutable slice = Unchecked.defaultof<JsonElement>
+                    if style.TryGetProperty("imageSlice", &slice) then
+                        let values = slice.EnumerateArray() |> Seq.map (fun value -> value.GetDouble()) |> Seq.toArray
+                        Assert.True((values = actual.ImageSlice))
