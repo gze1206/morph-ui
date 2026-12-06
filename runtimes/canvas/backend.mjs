@@ -59,7 +59,10 @@ export function createCanvasBackend(document, { context, required = [] } = {}) {
   };
   const widthFor = node => {
     const raw = node.bind?.width != null ? state.get(node.bind.width) : undefined;
-    const factor = raw === undefined || raw === '' || !Number.isFinite(Number(raw)) ? 1 : Math.max(0, Math.min(1, Number(raw)));
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+    const number = decimal.test(value) ? Number(value) : NaN;
+    const factor = Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 1;
     return node.layout.width * factor;
   };
   const visible = node => node.bind?.visible == null || String(state.get(node.bind.visible)).toLowerCase() !== 'false';
