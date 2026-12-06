@@ -12,7 +12,7 @@ const publicFiles = new Map([
     'public-playground/preview.mjs', 'public-playground/style.css',
     'public-playground/asset-policy.mjs', 'public-playground/limits.mjs',
     'public-dsl/compiler.mjs',
-    'runtimes/threejs/builder.js', 'runtimes/threejs/bindings.js', 'runtimes/threejs/uil-loader.js',
+    'runtimes/threejs/builder.js', 'runtimes/threejs/bindings.js', 'runtimes/threejs/binding-analysis.js', 'runtimes/threejs/uil-loader.js',
     'runtimes/threejs/vendor/three.module.min.js', 'runtimes/threejs/vendor/LICENSE',
     ...publicAssets,
   ].map(path => [path, path]),
@@ -69,3 +69,4 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   await buildPublicPlayground(directory);
   console.log(directory);
 }
+
