@@ -9,6 +9,60 @@ open Morph.Core.UI
 let child w h = label w h "text"
 
 [<Fact>]
+let ``GH-26 AC-1 semantic IR preserves layout intent and declarations before resolution`` () =
+    let action =
+        button 20. 10. "Open" "open"
+        |> named "a/b"
+        |> position 7. -2.
+        |> sizing (Morph.Core.Percent 0.25) (Morph.Core.Fixed 10.)
+        |> minWidth 15.
+        |> margin (1., 2., 3., 4.)
+        |> image "ui/open.png"
+        |> slice (1., 2., 3., 4.)
+        |> bindText "Open {count}"
+        |> bindVisible "available"
+        |> bindWidth "ratio"
+        |> bindImage "icon"
+    let slot = grid 2 10. 20. 3. 4. [icon 10. 20. "gold"]
+    let group = rowPanel 5. [action; slot] |> inset 3. |> clip
+    let ir = Morph.Core.SemanticIr.normalize "IR / demo" 100. 80. (panel 100. 80. [group])
+    let row = ir.Root.Children[0]
+    let button = row.Children[0]
+    let grid = row.Children[1]
+    Assert.Equal("IR / demo", ir.Name)
+    Assert.Equal((100., 80.), (ir.Viewport.width, ir.Viewport.height))
+    Assert.Equal("IR%20%2F%20demo/i0", ir.Root.Id)
+    Assert.Equal("IR%20%2F%20demo/i0/i0", row.Id)
+    Assert.Equal(None, row.AuthoredName)
+    Assert.Equal(group.spec, row.LayoutSpec)
+    Assert.True(row.Style.clip)
+    Assert.Equal([|row.Id + "/na%2Fb"; row.Id + "/i1"|], row.Children |> List.map (fun node -> node.Id) |> List.toArray)
+    Assert.Equal(Some "a/b", button.AuthoredName)
+    Assert.Equal(action.spec, button.LayoutSpec)
+    Assert.Equal((7., -2.), (button.OffsetX, button.OffsetY))
+    Assert.Equal("button", button.Kind)
+    Assert.Equal("Open", button.Text)
+    Assert.Equal(action.style, button.Style)
+    Assert.Equal(action.events, button.Events)
+    Assert.Equal(action.bind, button.Bind)
+    Assert.Equal(slot.grid, grid.Grid)
+    Assert.Equal("gold", grid.Children[0].Icon)
+
+[<Fact>]
+let ``GH-26 AC-1 semantic IR checks logical identity within each parent`` () =
+    let namedChild = child 10. 5. |> named "same"
+    let group children = panel 20. 20. children
+    let valid = group [group [namedChild]; group [namedChild]]
+    let ir = Morph.Core.SemanticIr.normalize "path" 100. 80. valid
+    Assert.Equal("path/i0/i0/nsame", ir.Root.Children[0].Children[0].Id)
+    Assert.Equal("path/i0/i1/nsame", ir.Root.Children[1].Children[0].Id)
+    let error =
+        Assert.Throws<ArgumentException>(fun () ->
+            Morph.Core.SemanticIr.normalize "path" 100. 80. (group [namedChild; namedChild]) |> ignore)
+    Assert.Equal("root", error.ParamName)
+    Assert.Contains("duplicate node name: path/i0/nsame", error.Message)
+
+[<Fact>]
 let ``GH-1 AC-1 wire output retains resolved positions and logical child order`` () =
     let ordered =
         rowPanel 3. [ child 10. 5. |> named "a/b"; child 20. 7. ]
