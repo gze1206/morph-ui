@@ -48,13 +48,32 @@ module internal Snapshot =
 type internal FrameNode =
     { Id: string; Kind: string; X: float; Y: float; Width: float; Height: float
       ClipX: float; ClipY: float; ClipWidth: float; ClipHeight: float
-      Visible: bool; Background: string; Image: string; ImageSlice: float array; Click: string }
+      Visible: bool; Background: string; Image: string; ImageSlice: float array; ImageTint: string; Text: string; Click: string }
 
 module internal Frame =
     let private state (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) key =
         let mutable index = 0
         if not (isNull key) && indices.TryGetValue(key, &index) then values[index] else null
 
+    let private resolveText indices values (template: string) =
+        if isNull template then null else
+        let output = System.Text.StringBuilder(template.Length)
+        let mutable i = 0
+        while i < template.Length do
+            if template[i] = '{' then
+                let mutable j = i + 1
+                while j < template.Length && template[j] <> '{' && template[j] <> '}' do j <- j + 1
+                if j < template.Length && template[j] = '}' && j > i + 1 then
+                    let value = state indices values (template.Substring(i + 1, j - i - 1))
+                    if not (isNull value) then output.Append(value) |> ignore
+                    i <- j + 1
+                else
+                    output.Append(template[i]) |> ignore
+                    i <- i + 1
+            else
+                output.Append(template[i]) |> ignore
+                i <- i + 1
+        output.ToString()
     let rec private visit (output: System.Collections.Generic.List<FrameNode>) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) (item: Node) x y clipX clipY clipW clipH parentVisible =
         let x = x + item.layout.x
         let y = y + item.layout.y
@@ -73,6 +92,8 @@ module internal Frame =
         let boundImage = if obj.ReferenceEquals(binding, null) then null else state indices values binding.image
         let image = if String.IsNullOrEmpty(boundImage) then image else boundImage
         let background = if obj.ReferenceEquals(style, null) then null else style.background
+        let imageTint = if obj.ReferenceEquals(style, null) then null else style.imageTint
+        let text = if obj.ReferenceEquals(binding, null) || isNull binding.text then item.text else resolveText indices values binding.text
         let imageSlice = if obj.ReferenceEquals(style, null) || isNull style.imageSlice then null else Array.copy style.imageSlice
         let click = if obj.ReferenceEquals(item.events, null) then null else item.events.click
         let clipped = not (obj.ReferenceEquals(style, null)) && style.clip
@@ -84,7 +105,7 @@ module internal Frame =
         let clipH = max 0. (bottom - top)
         output.Add({ Id = item.id; Kind = item.kind; X = x; Y = y; Width = width; Height = item.layout.height
                      ClipX = left; ClipY = top; ClipWidth = clipW; ClipHeight = clipH
-                     Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; Click = click })
+                     Visible = visible; Background = background; Image = image; ImageSlice = imageSlice; ImageTint = imageTint; Text = text; Click = click })
         for child in item.children do visit output indices values child x y left top clipW clipH visible
 
     let build (document: Document) (indices: System.Collections.Generic.Dictionary<string, int>) (values: string array) =
@@ -100,6 +121,9 @@ type internal DrawCommand =
     new(index, x: float) = { NodeIndex = index; Frame = { Unchecked.defaultof<FrameNode> with X = x } }
     new(index, frame: FrameNode) = { NodeIndex = index; Frame = frame }
     member this.Id = this.Frame.Id
+    member this.Kind = this.Frame.Kind
+    member this.Text = this.Frame.Text
+    member this.ImageTint = this.Frame.ImageTint
     member this.X = this.Frame.X
     member this.Y = this.Frame.Y
     member this.Width = this.Frame.Width
