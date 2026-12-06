@@ -29,3 +29,14 @@ test('GH-42 AC-8 tool configuration is checked', async () => {
   assert.notDeepEqual(checkVersions(mise, global.replace(/11\.\d+\.\d+/, '11.9.999'), ci), []);
   assert.notDeepEqual(checkVersions(mise, global, ci.replace('22.14.0', '22.14.1')), []);
 });
+
+test('GH-42 AC-8 rejects commented or unrelated setup inputs', async () => {
+  const { checkVersions } = await import('../tools/check-tool-versions.mjs');
+  const mise = read('mise.toml'), global = read('global.json'), ci = read('.github/workflows/verify.yml');
+  const wrongDotnet = ci.replace('global-json-file: global.json', 'dotnet-version: 10.0.300\n          # global-json-file: global.json');
+  assert.notDeepEqual(checkVersions(mise, global, wrongDotnet), []);
+  const wrongNode = ci.replace("node-version: '22.14.0'", "node-version: '18.0.0'\n      - run: echo node-version: '22.14.0'");
+  assert.notDeepEqual(checkVersions(mise, global, wrongNode), []);
+  const unrelated = ci.replace("node-version: '22.14.0'", "# node-version: '22.14.0'");
+  assert.notDeepEqual(checkVersions(mise, global, unrelated), []);
+});
