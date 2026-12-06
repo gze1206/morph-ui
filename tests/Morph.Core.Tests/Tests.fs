@@ -509,3 +509,22 @@ let ``GH-28 AC-1 semantic binding analysis reports key id and property`` () =
     Assert.NotNull(methodInfo)
     let result = methodInfo.Invoke(null, [|box ir|]) :?> (string * string * string) list
     Assert.Equal<(string * string * string)>([|("a", "binding/i0/nlabel", "text"); ("b", "binding/i0/nlabel", "text"); ("a", "binding/i0/nlabel", "width"); ("", "binding/i0/nlabel", "visible"); ("art", "binding/i0/nlabel", "image")|], result |> List.toArray)
+
+[<Fact>]
+let ``GH-28 AC-2 compiled analysis matches Three.js subscription keys`` () =
+    let bound = label 20. 10. "" |> named "label" |> bindText "{a} {b} {a}" |> bindWidth "a" |> bindVisible "" |> bindImage "art"
+    let ir = Morph.Core.SemanticIr.normalize "compare" 100. 80. (panel 100. 80. [bound])
+    let doc = Morph.Core.SemanticIr.lowerToUilV1 ir
+    let analysis = Morph.Core.SemanticIr.analyzeBindings ir |> List.map (fun (key,id,field) -> [|key;id;field|])
+    let input = System.Text.Json.JsonSerializer.Serialize {| document = doc; analysis = analysis |}
+    let path = Path.GetTempFileName()
+    try
+        File.WriteAllText(path, input)
+        let script = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "..", "binding-index-comparison.mjs"))
+        let start = Diagnostics.ProcessStartInfo("node", UseShellExecute = false)
+        start.ArgumentList.Add(script)
+        start.ArgumentList.Add(path)
+        use child = Diagnostics.Process.Start(start)
+        child.WaitForExit()
+        Assert.Equal(0, child.ExitCode)
+    finally File.Delete(path)
