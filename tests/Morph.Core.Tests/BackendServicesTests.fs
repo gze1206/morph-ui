@@ -322,3 +322,26 @@ let ``GH-46 AC-8 invalid paths failures and artifact order are explicit`` () =
     let unordered = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = "z.txt"; Bytes = [| 2uy |] }; { Path = "a.txt"; Bytes = [| 1uy |] } |] }
     let output = Tooling.emit unordered doc env |> Result.defaultWith (fun error -> failwith error.Code)
     Assert.Equal<string>([| "a.txt"; "z.txt" |], output |> Array.map (fun artifact -> artifact.Path))
+
+[<Fact>]
+let ``GH-46 AC-5 prepared text preserves measured font across readiness changes`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontReady)
+    host.SetFontStatus("fallback", FontReady)
+    let policy = { FontId = "primary"; Scale = 2.; WrapWidth = 40. }
+    let session = TextSession(host, policy, fallbackFontId = "fallback")
+    let prepared = session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal(1, host.Measurements.Count)
+    host.SetFontStatus("primary", FontFailed "gone")
+    match session.DrawPrepared(prepared) with
+    | Error diagnostic -> Assert.Equal("font-failed", diagnostic.Code)
+    | Ok () -> failwith "A prepared layout must not silently switch fonts."
+    Assert.Empty(host.Draws)
+    host.SetFontStatus("primary", FontReady)
+    session.DrawPrepared(prepared) |> Result.defaultWith (fun error -> failwith error.Code)
+    Assert.Equal(1, host.Measurements.Count)
+    let drawnPolicy, _, drawnSize = host.Draws[0]
+    Assert.Equal("primary", drawnPolicy.FontId)
+    Assert.Equal(prepared.Size, drawnSize)
+    let other = TextSession(host, policy)
+    Assert.Throws<ArgumentException>(fun () -> other.DrawPrepared(prepared) |> ignore) |> ignore
