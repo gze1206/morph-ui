@@ -170,10 +170,7 @@ type internal MemoryRenderSink() =
 [<Struct>]
 type internal UiEvent = { Id: string; Event: string }
 
-[<Struct>]
-type internal InputDiagnostic = { Code: string; Severity: string; NodeId: string; Field: string; Cause: string }
-
-type internal InputResult = Handled of UiEvent option | Unsupported of InputDiagnostic
+type internal InputResult = Handled of UiEvent option | Unsupported of ServiceDiagnostic
 
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
