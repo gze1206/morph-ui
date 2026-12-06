@@ -161,3 +161,16 @@ test('GH-46 AC-10 Canvas width binding uses invariant finite decimal strings', (
   }
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas reports snapshot failure without replacing the active document', () => {
+  const created = createCanvasBackend(document(), { context: {} });
+  const candidate = document();
+  candidate.extra = () => {};
+  const result = created.instance.replace(candidate);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-document');
+  assert.equal(result.diagnostic.field, 'document');
+  assert.equal(created.instance.document.name, 'canvas');
+  assert.equal(createCanvasBackend(candidate, { context: {} }).ok, false);
+  created.instance.dispose();
+});
