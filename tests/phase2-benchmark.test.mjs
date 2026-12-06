@@ -40,3 +40,17 @@ test('GH-27 AC-2: verifies the frozen plan and only compares complete, equivalen
   assert.throws(() => summarize(plan + ' ', freeze, run), /plan ID/);
   assert.throws(() => summarize(plan, {...freeze, timestamp: run.timestamp}, run), /before/);
 });
+
+test('GH-27 AC-3: editor samples require paired import/clone data and common declarations', async () => {
+  const {summarizeEditor} = await import('../tools/phase2-benchmark.mjs');
+  const expected = JSON.parse(JSON.stringify(replay.targets.unity));
+  const editor = {
+    declarations: expected.declarations,
+    diagnostics: expected.diagnostics.map(({case: workload, id, field}) => ({case: workload, id, field})),
+    samples: [{case: 'wrappers', importMs: 12, cloneMs: 2, nodes: 5},
+      {case: 'wrappers', importMs: 10, cloneMs: 1, nodes: 5}],
+  };
+  assert.deepEqual(summarizeEditor(editor, expected).wrappers.cloneMs, {n: 2, p50: 1, p95: 2});
+  assert.throws(() => summarizeEditor({...editor, diagnostics: []}, expected), /Missing Unity observation/);
+  assert.throws(() => summarizeEditor({...editor, samples: [{case: 'wrappers', importMs: 12}]}, expected), /incomplete/);
+});
