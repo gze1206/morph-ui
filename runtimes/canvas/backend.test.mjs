@@ -314,3 +314,14 @@ test('GH-46 AC-10 Canvas passes text binding and presentation to the host', () =
   assert.deepEqual(observed.style, { color: '#12345680', textAlign: 'right', verticalAlign: 'bottom' });
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas clips text to its node bounds', () => {
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'Overflow', layout: { x: 5, y: 6, width: 40, height: 20 }, children: [] }];
+  const clips = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect(...rect) { clips.push(rect); }, clip() {}, fillRect() {} };
+  const host = { status() { return 'ready'; }, measure() { return { width: 100, height: 10 }; }, draw() { assert.deepEqual(clips.at(-1), [5, 6, 40, 20]); } };
+  const instance = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  instance.dispose();
+});
