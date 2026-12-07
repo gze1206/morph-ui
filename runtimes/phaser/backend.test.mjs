@@ -102,3 +102,22 @@ test('GH-46 AC-10 Phaser surface mode renders text and releases owned display re
   assert.equal(destroyed, 1);
   assert.equal(removals, 1);
 });
+
+test('GH-46 AC-10 Phaser surface stays hidden until the first successful frame', () => {
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  const surface = { width: 100, height: 80, getContext: () => context };
+  const image = { visible: true, setOrigin() { return this; }, setCrop() { return this; }, setVisible(value) { this.visible = value; return this; }, destroy() {} };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, add: { image: () => image } };
+  let status = 'pending';
+  const host = { status: () => status, measure: () => ({ width: 1, height: 1 }), draw() {} };
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const instance = createPhaserBackend(source, { scene, surface, textureKey: 'pending', text: { host, fontId: 'main' } }).instance;
+  assert.equal(image.visible, false);
+  assert.equal(instance.render().diagnostic.code, 'font-pending');
+  assert.equal(image.visible, false);
+  status = 'ready';
+  assert.equal(instance.render().ok, true);
+  assert.equal(image.visible, true);
+  instance.dispose();
+});
