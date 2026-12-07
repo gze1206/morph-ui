@@ -1,0 +1,30 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+WARNING: UIL image could not be loaded: ../games/assets/ui/button.png
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _add_image (res://uil_loader.gd:407)
+       [1] _make (res://uil_loader.gd:336)
+       [2] _load_document (res://uil_loader.gd:217)
+       [3] load_document (res://uil_loader.gd:196)
+       [4] save_scene (res://addons/morph_uil_scene/scene_exporter.gd:12)
+       [5] _run (res://tests/gh30_scene_dump.gd:11)
+WARNING: UIL event 'click' is unsupported on node 'example/panel-click'
+   at: push_warning (core/variant/variant_utility.cpp:1034)
+   GDScript backtrace (most recent call first):
+       [0] _make (res://uil_loader.gd:300)
+       [1] _load_document (res://uil_loader.gd:217)
+       [2] load_document (res://uil_loader.gd:196)
+       [3] save_scene (res://addons/morph_uil_scene/scene_exporter.gd:12)
+       [4] _run (res://tests/gh30_scene_dump.gd:11)
+ColorRect id=example position=(3.0, 4.0) size=(100.0, 100.0)
+  ColorRect id=example/boundary position=(-1.5, 101.0) size=(0.0, 0.0)
+  ColorRect id=example/frame position=(5.0, 9.0) size=(40.0, 20.0)
+  Label id=example/counter position=(10.0, 39.0) size=(60.0, 23.0)
+  Button id=example/open position=(10.0, 65.0) size=(60.0, 31.0)
+    Control id= position=(0.0, 0.0) size=(60.0, 31.0)
+      Label id= position=(0.0, 0.0) size=(60.0, 31.0)
+  ColorRect id=example/panel-click position=(75.0, 5.0) size=(20.0, 20.0)
+  Button id=example/empty-click position=(75.0, 30.0) size=(20.0, 20.0)
+    Control id= position=(0.0, 0.0) size=(20.0, 20.0)
+      Label id= position=(0.0, 0.0) size=(20.0, 23.0)
