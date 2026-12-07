@@ -16,6 +16,11 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
   const created = createCanvasBackend(document, { context, required, text });
   if (!created.ok) return created;
   const core = created.instance;
+  const initialViewport = core.document.viewport;
+  if (initialViewport.width > width || initialViewport.height > height) {
+    core.dispose();
+    return failure('invalid-surface', 'surface', 'The surface is smaller than the viewport.');
+  }
   let texture, image, ownsTexture = false;
   try {
     if (!scene || typeof scene.textures?.exists !== 'function' || typeof scene.textures?.addCanvas !== 'function' || typeof scene.textures?.remove !== 'function' || typeof scene.add?.image !== 'function') throw new Error('A Phaser scene with texture and image services is required.');
@@ -46,7 +51,18 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
     get display() { return call(() => image); },
     setState(key, value) { return call(() => core.setState(key, value)); },
     getState(key) { return call(() => core.getState(key)); },
-    replace(candidate) { return call(() => core.replace(candidate)); },
+    replace(candidate) {
+      return call(() => {
+        let copy;
+        try { copy = structuredClone(candidate); }
+        catch (error) { return failure('invalid-document', 'document', errorCause(error)); }
+        try {
+          const viewport = copy?.viewport;
+          if (surface.width !== width || surface.height !== height || (viewport && (viewport.width > width || viewport.height > height))) return failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.');
+        } catch (error) { return failure('invalid-surface', 'surface', errorCause(error)); }
+        return core.replace(copy);
+      });
+    },
     clickAt(x, y) { return call(() => core.clickAt(x, y)); },
     keyDown(key) { return call(() => core.keyDown(key)); },
     render() {
