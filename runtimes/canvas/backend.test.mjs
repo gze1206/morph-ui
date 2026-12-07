@@ -432,3 +432,164 @@ test('GH-46 AC-10 Canvas restores context changed by text measurement', () => {
   assert.equal(stack.length, 0);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas resets resource slots on replacement and disposal', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const left = instance.resourcesFor('left');
+  const right = instance.resourcesFor('right');
+  assert.equal(left, instance.resourcesFor('left'));
+  let releases = 0;
+  const active = { resource: {}, release() { releases++; } };
+  left.complete(left.begin('active'), { kind: 'success', lease: active });
+  const pending = right.begin('pending');
+  assert.equal(instance.replace({ ...document(), version: 99 }).ok, false);
+  assert.equal(releases, 0);
+  assert.equal(pending.signal.aborted, false);
+  assert.equal(instance.replace(document()).ok, true);
+  assert.equal(releases, 1);
+  assert.equal(pending.signal.aborted, true);
+  const late = { resource: {}, release() { releases++; } };
+  assert.equal(right.complete(pending, { kind: 'success', lease: late }).kind, 'ignored');
+  assert.equal(releases, 2);
+  const later = left.begin('later');
+  instance.dispose();
+  assert.equal(later.signal.aborted, true);
+  assert.throws(() => left.begin('after'), /disposed/i);
+});
+
+test('GH-46 AC-10 resource callbacks cannot reenter the Canvas instance or another slot', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const left = instance.resourcesFor('left');
+  const right = instance.resourcesFor('right');
+  let instanceError, otherError;
+  const active = { resource: {}, release() {
+    try { instance.setState('score', 'changed'); } catch (error) { instanceError = error.message; }
+    try { right.begin('nested'); } catch (error) { otherError = error.message; }
+  } };
+  left.complete(left.begin('active'), { kind: 'success', lease: active });
+  assert.equal(instance.replace(document()).ok, true);
+  assert.match(instanceError, /reentrant/i);
+  assert.match(otherError, /reentrant/i);
+  assert.equal(instance.getState('score'), undefined);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'main' }, bind: { image: 'artId' }, children: [] }];
+  const draws = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
+  const created = createCanvasBackend(source, { context, images: true, required: ['image'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  const slot = instance.resourcesFor('art');
+  assert.equal(instance.render().diagnostic.code, 'resource-pending');
+  const retry = slot.complete(slot.begin('main', { fallbackId: 'fallback' }), { kind: 'failure', cause: 'missing' });
+  let releases = 0;
+  const fallback = { resource: { name: 'fallback' }, release() { releases++; } };
+  slot.complete(retry.ticket, { kind: 'success', lease: fallback });
+  assert.equal(slot.currentId, 'fallback');
+  assert.equal(slot.currentRequestId, 'main');
+  assert.equal(instance.render().ok, true);
+  assert.deepEqual(draws[0], [fallback.resource, 5, 6, 40, 20]);
+  instance.setState('artId', 'next');
+  assert.equal(instance.render().diagnostic.code, 'resource-pending');
+  assert.equal(draws.length, 1);
+  const next = { resource: { name: 'next' }, release() { releases++; } };
+  slot.complete(slot.begin('next'), { kind: 'success', lease: next });
+  assert.equal(releases, 1);
+  assert.equal(instance.render().ok, true);
+  assert.deepEqual(draws[1], [next.resource, 5, 6, 40, 20]);
+  instance.dispose();
+  assert.equal(releases, 2);
+});
+
+test('GH-46 AC-10 Canvas attempts every resource cleanup when a lease fails', () => {
+  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const left = instance.resourcesFor('left'), right = instance.resourcesFor('right');
+  let leftReleases = 0, rightReleases = 0;
+  const leftLease = { resource: {}, release() { leftReleases++; throw new Error('release failed'); } };
+  const rightLease = { resource: {}, release() { rightReleases++; } };
+  left.complete(left.begin('left'), { kind: 'success', lease: leftLease });
+  right.complete(right.begin('right'), { kind: 'success', lease: rightLease });
+  const result = instance.replace(document());
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.match(result.diagnostic.cause, /release failed/);
+  assert.equal(leftReleases, 1);
+  assert.equal(rightReleases, 1);
+  assert.equal(instance.document.name, 'canvas');
+  instance.dispose();
+  assert.equal(leftReleases, 1);
+  assert.equal(rightReleases, 1);
+});
+
+test('GH-46 AC-10 Canvas draws nine-slice source and destination regions', () => {
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'frame', imageSlice: [1, 1, 1, 1] }, children: [] }];
+  const draws = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
+  const result = createCanvasBackend(source, { context, images: true, required: ['image'] });
+  assert.equal(result.ok, true);
+  const instance = result.instance;
+  const image = { width: 4, height: 4 };
+  const slot = instance.resourcesFor('art');
+  slot.complete(slot.begin('frame'), { kind: 'success', lease: { resource: image, release() {} } });
+  assert.equal(instance.render().ok, true);
+  assert.equal(draws.length, 9);
+  assert.deepEqual(draws[0], [image, 0, 0, 1, 1, 5, 6, 1, 1]);
+  assert.deepEqual(draws[4], [image, 1, 1, 2, 2, 6, 7, 38, 18]);
+  assert.deepEqual(draws[8], [image, 3, 3, 1, 1, 44, 25, 1, 1]);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas clamps oversized nine-slice margins and rejects invalid sizes', () => {
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 1, height: 1 }, style: { image: 'frame', imageSlice: [3, 2, 3, 2] }, children: [] }];
+  const draws = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
+  const instance = createCanvasBackend(source, { context, images: true }).instance;
+  const slot = instance.resourcesFor('art');
+  slot.complete(slot.begin('frame'), { kind: 'success', lease: { resource: { width: 4, height: 4 }, release() {} } });
+  assert.equal(instance.render().ok, true);
+  assert.equal(draws.length, 4);
+  assert.ok(draws.every(args => args[3] > 0 && args[4] > 0 && args[7] > 0 && args[8] > 0));
+  const invalid = structuredClone(source);
+  invalid.root.children[0].style.imageSlice[0] = 0.5;
+  assert.equal(instance.replace(invalid).diagnostic.field, 'style.imageSlice');
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas reports unprintable text and image host exceptions', () => {
+  const unprintable = Object.create(null);
+  Object.defineProperty(unprintable, 'message', { get() { throw null; } });
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage() { throw unprintable; } };
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const host = { status() { throw unprintable; }, measure() {}, draw() {} };
+  const text = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(text.render().diagnostic.code, 'font-status-failed');
+  text.dispose();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'image' }, children: [] }];
+  const image = createCanvasBackend(source, { context, images: true }).instance;
+  const slot = image.resourcesFor('art');
+  slot.complete(slot.begin('image'), { kind: 'success', lease: { resource: {}, release() {} } });
+  assert.equal(image.render().diagnostic.code, 'render-failed');
+  image.dispose();
+});
+
+test('GH-46 AC-10 Canvas replacement and disposal report resource cleanup failures', () => {
+  for (const operation of ['replace', 'dispose']) {
+    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    const slot = instance.resourcesFor('art');
+    let releases = 0;
+    slot.complete(slot.begin('art'), { kind: 'success', lease: { resource: {}, release() { releases++; throw null; } } });
+    const result = operation === 'replace' ? instance.replace(document()) : instance.dispose();
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'resource-release-failed');
+    assert.equal(result.diagnostic.field, 'resource');
+    assert.match(result.diagnostic.cause, /null/);
+    assert.equal(releases, 1);
+    if (operation === 'replace') assert.equal(instance.document.name, 'canvas');
+    instance.dispose();
+  }
+});
