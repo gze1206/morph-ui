@@ -10,10 +10,11 @@
 | 배경색, 순서, 상위 클립, 너비·가시성 바인딩 | Canvas 2D에 표시한다. 프레임은 UIL viewport로 제한한다. |
 | 포인터, 포커스, Enter·공백 활성화 | 문서 좌표를 명시적으로 전달한다. Tab 등 다른 키는 진단을 반환한다. |
 | 텍스트와 텍스트 바인딩 | 선택 텍스트 호스트가 폰트 준비 상태, 측정과 표시를 제공한다. 호스트가 없으면 텍스트 의미를 진단과 함께 거부한다. |
-| 이미지, 이미지 슬라이스·틴트, 아이콘과 이미지 바인딩 | 미지원. 문서 생성 또는 교체 시 필드와 노드 ID를 포함한 진단으로 거부한다. |
-| 비동기 폰트·리소스 로딩, DPR 자동 적용, 이벤트 연결 | 미구현. 호스트가 준비 상태와 컨텍스트를 제공하며 시제품은 백그라운드 로딩을 시작하지 않는다. |
+| 이미지, 9-slice와 이미지 바인딩 | 선택 이미지 기능을 켜고 호스트가 노드별 자원 슬롯을 완료하면 Canvas에 표시한다. |
+| 이미지 틴트와 아이콘 | 미지원. 문서 생성 또는 교체 시 필드와 노드 ID를 포함한 진단으로 거부한다. |
+| 비동기 폰트·리소스 로딩, DPR 자동 적용, 이벤트 연결 | 호스트가 로딩, 준비 상태, 입력과 컨텍스트를 제공한다. 시제품은 백그라운드 로딩을 시작하지 않는다. |
 
-필수 capability는 `render`, `pointer`, `keyboard.activate`와 텍스트 호스트가 있을 때의 `text`를 인식한다. 문서에 아직 지원하지 않는 의미가 있거나 다른 필수 capability를 요구하면 생성과 교체를 거부한다. 문서 검증에 기존 Three.js UIL 검증기를 사용하므로 독립 확장 패키지 경계는 아직 검증하지 않았다.
+필수 capability는 `render`, `pointer`, `keyboard.activate`, 텍스트 호스트가 있을 때의 `text`, `images: true`일 때의 `image`를 인식한다. 문서에 아직 지원하지 않는 의미가 있거나 다른 필수 capability를 요구하면 생성과 교체를 거부한다. 문서 검증에 기존 Three.js UIL 검증기를 사용하므로 독립 확장 패키지 경계는 아직 검증하지 않았다.
 
 ## 호스트 연결
 
@@ -23,11 +24,16 @@
 
 텍스트를 표시하려면 생성 옵션 `text`에 `host`, `fontId`, 양수 `scale`과 선택 `fallbackFontId`를 전달한다. `host.status(fontId)`는 `ready`, `pending`, `failed` 중 하나를 반환한다. 기본 폰트가 `failed`일 때만 명시된 대체 폰트를 시도한다. 대기 또는 실패는 진단을 반환한다. `host.measure(policy, text)`는 유한한 음이 아닌 `width`, `height`를 반환하고, `host.draw(policy, text, size, box, context, style)`은 같은 폰트·스케일·줄바꿈 너비와 측정 크기를 사용한다. 정책, 크기, 상자와 스타일은 읽기 전용이며 호스트는 `wrapWidth`에 따른 줄바꿈·측정·표시의 일관성을 맡는다. 글자는 노드와 상위 클립 안에서 표시한다. 준비 상태가 측정 후 바뀌면 해당 텍스트를 표시하지 않는다. 텍스트 호스트는 빌린 서비스이며 종료 시 폐기하지 않는다.
 
+이미지를 표시하려면 `images: true`로 생성하고 `resourcesFor(nodeId)`로 노드별 슬롯을 얻는다. 호스트는 논리 ID로 `begin(id, { fallbackId })`을 호출하고 반환된 티켓의 `signal`로 취소를 관찰한다. 로딩은 호스트가 수행하고 동일 실행 흐름에서 `complete(ticket, result)`로 완료한다. 성공 결과의 `lease`는 `resource`와 `release()`를 제공하며 슬롯이 소유한다. `resource`는 `drawImage`가 받는 이미지 객체이고 현재 자원 조회는 빌린 참조다. 9-slice에는 양수인 원본 너비와 높이가 필요하다. 실패 시 명시한 폴백 티켓만 반환하며, 취소는 폴백을 시작하지 않는다. `currentId`는 실제 자원, `currentRequestId`는 폴백 전 요청을 가리킨다. 현재 문서의 이미지 ID와 요청 ID가 다르거나 자원이 없으면 그리기 전에 `resource-pending`을 반환한다. 실패·취소 중 이전 자원은 보존하지만 다른 요청의 이미지로 표시하지 않는다.
+
+성공한 문서 교체와 종료는 모든 슬롯의 보류 요청을 취소하고 소유한 자원을 해제한다. 무효 교체는 슬롯을 유지한다. 교체·종료 뒤 도착한 성공 자원도 해제하며 중복 완료는 같은 핸들을 다시 해제하지 않는다. 서로 다른 소유 요청에는 별도 핸들을 제공한다. 해제 콜백에 실패해도 다른 슬롯의 정리를 시도하고 `resource-release-failed` 진단을 반환한다. 교체 중 정리에 실패하면 기존 문서는 유지되지만 정리를 시도한 자원은 해제됐을 수 있다. 종료 중 정리에 실패한 인스턴스도 종료 상태다. 콜백 중 인스턴스나 다른 슬롯에 재진입할 수 없다. 파일·네트워크 경로 정책과 실제 로딩은 호스트가 소유한다.
+
 ## 확인
 
 ```sh
 node --test runtimes/canvas/backend.test.mjs
+node --test runtimes/canvas/resources.test.mjs
 node --test public-playground/canvas-backend.test.mjs
 ```
 
-두 번째 명령은 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/canvas-text.test.mjs`는 브라우저 폰트의 측정 정책, 표시와 클립을 확인한다. 공통 중첩 fixture는 클립 경계와 가시성에 따른 클릭·키 활성화를 검사한다. 이미지와 전체 공통 적합성은 이 시험에 포함되지 않는다.
+브라우저 테스트는 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/canvas-text.test.mjs`는 브라우저 폰트의 측정 정책, 표시와 클립을 확인한다. `node --test public-playground/canvas-image.test.mjs`는 일반·9-slice 이미지 픽셀과 자원 해제를 확인한다. 공통 중첩 fixture는 클립 경계와 가시성에 따른 클릭·키 활성화를 검사한다. 이미지 틴트와 전체 공통 적합성은 이 시험에 포함되지 않는다.
