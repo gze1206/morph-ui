@@ -72,7 +72,9 @@ test('GH-46 AC-10 failed release also releases incoming owned lease', () => {
   old.release = () => { old.releases++; throw new Error('release failed'); };
   slot.complete(slot.begin('old'), { kind: 'success', lease: old });
   const next = lease('next');
-  assert.throws(() => slot.complete(slot.begin('next'), { kind: 'success', lease: next }), /release failed/);
+  const result = slot.complete(slot.begin('next'), { kind: 'success', lease: next });
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.match(result.diagnostic.cause, /release failed/);
   assert.equal(old.releases, 1);
   assert.equal(next.releases, 1);
   slot.dispose();
@@ -177,5 +179,21 @@ test('GH-46 AC-10 reset and disposal return cleanup diagnostics', () => {
     assert.equal(result.diagnostic.cause, 'undefined');
     assert.equal(active.releases, 1);
     slot.dispose();
+  }
+});
+
+test('GH-46 AC-10 resource completion diagnoses throwing host accessors without consuming the ticket', () => {
+  for (const thrown of [null, undefined]) {
+    const slot = createResourceSlot();
+    const ticket = slot.begin('image');
+    const broken = { kind: 'success', get lease() { throw thrown; } };
+    const result = slot.complete(ticket, broken);
+    assert.equal(result.kind, 'rejected');
+    assert.equal(result.diagnostic.code, 'resource-invalid');
+    assert.equal(result.diagnostic.cause, String(thrown));
+    const valid = lease('image');
+    assert.equal(slot.complete(ticket, { kind: 'success', lease: valid }).kind, 'applied');
+    slot.dispose();
+    assert.equal(valid.releases, 1);
   }
 });
