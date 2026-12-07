@@ -7,9 +7,16 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var fixture := ProjectSettings.globalize_path("res://../../tests/fixtures/uil-v1/behavior.json")
-	var target := "user://gh30-evidence-%d.tscn" % OS.get_process_id()
+	var directory := DirAccess.create_temp("gh30-scene-evidence")
+	if directory == null:
+		push_error("Could not create a temporary scene directory")
+		quit(1)
+		return
+	var target := directory.get_current_dir().path_join("scene.tscn")
 	var error: String = Exporter.new().save_scene(FileAccess.get_file_as_string(fixture), target, ProjectSettings.globalize_path("res://../../games/assets"))
 	if not error.is_empty():
+		if FileAccess.file_exists(target):
+			DirAccess.remove_absolute(target)
 		push_error(error)
 		quit(1)
 		return
