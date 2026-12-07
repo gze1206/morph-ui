@@ -136,3 +136,32 @@ test('GH-46 AC-10 asynchronous late completion releases its lease once', async (
   assert.equal(late.releases, 1);
   slot.dispose();
 });
+
+test('GH-46 AC-10 resource release reports null and undefined failures', () => {
+  for (const thrown of [null, undefined]) {
+    const slot = createResourceSlot();
+    const old = lease('old');
+    old.release = () => { old.releases++; throw thrown; };
+    slot.complete(slot.begin('old'), { kind: 'success', lease: old });
+    const next = lease('next');
+    const result = slot.complete(slot.begin('next'), { kind: 'success', lease: next });
+    assert.equal(result.kind, 'rejected');
+    assert.deepEqual(result.diagnostic, { code: 'resource-release-failed', severity: 'error', nodeId: null, field: 'resource', cause: String(thrown) });
+    assert.equal(old.releases, 1);
+    assert.equal(next.releases, 1);
+    assert.equal(slot.current, null);
+    slot.dispose();
+  }
+});
+
+test('GH-46 AC-10 late release failure returns a diagnostic', () => {
+  const slot = createResourceSlot();
+  const ticket = slot.begin('late');
+  slot.dispose();
+  const late = lease('late');
+  late.release = () => { late.releases++; throw null; };
+  const result = slot.complete(ticket, { kind: 'success', lease: late });
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.equal(result.diagnostic.cause, 'null');
+  assert.equal(late.releases, 1);
+});

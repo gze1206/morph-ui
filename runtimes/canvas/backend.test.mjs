@@ -556,3 +556,21 @@ test('GH-46 AC-10 Canvas clamps oversized nine-slice margins and rejects invalid
   assert.equal(instance.replace(invalid).diagnostic.field, 'style.imageSlice');
   instance.dispose();
 });
+
+test('GH-46 AC-10 Canvas reports unprintable text and image host exceptions', () => {
+  const unprintable = Object.create(null);
+  Object.defineProperty(unprintable, 'message', { get() { throw null; } });
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage() { throw unprintable; } };
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const host = { status() { throw unprintable; }, measure() {}, draw() {} };
+  const text = createCanvasBackend(source, { context, text: { host, fontId: 'main' } }).instance;
+  assert.equal(text.render().diagnostic.code, 'font-status-failed');
+  text.dispose();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'image' }, children: [] }];
+  const image = createCanvasBackend(source, { context, images: true }).instance;
+  const slot = image.resourcesFor('art');
+  slot.complete(slot.begin('image'), { kind: 'success', lease: { resource: {}, release() {} } });
+  assert.equal(image.render().diagnostic.code, 'render-failed');
+  image.dispose();
+});
