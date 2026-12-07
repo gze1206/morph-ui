@@ -574,3 +574,20 @@ test('GH-46 AC-10 Canvas reports unprintable text and image host exceptions', ()
   assert.equal(image.render().diagnostic.code, 'render-failed');
   image.dispose();
 });
+
+test('GH-46 AC-10 Canvas replacement and disposal report resource cleanup failures', () => {
+  for (const operation of ['replace', 'dispose']) {
+    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    const slot = instance.resourcesFor('art');
+    let releases = 0;
+    slot.complete(slot.begin('art'), { kind: 'success', lease: { resource: {}, release() { releases++; throw null; } } });
+    const result = operation === 'replace' ? instance.replace(document()) : instance.dispose();
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'resource-release-failed');
+    assert.equal(result.diagnostic.field, 'resource');
+    assert.match(result.diagnostic.cause, /null/);
+    assert.equal(releases, 1);
+    if (operation === 'replace') assert.equal(instance.document.name, 'canvas');
+    instance.dispose();
+  }
+});

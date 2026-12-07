@@ -165,3 +165,17 @@ test('GH-46 AC-10 late release failure returns a diagnostic', () => {
   assert.equal(result.diagnostic.cause, 'null');
   assert.equal(late.releases, 1);
 });
+
+test('GH-46 AC-10 reset and disposal return cleanup diagnostics', () => {
+  for (const operation of ['reset', 'dispose']) {
+    const slot = createResourceSlot();
+    const active = lease('active');
+    active.release = () => { active.releases++; throw undefined; };
+    slot.complete(slot.begin('active'), { kind: 'success', lease: active });
+    const result = slot[operation]();
+    assert.equal(result.diagnostic.code, 'resource-release-failed');
+    assert.equal(result.diagnostic.cause, 'undefined');
+    assert.equal(active.releases, 1);
+    slot.dispose();
+  }
+});
