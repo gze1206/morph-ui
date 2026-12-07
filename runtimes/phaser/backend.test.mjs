@@ -87,7 +87,7 @@ test('GH-46 AC-10 Phaser surface mode renders text and releases owned display re
   const surface = { width: 100, height: 80, getContext: () => context };
   let draws = 0, refreshes = 0, destroyed = 0, removals = 0;
   const texture = { refresh() { refreshes++; } };
-  const image = { setOrigin() { return this; }, setCrop() { return this; }, destroy() { destroyed++; } };
+  const image = { setOrigin() { return this; }, setCrop() { return this; }, setVisible() { return this; }, destroy() { destroyed++; } };
   const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() { removals++; } }, add: { image: () => image } };
   const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw() { draws++; } };
   const source = document();

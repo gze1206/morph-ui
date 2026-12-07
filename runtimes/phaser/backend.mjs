@@ -24,8 +24,9 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
     ownsTexture = !!texture;
     if (!texture || typeof texture.refresh !== 'function') throw new Error('A refreshable Canvas texture is required.');
     image = scene.add.image(0, 0, textureKey);
-    if (!image || ['destroy', 'setOrigin', 'setCrop'].some(name => typeof image[name] !== 'function')) throw new Error('A disposable Phaser image is required.');
+    if (!image || ['destroy', 'setOrigin', 'setCrop', 'setVisible'].some(name => typeof image[name] !== 'function')) throw new Error('A disposable Phaser image is required.');
     image.setOrigin(0, 0);
+    image.setVisible(false);
   } catch (error) {
     core.dispose();
     const errors = [errorCause(error)];
@@ -57,6 +58,7 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
           if (!result.ok) return result;
           image.setCrop(0, 0, viewport.width, viewport.height);
           texture.refresh();
+          image.setVisible(true);
           return { ok: true };
         } catch (error) { return failure('render-failed', 'scene', errorCause(error)); }
       });
