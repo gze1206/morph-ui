@@ -136,9 +136,9 @@ export function createPhaserBackend(document, { scene, required = [], text, surf
     }
   } catch (error) {
     core.dispose();
-    let cause = String(error?.message ?? error);
+    let cause = errorCause(error);
     try { if (typeof graphics?.destroy === 'function') graphics.destroy(); }
-    catch (cleanup) { cause += `; cleanup failed: ${String(cleanup?.message ?? cleanup)}`; }
+    catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; }
     return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
   let disposed = false;
