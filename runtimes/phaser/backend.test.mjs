@@ -81,3 +81,24 @@ test('GH-46 AC-10 Phaser rejects an incomplete graphics host and releases it', (
   assert.equal(result.diagnostic.field, 'scene');
   assert.equal(disposed, 1);
 });
+
+test('GH-46 AC-10 Phaser surface mode renders text and releases owned display resources', () => {
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  const surface = { width: 100, height: 80, getContext: () => context };
+  let draws = 0, refreshes = 0, destroyed = 0, removals = 0;
+  const texture = { refresh() { refreshes++; } };
+  const image = { setOrigin() { return this; }, setCrop() { return this; }, destroy() { destroyed++; } };
+  const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() { removals++; } }, add: { image: () => image } };
+  const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw() { draws++; } };
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'Hello', layout: { x: 5, y: 6, width: 40, height: 20 }, children: [] }];
+  const created = createPhaserBackend(source, { scene, surface, textureKey: 'morph-test', text: { host, fontId: 'main' }, required: ['text'] });
+  assert.equal(created.ok, true);
+  assert.equal(created.instance.render().ok, true);
+  assert.equal(draws, 1);
+  assert.equal(refreshes, 1);
+  created.instance.dispose();
+  created.instance.dispose();
+  assert.equal(destroyed, 1);
+  assert.equal(removals, 1);
+});
