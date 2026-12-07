@@ -52,6 +52,7 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
     render() {
       return call(() => {
         try {
+          image.setVisible(false);
           const viewport = core.document.viewport;
           if (surface.width !== width || surface.height !== height || viewport.width > width || viewport.height > height) return failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.');
           const result = core.render();
