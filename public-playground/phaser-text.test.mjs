@@ -71,4 +71,21 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
   assert.equal(observed.leftWhite, 0);
   assert.ok(observed.rightWhite > 0);
   assert.equal(observed.textureRemains, false);
+
+  const rollback = await page.evaluate(async () => {
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene = window.game.scene.scenes[0];
+    const doc = { version: 1, name: 'rollback', viewport: { width: 10, height: 10 }, root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] } };
+    const surface = document.createElement('canvas'); surface.width = 10; surface.height = 10;
+    scene.textures.once('addtexture', () => { throw null; });
+    const textureFailure = createPhaserBackend(doc, { scene, surface, textureKey: 'rollback-texture' });
+    const textureRemains = scene.textures.exists('rollback-texture');
+    const before = scene.children.list.length;
+    scene.events.once('addedtoscene', () => { throw null; });
+    const imageFailure = createPhaserBackend(doc, { scene, surface, textureKey: 'rollback-image' });
+    return { textureFailure, textureRemains, imageFailure, imageRemains: scene.children.list.length !== before, imageTextureRemains: scene.textures.exists('rollback-image') };
+  });
+  assert.equal(rollback.textureFailure.diagnostic.code, 'invalid-host');
+  assert.deepEqual([rollback.textureRemains, rollback.imageRemains, rollback.imageTextureRemains], [false, false, false]);
+  assert.equal(rollback.imageFailure.diagnostic.code, 'invalid-host');
 });
