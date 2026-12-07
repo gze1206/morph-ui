@@ -205,3 +205,18 @@ test('GH-46 AC-10 Phaser rejects a viewport larger than the supplied surface ato
   assert.equal(instance.getState('score'), '7');
   instance.dispose();
 });
+
+test('GH-46 AC-10 Phaser rolls back a failed surface setup', () => {
+  const surface = { width: 100, height: 80, getContext: () => ({}) };
+  let removed = 0;
+  const scene = {
+    textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() { removed++; throw undefined; } },
+    add: { image() { throw null; } },
+  };
+  const result = createPhaserBackend(document(), { scene, surface, textureKey: 'rollback' });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.match(result.diagnostic.cause, /null/);
+  assert.match(result.diagnostic.cause, /undefined/);
+  assert.equal(removed, 1);
+});
