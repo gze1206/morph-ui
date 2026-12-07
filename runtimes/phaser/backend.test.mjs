@@ -139,3 +139,69 @@ test('GH-46 AC-10 Phaser hides a surface after a failed text draw', () => {
   assert.equal(image.visible, false);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Phaser surface rejects texture collisions without touching the existing texture', () => {
+  const context = {};
+  const surface = { width: 100, height: 80, getContext: () => context };
+  let added = 0, removed = 0;
+  const scene = { textures: { exists: () => true, addCanvas() { added++; }, remove() { removed++; } }, add: { image() {} } };
+  const result = createPhaserBackend(document(), { scene, surface, textureKey: 'existing' });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(added, 0);
+  assert.equal(removed, 0);
+});
+
+test('GH-46 AC-10 Phaser surface attempts all cleanup and reports failures once', () => {
+  const context = {};
+  const surface = { width: 100, height: 80, getContext: () => context };
+  let destroyed = 0, removed = 0;
+  const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() { destroyed++; throw null; } };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() { removed++; throw undefined; } }, add: { image: () => image } };
+  const instance = createPhaserBackend(document(), { scene, surface, textureKey: 'cleanup' }).instance;
+  const result = instance.dispose();
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.match(result.diagnostic.cause, /null/);
+  assert.match(result.diagnostic.cause, /undefined/);
+  instance.dispose();
+  assert.equal(destroyed, 1);
+  assert.equal(removed, 1);
+});
+
+test('GH-46 AC-10 Phaser surface guards refresh callbacks and rejects resized surfaces', () => {
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  const surface = { width: 100, height: 80, getContext: () => context };
+  let instance, blocked = false;
+  const texture = { refresh() { try { instance.dispose(); } catch (error) { blocked = /reentrant/i.test(error.message); } } };
+  const image = { visible: false, setOrigin() {}, setCrop() {}, setVisible(value) { this.visible = value; }, destroy() {} };
+  const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() {} }, add: { image: () => image } };
+  instance = createPhaserBackend(document(), { scene, surface, textureKey: 'guard' }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(blocked, true);
+  surface.width = 50;
+  assert.equal(instance.render().diagnostic.code, 'invalid-surface');
+  assert.equal(image.visible, false);
+  instance.dispose();
+  assert.equal(surface.width, 50);
+});
+
+test('GH-46 AC-10 Phaser rejects a viewport larger than the supplied surface atomically', () => {
+  const context = {};
+  const surface = { width: 100, height: 80, getContext: () => context };
+  let added = 0;
+  const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
+  const scene = { textures: { exists: () => false, addCanvas() { added++; return { refresh() {} }; }, remove() {} }, add: { image: () => image } };
+  const tooLarge = { ...document(), viewport: { width: 200, height: 80 } };
+  const invalid = createPhaserBackend(tooLarge, { scene, surface, textureKey: 'large' });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.diagnostic.code, 'invalid-surface');
+  assert.equal(added, 0);
+  const instance = createPhaserBackend(document(), { scene, surface, textureKey: 'valid' }).instance;
+  instance.setState('score', '7');
+  const rejected = instance.replace(tooLarge);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.diagnostic.code, 'invalid-surface');
+  assert.equal(instance.document.viewport.width, 100);
+  assert.equal(instance.getState('score'), '7');
+  instance.dispose();
+});
