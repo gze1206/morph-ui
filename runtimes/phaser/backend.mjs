@@ -1,7 +1,104 @@
 import { createCanvasBackend } from '../canvas/backend.mjs';
 
+const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
+const failure = (code, field, cause) => ({ ok: false, diagnostic: { code, severity: 'error', nodeId: null, field, cause } });
+
+function createSurfaceBackend(document, { scene, required, text, surface, textureKey }) {
+  let context, width, height;
+  try {
+    if (!surface || typeof surface.getContext !== 'function') throw new Error('A Canvas surface is required.');
+    width = surface.width; height = surface.height;
+    if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) throw new Error('Surface dimensions must be positive integers.');
+    context = surface.getContext('2d');
+    if (!context) throw new Error('A Canvas 2D context is required.');
+    if (typeof textureKey !== 'string' || !textureKey) throw new Error('A texture key is required.');
+  } catch (error) { return failure('invalid-host', 'surface', errorCause(error)); }
+  const created = createCanvasBackend(document, { context, required, text });
+  if (!created.ok) return created;
+  const core = created.instance;
+  const initialViewport = core.document.viewport;
+  if (initialViewport.width > width || initialViewport.height > height) {
+    core.dispose();
+    return failure('invalid-surface', 'surface', 'The surface is smaller than the viewport.');
+  }
+  let texture, image, ownsTexture = false;
+  try {
+    if (!scene || typeof scene.textures?.exists !== 'function' || typeof scene.textures?.addCanvas !== 'function' || typeof scene.textures?.remove !== 'function' || typeof scene.make?.image !== 'function' || typeof scene.add?.existing !== 'function') throw new Error('A Phaser scene with texture and image services is required.');
+    if (scene.textures.exists(textureKey)) throw new Error('Texture key is already in use.');
+    ownsTexture = true;
+    texture = scene.textures.addCanvas(textureKey, surface);
+    if (!texture || typeof texture.refresh !== 'function') throw new Error('A refreshable Canvas texture is required.');
+    image = scene.make.image({ key: textureKey, add: false });
+    if (!image || ['destroy', 'setOrigin', 'setCrop', 'setVisible'].some(name => typeof image[name] !== 'function')) throw new Error('A disposable Phaser image is required.');
+    image.setOrigin(0, 0);
+    image.setVisible(false);
+    scene.add.existing(image);
+  } catch (error) {
+    core.dispose();
+    const errors = [errorCause(error)];
+    try { if (typeof image?.destroy === 'function') image.destroy(); } catch (cleanup) { errors.push(errorCause(cleanup)); }
+    try { if (ownsTexture) scene.textures.remove(textureKey); } catch (cleanup) { errors.push(errorCause(cleanup)); }
+    return failure('invalid-host', 'scene', errors.join('; '));
+  }
+  let disposed = false, busy = false;
+  const call = action => {
+    if (busy) throw new Error('Phaser instance does not support reentrant calls.');
+    if (disposed) throw new Error('Phaser instance is disposed.');
+    busy = true;
+    try { return action(); } finally { busy = false; }
+  };
+  return { ok: true, instance: {
+    get document() { return call(() => core.document); },
+    get display() { return call(() => image); },
+    setState(key, value) { return call(() => core.setState(key, value)); },
+    getState(key) { return call(() => core.getState(key)); },
+    replace(candidate) {
+      return call(() => {
+        let copy;
+        try { copy = structuredClone(candidate); }
+        catch (error) { return failure('invalid-document', 'document', errorCause(error)); }
+        try {
+          const viewport = copy?.viewport;
+          if (surface.width !== width || surface.height !== height || (viewport && (viewport.width > width || viewport.height > height))) return failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.');
+        } catch (error) { return failure('invalid-surface', 'surface', errorCause(error)); }
+        return core.replace(copy);
+      });
+    },
+    clickAt(x, y) { return call(() => core.clickAt(x, y)); },
+    keyDown(key) { return call(() => core.keyDown(key)); },
+    render() {
+      return call(() => {
+        try {
+          image.setVisible(false);
+          const viewport = core.document.viewport;
+          if (surface.width !== width || surface.height !== height || viewport.width > width || viewport.height > height) return failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.');
+          const result = core.render();
+          if (!result.ok) return result;
+          image.setCrop(0, 0, viewport.width, viewport.height);
+          texture.refresh();
+          image.setVisible(true);
+          return { ok: true };
+        } catch (error) { return failure('render-failed', 'scene', errorCause(error)); }
+      });
+    },
+    dispose() {
+      if (disposed && !busy) return;
+      return call(() => {
+        disposed = true;
+        const errors = [];
+        try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { errors.push(errorCause(error)); }
+        try { image.destroy(); } catch (error) { errors.push(errorCause(error)); }
+        try { scene.textures.remove(textureKey); } catch (error) { errors.push(errorCause(error)); }
+        return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : undefined;
+      });
+    },
+  } };
+}
+
 // Experimental entry point; the host owns the Phaser scene.
-export function createPhaserBackend(document, { scene, required = [] } = {}) {
+export function createPhaserBackend(document, { scene, required = [], text, surface, textureKey } = {}) {
+  if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, surface, textureKey });
+  if (text !== undefined) return failure('invalid-host', 'surface', 'Text requires an explicit Canvas surface.');
   let graphics;
   let clip = null;
   let path = null;
@@ -40,9 +137,9 @@ export function createPhaserBackend(document, { scene, required = [] } = {}) {
     }
   } catch (error) {
     core.dispose();
-    let cause = String(error?.message ?? error);
+    let cause = errorCause(error);
     try { if (typeof graphics?.destroy === 'function') graphics.destroy(); }
-    catch (cleanup) { cause += `; cleanup failed: ${String(cleanup?.message ?? cleanup)}`; }
+    catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; }
     return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
   let disposed = false;

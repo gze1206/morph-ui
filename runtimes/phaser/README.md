@@ -2,17 +2,24 @@
 
 이 디렉터리는 [GH-46 명세](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. Phaser 3.90.0의 Canvas 렌더러에서 검증했으며 공개 API나 공식 지원 완료를 뜻하지 않는다. Phaser 4와 WebGL 렌더러는 확인하지 않았다.
 
-시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용하고 배경 사각형을 Phaser `Graphics`에 출력한다. 인스턴스는 장면에서 새 `Graphics` 하나를 만들고 종료 시 해제한다. scene과 입력 서비스는 빌린다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
+시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용한다. 기본 경로는 배경 사각형을 Phaser `Graphics`에 출력한다. 선택 표면 경로는 빌린 Canvas 표면에서 배경과 텍스트를 합성하고 Phaser Canvas 텍스처와 이미지 객체로 표시한다. 인스턴스가 만든 `Graphics` 또는 텍스처와 이미지 객체는 인스턴스가 종료 시 해제한다. scene, 표면과 텍스트 호스트는 빌린다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
 
 | 기능 | 상태 |
 | --- | --- |
 | 생성, 상태, 교체, 종료 | Canvas 시제품과 같은 처리. `Graphics`는 인스턴스가 소유한다. |
 | 배경색, 순서, 상위 클립, 너비·가시성 바인딩 | 직사각형을 클립 교집합으로 잘라 Phaser `Graphics`에 그린다. |
 | 포인터, 포커스, Enter·공백 활성화 | 공통 문서 좌표와 결과를 호스트가 전달한다. |
-| 텍스트, 이미지, 이미지 슬라이스·틴트, 아이콘과 해당 바인딩 | 미지원. 생성·교체 시 노드와 필드를 포함한 진단으로 거부한다. |
+| 텍스트와 텍스트 바인딩 | 선택 표면 경로에서 Canvas 텍스트 호스트의 준비·측정·표시 정책을 사용한다. |
+| 이미지, 이미지 슬라이스·틴트, 아이콘과 이미지 바인딩 | 미지원. 생성·교체 시 노드와 필드를 포함한 진단으로 거부한다. |
 | 비동기 폰트·리소스, 카메라 변환, DPR 자동 적용 | 미구현. 호스트는 scene 카메라와 문서 좌표가 일치하도록 구성한다. |
 
-필수 capability는 `render`, `pointer`, `keyboard.activate`만 인식한다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
+필수 capability는 `render`, `pointer`, `keyboard.activate`와 선택 표면 경로에서 텍스트 호스트를 제공했을 때의 `text`를 인식한다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
+
+## 선택 표면 경로
+
+생성 옵션에 Canvas `surface`, 다른 텍스처가 사용하지 않는 `textureKey`, Canvas 시제품과 같은 `text` 호스트 설정을 전달한다. 표면은 생성 시 양의 정수 크기여야 하고 문서 viewport보다 작을 수 없다. 생성 후 크기를 바꾸거나 더 큰 viewport로 교체하면 진단을 반환한다. 교체 실패 시 이전 문서와 상태를 보존한다. 호스트는 표면과 텍스처 키를 인스턴스 사용 중 다른 용도로 변경하지 않는다. 텍스처의 크롭은 viewport로 제한하며 `display`는 호스트가 Phaser 깊이 등을 설정할 수 있는 빌린 이미지 객체다.
+
+표시 객체는 첫 성공 프레임 전까지 숨긴다. 렌더링을 시도할 때마다 숨기고 성공 후 텍스처를 갱신해 다시 표시한다. 폰트 대기나 그리기 실패 시에는 이전 프레임 대신 숨긴 상태로 남으며 호스트가 다시 `render()`를 호출한다. 텍스트 호스트의 폰트·스케일·줄바꿈, 클립, 측정과 표시 조건은 Canvas 시제품과 같다. WebGL에서의 텍스처 갱신 비용과 적합성은 측정하지 않았다.
 
 ## 확인
 
@@ -21,4 +28,4 @@ node --test runtimes/phaser/backend.test.mjs
 node --test public-playground/phaser-backend.test.mjs
 ```
 
-두 번째 명령은 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. 실제 Phaser scene의 Canvas 렌더링과 포인터를 확인한다. 테스트의 고정 의존성 Phaser 3.90.0은 제품 런타임을 설치하거나 호스트의 Phaser 버전을 지정하지 않는다.
+두 번째 명령은 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/phaser-text.test.mjs`는 실제 Phaser scene의 텍스트와 겹침 순서를 확인한다. 테스트의 고정 의존성 Phaser 3.90.0은 제품 런타임을 설치하거나 호스트의 Phaser 버전을 지정하지 않는다.
