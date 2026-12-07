@@ -23,15 +23,16 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
   }
   let texture, image, ownsTexture = false;
   try {
-    if (!scene || typeof scene.textures?.exists !== 'function' || typeof scene.textures?.addCanvas !== 'function' || typeof scene.textures?.remove !== 'function' || typeof scene.add?.image !== 'function') throw new Error('A Phaser scene with texture and image services is required.');
+    if (!scene || typeof scene.textures?.exists !== 'function' || typeof scene.textures?.addCanvas !== 'function' || typeof scene.textures?.remove !== 'function' || typeof scene.make?.image !== 'function' || typeof scene.add?.existing !== 'function') throw new Error('A Phaser scene with texture and image services is required.');
     if (scene.textures.exists(textureKey)) throw new Error('Texture key is already in use.');
+    ownsTexture = true;
     texture = scene.textures.addCanvas(textureKey, surface);
-    ownsTexture = !!texture;
     if (!texture || typeof texture.refresh !== 'function') throw new Error('A refreshable Canvas texture is required.');
-    image = scene.add.image(0, 0, textureKey);
+    image = scene.make.image({ key: textureKey, add: false });
     if (!image || ['destroy', 'setOrigin', 'setCrop', 'setVisible'].some(name => typeof image[name] !== 'function')) throw new Error('A disposable Phaser image is required.');
     image.setOrigin(0, 0);
     image.setVisible(false);
+    scene.add.existing(image);
   } catch (error) {
     core.dispose();
     const errors = [errorCause(error)];

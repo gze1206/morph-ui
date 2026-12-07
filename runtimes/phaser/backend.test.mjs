@@ -88,7 +88,7 @@ test('GH-46 AC-10 Phaser surface mode renders text and releases owned display re
   let draws = 0, refreshes = 0, destroyed = 0, removals = 0;
   const texture = { refresh() { refreshes++; } };
   const image = { setOrigin() { return this; }, setCrop() { return this; }, setVisible() { return this; }, destroy() { destroyed++; } };
-  const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() { removals++; } }, add: { image: () => image } };
+  const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() { removals++; } }, make: { image: () => image }, add: { existing() {} } };
   const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw() { draws++; } };
   const source = document();
   source.root.children = [{ id: 'caption', kind: 'label', text: 'Hello', layout: { x: 5, y: 6, width: 40, height: 20 }, children: [] }];
@@ -107,7 +107,7 @@ test('GH-46 AC-10 Phaser surface stays hidden until the first successful frame',
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
   const surface = { width: 100, height: 80, getContext: () => context };
   const image = { visible: true, setOrigin() { return this; }, setCrop() { return this; }, setVisible(value) { this.visible = value; return this; }, destroy() {} };
-  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, add: { image: () => image } };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
   let status = 'pending';
   const host = { status: () => status, measure: () => ({ width: 1, height: 1 }), draw() {} };
   const source = document();
@@ -126,7 +126,7 @@ test('GH-46 AC-10 Phaser hides a surface after a failed text draw', () => {
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
   const surface = { width: 100, height: 80, getContext: () => context };
   const image = { visible: true, setOrigin() { return this; }, setCrop() { return this; }, setVisible(value) { this.visible = value; return this; }, destroy() {} };
-  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, add: { image: () => image } };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
   let fail = false;
   const host = { status: () => 'ready', measure: () => ({ width: 1, height: 1 }), draw() { if (fail) throw new Error('draw failed'); } };
   const source = document();
@@ -144,7 +144,7 @@ test('GH-46 AC-10 Phaser surface rejects texture collisions without touching the
   const context = {};
   const surface = { width: 100, height: 80, getContext: () => context };
   let added = 0, removed = 0;
-  const scene = { textures: { exists: () => true, addCanvas() { added++; }, remove() { removed++; } }, add: { image() {} } };
+  const scene = { textures: { exists: () => true, addCanvas() { added++; }, remove() { removed++; } }, make: { image() {} }, add: { existing() {} } };
   const result = createPhaserBackend(document(), { scene, surface, textureKey: 'existing' });
   assert.equal(result.ok, false);
   assert.equal(result.diagnostic.code, 'invalid-host');
@@ -157,7 +157,7 @@ test('GH-46 AC-10 Phaser surface attempts all cleanup and reports failures once'
   const surface = { width: 100, height: 80, getContext: () => context };
   let destroyed = 0, removed = 0;
   const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() { destroyed++; throw null; } };
-  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() { removed++; throw undefined; } }, add: { image: () => image } };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() { removed++; throw undefined; } }, make: { image: () => image }, add: { existing() {} } };
   const instance = createPhaserBackend(document(), { scene, surface, textureKey: 'cleanup' }).instance;
   const result = instance.dispose();
   assert.equal(result.diagnostic.code, 'resource-release-failed');
@@ -174,7 +174,7 @@ test('GH-46 AC-10 Phaser surface guards refresh callbacks and rejects resized su
   let instance, blocked = false;
   const texture = { refresh() { try { instance.dispose(); } catch (error) { blocked = /reentrant/i.test(error.message); } } };
   const image = { visible: false, setOrigin() {}, setCrop() {}, setVisible(value) { this.visible = value; }, destroy() {} };
-  const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() {} }, add: { image: () => image } };
+  const scene = { textures: { exists: () => false, addCanvas: () => texture, remove() {} }, make: { image: () => image }, add: { existing() {} } };
   instance = createPhaserBackend(document(), { scene, surface, textureKey: 'guard' }).instance;
   assert.equal(instance.render().ok, true);
   assert.equal(blocked, true);
@@ -190,7 +190,7 @@ test('GH-46 AC-10 Phaser rejects a viewport larger than the supplied surface ato
   const surface = { width: 100, height: 80, getContext: () => context };
   let added = 0;
   const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
-  const scene = { textures: { exists: () => false, addCanvas() { added++; return { refresh() {} }; }, remove() {} }, add: { image: () => image } };
+  const scene = { textures: { exists: () => false, addCanvas() { added++; return { refresh() {} }; }, remove() {} }, make: { image: () => image }, add: { existing() {} } };
   const tooLarge = { ...document(), viewport: { width: 200, height: 80 } };
   const invalid = createPhaserBackend(tooLarge, { scene, surface, textureKey: 'large' });
   assert.equal(invalid.ok, false);
@@ -211,7 +211,7 @@ test('GH-46 AC-10 Phaser rolls back a failed surface setup', () => {
   let removed = 0;
   const scene = {
     textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() { removed++; throw undefined; } },
-    add: { image() { throw null; } },
+    make: { image() { throw null; } }, add: { existing() {} },
   };
   const result = createPhaserBackend(document(), { scene, surface, textureKey: 'rollback' });
   assert.equal(result.ok, false);
