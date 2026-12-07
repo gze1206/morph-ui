@@ -512,7 +512,9 @@ test('GH-46 AC-10 Canvas attempts every resource cleanup when a lease fails', ()
   const rightLease = { resource: {}, release() { rightReleases++; } };
   left.complete(left.begin('left'), { kind: 'success', lease: leftLease });
   right.complete(right.begin('right'), { kind: 'success', lease: rightLease });
-  assert.throws(() => instance.replace(document()), AggregateError);
+  const result = instance.replace(document());
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.match(result.diagnostic.cause, /release failed/);
   assert.equal(leftReleases, 1);
   assert.equal(rightReleases, 1);
   assert.equal(instance.document.name, 'canvas');

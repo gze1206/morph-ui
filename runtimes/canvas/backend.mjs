@@ -6,7 +6,7 @@ const failure = (code, field, cause, nodeId = null) => ({
   ok: false,
   diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
-const errorCause = error => String(error?.message ?? error);
+const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
 
 function validate(document, textEnabled, imagesEnabled) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -94,10 +94,12 @@ export function createCanvasBackend(document, { context, required = [], text, im
   const clearResources = disposeSlots => {
     const errors = [];
     for (const { slot } of resourceSlots.values()) {
-      try { if (disposeSlots) slot.dispose(); else slot.reset(); }
-      catch (error) { errors.push(error); }
+      try {
+        const result = disposeSlots ? slot.dispose() : slot.reset();
+        if (result?.kind === 'rejected') errors.push(result.diagnostic.cause);
+      } catch (error) { errors.push(errorCause(error)); }
     }
-    if (errors.length) throw new AggregateError(errors, 'Resource cleanup failed.');
+    return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : null;
   };
   const widthFor = node => {
     const raw = node.bind?.width != null ? state.get(node.bind.width) : undefined;
@@ -268,7 +270,7 @@ export function createCanvasBackend(document, { context, required = [], text, im
         } finally { context.restore(); }
         return { ok: true };
       } catch (error) {
-        if (error instanceof RenderFailure) return error.diagnostic;
+        try { if (error instanceof RenderFailure) return error.diagnostic; } catch { /* Thrown proxies can reject prototype access. */ }
         return failure('render-failed', 'context', errorCause(error));
       } finally { busy = false; }
     },
@@ -297,7 +299,8 @@ export function createCanvasBackend(document, { context, required = [], text, im
       try {
         const next = snapshot(candidate, textOptions !== null, images);
         if (!next.ok) return next;
-        clearResources(false);
+        const cleanup = clearResources(false);
+        if (cleanup) return cleanup;
         active = next.document;
         focusedId = null;
         return { ok: true };
@@ -308,7 +311,7 @@ export function createCanvasBackend(document, { context, required = [], text, im
       check();
       busy = true;
       disposed = true;
-      try { clearResources(true); }
+      try { return clearResources(true) ?? undefined; }
       finally { state.clear(); busy = false; }
     },
   };

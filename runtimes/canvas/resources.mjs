@@ -5,6 +5,7 @@ export function createResourceSlot() {
   let pending = null;
   let current = null;
   const released = new WeakSet();
+  const cause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
 
   function run(allowDisposed, action) {
     if (busy) throw new Error('Resource slot does not support reentrant calls.');
@@ -38,6 +39,14 @@ export function createResourceSlot() {
   const diagnostic = (code, cause, severity = 'error') => ({
     kind: 'rejected', diagnostic: { code, severity, nodeId: null, field: 'resource', cause },
   });
+  function cleanup() {
+    const errors = [];
+    try { cancelPending(); } catch (error) { errors.push(cause(error)); }
+    const old = current;
+    current = null;
+    try { if (old) release(old); } catch (error) { errors.push(cause(error)); }
+    return errors.length ? diagnostic('resource-release-failed', errors.join('; ')) : undefined;
+  }
   return {
     get current() { return run(false, () => current?.resource ?? null); },
     get currentId() { return run(false, () => current?.id ?? null); },
@@ -53,22 +62,35 @@ export function createResourceSlot() {
     },
     complete(ticket, result) {
       return run(true, () => {
-        const kind = result?.kind;
-        if (!['success', 'failure', 'cancelled'].includes(kind)) throw new TypeError('A valid resource result is required.');
-        const handle = kind === 'success' ? take(result.lease) : null;
+        let kind, handle;
+        try {
+          kind = result?.kind;
+          if (!['success', 'failure', 'cancelled'].includes(kind)) throw new TypeError('A valid resource result is required.');
+          handle = kind === 'success' ? take(result.lease) : null;
+        } catch (error) { return diagnostic('resource-invalid', cause(error)); }
         if (disposed || !pending || pending.ticket !== ticket) {
-          if (handle && current?.lease !== handle.lease) release(handle);
+          try { if (handle && current?.lease !== handle.lease) release(handle); }
+          catch (error) { return diagnostic('resource-release-failed', cause(error)); }
           return { kind: 'ignored' };
         }
-        if (handle && released.has(handle.lease)) throw new TypeError('The resource lease was already released.');
+        if (handle && released.has(handle.lease)) return diagnostic('resource-invalid', 'The resource lease was already released.');
         const request = pending;
+        let failureCause;
+        if (kind === 'failure' && request.fallbackId === undefined) {
+          try { failureCause = String(result.cause); }
+          catch (error) { return diagnostic('resource-invalid', cause(error)); }
+        }
         pending = null;
         if (kind === 'success') {
           if (current?.lease !== handle.lease) {
             const previous = current;
             current = null;
             try { if (previous) release(previous); }
-            catch (error) { try { release(handle); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Resource release failed.'); } throw error; }
+            catch (error) {
+              const errors = [cause(error)];
+              try { release(handle); } catch (cleanupError) { errors.push(cause(cleanupError)); }
+              return diagnostic('resource-release-failed', errors.join('; '));
+            }
             current = handle;
           }
           current.id = request.ticket.id;
@@ -80,7 +102,7 @@ export function createResourceSlot() {
           return diagnostic('resource-cancelled', request.ticket.id, 'warning');
         }
         if (request.fallbackId !== undefined) return { kind: 'retry', ticket: start(request.fallbackId, undefined, request.requestId) };
-        return diagnostic('resource-failed', String(result.cause));
+        return diagnostic('resource-failed', failureCause);
       });
     },
     cancel() {
@@ -92,17 +114,13 @@ export function createResourceSlot() {
       });
     },
     reset() {
-      return run(false, () => {
-        try { cancelPending(); }
-        finally { const old = current; current = null; if (old) release(old); }
-      });
+      return run(false, cleanup);
     },
     dispose() {
       if (disposed && !busy) return;
-      run(false, () => {
+      return run(false, () => {
         disposed = true;
-        try { cancelPending(); }
-        finally { const old = current; current = null; if (old) release(old); }
+        return cleanup();
       });
     },
   };

@@ -197,3 +197,20 @@ test('GH-46 AC-10 resource completion diagnoses throwing host accessors without 
     assert.equal(valid.releases, 1);
   }
 });
+
+test('GH-46 AC-10 resource reports both release failures and consumes ownership once', () => {
+  const slot = createResourceSlot();
+  const old = lease('old'), next = lease('next');
+  old.release = () => { old.releases++; throw null; };
+  next.release = () => { next.releases++; throw undefined; };
+  slot.complete(slot.begin('old'), { kind: 'success', lease: old });
+  const ticket = slot.begin('next');
+  const result = slot.complete(ticket, { kind: 'success', lease: next });
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.match(result.diagnostic.cause, /null/);
+  assert.match(result.diagnostic.cause, /undefined/);
+  assert.equal(slot.complete(ticket, { kind: 'success', lease: next }).kind, 'ignored');
+  assert.equal(old.releases, 1);
+  assert.equal(next.releases, 1);
+  slot.dispose();
+});
