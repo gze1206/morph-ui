@@ -220,3 +220,13 @@ test('GH-46 AC-10 Phaser rolls back a failed surface setup', () => {
   assert.match(result.diagnostic.cause, /undefined/);
   assert.equal(removed, 1);
 });
+
+test('GH-46 AC-10 Phaser diagnoses unprintable graphics host failures', () => {
+  const unprintable = Object.create(null);
+  Object.defineProperty(unprintable, 'message', { get() { throw null; } });
+  const scene = { add: { graphics() { throw unprintable; } } };
+  const result = createPhaserBackend(document(), { scene });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
+});
