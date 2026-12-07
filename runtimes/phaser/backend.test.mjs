@@ -121,3 +121,21 @@ test('GH-46 AC-10 Phaser surface stays hidden until the first successful frame',
   assert.equal(image.visible, true);
   instance.dispose();
 });
+
+test('GH-46 AC-10 Phaser hides a surface after a failed text draw', () => {
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+  const surface = { width: 100, height: 80, getContext: () => context };
+  const image = { visible: true, setOrigin() { return this; }, setCrop() { return this; }, setVisible(value) { this.visible = value; return this; }, destroy() {} };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, add: { image: () => image } };
+  let fail = false;
+  const host = { status: () => 'ready', measure: () => ({ width: 1, height: 1 }), draw() { if (fail) throw new Error('draw failed'); } };
+  const source = document();
+  source.root.children = [{ id: 'caption', kind: 'label', text: 'A', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const instance = createPhaserBackend(source, { scene, surface, textureKey: 'failure', text: { host, fontId: 'main' } }).instance;
+  assert.equal(instance.render().ok, true);
+  assert.equal(image.visible, true);
+  fail = true;
+  assert.equal(instance.render().diagnostic.code, 'text-draw-failed');
+  assert.equal(image.visible, false);
+  instance.dispose();
+});
