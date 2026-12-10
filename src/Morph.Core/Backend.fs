@@ -378,6 +378,15 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             Ok ()
     member this.Replace(document: Document) =
         match this.TryReplace(document) with Ok () -> true | Error _ -> false
+    interface IBackendInput with
+        member _.FocusedId =
+            check ()
+            focusedId
+        member _.TryDispatch(_inputs, _events, count, diagnostic) =
+            check ()
+            count <- 0
+            diagnostic <- BackendDiagnostic("unsupported-input", "error", null, "input", "Input dispatch is not available.")
+            false
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
