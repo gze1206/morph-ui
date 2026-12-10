@@ -214,3 +214,9 @@ test('GH-46 AC-10 resource reports both release failures and consumes ownership 
   assert.equal(next.releases, 1);
   slot.dispose();
 });
+
+test('GH-46 AC-16 resource slot does not expose internal pending inspection', () => {
+  const slot = createResourceSlot();
+  assert.equal(Object.hasOwn(slot, 'isPending'), false);
+  slot.dispose();
+});

@@ -279,3 +279,30 @@ for (const kind of ['canvas', 'phaser']) {
     instance.dispose();
   });
 }
+for (const kind of ['canvas', 'phaser']) {
+  test(`GH-46 AC-16 ${kind} preserves host font failure causes without a usable fallback`, () => {
+    for (const useFallback of [false, true]) {
+      const source = document();
+      source.root.children.push({ id: 'caption', kind: 'label', text: 'x', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] });
+      const host = { status: id => ({ status: 'failed', cause: id === 'main' ? 'primary gone' : 'fallback gone' }), measure() { throw new Error('unexpected'); }, draw() {} };
+      const options = { text: { host, fontId: 'main', ...(useFallback ? { fallbackFontId: 'fallback' } : {}) } };
+      const instance = create(kind, source, options).instance;
+      const result = instance.render();
+      assert.equal(result.diagnostic.code, 'font-failed');
+      assert.match(result.diagnostic.cause, /primary gone/);
+      if (useFallback) assert.match(result.diagnostic.cause, /fallback gone/);
+      instance.dispose();
+    }
+  });
+  test(`GH-46 AC-16 ${kind} preserves font failure after measurement`, () => {
+    const source = document();
+    source.root.children.push({ id: 'caption', kind: 'label', text: 'x', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] });
+    let calls = 0;
+    const host = { status() { return ++calls === 1 ? 'ready' : { status: 'failed', cause: 'font disappeared' }; }, measure: () => ({ width: 1, height: 1 }), draw() { throw new Error('unexpected'); } };
+    const instance = create(kind, source, { text: { host, fontId: 'main' } }).instance;
+    const result = instance.render();
+    assert.equal(result.diagnostic.code, 'font-failed');
+    assert.equal(result.diagnostic.cause, 'font disappeared');
+    instance.dispose();
+  });
+}
