@@ -7,6 +7,9 @@ namespace ExternalBackend {
 // A deliberately limited independent backend for one unstyled panel.
 public sealed class Backend : IBackend
 {
+    private readonly bool renderAvailable;
+    public Backend() : this(true) { }
+    public Backend(bool renderAvailable) { this.renderAvailable = renderAvailable; }
     internal static BackendDiagnostic Unsupported(string field) => new BackendDiagnostic("unsupported-feature", "error", null, field, "The example supports one unstyled panel.");
     internal static bool Validate(Document document, out BackendRenderCommand command, out BackendDiagnostic diagnostic)
     {
@@ -55,6 +58,7 @@ public sealed class Backend : IBackend
     {
         instance = null;
         if (required == null) { diagnostic = new BackendDiagnostic("invalid-capabilities", "error", null, "capability", "Required capabilities are null."); return false; }
+        if (!renderAvailable) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", BackendCapabilities.Render.Name); return false; }
         foreach (var capability in required)
         {
             if (!ValidCapabilityName(capability.Name)) { diagnostic = new BackendDiagnostic("invalid-capability-name", "error", null, "capability", capability.Name ?? "<null>"); return false; }

@@ -387,7 +387,8 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             lifetime.MarkDisposed()
             resetResources true
 
-type internal MemoryBackend() =
+type internal MemoryBackend(?renderAvailable: bool) =
+    let canRender = defaultArg renderAvailable true
     let validName (name: string) =
         if String.IsNullOrEmpty name then false
         else
@@ -416,6 +417,7 @@ type internal MemoryBackend() =
             | Some diagnostic -> fail diagnostic
             | None -> error "invalid-document" "document" "Document does not satisfy UIL v1."
         elif isNull required then error "invalid-capabilities" "capability" "Required capabilities are null."
+        elif not canRender then error "unsupported-capability" "capability" BackendCapabilities.Render.Name
         else
             let mutable failureCode = null
             let mutable failureCause = null
