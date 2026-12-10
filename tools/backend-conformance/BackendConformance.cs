@@ -10,7 +10,7 @@ namespace Morph.Backend.Conformance;
 
 // Test utility, not part of the stable runtime API. The document factory must return a fresh valid document.
 public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null, bool Text = false, bool Resource = false);
-public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped)
+public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped, int ResourceCases)
 {
     public int RenderCases => RenderAccepted + RenderRejected;
 }
@@ -287,7 +287,13 @@ public static class BackendConformance
             try { Require(!ok && textInstance == null && textError != null && textError.Code == "unsupported-capability-version" && textError.Field == "capability", "Text capability version rejection differs."); }
             finally { textInstance?.Dispose(); }
         }
-        if (profile.Resource) VerifyResourceLifecycle(profile, wrongThreadTimeout);
+        var resourceCases = 0;
+        if (profile.Resource)
+        {
+            VerifyResourceLifecycle(profile, wrongThreadTimeout);
+            resourceCases = VerifyResourceFixture(profile, fixtureDirectory);
+        }
+        else skipped.Add("resource:lifecycle-fixture: not declared");
         using (var fixture = Fixture(fixtureDirectory, "backend-diagnostics.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
@@ -466,7 +472,63 @@ public static class BackendConformance
             finally { instance?.Dispose(); }
             if (ok) renderAccepted++; else renderRejected++;
         }
-        return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
+        return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly(), resourceCases);
+    }
+    private static int VerifyResourceFixture(BackendProfile profile, string fixtureDirectory)
+    {
+        using var fixture = Fixture(fixtureDirectory, "backend-resource-lifecycle.json");
+        var count = 0;
+        foreach (var item in fixture.RootElement.EnumerateArray())
+        {
+            using var instance = Create(profile, new[] { BackendCapabilities.Resource });
+            var slot = ((IBackendResources)instance).ResourcesFor("fixture");
+            var tickets = new Dictionary<string, IBackendResourceTicket>(StringComparer.Ordinal);
+            var leases = new Dictionary<string, Lease>(StringComparer.Ordinal);
+            foreach (var step in item.GetProperty("steps").EnumerateArray())
+            {
+                var operation = step.GetProperty("op").GetString();
+                var ticketName = step.GetProperty("ticket").GetString();
+                BackendResourceCompletion result = null;
+                switch (operation)
+                {
+                    case "begin":
+                        var resourceId = step.GetProperty("resource").GetString();
+                        tickets.Add(ticketName, slot.Begin(resourceId, null));
+                        Require(tickets[ticketName].Id == resourceId && !tickets[ticketName].Cancellation.IsCancellationRequested, "Resource fixture begin differs: " + Id(item));
+                        break;
+                    case "success":
+                        var leaseName = step.GetProperty("lease").GetString();
+                        if (!leases.TryGetValue(leaseName, out var lease)) { lease = new Lease(); leases.Add(leaseName, lease); }
+                        result = slot.CompleteSuccess(tickets[ticketName], lease);
+                        Require(lease.Releases == step.GetProperty("releases").GetInt32(), "Resource fixture release differs: " + Id(item));
+                        if (result.Outcome == BackendResourceOutcome.Applied) Require(ReferenceEquals(slot.Current, lease) && slot.CurrentId == tickets[ticketName].Id, "Resource fixture current differs: " + Id(item));
+                        break;
+                    case "failure":
+                        result = slot.CompleteFailure(tickets[ticketName], step.GetProperty("cause").GetString());
+                        break;
+                    case "cancel":
+                        result = slot.Cancel();
+                        Require(tickets[ticketName].Cancellation.IsCancellationRequested, "Resource fixture cancellation differs: " + Id(item));
+                        break;
+                    case "replace":
+                        Require(instance.TryReplace(profile.CreateDocument(), out var error) && error == null && tickets[ticketName].Cancellation.IsCancellationRequested && leases[step.GetProperty("lease").GetString()].Releases == step.GetProperty("releases").GetInt32(), "Resource fixture replacement differs: " + Id(item));
+                        break;
+                    case "dispose":
+                        instance.Dispose();
+                        Require(tickets[ticketName].Cancellation.IsCancellationRequested, "Resource fixture disposal differs: " + Id(item));
+                        break;
+                    default: throw new InvalidDataException("Unknown resource fixture operation: " + operation);
+                }
+                if (result != null)
+                {
+                    Require(Enum.TryParse<BackendResourceOutcome>(step.GetProperty("expected").GetString(), out var expected) && result.Outcome == expected, "Resource fixture outcome differs: " + Id(item));
+                    if (step.TryGetProperty("code", out var code)) Require(result.Diagnostic != null && result.Diagnostic.Code == code.GetString(), "Resource fixture diagnostic differs: " + Id(item));
+                    else Require(result.Diagnostic == null, "Resource fixture unexpected diagnostic: " + Id(item));
+                }
+            }
+            count++;
+        }
+        return count;
     }
     private static void VerifyResourceLifecycle(BackendProfile profile, TimeSpan timeout)
     {

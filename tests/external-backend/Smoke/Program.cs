@@ -342,13 +342,13 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     for (var i = 0; i < profiles.Length; i++)
     {
         var report = BackendConformance.Run(profiles[i], directory);
-        if (i < 2 && (typeof(ConformanceReport).GetProperty("ResourceCases")?.GetValue(report) is not int resourceCases || resourceCases != 2)) throw new InvalidOperationException("Resource lifecycle fixture is not reported.");
+        if (i < 2 && report.ResourceCases != 2) throw new InvalidOperationException("Resource lifecycle fixture is not reported.");
         if (report.CapabilityCases != expectedCapabilities[i] || report.AdditionalCapabilityCases != (i == 5 ? 2 : 0) || report.InputCases != expectedInput[i] || report.DiagnosticCases != expectedDiagnostics[i] || report.RenderCases != expectedRender[i] || report.RenderAccepted != expectedRenderAccepted[i] || report.RenderRejected != expectedRenderRejected[i] || report.Skipped.Count == 0) throw new InvalidOperationException("Generic conformance coverage differs.");
         if (!System.Linq.Enumerable.Contains(report.Skipped, "capability:missing-base-render: needs configurable missing renderer")) throw new InvalidOperationException("Required scope omissions were not reported.");
         if (i < 2 && System.Linq.Enumerable.Any(report.Skipped, value => value.StartsWith("diagnostics:font-", StringComparison.Ordinal))) throw new InvalidOperationException("Public text fixture was skipped.");
         if (i < 2 && System.Linq.Enumerable.Any(report.Skipped, value => value.StartsWith("diagnostics:resource-", StringComparison.Ordinal))) throw new InvalidOperationException("Public resource fixture was skipped.");
         if (i == 5 && !System.Linq.Enumerable.Contains(report.Skipped, "capability:unknown-extension: fixture name is declared supported")) throw new InvalidOperationException("Declared extension collision was not reported.");
-        Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} skipped={report.Skipped.Count}");
+        Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} resource={report.ResourceCases} skipped={report.Skipped.Count}");
         foreach (var skip in report.Skipped) Console.WriteLine("  skipped " + skip);
     }
     // A broken implementation and an inaccurate input declaration must not pass the suite.
