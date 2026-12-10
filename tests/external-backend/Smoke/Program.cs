@@ -15,7 +15,7 @@ if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOper
 if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
 if (backend.TryCreate(doc, new[] { BackendCapabilities.Pointer }, out _, out var diagnostic) || diagnostic.Field != "capability") throw new InvalidOperationException("Required capability was not rejected.");
 if (!backend.TryCreate(doc, new[] { BackendCapabilities.Render }, out var instance, out diagnostic)) throw new InvalidOperationException("Creation failed.");
-if (instance.TryClickAt(1, 1, out _, out diagnostic) || diagnostic.Field != "pointer") throw new InvalidOperationException("Unsupported input was not diagnosed.");
+if (instance is IBackendInput) throw new InvalidOperationException("Render-only backend unexpectedly exposes input.");
 instance.Dispose();
 instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }
@@ -150,6 +150,106 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         throw new InvalidOperationException("Sink failure lost the replacement diagnostic or changed state.");
     observedInstance.Dispose();
 }
+
+// GH-46 AC-4: replay input through an independently implemented backend.
+{
+    var inputBackendType = typeof(ExternalBackend.Backend).Assembly.GetType("ExternalBackend.InputBackend");
+    if (inputBackendType == null) throw new InvalidOperationException("External input backend is missing.");
+    var inputBackend = (IBackend)Activator.CreateInstance(inputBackendType);
+    var button = new Node { id = "button", kind = "button", layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
+    var panel = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = ListModule.OfSeq(new[] { button }) };
+    var inputDoc = new Document { version = 1, name = "input-fixture", viewport = new Viewport { width = 100, height = 80 }, root = panel };
+    if (CSharpConsumer.Consumer.ObserveInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("C# input consumer failed.");
+    if (FSharpConsumer.Consumer.observeInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("F# input consumer failed.");
+    foreach (var missing in new[] { (BackendCapabilities.Pointer, false, true), (BackendCapabilities.KeyboardActivate, true, false) })
+    {
+        var limited = (IBackend)Activator.CreateInstance(inputBackendType, missing.Item2, missing.Item3);
+        if (limited.TryCreate(inputDoc, new[] { missing.Item1 }, out var rejected, out var error) || rejected != null || error.Code != "unsupported-capability" || error.Field != "capability" || error.Cause != missing.Item1.Name) throw new InvalidOperationException("Unavailable required input was not rejected.");
+    }
+    using var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")));
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        bool pointer = !testCase.TryGetProperty("pointerAvailable", out var pointerProperty) || pointerProperty.GetBoolean();
+        bool keyboard = !testCase.TryGetProperty("keyboardAvailable", out var keyboardProperty) || keyboardProperty.GetBoolean();
+        var fixtureBackend = (IBackend)Activator.CreateInstance(inputBackendType, pointer, keyboard);
+        if (!fixtureBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var candidate, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        using (candidate)
+        {
+            if (candidate is not IBackendInput input) throw new InvalidOperationException("Negotiated input is unavailable.");
+            if (input.Supports(BackendCapabilities.Pointer) != pointer || input.Supports(BackendCapabilities.KeyboardActivate) != keyboard || input.SupportsKey("Enter") != keyboard || input.SupportsKey("Escape") || input.SupportsKey(null) || input.Supports(new BackendCapability(BackendCapabilities.Pointer.Name, 2)) || input.Supports(default)) throw new InvalidOperationException("Input support query differs.");
+            var actionList = new System.Collections.Generic.List<BackendInput>();
+            foreach (var item in testCase.GetProperty("actions").EnumerateArray())
+            {
+                var kind = item.GetProperty("kind").GetString();
+                actionList.Add(kind == "pointer" ? BackendInput.PointerClick(Coordinate(item.GetProperty("x")), Coordinate(item.GetProperty("y"))) : kind == "key" ? BackendInput.KeyDown(item.GetProperty("key").GetString()) : default);
+            }
+            var actions = actionList.ToArray();
+            var output = new BackendEvent[testCase.GetProperty("capacity").GetInt32()];
+            for (int i = 0; i < output.Length; i++) output[i] = new BackendEvent("sentinel", "unchanged");
+            var ok = input.TryDispatch(actions, output, out var count, out var result);
+            var expected = testCase.GetProperty("result").GetString();
+            if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error" || result.Field != testCase.GetProperty("field").GetString() || !result.Cause.Contains(testCase.GetProperty("cause").GetString())))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
+            var hasFailureIndex = testCase.TryGetProperty("failureIndex", out var failureIndex);
+            if (!ok && hasFailureIndex && !result.Cause.EndsWith($" (input[{failureIndex.GetInt32()}])")) throw new InvalidOperationException("Input failure index differs.");
+            if (!ok && expected == "unsupported-key" && result.Cause != $"Unsupported key. (input[{failureIndex.GetInt32()}])") throw new InvalidOperationException("Key input leaked into diagnostic cause.");
+            var expectedFocus = testCase.GetProperty("focus").ValueKind == System.Text.Json.JsonValueKind.Null ? null : testCase.GetProperty("focus").GetString();
+            if (input.FocusedId != expectedFocus) throw new InvalidOperationException("Input focus differs.");
+            if (!ok) { foreach (var item in output) if (item.Id != "sentinel") throw new InvalidOperationException("Failed input changed the output buffer."); }
+            else
+            {
+                var expectedEvents = testCase.GetProperty("events");
+                if (expectedEvents.GetArrayLength() != count) throw new InvalidOperationException("Input event count differs.");
+                for (int i = count; i < output.Length; i++) if (output[i].Id != "sentinel") throw new InvalidOperationException("Unused input buffer changed.");
+                for (int i = 0; i < count; i++) if (output[i].Id != expectedEvents[i].GetProperty("id").GetString() || output[i].Event != expectedEvents[i].GetProperty("event").GetString()) throw new InvalidOperationException("Input events differ.");
+            }
+            if (expected == "buffer-too-small")
+            {
+                var retry = new BackendEvent[count];
+                if (!input.TryDispatch(actions, retry, out var written, out result) || written != count || input.FocusedId != "button") throw new InvalidOperationException("Input retry failed.");
+                foreach (var item in retry) if (item.Id != "button" || item.Event != "activate") throw new InvalidOperationException("Input retry event differs.");
+            }
+        }
+    }
+    // GH-46 AC-4: lifecycle checks for the optional input interface.
+    if (!inputBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var lifetimeInstance, out var lifetimeError)) throw new InvalidOperationException(lifetimeError.Code);
+    var lifetimeInput = (IBackendInput)lifetimeInstance;
+    var lifetimeEvents = new BackendEvent[1];
+    if (!lifetimeInput.TryDispatch(new[] { BackendInput.PointerClick(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus setup failed.");
+    if (lifetimeInstance.TryReplace(null, out lifetimeError) || lifetimeInput.FocusedId != "button") throw new InvalidOperationException("Rejected replacement changed focus.");
+    if (!lifetimeInstance.TryReplace(inputDoc, out lifetimeError) || lifetimeInput.FocusedId != null) throw new InvalidOperationException("Successful replacement did not clear focus.");
+    if (!lifetimeInput.TryDispatch(new[] { BackendInput.PointerClick(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus reset failed.");
+    var wrongThreadRejected = false;
+    var worker = new System.Threading.Thread(() => { try { _ = lifetimeInput.FocusedId; } catch (InvalidOperationException) { wrongThreadRejected = true; } });
+    worker.Start(); worker.Join();
+    if (!wrongThreadRejected) throw new InvalidOperationException("Input accepted another thread.");
+    lifetimeInstance.Dispose();
+    try { _ = lifetimeInput.FocusedId; throw new InvalidOperationException("Disposed input remained available."); } catch (ObjectDisposedException) { }
+    var untouched = new[] { new BackendEvent("sentinel", "unchanged") };
+    try { lifetimeInput.TryDispatch(new[] { BackendInput.PointerClick(1, 1) }, untouched, out _, out _); throw new InvalidOperationException("Disposed input accepted a batch."); } catch (ObjectDisposedException) { }
+    if (untouched[0].Id != "sentinel") throw new InvalidOperationException("Disposed input changed the buffer.");
+    // GH-46 AC-17: the input-capable example must also honor capability negotiation.
+    using var capabilityFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")));
+    foreach (var testCase in capabilityFixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("scope").GetString() != "runtime" || testCase.GetProperty("id").GetString() == "missing-base-render") continue;
+        var requirementsJson = testCase.GetProperty("required");
+        BackendCapability[] requirements = null;
+        if (requirementsJson.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            var items = new System.Collections.Generic.List<BackendCapability>();
+            foreach (var item in requirementsJson.EnumerateArray()) items.Add(new BackendCapability(item.GetProperty("name").GetString(), item.GetProperty("version").GetInt32()));
+            requirements = items.ToArray();
+        }
+        var candidateDoc = testCase.TryGetProperty("documentInvalid", out _) ? null : inputDoc;
+        var ok = inputBackend.TryCreate(candidateDoc, requirements, out var candidate, out var error);
+        candidate?.Dispose();
+        var expected = testCase.GetProperty("expected").GetString();
+        if (ok != (expected == "ok") || (!ok && (error.Code != expected || error.Field != testCase.GetProperty("field").GetString())))
+            throw new InvalidOperationException($"Input backend capability differs: {testCase.GetProperty("id").GetString()} ({error?.Code})");
+    }
+}
+
+static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();
 
 sealed class DiagnosticObserver : IBackendDiagnosticSink
 {

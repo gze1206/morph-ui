@@ -948,3 +948,207 @@ let ``GH-46 AC-16 diagnostic fixture replays resource completion fallback`` () =
         Assert.Equal(testCase.GetProperty("started").GetInt32(), started)
         Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
         Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
+
+[<Fact>]
+let ``GH-46 AC-4 input is an optional interface instead of a base requirement`` () =
+    let baseType = typeof<IBackendInstance>
+    Assert.Null(baseType.GetMethod("TryClickAt"))
+    Assert.Null(baseType.GetMethod("TryKeyDown"))
+    let input = baseType.Assembly.GetType("Morph.Core.Backend.IBackendInput")
+    Assert.True(not (isNull input), "The optional input interface is missing.")
+    Assert.False(input.IsAssignableFrom(baseType), "Input must not be required of every instance.")
+
+[<Fact>]
+let ``GH-46 AC-4 memory instance exposes negotiated input`` () =
+    let document = Morph.Core.UI.document "optional-input" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(document)
+    Assert.True((box instance :? IBackendInput), "Memory instance must implement optional input.")
+
+[<Fact>]
+let ``GH-46 AC-4 batch input preserves state when output buffer is too small`` () =
+    let document = Morph.Core.UI.document "batch" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    use instance = MemoryBackend().Create(document)
+    let input = box instance :?> IBackendInput
+    let actions = [| BackendInput.PointerClick(1., 1.); BackendInput.KeyDown("Enter") |]
+    let shortBuffer = [| BackendEvent("sentinel", "unchanged") |]
+    let mutable count = 0
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.False(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(shortBuffer), &count, &diagnostic))
+    Assert.Equal("buffer-too-small", diagnostic.Code)
+    Assert.Equal(2, count)
+    Assert.Equal("sentinel", shortBuffer[0].Id)
+    Assert.Null(input.FocusedId)
+    let output = Array.zeroCreate<BackendEvent> count
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    Assert.Equal(2, count)
+    Assert.Equal<string>([| document.root.children.Head.id; document.root.children.Head.id |], output |> Array.map (fun item -> item.Id))
+    Assert.Equal<string>([| "activate"; "activate" |], output |> Array.map (fun item -> item.Event))
+    Assert.Equal(document.root.children.Head.id, input.FocusedId)
+
+[<Fact>]
+let ``GH-46 AC-4 memory replays optional input fixture`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")))
+    let source = Morph.Core.UI.document "input-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    let child = { source.root.children.Head with id = "button" }
+    let document = { source with root = { source.root with children = [child] } }
+    let coordinate (value: System.Text.Json.JsonElement) =
+        if value.ValueKind = System.Text.Json.JsonValueKind.String then
+            if value.GetString() = "NaN" then Double.NaN else Double.PositiveInfinity
+        else value.GetDouble()
+    for testCase in fixture.RootElement.EnumerateArray() do
+        let mutable property = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let pointer = if testCase.TryGetProperty("pointerAvailable", &property) then property.GetBoolean() else true
+        let keyboard = if testCase.TryGetProperty("keyboardAvailable", &property) then property.GetBoolean() else true
+        use instance = new MemoryInstance(document, pointerAvailable = pointer, keyboardAvailable = keyboard)
+        let input = box instance :?> IBackendInput
+        Assert.Equal(pointer, input.Supports(BackendCapabilities.Pointer))
+        Assert.Equal(keyboard, input.Supports(BackendCapabilities.KeyboardActivate))
+        Assert.Equal(keyboard, input.SupportsKey("Enter"))
+        Assert.False(input.SupportsKey("Escape"))
+        Assert.False(input.SupportsKey(null))
+        Assert.False(input.Supports(BackendCapability(BackendCapabilities.Pointer.Name, 2)))
+        Assert.False(input.Supports(Unchecked.defaultof<BackendCapability>))
+        let actions = [| for item in testCase.GetProperty("actions").EnumerateArray() ->
+                            match item.GetProperty("kind").GetString() with
+                            | "pointer" -> BackendInput.PointerClick(coordinate (item.GetProperty("x")), coordinate (item.GetProperty("y")))
+                            | "key" -> BackendInput.KeyDown(item.GetProperty("key").GetString())
+                            | _ -> Unchecked.defaultof<BackendInput> |]
+        let output = Array.create (testCase.GetProperty("capacity").GetInt32()) (BackendEvent("sentinel", "unchanged"))
+        let mutable count = -1
+        let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+        let ok = input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic)
+        let expected = testCase.GetProperty("result").GetString()
+        Assert.Equal((expected = "ok"), ok)
+        Assert.Equal(testCase.GetProperty("count").GetInt32(), count)
+        if not ok then
+            Assert.Equal(expected, diagnostic.Code)
+            Assert.Equal("error", diagnostic.Severity)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
+            let mutable index = Unchecked.defaultof<System.Text.Json.JsonElement>
+            if testCase.TryGetProperty("failureIndex", &index) then
+                Assert.EndsWith(sprintf " (input[%d])" (index.GetInt32()), diagnostic.Cause)
+            if expected = "unsupported-key" then Assert.Equal(sprintf "Unsupported key. (input[%d])" (index.GetInt32()), diagnostic.Cause)
+            for item in output do Assert.Equal("sentinel", item.Id)
+        else
+            let expectedEvents = testCase.GetProperty("events").EnumerateArray() |> Seq.toArray
+            Assert.Equal(count, expectedEvents.Length)
+            for i in count..output.Length-1 do Assert.Equal("sentinel", output[i].Id)
+            for i in 0..count-1 do
+                Assert.Equal(expectedEvents[i].GetProperty("id").GetString(), output[i].Id)
+                Assert.Equal(expectedEvents[i].GetProperty("event").GetString(), output[i].Event)
+        let focusJson = testCase.GetProperty("focus")
+        let expectedFocus = if focusJson.ValueKind = System.Text.Json.JsonValueKind.Null then null else focusJson.GetString()
+        Assert.Equal(expectedFocus, input.FocusedId)
+
+[<Fact>]
+let ``GH-46 AC-4 input failures reach negotiated diagnostic sink`` () =
+    let document = Morph.Core.UI.document "input-diagnostic" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    use instance = MemoryBackend().TryCreate(document, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let input = box instance :?> IBackendInput
+    let actions = [| BackendInput.KeyDown("Escape") |]
+    let output = Array.zeroCreate<BackendEvent> 1
+    let mutable count = -1
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.False(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    Assert.Equal("unsupported-key", diagnostic.Code)
+    Assert.Single(seen) |> ignore
+    Assert.Equal(diagnostic.Code, seen[0].Code)
+
+[<Fact>]
+let ``GH-46 AC-4 input kind has a named public enum`` () =
+    let kind = typeof<BackendInput>.GetProperty("Kind").PropertyType
+    Assert.True(kind.IsEnum, "Input kinds must have named values.")
+    Assert.Contains("PointerClick", Enum.GetNames(kind))
+    Assert.Contains("KeyDown", Enum.GetNames(kind))
+
+[<Fact>]
+let ``GH-46 AC-4 input sink failure preserves focus and event buffer`` () =
+    let document = Morph.Core.UI.document "input-sink" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    let mutable current: IBackendInput option = None
+    let mutable blocked = false
+    let sink =
+        { new IDiagnosticSink with
+            member _.Emit(_) =
+                try current.Value.FocusedId |> ignore
+                with :? InvalidOperationException -> blocked <- true
+                failwith "sink failed" }
+    use instance = MemoryBackend().TryCreate(document, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let input = box instance :?> IBackendInput
+    current <- Some input
+    let mutable count = 0
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    let output = Array.create 1 (BackendEvent("sentinel", "unchanged"))
+    let hit = [| BackendInput.PointerClick(1., 1.) |]
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(hit), Span<BackendEvent>(output), &count, &diagnostic))
+    let previousFocus = input.FocusedId
+    output[0] <- BackendEvent("sentinel", "unchanged")
+    let unsupported = [| BackendInput.PointerClick(99., 79.); BackendInput.KeyDown("Escape") |]
+    Assert.False(input.TryDispatch(ReadOnlySpan<BackendInput>(unsupported), Span<BackendEvent>(output), &count, &diagnostic))
+    Assert.Equal("unsupported-key", diagnostic.Code)
+    Assert.Contains("sink failed", diagnostic.Cause)
+    Assert.True(blocked)
+    Assert.Equal(previousFocus, input.FocusedId)
+    Assert.Equal("sentinel", output[0].Id)
+    Assert.Equal(0, count)
+
+[<Fact>]
+let ``GH-46 AC-4 input focus survives rejected replacement and ends on disposal`` () =
+    let document = Morph.Core.UI.document "input-lifetime" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    use instance = MemoryBackend().Create(document)
+    let input = box instance :?> IBackendInput
+    let actions = [| BackendInput.PointerClick(1., 1.) |]
+    let output = Array.zeroCreate<BackendEvent> 1
+    let mutable count = 0
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    let focus = input.FocusedId
+    match instance.TryReplace({ document with version = 99 }) with Error _ -> () | Ok () -> failwith "Invalid replacement succeeded."
+    Assert.Equal(focus, input.FocusedId)
+    match instance.TryReplace(document) with Ok () -> () | Error error -> failwith error.Code
+    Assert.Null(input.FocusedId)
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    let mutable wrongThreadRejected = false
+    let worker = Threading.Thread(Threading.ThreadStart(fun () ->
+        try input.FocusedId |> ignore
+        with :? InvalidOperationException -> wrongThreadRejected <- true))
+    worker.Start(); worker.Join()
+    Assert.True(wrongThreadRejected)
+    (instance :> IDisposable).Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> input.FocusedId |> ignore) |> ignore
+    let untouched = [| BackendEvent("sentinel", "unchanged") |]
+    Assert.Throws<ObjectDisposedException>(fun () ->
+        let mutable written = -1
+        let mutable error = Unchecked.defaultof<BackendDiagnostic>
+        input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(untouched), &written, &error) |> ignore) |> ignore
+    Assert.Equal("sentinel", untouched[0].Id)
+
+[<Fact>]
+let ``GH-46 AC-4 input exposes kind and key queries`` () =
+    let input = typeof<IBackendInput>
+    Assert.NotNull(input.GetMethod("Supports"))
+    Assert.NotNull(input.GetMethod("SupportsKey"))
+
+[<Fact>]
+let ``GH-46 AC-4 memory supports partial input capabilities`` () =
+    let constructor = typeof<MemoryInstance>.GetConstructors() |> Array.tryFind (fun c -> c.GetParameters().Length = 4)
+    Assert.True(constructor.IsSome, "Partial input capabilities must be configurable for conformance tests.")
+
+[<Fact>]
+let ``GH-46 AC-4 internal input honors unavailable capability and rejects invalid pointer`` () =
+    let document = Morph.Core.UI.document "input" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    use noKeyboard = new MemoryInstance(document, keyboardAvailable = false)
+    noKeyboard.ClickAt(1., 1.) |> ignore
+    match noKeyboard.KeyDown("Enter") with
+    | Unsupported error -> Assert.Equal("unsupported-capability", error.Code)
+    | _ -> failwith "Unavailable keyboard must be rejected."
+    use noPointer = new MemoryInstance(document, pointerAvailable = false)
+    let pointerError = Assert.Throws<InputFailureException>(Action(fun () -> noPointer.ClickAt(1., 1.) |> ignore))
+    Assert.Equal("unsupported-capability", pointerError.Diagnostic.Code)
+    use available = new MemoryInstance(document)
+    available.ClickAt(1., 1.) |> ignore
+    let coordinateError = Assert.Throws<InputFailureException>(Action(fun () -> available.ClickAt(Double.NaN, 1.) |> ignore))
+    Assert.Equal("invalid-input", coordinateError.Diagnostic.Code)
+    Assert.Equal(document.root.children.Head.id, available.FocusedId)

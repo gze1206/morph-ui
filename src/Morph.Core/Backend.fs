@@ -191,6 +191,49 @@ type internal UiEvent = { Id: string; Event: string }
 
 type internal InputResult = Handled of UiEvent option | Unsupported of ServiceDiagnostic
 
+type internal InputFailureException(diagnostic: BackendDiagnostic) =
+    inherit InvalidOperationException(diagnostic.Code)
+    member _.Diagnostic = diagnostic
+
+module internal InputDispatch =
+    let step pointerAvailable keyboardAvailable (frame: FrameNode array) (focus: string) (item: BackendInput) =
+        let empty = Unchecked.defaultof<BackendEvent>
+        let noError = Unchecked.defaultof<BackendDiagnostic>
+        if (item.Kind = BackendInputKind.PointerClick && not pointerAvailable) || (item.Kind = BackendInputKind.KeyDown && not keyboardAvailable) then
+            let name = if item.Kind = BackendInputKind.PointerClick then BackendCapabilities.Pointer.Name else BackendCapabilities.KeyboardActivate.Name
+            struct (focus, false, empty, BackendDiagnostic("unsupported-capability", "error", null, "input", name))
+        elif item.Kind = BackendInputKind.PointerClick then
+            if not (Double.IsFinite(item.X)) || not (Double.IsFinite(item.Y)) then
+                struct (focus, false, empty, BackendDiagnostic("invalid-input", "error", null, "pointer", "Pointer coordinates must be finite."))
+            else
+                let mutable i = frame.Length - 1
+                let mutable found = false
+                let mutable value = empty
+                while i >= 0 && not found do
+                    let node = frame[i]
+                    if node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty node.Click)
+                       && item.X >= node.X && item.X < node.X + node.Width && item.Y >= node.Y && item.Y < node.Y + node.Height
+                       && item.X >= node.ClipX && item.X < node.ClipX + node.ClipWidth && item.Y >= node.ClipY && item.Y < node.ClipY + node.ClipHeight then
+                        found <- true
+                        value <- BackendEvent(node.Id, node.Click)
+                    i <- i - 1
+                struct ((if found then value.Id else null), found, value, noError)
+        elif item.Kind = BackendInputKind.KeyDown then
+            if item.Key <> "Enter" && item.Key <> " " then
+                struct (focus, false, empty, BackendDiagnostic("unsupported-key", "error", null, "key", "Unsupported key."))
+            else
+                let mutable i = 0
+                let mutable found = false
+                let mutable value = empty
+                while i < frame.Length && not found do
+                    let node = frame[i]
+                    if node.Id = focus && node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty node.Click) then
+                        found <- true
+                        value <- BackendEvent(node.Id, node.Click)
+                    i <- i + 1
+                struct (focus, found, value, noError)
+        else struct (focus, false, empty, BackendDiagnostic("unsupported-input", "error", null, "input", "Unknown input kind."))
+
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
 type internal StateKey =
@@ -219,7 +262,9 @@ module internal NodeIndex =
             for child in item.children do visit child
         visit document.root
         indices, nodes.ToArray()
-type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink) =
+type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink, ?pointerAvailable: bool, ?keyboardAvailable: bool) =
+    let pointerAvailable = defaultArg pointerAvailable true
+    let keyboardAvailable = defaultArg keyboardAvailable true
     let ownerThread = Thread.CurrentThread.ManagedThreadId
     let identity = obj()
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
@@ -250,6 +295,17 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         apply resources
         for slot in resourceSlots.Values do apply slot
         if failures.Count > 0 then raise (AggregateException(failures))
+    let reportInputFailure (diagnostic: BackendDiagnostic) =
+        try
+            if diagnosticSink.IsSome then
+                gate.Enter()
+                try
+                    Diagnostics.report diagnosticSink.Value { Code = diagnostic.Code; Severity = diagnostic.Severity; NodeId = diagnostic.NodeId; Field = diagnostic.Field; Cause = diagnostic.Cause }
+                finally gate.Exit()
+            diagnostic
+        with
+        | :? OutOfMemoryException -> reraise ()
+        | error -> BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message)
     member _.CreateTextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
         check ()
         TextSession(host, policy, ?fallbackFontId = fallbackFontId, lifetime = lifetime, ?diagnosticSink = diagnosticSink)
@@ -281,33 +337,20 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         focusedId
     member _.ClickAt(x: float, y: float) =
         check ()
-        let frame = Frame.build active indices values
-        let mutable i = frame.Length - 1
-        let mutable found = None
-        while i >= 0 && found.IsNone do
-            let node = frame[i]
-            if node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty(node.Click))
-               && x >= node.X && x < node.X + node.Width && y >= node.Y && y < node.Y + node.Height
-               && x >= node.ClipX && x < node.ClipX + node.ClipWidth && y >= node.ClipY && y < node.ClipY + node.ClipHeight then
-                found <- Some { Id = node.Id; Event = node.Click }
-            i <- i - 1
-        focusedId <- match found with Some item -> item.Id | None -> null
-        found
+        let struct (focus, emitted, value, failure) = InputDispatch.step pointerAvailable keyboardAvailable (Frame.build active indices values) focusedId (BackendInput.PointerClick(x, y))
+        if not (obj.ReferenceEquals(failure, null)) then raise (InputFailureException(failure))
+        focusedId <- focus
+        if emitted then Some { Id = value.Id; Event = value.Event } else None
     member _.ActivateFocused() =
         check ()
-        let frame = Frame.build active indices values
-        let mutable i = 0
-        let mutable found = None
-        while i < frame.Length && found.IsNone do
-            let node = frame[i]
-            if node.Id = focusedId && node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty(node.Click)) then
-                found <- Some { Id = node.Id; Event = node.Click }
-            i <- i + 1
-        found
-    member this.KeyDown(key: string) =
+        let struct (_, emitted, value, failure) = InputDispatch.step pointerAvailable keyboardAvailable (Frame.build active indices values) focusedId (BackendInput.KeyDown("Enter"))
+        if not (obj.ReferenceEquals(failure, null)) then raise (InputFailureException(failure))
+        if emitted then Some { Id = value.Id; Event = value.Event } else None
+    member _.KeyDown(key: string) =
         check ()
-        if key = "Enter" || key = " " then Handled(this.ActivateFocused())
-        else Unsupported { Code = "unsupported-key"; Severity = "warning"; NodeId = null; Field = "key"; Cause = key }
+        let struct (_, emitted, value, failure) = InputDispatch.step pointerAvailable keyboardAvailable (Frame.build active indices values) focusedId (BackendInput.KeyDown(key))
+        if obj.ReferenceEquals(failure, null) then Handled(if emitted then Some { Id = value.Id; Event = value.Event } else None)
+        else Unsupported { Code = failure.Code; Severity = failure.Severity; NodeId = failure.NodeId; Field = failure.Field; Cause = failure.Cause }
     member _.Document =
         check ()
         Snapshot.document active
@@ -378,6 +421,49 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             Ok ()
     member this.Replace(document: Document) =
         match this.TryReplace(document) with Ok () -> true | Error _ -> false
+    interface IBackendInput with
+        member _.Supports(capability) =
+            check ()
+            capability.Version = 1 && ((pointerAvailable && capability.Name = BackendCapabilities.Pointer.Name) || (keyboardAvailable && capability.Name = BackendCapabilities.KeyboardActivate.Name))
+        member _.SupportsKey(key) =
+            check ()
+            keyboardAvailable && (key = "Enter" || key = " ")
+        member _.FocusedId =
+            check ()
+            focusedId
+        member _.TryDispatch(inputs, events, count, diagnostic) =
+            check ()
+            count <- 0
+            diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+            let frame = Frame.build active indices values
+            let mutable nextFocus = focusedId
+            let mutable i = 0
+            while i < inputs.Length && obj.ReferenceEquals(diagnostic, null) do
+                let struct (focus, emitted, _, failure) = InputDispatch.step pointerAvailable keyboardAvailable frame nextFocus inputs[i]
+                if not (obj.ReferenceEquals(failure, null)) then
+                    diagnostic <- BackendDiagnostic(failure.Code, failure.Severity, failure.NodeId, failure.Field, failure.Cause + " (input[" + i.ToString(Globalization.CultureInfo.InvariantCulture) + "])")
+                else
+                    nextFocus <- focus
+                    if emitted then count <- count + 1
+                i <- i + 1
+            if not (obj.ReferenceEquals(diagnostic, null)) then
+                count <- 0
+                diagnostic <- reportInputFailure diagnostic
+                false
+            elif events.Length < count then
+                diagnostic <- reportInputFailure (BackendDiagnostic("buffer-too-small", "error", null, "events", "Output buffer cannot hold all events."))
+                false
+            else
+                let mutable cursor = 0
+                let mutable replayFocus = focusedId
+                for index = 0 to inputs.Length - 1 do
+                    let struct (focus, emitted, value, _) = InputDispatch.step pointerAvailable keyboardAvailable frame replayFocus inputs[index]
+                    replayFocus <- focus
+                    if emitted then
+                        events[cursor] <- value
+                        cursor <- cursor + 1
+                focusedId <- nextFocus
+                true
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."

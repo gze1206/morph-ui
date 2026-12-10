@@ -40,7 +40,7 @@ type BackendCapabilities private () =
             ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
             && (parts |> Array.forall validPart)
 
-/// A user action emitted by a backend. A null Id means no event.
+/// A user action emitted by a backend.
 [<Struct>]
 type BackendEvent =
     val Id: string
@@ -93,8 +93,36 @@ type IBackendInstance =
     abstract GetState: string -> string
     abstract SubmitFrame: IBackendRenderSink -> unit
     abstract TryReplace: Document * outref<BackendDiagnostic> -> bool
-    abstract TryClickAt: float * float * outref<BackendEvent> * outref<BackendDiagnostic> -> bool
-    abstract TryKeyDown: string * outref<BackendEvent> * outref<BackendDiagnostic> -> bool
+
+/// Known input kinds. The default value is not a supported input.
+type BackendInputKind =
+    | PointerClick = 1
+    | KeyDown = 2
+
+/// An input item in document coordinates, or a keyboard key.
+[<Struct; IsReadOnly>]
+type BackendInput =
+    val Kind: BackendInputKind
+    val X: float
+    val Y: float
+    val Key: string
+    private new(kind, x, y, key) = { Kind = kind; X = x; Y = y; Key = key }
+    static member PointerClick(x, y) = BackendInput(BackendInputKind.PointerClick, x, y, null)
+    static member KeyDown(key) = BackendInput(BackendInputKind.KeyDown, 0., 0., key)
+
+/// Optional input capability, negotiated at creation. Input and output buffers are
+/// caller-owned and must not be modified or retained by another party during the call.
+/// On success count is the number of ordered events written. On buffer-too-small,
+/// count is the required capacity; no events or focus changes are committed.
+/// Other failures set count to zero and likewise leave the buffer and focus unchanged.
+type IBackendInput =
+    /// Reports whether this instance supports an input capability at the specified version.
+    abstract Supports: BackendCapability -> bool
+    /// Reports whether the given key is accepted for keyboard activation.
+    abstract SupportsKey: string -> bool
+    /// The focused node ID, or null when nothing is focused.
+    abstract FocusedId: string with get
+    abstract TryDispatch: ReadOnlySpan<BackendInput> * Span<BackendEvent> * outref<int> * outref<BackendDiagnostic> -> bool
 
 /// Implemented by independent backend packages.
 type IBackend =

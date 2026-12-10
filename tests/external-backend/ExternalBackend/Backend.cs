@@ -160,8 +160,6 @@ public sealed class Backend : IBackendWithDiagnostics
         public string GetState(string key) { Check(); return state.TryGetValue(key, out var value) ? value : null; }
         public void SubmitFrame(IBackendRenderSink sink) { Check(); busy = true; try { sink.Submit(new[] { command }); } finally { busy = false; } }
         public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { Check(); if (!Validate(document, out var next, out diagnostic)) { diagnostic = Report(diagnostic); return false; } command = next; return true; }
-        public bool TryClickAt(double x, double y, out BackendEvent value, out BackendDiagnostic diagnostic) { Check(); value = default; diagnostic = Report(Unsupported("pointer")); return false; }
-        public bool TryKeyDown(string key, out BackendEvent value, out BackendDiagnostic diagnostic) { Check(); value = default; diagnostic = Report(Unsupported("keyboard")); return false; }
         public void Dispose() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) return; disposed = true; state.Clear(); }
     }
 }

@@ -1,0 +1,365 @@
+[
+  {
+    "id": "ordered-two",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 2,
+    "result": "ok",
+    "count": 2,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      },
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": "button"
+  },
+  {
+    "id": "buffer-small",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 1,
+    "result": "buffer-too-small",
+    "count": 2,
+    "events": [],
+    "focus": null,
+    "field": "events",
+    "cause": "Output buffer"
+  },
+  {
+    "id": "unsupported-key-atomic",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "capacity": 2,
+    "result": "unsupported-key",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "key",
+    "cause": "Unsupported key.",
+    "failureIndex": 1
+  },
+  {
+    "id": "miss-without-focus",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 99,
+        "y": 79
+      }
+    ],
+    "capacity": 0,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "unknown-input",
+    "actions": [
+      {
+        "kind": "unknown"
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-input",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "Unknown input",
+    "failureIndex": 0
+  },
+  {
+    "id": "focus-then-miss",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "pointer",
+        "x": 99,
+        "y": 79
+      }
+    ],
+    "capacity": 1,
+    "result": "ok",
+    "count": 1,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": null
+  },
+  {
+    "id": "space-activation",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": " "
+      }
+    ],
+    "capacity": 2,
+    "result": "ok",
+    "count": 2,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      },
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": "button"
+  },
+  {
+    "id": "key-without-focus",
+    "actions": [
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 0,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "pointer-edge",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 50,
+        "y": 1
+      }
+    ],
+    "capacity": 0,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "zero-buffer",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      }
+    ],
+    "capacity": 0,
+    "result": "buffer-too-small",
+    "count": 1,
+    "events": [],
+    "focus": null,
+    "field": "events",
+    "cause": "Output buffer"
+  },
+  {
+    "id": "extra-output-capacity",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      }
+    ],
+    "capacity": 2,
+    "result": "ok",
+    "count": 1,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": "button"
+  },
+  {
+    "id": "empty-batch",
+    "actions": [],
+    "capacity": 2,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "nan-coordinate",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": "NaN",
+        "y": 1
+      }
+    ],
+    "capacity": 1,
+    "result": "invalid-input",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "pointer",
+    "cause": "Pointer coordinates must be finite.",
+    "failureIndex": 0
+  },
+  {
+    "id": "infinite-coordinate",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": "Infinity"
+      }
+    ],
+    "capacity": 1,
+    "result": "invalid-input",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "pointer",
+    "cause": "Pointer coordinates must be finite.",
+    "failureIndex": 0
+  },
+  {
+    "id": "null-key",
+    "actions": [
+      {
+        "kind": "key",
+        "key": null
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-key",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "key",
+    "cause": "Unsupported key.",
+    "failureIndex": 0
+  },
+  {
+    "id": "long-key",
+    "actions": [
+      {
+        "kind": "key",
+        "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-key",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "key",
+    "cause": "Unsupported key.",
+    "failureIndex": 0
+  },
+  {
+    "id": "pointer-unavailable",
+    "pointerAvailable": false,
+    "keyboardAvailable": true,
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-capability",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "morph.pointer",
+    "failureIndex": 0
+  },
+  {
+    "id": "keyboard-unavailable",
+    "pointerAvailable": true,
+    "keyboardAvailable": false,
+    "actions": [
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-capability",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "morph.keyboard.activate",
+    "failureIndex": 0
+  },
+  {
+    "id": "partial-atomic-after-click",
+    "pointerAvailable": true,
+    "keyboardAvailable": false,
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 2,
+    "result": "unsupported-capability",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "morph.keyboard.activate",
+    "failureIndex": 1
+  }
+]
