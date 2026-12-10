@@ -32,6 +32,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.addScriptTag({ url: '/phaser.js' });
   const inventory = JSON.parse(await readFile(new URL('../tests/fixtures/inventory/24-6.json', import.meta.url), 'utf8'));
+  const inventory100 = JSON.parse(await readFile(new URL('../tests/fixtures/inventory/100-10.json', import.meta.url), 'utf8'));
   const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
   const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
   const inventorySteps = replay.sequences.find(item => item.id === 'inventory-24-first-display').steps;
@@ -125,6 +126,64 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
       if (step.cancelled !== undefined) { assert.equal(step.cancelled,true); assert.equal(step.notifications,1); }
     }
   }
+  // GH-46 AC-10: execute every step of the shared 100-slot sequence with actual assets.
+  const observed100 = await page.evaluate(async ({ documentValue, steps }) => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene=window.game.scene.scenes[0];
+    window.phaserInstance.display.setVisible(false);
+    const canvas=document.createElement('canvas'); canvas.width=1280; canvas.height=720;
+    const surface=document.createElement('canvas'); surface.width=1280; surface.height=720;
+    const logs=[[],[]];
+    const text = index => ({fontId:'sans-serif',host:{
+      status:()=> 'ready',
+      measure(policy,value){const ctx=surface.getContext('2d');ctx.font=`${policy.fontSize}px sans-serif`;return {width:ctx.measureText(value).width,height:policy.fontSize};},
+      draw(policy,value,size,box,ctx,style){logs[index].push(value);ctx.font=`${policy.fontSize}px sans-serif`;ctx.textBaseline='top';ctx.fillStyle=style.color;ctx.fillText(value,box.x,box.y,policy.wrapWidth);},
+    }});
+    const base={images:true,diagnosticSink(){},required:[{name:'morph.resource',version:1},{name:'morph.text',version:1}]};
+    const first=createCanvasBackend(documentValue,{...base,context:canvas.getContext('2d'),text:text(0)});
+    const second=createPhaserBackend(documentValue,{...base,scene,surface,textureKey:'inventory-100-fixture',text:text(1)});
+    if (!first.ok || !second.ok) throw new Error(JSON.stringify([first.diagnostic,second.diagnostic]));
+    const instances=[first.instance,second.instance], released=[0,0];
+    const frame=new Image(); frame.src='/assets/frame.png'; await frame.decode();
+    const frameId='inventory/i0/npopup', iconId='inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon';
+    for (let i=0;i<instances.length;i++) {
+      const slot=instances[i].resourcesFor(frameId);
+      if (slot.completeSuccess(slot.begin(documentValue.root.children[0].style.image),{resource:frame,release(){released[i]++;}}).kind !== 'applied') throw new Error('Frame lease failed.');
+    }
+    for (const instance of instances) for (const [key,value] of Object.entries(steps[0].patch)) instance.setState(key,String(value));
+    const missing=steps[0].patch.slotIcon0, response=await fetch(`/assets/${encodeURIComponent(missing)}`);
+    const fallback=[];
+    for (let i=0;i<instances.length;i++) {
+      const slot=instances[i].resourcesFor(iconId);
+      const result=slot.completeFailure(slot.begin(missing,'transparent'),`HTTP ${response.status}`);
+      if (result.kind !== 'retry') throw new Error(JSON.stringify(result));
+      const transparent=document.createElement('canvas'); transparent.width=1; transparent.height=1;
+      const applied=slot.completeSuccess(result.ticket,{resource:transparent,release(){released[i]++;}});
+      fallback.push({kind:result.kind,applied:applied.kind,id:slot.currentId,request:slot.currentRequestId,alpha:transparent.getContext('2d').getImageData(0,0,1,1).data[3]});
+    }
+    for (const instance of instances) { const result=instance.render(); if(!result.ok) throw new Error(JSON.stringify(result)); }
+    await new Promise(resolve=>window.game.events.once('postrender',resolve));
+    const points=[[500,400],[415,292],[415,656],[100,100]];
+    const pixels=[canvas,window.game.canvas,surface].map(target=>points.map(([x,y])=>[...target.getContext('2d').getImageData(x,y,1,1).data]));
+    const events=steps.slice(1).map(step=>instances.map(instance=>instance.clickAt(...step.point)));
+    const transparentAlpha=surface.getContext('2d').getImageData(415,656,1,1).data[3];
+    const labels=logs.map(log=>log.filter(value=>value===steps[0].expect.bindings[0].value));
+    const slots=documentValue.root.children[0].children.find(node=>node.id.endsWith('/ngrid-viewport')).children.find(node=>node.id.endsWith('/nslots')).children.length;
+    instances.forEach(instance=>instance.dispose());
+    window.phaserInstance.display.setVisible(true);
+    return {events,pixels,labels,fallback,status:response.status,released,slots,transparentAlpha};
+  }, {documentValue:inventory100,steps:inventory100Steps});
+  assert.equal(observed100.slots,100);
+  assert.equal(observed100.status,404);
+  assert.deepEqual(observed100.fallback,[0,1].map(()=>({kind:'retry',applied:'applied',id:'transparent',request:inventory100Steps[0].patch.slotIcon0,alpha:0})));
+  assert.equal(inventory100Steps[0].expect.bindings.find(binding=>binding.field==='image').value,null);
+  assert.ok(observed100.labels.every(labels=>labels.length>0));
+  assert.deepEqual(observed100.labels[0],observed100.labels[1]);
+  assert.deepEqual(observed100.released,[2,2]);
+  assert.ok(observed100.pixels[0][0][3]>0);
+  for (let i=0;i<observed100.pixels[0].length;i++) for (let channel=0;channel<4;channel++) assert.ok(Math.abs(observed100.pixels[0][i][channel]-observed100.pixels[1][i][channel])<=2,`inventory-100 pixel ${i}, channel ${channel}`);
+  assert.equal(observed100.transparentAlpha,observed100.pixels[0][2][3]);
   const observed = await page.evaluate(async ({ inventory, inventorySteps, replacement, replacementSteps }) => {
     const instances = [window.canvasInstance, window.phaserInstance];
     const imageFiles = { '../games/assets/ui/panel-frame-small.png': '/assets/frame.png', '../games/assets/items/sword.png': '/assets/sword.png', 'ui/button.png': '/assets/button.png', 'ui/health-bar.png': '/assets/health.png' };
@@ -233,7 +292,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
     return { withSword, withoutSword, inventoryEvents, retainedIds, unboundValues, firstReplacement, afterFirstReplacement, replacedAborted: replacedTickets.map(ticket => ticket.signal.aborted), replacedLate, oldEvent, oldSeven, oldFrame, rejectedHover, preserved, accepted, afterSecondReplacement, hiddenState, hiddenEvent, missingStatus, fallback, afterFallback, afterFrame, newEvent, edgeEvent, invalid, afterInvalid, finalImage, finalFrame, lateAborted: late.map(ticket => ticket.signal.aborted), disposed, beforeLate, counts, lateResults };
   }, { inventory, inventorySteps, replacement, replacementSteps });
   assert.deepEqual(errors, []);
-  assert.deepEqual(observed.inventory100Events, inventory100Steps.slice(1).map(step => [step.expect.events[0] ?? null, step.expect.events[0] ?? null]));
+  assert.deepEqual(observed100.events, inventory100Steps.slice(1).map(step => [step.expect.events[0] ?? null, step.expect.events[0] ?? null]));
   assert.ok(observed.withSword.maxDelta <= 2);
   assert.ok(observed.withoutSword.maxDelta <= 2);
   assert.notDeepEqual(observed.withSword.pixels, observed.withoutSword.pixels);
