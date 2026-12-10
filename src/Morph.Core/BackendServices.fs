@@ -48,7 +48,7 @@ type internal PreparedText(owner: obj, policy: TextPolicy, text: string, size: T
     member _.Text = text
     member _.Size = size
 
-type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime) =
+type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime, ?diagnosticSink: IDiagnosticSink) =
     let identity = obj()
     let guard = match lifetime with Some value -> value | None -> InstanceLifetime(CallbackGate())
     let generation = guard.Generation
@@ -75,7 +75,21 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
     let readiness () =
         match status policy, fallbackFontId with
         | Error error, Some fallback when error.Code = "font-failed" && not (String.IsNullOrEmpty(fallback)) ->
-            status { policy with FontId = fallback }
+            match status { policy with FontId = fallback } with
+            | Error diagnostic -> Error diagnostic
+            | Ok selected ->
+                match diagnosticSink with
+                | None -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font fallback requires a diagnostic sink." }
+                | Some sink when obj.ReferenceEquals(sink, null) -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font fallback requires a diagnostic sink." }
+                | Some sink ->
+                    try
+                        guard.Enter()
+                        try sink.Emit({ Code = "font-fallback"; Severity = "warning"; NodeId = null; Field = "font"; Cause = fallback })
+                        finally guard.Exit()
+                        Ok selected
+                    with
+                    | :? OutOfMemoryException -> reraise ()
+                    | error -> Error { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = error.Message }
         | result, _ -> result
     let measure selected text =
         try

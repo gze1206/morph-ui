@@ -252,7 +252,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         if failures.Count > 0 then raise (AggregateException(failures))
     member _.CreateTextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
         check ()
-        TextSession(host, policy, ?fallbackFontId = fallbackFontId, lifetime = lifetime)
+        TextSession(host, policy, ?fallbackFontId = fallbackFontId, lifetime = lifetime, ?diagnosticSink = diagnosticSink)
     member _.ResourcesFor(slot: string) =
         check ()
         if String.IsNullOrEmpty(slot) then invalidArg "slot" "Resource slot is required."

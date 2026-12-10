@@ -68,7 +68,8 @@ let ``GH-46 AC-5 explicit fallback retains policy for measurement and drawing`` 
     host.SetFontStatus("primary", FontFailed "missing")
     host.SetFontStatus("fallback", FontPending)
     let policy = { FontId = "primary"; Scale = 1.5; WrapWidth = 80. }
-    let session = TextSession(host, policy, fallbackFontId = "fallback")
+    let sink = { new IDiagnosticSink with member _.Emit(_) = () }
+    let session = TextSession(host, policy, fallbackFontId = "fallback", diagnosticSink = sink)
     match session.Draw("hello") with
     | Error diagnostic -> Assert.Equal("font-pending", diagnostic.Code); Assert.Equal("fallback", diagnostic.Cause)
     | Ok () -> failwith "Pending fallback must not draw."
