@@ -101,8 +101,9 @@ test('GH-46 AC-10 Phaser rejects an incomplete graphics host and releases it', (
   const scene = { add: { graphics: () => ({ destroy() { disposed++; } }) } };
   const result = createPhaserBackend(document(), { scene, required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(result.ok, false);
-  assert.equal(result.diagnostic.code, 'invalid-host');
-  assert.equal(result.diagnostic.field, 'scene');
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.field, 'capability');
+  assert.equal(result.diagnostic.cause, 'morph.render');
   assert.equal(disposed, 1);
 });
 
@@ -321,8 +322,8 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
     const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
     const surface = { width: 100, height: 80, getContext: () => testCase.renderAvailable === false ? {} : testContext() };
     const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
-    // The missing-render fixture uses an incomplete surface context; graphics host failures are exercised separately.
-    const paths = testCase.renderAvailable === false ? [{ scene, surface, textureKey: 'fixture' }] : [{ scene: host().scene }, { scene, surface, textureKey: 'fixture' }];
+    const graphicsScene = testCase.renderAvailable === false ? { add: { graphics: () => ({ destroy() {} }) } } : host().scene;
+    const paths = [{ scene: graphicsScene }, { scene, surface, textureKey: 'fixture' }];
     for (const options of paths) {
       const result = createPhaserBackend(source, { ...options, required: testCase.required });
       assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
