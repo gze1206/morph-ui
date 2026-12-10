@@ -1,6 +1,6 @@
 # HTML Canvas 백엔드 시제품
 
-이 디렉터리는 [GH-46](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. 공개 API와 공식 지원 완료를 뜻하지 않는다. Phaser 구현과 두 대상의 전체 적합성 검증은 남아 있다.
+이 디렉터리는 [GH-46](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. 공개 API와 공식 지원 완료를 뜻하지 않는다. 두 대상의 전체 적합성 검증은 남아 있다.
 
 ## 현재 범위
 
@@ -14,7 +14,7 @@
 | 이미지 틴트와 아이콘 | 이미지 색상·알파에 틴트를 곱한다. 아이콘은 이미지가 없을 때 텍스트 호스트로 이름을 표시한다. |
 | 비동기 폰트·리소스 로딩, DPR 자동 적용, 이벤트 연결 | 호스트가 로딩, 준비 상태, 입력과 컨텍스트를 제공한다. 시제품은 백그라운드 로딩을 시작하지 않는다. |
 
-필수 capability는 `render`, `pointer`, `keyboard.activate`, 텍스트 호스트가 있을 때의 `text`, `images: true`일 때의 `image`를 인식한다. 문서에 아직 지원하지 않는 의미가 있거나 다른 필수 capability를 요구하면 생성과 교체를 거부한다. 문서 검증에 기존 Three.js UIL 검증기를 사용하므로 독립 확장 패키지 경계는 아직 검증하지 않았다.
+필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 텍스트 호스트와 `images: true`가 있을 때 각각 임시 확장 `ext.morph.text`와 `ext.morph.image` 버전 1을 제공한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 문서에 아직 지원하지 않는 의미가 있거나 다른 필수 capability를 요구하면 생성과 교체를 거부한다. 문서 검증에 기존 Three.js UIL 검증기를 사용하므로 독립 확장 패키지 경계는 아직 검증하지 않았다.
 
 ## 호스트 연결
 

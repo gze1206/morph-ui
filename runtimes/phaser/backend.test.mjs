@@ -12,7 +12,7 @@ function host() {
   return { graphics, scene: { add: { graphics: () => graphics } } };
 }
 
-test('GH-46 AC-10 Phaser diagnoses an unprintable capability', () => {
+test('GH-46 AC-17 Phaser rejects a malformed capability without coercion', () => {
   const result = createPhaserBackend(document(), { scene: host().scene, required: [Object.create(null)] });
   assert.equal(result.diagnostic.code, 'invalid-capability-name');
   assert.equal(result.diagnostic.cause, 'Invalid capability name.');
@@ -313,18 +313,39 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-capabilities.json', import.meta.url)));
   let count = 0;
   for (const testCase of fixture) {
+    // These backends have no option to disable the base renderer; unavailable host validation is tested separately.
     if (testCase.scope !== 'runtime' || testCase.renderAvailable === false) continue;
     count++;
     const source = testCase.documentInvalid ? null : document();
-    const result = createPhaserBackend(source, { scene: host().scene, required: testCase.required });
-    assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
-    if (result.ok) result.instance.dispose();
-    else {
-      assert.equal(result.diagnostic.code, testCase.expected, testCase.id);
-      assert.equal(result.diagnostic.severity, testCase.severity, testCase.id);
-      assert.equal(result.diagnostic.field, testCase.field, testCase.id);
-      if ('cause' in testCase) assert.equal(result.diagnostic.cause, testCase.cause, testCase.id);
+    const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
+    const surface = { width: 100, height: 80, getContext: () => ({}) };
+    const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
+    const paths = [{ scene: host().scene }, { scene, surface, textureKey: 'fixture' }];
+    for (const options of paths) {
+      const result = createPhaserBackend(source, { ...options, required: testCase.required });
+      assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
+      if (result.ok) result.instance.dispose();
+      else {
+        assert.equal(result.diagnostic.code, testCase.expected, testCase.id);
+        assert.equal(result.diagnostic.severity, testCase.severity, testCase.id);
+        assert.equal(result.diagnostic.field, testCase.field, testCase.id);
+        if ('cause' in testCase) assert.equal(result.diagnostic.cause, testCase.cause, testCase.id);
+      }
     }
   }
   assert.ok(count >= 20, 'runtime fixture coverage must not be empty');
+});
+
+test('GH-46 AC-17 Phaser rejects requirements before creating graphics or textures', () => {
+  let calls = 0;
+  const required = [{ name: 'morph.render', version: 2 }];
+  const scene = { add: { graphics() { calls++; } } };
+  const normal = createPhaserBackend(document(), { scene, required });
+  assert.equal(normal.diagnostic.code, 'unsupported-capability-version');
+  assert.equal(calls, 0);
+  const surface = { width: 100, height: 80, getContext: () => ({}) };
+  const surfaceScene = { textures: { exists() { calls++; }, addCanvas() { calls++; }, remove() {} }, make: { image() {} }, add: { existing() {} } };
+  const surfaceResult = createPhaserBackend(document(), { scene: surfaceScene, surface, textureKey: 'test', required });
+  assert.equal(surfaceResult.diagnostic.code, 'unsupported-capability-version');
+  assert.equal(calls, 0);
 });

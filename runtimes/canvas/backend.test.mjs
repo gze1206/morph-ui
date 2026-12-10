@@ -683,6 +683,7 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-capabilities.json', import.meta.url)));
   let count = 0;
   for (const testCase of fixture) {
+    // Canvas has no option to disable its base renderer; unavailable host validation is tested separately.
     if (testCase.scope !== 'runtime' || testCase.renderAvailable === false) continue;
     count++;
     const source = testCase.documentInvalid ? null : document();
@@ -703,4 +704,48 @@ test('GH-46 AC-17 accepts a versioned base render capability', () => {
   const result = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(result.ok, true);
   result.instance.dispose();
+});
+
+test('GH-46 AC-17 validates version shape and does not expose arbitrary values', () => {
+  const invalidVersions = [undefined, null, '1', 1.5, NaN, Infinity, 2147483648, -2147483649, 1n, Symbol('version')];
+  for (const version of invalidVersions) {
+    const result = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.render', version }] });
+    assert.equal(result.diagnostic.code, 'invalid-capability-version');
+    assert.equal(result.diagnostic.cause, 'Invalid capability version.');
+  }
+  const revoked = Proxy.revocable({ name: 'morph.render', version: 1 }, {});
+  revoked.revoke();
+  assert.equal(createCanvasBackend(document(), { context: {}, required: [revoked.proxy] }).diagnostic.code, 'invalid-capabilities');
+  const unprintable = Object.create(null);
+  Object.defineProperty(unprintable, 'message', { get() { throw null; } });
+  const throwing = { get name() { throw unprintable; } };
+  assert.equal(createCanvasBackend(document(), { context: {}, required: [throwing] }).diagnostic.cause, 'Unprintable thrown value.');
+  const rawName = Object.create(null);
+  const invalidName = createCanvasBackend(document(), { context: {}, required: [{ name: rawName, version: 1 }] });
+  assert.equal(invalidName.diagnostic.code, 'invalid-capability-name');
+  assert.equal(invalidName.diagnostic.cause, 'Invalid capability name.');
+  for (const field of ['name', 'version']) {
+    const capability = { name: 'morph.render', version: 1 };
+    Object.defineProperty(capability, field, { get() { throw null; } });
+    const result = createCanvasBackend(document(), { context: {}, required: [capability] });
+    assert.equal(result.diagnostic.code, 'invalid-capabilities');
+    assert.equal(result.diagnostic.cause, 'null');
+  }
+});
+
+test('GH-46 AC-17 text and image extension requirements follow configured services', () => {
+  for (const name of ['ext.morph.text', 'ext.morph.image']) {
+    const result = createCanvasBackend(document(), { context: {}, required: [{ name, version: 1 }] });
+    assert.equal(result.diagnostic.code, 'unsupported-capability');
+    assert.equal(result.diagnostic.cause, name);
+  }
+  const host = { status: () => 'ready', measure: () => ({ width: 0, height: 0 }), draw() {} };
+  const created = createCanvasBackend(document(), { context: {}, images: true, text: { host, fontId: 'test' }, required: [{ name: 'ext.morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
+  assert.equal(created.ok, true);
+  created.instance.dispose();
+  const incompatible = createCanvasBackend(document(), { context: {}, images: true, required: [{ name: 'ext.morph.image', version: 2 }] });
+  assert.equal(incompatible.diagnostic.code, 'unsupported-capability-version');
+  assert.equal(incompatible.diagnostic.cause, 'ext.morph.image@2');
+  assert.equal(createCanvasBackend(document(), { context: null, required: [] }).diagnostic.code, 'invalid-host');
+  assert.equal(createCanvasBackend(document(), { context: {}, required: ['render'] }).diagnostic.code, 'invalid-capability-name');
 });
