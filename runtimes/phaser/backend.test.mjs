@@ -315,14 +315,14 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-capabilities.json', import.meta.url)));
   let count = 0;
   for (const testCase of fixture) {
-    // These backends have no option to disable the base renderer; unavailable host validation is tested separately.
-    if (testCase.scope !== 'runtime' || testCase.renderAvailable === false) continue;
+    if (testCase.scope !== 'runtime') continue;
     count++;
     const source = testCase.documentInvalid ? null : document();
     const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
-    const surface = { width: 100, height: 80, getContext: () => testContext() };
+    const surface = { width: 100, height: 80, getContext: () => testCase.renderAvailable === false ? {} : testContext() };
     const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
-    const paths = [{ scene: host().scene }, { scene, surface, textureKey: 'fixture' }];
+    // The missing-render fixture uses an incomplete surface context; graphics host failures are exercised separately.
+    const paths = testCase.renderAvailable === false ? [{ scene, surface, textureKey: 'fixture' }] : [{ scene: host().scene }, { scene, surface, textureKey: 'fixture' }];
     for (const options of paths) {
       const result = createPhaserBackend(source, { ...options, required: testCase.required });
       assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
@@ -344,6 +344,8 @@ test('GH-46 AC-17 Phaser rejects requirements before creating graphics or textur
   const scene = { add: { graphics() { calls++; } } };
   const normal = createPhaserBackend(document(), { scene, required });
   assert.equal(normal.diagnostic.code, 'unsupported-capability-version');
+  const legacy = createPhaserBackend(document(), { scene, required: ['render'] });
+  assert.equal(legacy.diagnostic.code, 'invalid-capability-name');
   assert.equal(calls, 0);
   const surface = { width: 100, height: 80, getContext: () => testContext() };
   const surfaceScene = { textures: { exists() { calls++; }, addCanvas() { calls++; }, remove() {} }, make: { image() {} }, add: { existing() {} } };
