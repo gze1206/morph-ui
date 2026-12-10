@@ -1,5 +1,5 @@
 // Experimental resource ownership prototype.
-export function createResourceSlot(diagnosticSink = null, nodeId = null) {
+export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompletion = null) {
   let disposed = false;
   let busy = false;
   let pending = null;
@@ -48,7 +48,6 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null) {
     return errors.length ? diagnostic('resource-release-failed', errors.join('; ')) : undefined;
   }
   return {
-    isPending(ticket) { return run(true, () => !disposed && pending?.ticket === ticket); },
     get current() { return run(false, () => current?.resource ?? null); },
     get currentId() { return run(false, () => current?.id ?? null); },
     get currentRequestId() { return run(false, () => current?.requestId ?? null); },
@@ -63,6 +62,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null) {
     },
     complete(ticket, result) {
       return run(true, () => {
+        if (onCompletion) onCompletion(!disposed && pending?.ticket === ticket);
         let kind, handle;
         try {
           kind = result?.kind;
@@ -127,7 +127,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null) {
       if (disposed && !busy) return;
       return run(false, () => {
         disposed = true;
-        try { return cleanup(); } finally { diagnosticSink = null; }
+        try { return cleanup(); } finally { diagnosticSink = null; onCompletion = null; }
       });
     },
   };

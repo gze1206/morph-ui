@@ -230,15 +230,16 @@ function createCanvasBackendCore(document, options, sink, required) {
       check();
       if (typeof id !== 'string' || !id) throw new TypeError('A resource slot ID is required.');
       if (!resourceSlots.has(id)) {
-        const slot = createResourceSlot(sink, id);
+        let currentCompletion = false;
+        const slot = createResourceSlot(sink, id, current => { currentCompletion = current; });
         const facade = {
           get current() { return resourceCall(false, () => slot.current); },
           get currentId() { return resourceCall(false, () => slot.currentId); },
           get currentRequestId() { return resourceCall(false, () => slot.currentRequestId); },
           begin(resourceId, options) { return resourceCall(false, () => slot.begin(resourceId, options)); },
           complete(ticket, result) {
-            let current = false;
-            return resourceCall(true, () => { current = slot.isPending(ticket); return slot.complete(ticket, result); }, () => current);
+            currentCompletion = false;
+            return resourceCall(true, () => slot.complete(ticket, result), () => currentCompletion);
           },
           cancel() { return resourceCall(false, () => slot.cancel(), true); },
         };
@@ -273,7 +274,7 @@ function createCanvasBackendCore(document, options, sink, required) {
           }
           const item = prepared.text.get(node.id);
           if (item) {
-            if (!readiness(node, item.policy.fontId)) textError('font-failed', node, item.policy.fontId);
+            if (!readiness(node, item.policy.fontId)) textError('font-failed', node, fontFailureCause);
             const style = Object.freeze({ color: node.style?.color ?? '#ffffff', textAlign: node.style?.textAlign ?? 'left', verticalAlign: node.style?.verticalAlign ?? 'top' });
             context.save();
             try {
@@ -325,7 +326,8 @@ function createCanvasBackendCore(document, options, sink, required) {
             if (!readiness(item.node, fontId)) {
               const primaryCause = fontFailureCause;
               fontId = textOptions.fallbackFontId;
-              if (!fontId || !readiness(item.node, fontId)) textError('font-failed', item.node, fontId || textOptions.fontId);
+              if (!fontId) textError('font-failed', item.node, primaryCause);
+              if (!readiness(item.node, fontId)) textError('font-failed', item.node, `Font failure: ${primaryCause}; fallback: ${fontFailureCause}`);
               const cause = `Font failure: ${primaryCause}; fallback: ${fontId}`;
               if (!sink) textError('diagnostic-required', item.node, `${cause}; diagnostic sink required.`);
               try {
