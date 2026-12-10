@@ -35,7 +35,8 @@ test('GH-46 AC-10 Canvas and Phaser replay the shared HUD with text and images',
     const textHost = (context, log) => ({
       status: () => 'ready',
       measure(policy, value) { context.font = `${policy.fontSize * policy.scale}px sans-serif`; return { width: context.measureText(value).width, height: policy.fontSize * policy.scale }; },
-      draw(policy, value, size, box, ctx, style) { log.push(value); ctx.font = `${policy.fontSize * policy.scale}px sans-serif`; ctx.textBaseline = 'top'; ctx.fillStyle = style.color; ctx.fillText(value, box.x, box.y, policy.wrapWidth); },
+      // The test host deliberately uses top-left alignment for both backends.
+      draw(policy, value, size, box, ctx, style) { log.push({ value, box: { ...box } }); ctx.font = `${policy.fontSize * policy.scale}px sans-serif`; ctx.textBaseline = 'top'; ctx.fillStyle = style.color; ctx.fillText(value, box.x, box.y, policy.wrapWidth); },
     });
     const canvas = document.querySelector('#canvas');
     const surface = document.createElement('canvas'); surface.width = 1920; surface.height = 1080;
@@ -75,23 +76,31 @@ test('GH-46 AC-10 Canvas and Phaser replay the shared HUD with text and images',
         instances.forEach(instance => { const result = instance.render(); if (!result.ok) throw new Error(JSON.stringify(result.diagnostic)); });
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         texts.push(window.drawn.map(log => [...log]));
-        pixels.push([document.querySelector('#canvas'), window.game.canvas].map(canvas => [[30, 30], [250, 80], [350, 80], [1700, 956]].map(([x, y]) => [...canvas.getContext('2d').getImageData(x, y, 1, 1).data])));
-      } else if (step.action === 'click') instances.forEach((instance, i) => events[i].push(instance.clickAt(...step.point)));
+        pixels.push([document.querySelector('#canvas'), window.game.canvas].map(canvas => [[30, 30], [250, 80], [350, 80], [1700, 900], [600, 80], [290, 40]].map(([x, y]) => [...canvas.getContext('2d').getImageData(x, y, 1, 1).data])));
+      } else if (step.action === 'click') instances.forEach((instance, i) => { const event = instance.clickAt(...step.point); events[i].push(event === null ? [] : [event]); });
     }
-    instances.forEach(instance => instance.dispose());
-    return { events, texts, pixels, releases, resourceCount: imageNodes.length, textureRemains: window.game.scene.scenes[0].textures.exists('hud-fixture') };
+    const disposed = instances.map(instance => instance.dispose() === undefined);
+    return { events, texts, pixels, disposed, releases, resourceCount: imageNodes.length, textureRemains: window.game.scene.scenes[0].textures.exists('hud-fixture') };
   }, { doc: fixture, steps: sequence.steps });
-  const expectedEvents = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
+  const expectedEvents = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events);
   assert.deepEqual(observed.events, [expectedEvents, expectedEvents]);
   const hp = sequence.steps[0].expect.bindings.find(binding => binding.field === 'text').value;
-  assert.ok(observed.texts[0][0].includes(hp));
-  assert.ok(observed.texts[0][1].includes(hp));
+  for (const pair of observed.texts) {
+    assert.deepEqual(pair[0], pair[1]);
+    assert.ok(pair[0].some(item => item.value === hp));
+  }
+  assert.ok(observed.texts[0][0].some(item => item.value === '인벤토리 [I]'));
+  assert.ok(!observed.texts[1][0].some(item => item.value === '인벤토리 [I]'));
   for (const pair of observed.pixels) assert.deepEqual(pair[0], pair[1]);
+  assert.deepEqual(observed.pixels[0][0][0], [36, 104, 172, 255]);
   assert.deepEqual(observed.pixels[0][0][1], [0, 255, 0, 255]);
   assert.deepEqual(observed.pixels[0][0][2], [36, 104, 172, 255]);
   assert.deepEqual(observed.pixels[1][0][2], [0, 255, 0, 255]);
   assert.deepEqual(observed.pixels[0][0][3], [36, 104, 172, 255]);
   assert.deepEqual(observed.pixels[1][0][3], [0, 0, 0, 0]);
+  assert.deepEqual(observed.pixels[1][0][4], [36, 104, 172, 255]);
+  assert.deepEqual(observed.pixels[0][0][5], [255, 255, 255, 255]);
+  assert.deepEqual(observed.disposed, [true, true]);
   assert.equal(observed.releases, observed.resourceCount * 2);
   assert.equal(observed.textureRemains, false);
 });
