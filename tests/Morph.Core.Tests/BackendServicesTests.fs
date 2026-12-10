@@ -642,3 +642,8 @@ let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
         | Error diagnostic ->
             Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
             Assert.Equal("capability", diagnostic.Field)
+
+[<Fact>]
+let ``GH-46 AC-2 memory backend keeps its parameterless constructor`` () =
+    let instance = Activator.CreateInstance(typeof<MemoryBackend>)
+    Assert.NotNull(instance)
