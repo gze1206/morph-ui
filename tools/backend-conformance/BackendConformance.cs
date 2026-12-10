@@ -364,7 +364,12 @@ public static class BackendConformance
                 diagnostics++;
                 continue;
             }
-            if (operation != "create") { skipped.Add("diagnostics:" + Id(item) + ": optional text/resource contract pending"); continue; }
+            if (operation != "create")
+            {
+                var reason = operation == "font-fallback" ? (profile.Text ? "diagnostic sink not declared" : "text not declared") : operation == "resource-fallback" ? (profile.Resource ? "diagnostic sink not declared" : "resource not declared") : "unknown optional operation";
+                skipped.Add("diagnostics:" + Id(item) + ": " + reason);
+                continue;
+            }
             if (!profile.Diagnostics) { skipped.Add("diagnostics:" + Id(item) + ": not declared"); continue; }
             {
             Require(profile.Backend is IBackendWithDiagnostics, "Declared diagnostic interface is absent.");
