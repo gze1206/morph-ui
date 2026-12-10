@@ -400,6 +400,7 @@ type internal MemoryBackend(?renderAvailable: bool) =
                 && (part |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-'))
             ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
             && (parts |> Array.forall validPart)
+    new () = MemoryBackend(?renderAvailable = None)
     member _.TryCreate(document: Document, required: BackendCapability array, ?diagnosticSink: IDiagnosticSink) =
         let sink = defaultArg diagnosticSink null
         let fail (diagnostic: ServiceDiagnostic) : Result<MemoryInstance, ServiceDiagnostic> =
