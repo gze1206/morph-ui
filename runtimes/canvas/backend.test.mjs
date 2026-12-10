@@ -106,6 +106,27 @@ test('GH-46 AC-10 Canvas icon uses text fallback or its image', () => {
   result.instance.dispose();
 });
 
+test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () => {
+  const old = globalThis.OffscreenCanvas;
+  let cleared = 0;
+  globalThis.OffscreenCanvas = class {
+    getContext() { return { drawImage() {}, getImageData() { throw null; } }; }
+  };
+  try {
+    const context = { clearRect() { cleared++; } };
+    const source = document();
+    source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'a', imageTint: '#ff0000' }, children: [] }];
+    const instance = createCanvasBackend(source, { context, images: true }).instance;
+    const slot = instance.resourcesFor('art');
+    slot.complete(slot.begin('a'), { kind: 'success', lease: { resource: { width: 1, height: 1 }, release() {} } });
+    const result = instance.render();
+    assert.equal(result.diagnostic.code, 'render-failed');
+    assert.equal(result.diagnostic.cause, 'null');
+    assert.equal(cleared, 0);
+    instance.dispose();
+  } finally { globalThis.OffscreenCanvas = old; }
+});
+
 test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
   const created = createCanvasBackend(fixture, { context: {}, required: ['pointer', 'keyboard.activate'] });
