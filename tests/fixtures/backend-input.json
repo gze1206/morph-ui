@@ -292,5 +292,65 @@
     "focus": null,
     "field": "key",
     "cause": "Unsupported key."
+  },
+  {
+    "id": "pointer-unavailable",
+    "pointerAvailable": false,
+    "keyboardAvailable": true,
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-capability",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "morph.pointer"
+  },
+  {
+    "id": "keyboard-unavailable",
+    "pointerAvailable": true,
+    "keyboardAvailable": false,
+    "actions": [
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-capability",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "morph.keyboard.activate"
+  },
+  {
+    "id": "partial-atomic-after-click",
+    "pointerAvailable": true,
+    "keyboardAvailable": false,
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 2,
+    "result": "unsupported-capability",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "morph.keyboard.activate"
   }
 ]

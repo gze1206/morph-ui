@@ -164,10 +164,14 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     using var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")));
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
-        if (!inputBackend.TryCreate(inputDoc, new[] { BackendCapabilities.Pointer, BackendCapabilities.KeyboardActivate }, out var candidate, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        bool pointer = !testCase.TryGetProperty("pointerAvailable", out var pointerProperty) || pointerProperty.GetBoolean();
+        bool keyboard = !testCase.TryGetProperty("keyboardAvailable", out var keyboardProperty) || keyboardProperty.GetBoolean();
+        var fixtureBackend = (IBackend)Activator.CreateInstance(inputBackendType, pointer, keyboard);
+        if (!fixtureBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var candidate, out var creationError)) throw new InvalidOperationException(creationError.Code);
         using (candidate)
         {
             if (candidate is not IBackendInput input) throw new InvalidOperationException("Negotiated input is unavailable.");
+            if (input.Supports(BackendCapabilities.Pointer) != pointer || input.Supports(BackendCapabilities.KeyboardActivate) != keyboard || input.SupportsKey("Enter") != keyboard || input.SupportsKey("Escape") || input.SupportsKey(null) || input.Supports(new BackendCapability(BackendCapabilities.Pointer.Name, 2)) || input.Supports(default)) throw new InvalidOperationException("Input support query differs.");
             var actionList = new System.Collections.Generic.List<BackendInput>();
             foreach (var item in testCase.GetProperty("actions").EnumerateArray())
             {
@@ -180,6 +184,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             var ok = input.TryDispatch(actions, output, out var count, out var result);
             var expected = testCase.GetProperty("result").GetString();
             if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error" || result.Field != testCase.GetProperty("field").GetString() || !result.Cause.Contains(testCase.GetProperty("cause").GetString())))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
+            if (!ok && expected == "unsupported-key" && result.Cause != "Unsupported key.") throw new InvalidOperationException("Key input leaked into diagnostic cause.");
             var expectedFocus = testCase.GetProperty("focus").ValueKind == System.Text.Json.JsonValueKind.Null ? null : testCase.GetProperty("focus").GetString();
             if (input.FocusedId != expectedFocus) throw new InvalidOperationException("Input focus differs.");
             if (!ok) { foreach (var item in output) if (item.Id != "sentinel") throw new InvalidOperationException("Failed input changed the output buffer."); }
@@ -237,6 +242,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     }
 }
 
+static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();
+
 sealed class DiagnosticObserver : IBackendDiagnosticSink
 {
     private readonly bool shouldThrow;
@@ -248,5 +255,3 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
     public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }
-
-static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();

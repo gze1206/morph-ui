@@ -117,6 +117,7 @@ type BackendInput =
 /// Other failures set count to zero and likewise leave the buffer and focus unchanged.
 type IBackendInput =
     /// The focused node ID, or null when nothing is focused.
+    /// Reports whether this instance supports an input capability at the specified version.
     abstract Supports: BackendCapability -> bool
     /// Reports whether the given key is accepted for keyboard activation.
     abstract SupportsKey: string -> bool

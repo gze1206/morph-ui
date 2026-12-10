@@ -255,7 +255,9 @@ module internal NodeIndex =
             for child in item.children do visit child
         visit document.root
         indices, nodes.ToArray()
-type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink) =
+type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink, ?pointerAvailable: bool, ?keyboardAvailable: bool) =
+    let pointerAvailable = defaultArg pointerAvailable true
+    let keyboardAvailable = defaultArg keyboardAvailable true
     let ownerThread = Thread.CurrentThread.ManagedThreadId
     let identity = obj()
     let indices = System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
@@ -413,10 +415,10 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
     interface IBackendInput with
         member _.Supports(capability) =
             check ()
-            capability.Version = 1 && (capability.Name = BackendCapabilities.Pointer.Name || capability.Name = BackendCapabilities.KeyboardActivate.Name)
+            capability.Version = 1 && ((pointerAvailable && capability.Name = BackendCapabilities.Pointer.Name) || (keyboardAvailable && capability.Name = BackendCapabilities.KeyboardActivate.Name))
         member _.SupportsKey(key) =
             check ()
-            key = "Enter" || key = " "
+            keyboardAvailable && (key = "Enter" || key = " ")
         member _.FocusedId =
             check ()
             focusedId
@@ -428,7 +430,13 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             let mutable nextFocus = focusedId
             let mutable i = 0
             while i < inputs.Length && obj.ReferenceEquals(diagnostic, null) do
-                let struct (focus, emitted, _, failure) = InputDispatch.step frame nextFocus inputs[i]
+                let item = inputs[i]
+                let unsupported = (item.Kind = BackendInputKind.PointerClick && not pointerAvailable) || (item.Kind = BackendInputKind.KeyDown && not keyboardAvailable)
+                let struct (focus, emitted, _, failure) =
+                    if unsupported then
+                        let name = if item.Kind = BackendInputKind.PointerClick then BackendCapabilities.Pointer.Name else BackendCapabilities.KeyboardActivate.Name
+                        struct (nextFocus, false, Unchecked.defaultof<BackendEvent>, BackendDiagnostic("unsupported-capability", "error", null, "input", name))
+                    else InputDispatch.step frame nextFocus item
                 if not (obj.ReferenceEquals(failure, null)) then diagnostic <- failure
                 else
                     nextFocus <- focus

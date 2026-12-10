@@ -996,8 +996,18 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
             if value.GetString() = "NaN" then Double.NaN else Double.PositiveInfinity
         else value.GetDouble()
     for testCase in fixture.RootElement.EnumerateArray() do
-        use instance = MemoryBackend().Create(document)
+        let mutable property = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let pointer = if testCase.TryGetProperty("pointerAvailable", &property) then property.GetBoolean() else true
+        let keyboard = if testCase.TryGetProperty("keyboardAvailable", &property) then property.GetBoolean() else true
+        use instance = new MemoryInstance(document, pointerAvailable = pointer, keyboardAvailable = keyboard)
         let input = box instance :?> IBackendInput
+        Assert.Equal(pointer, input.Supports(BackendCapabilities.Pointer))
+        Assert.Equal(keyboard, input.Supports(BackendCapabilities.KeyboardActivate))
+        Assert.Equal(keyboard, input.SupportsKey("Enter"))
+        Assert.False(input.SupportsKey("Escape"))
+        Assert.False(input.SupportsKey(null))
+        Assert.False(input.Supports(BackendCapability(BackendCapabilities.Pointer.Name, 2)))
+        Assert.False(input.Supports(Unchecked.defaultof<BackendCapability>))
         let actions = [| for item in testCase.GetProperty("actions").EnumerateArray() ->
                             match item.GetProperty("kind").GetString() with
                             | "pointer" -> BackendInput.PointerClick(coordinate (item.GetProperty("x")), coordinate (item.GetProperty("y")))
@@ -1015,6 +1025,7 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
             Assert.Equal("error", diagnostic.Severity)
             Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
             Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
+            if expected = "unsupported-key" then Assert.Equal("Unsupported key.", diagnostic.Cause)
             for item in output do Assert.Equal("sentinel", item.Id)
         else
             let expectedEvents = testCase.GetProperty("events").EnumerateArray() |> Seq.toArray

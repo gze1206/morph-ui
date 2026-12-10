@@ -7,6 +7,9 @@ namespace ExternalBackend {
 // Narrow independent sample: one panel with one unstyled clickable button.
 public sealed class InputBackend : IBackend
 {
+    private readonly bool pointerAvailable, keyboardAvailable;
+    public InputBackend() : this(true, true) { }
+    public InputBackend(bool pointerAvailable, bool keyboardAvailable) { this.pointerAvailable = pointerAvailable; this.keyboardAvailable = keyboardAvailable; }
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         instance = null;
@@ -18,9 +21,10 @@ public sealed class InputBackend : IBackend
             if (!BackendCapabilities.IsValidName(capability.Name)) { diagnostic = Error("invalid-capability-name", "capability", "Invalid capability name."); return false; }
             if (capability.Version <= 0) { diagnostic = Error("invalid-capability-version", "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
             if (capability.Name != BackendCapabilities.Render.Name && capability.Name != BackendCapabilities.Pointer.Name && capability.Name != BackendCapabilities.KeyboardActivate.Name) { diagnostic = Error("unsupported-capability", "capability", capability.Name); return false; }
+            if ((capability.Name == BackendCapabilities.Pointer.Name && !pointerAvailable) || (capability.Name == BackendCapabilities.KeyboardActivate.Name && !keyboardAvailable)) { diagnostic = Error("unsupported-capability", "capability", capability.Name); return false; }
             if (capability.Version != 1) { diagnostic = Error("unsupported-capability-version", "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
         }
-        instance = new InputInstance(geometry);
+        instance = new InputInstance(geometry, pointerAvailable, keyboardAvailable);
         return true;
     }
     private static BackendDiagnostic Error(string code, string field, string cause) => new BackendDiagnostic(code, "error", null, field, cause);
@@ -37,8 +41,9 @@ public sealed class InputBackend : IBackend
         private readonly Dictionary<string, string> state = new Dictionary<string, string>();
         private readonly int owner = Environment.CurrentManagedThreadId;
         private bool busy, disposed;
+        private readonly bool pointerAvailable, keyboardAvailable;
         private string focus;
-        internal InputInstance(Geometry geometry) { this.geometry = geometry; }
+        internal InputInstance(Geometry geometry, bool pointerAvailable, bool keyboardAvailable) { this.geometry = geometry; this.pointerAvailable = pointerAvailable; this.keyboardAvailable = keyboardAvailable; }
         internal static bool TryRead(Document document, out Geometry geometry)
         {
             geometry = default;
@@ -54,12 +59,14 @@ public sealed class InputBackend : IBackend
         }
         private static bool Finite(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
         private void Check() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) throw new ObjectDisposedException("InputInstance"); }
-        public bool Supports(BackendCapability capability) { Check(); return capability.Version == 1 && (capability.Name == BackendCapabilities.Pointer.Name || capability.Name == BackendCapabilities.KeyboardActivate.Name); }
-        public bool SupportsKey(string key) { Check(); return key == "Enter" || key == " "; }
+        public bool Supports(BackendCapability capability) { Check(); return capability.Version == 1 && ((pointerAvailable && capability.Name == BackendCapabilities.Pointer.Name) || (keyboardAvailable && capability.Name == BackendCapabilities.KeyboardActivate.Name)); }
+        public bool SupportsKey(string key) { Check(); return keyboardAvailable && (key == "Enter" || key == " "); }
         public string FocusedId { get { Check(); return focus; } }
         private bool Step(BackendInput input, ref string nextFocus, out BackendEvent value, out BackendDiagnostic error)
         {
             value = default; error = null;
+            if (input.Kind == BackendInputKind.PointerClick && !pointerAvailable) { error = Error("unsupported-capability", "input", BackendCapabilities.Pointer.Name); return false; }
+            if (input.Kind == BackendInputKind.KeyDown && !keyboardAvailable) { error = Error("unsupported-capability", "input", BackendCapabilities.KeyboardActivate.Name); return false; }
             if (input.Kind == BackendInputKind.PointerClick)
             {
                 if (!Finite(input.X) || !Finite(input.Y)) { error = Error("invalid-input", "pointer", "Pointer coordinates must be finite."); return false; }
