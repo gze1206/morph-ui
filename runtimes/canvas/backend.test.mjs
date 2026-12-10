@@ -763,3 +763,13 @@ test('GH-46 AC-17 checks the base renderer and handles throwing host accessors',
   assert.equal(throwing.diagnostic.field, 'context');
   assert.equal(throwing.diagnostic.cause, 'null');
 });
+
+test('GH-46 AC-17 context accessors cannot alter required capability evaluation', () => {
+  const required = [{ name: 'morph.future', version: 1 }];
+  const context = testContext();
+  Object.defineProperty(context, 'save', { get() { required.length = 0; return () => {}; } });
+  const result = createCanvasBackend(document(), { context, required });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.cause, 'morph.future');
+});
