@@ -18,14 +18,33 @@ module internal Tooling =
         not (String.IsNullOrEmpty(path)) && not (path.StartsWith("/", StringComparison.Ordinal))
         && not (path.Contains('\\')) && not (path.Contains(':')) && not (path.Contains('\u0000'))
         && (path.Split('/') |> Array.forall (fun part -> part <> "" && part <> "." && part <> ".."))
+    let private capabilityFailure (required: BackendCapability array) =
+        let mutable failure = None
+        let mutable i = 0
+        while i < required.Length && failure.IsNone do
+            let capability = required[i]
+            if not (BackendCapabilities.IsValidName capability.Name) then
+                failure <- Some ("invalid-capability-name", "Invalid capability name.")
+            elif capability.Version <= 0 then
+                failure <- Some ("invalid-capability-version", capability.Name + "@" + string capability.Version)
+            elif capability.Name <> BackendCapabilities.ToolEmit.Name then
+                failure <- Some ("unsupported-capability", capability.Name)
+            elif capability.Version <> BackendCapabilities.ToolEmit.Version then
+                failure <- Some ("unsupported-capability-version", capability.Name + "@" + string capability.Version)
+            i <- i + 1
+        failure
     let emit (emitter: IArtifactEmitter) (document: Document) (environment: ToolEnvironment) =
         if obj.ReferenceEquals(emitter, null) then error "invalid-emitter" "emitter" "Emitter is null."
         elif obj.ReferenceEquals(document, null) then error "invalid-document" "document" "Document is null."
         elif document.version <> 1 then error "unsupported-version" "version" (document.version.ToString(Globalization.CultureInfo.InvariantCulture))
         elif not (Validation.valid document) then error "invalid-document" "document" "Document does not satisfy UIL v1."
         elif String.IsNullOrEmpty(environment.Target) then error "invalid-target" "target" "Target is required."
+        elif isNull environment.Required then error "invalid-capabilities" "capability" "Required capabilities are null."
         else
-            try
+            match capabilityFailure environment.Required with
+            | Some (code, cause) -> error code "capability" cause
+            | None ->
+              try
                 match emitter.Emit(Snapshot.document document, environment) with
                 | Error diagnostic -> Error diagnostic
                 | Ok artifacts when isNull artifacts -> error "invalid-artifacts" "artifacts" "Artifact list is null."
@@ -53,7 +72,7 @@ module internal Tooling =
                         let copy = Array.map (fun artifact -> { artifact with Bytes = Array.copy artifact.Bytes }) artifacts
                         Array.sortInPlaceWith (fun a b -> StringComparer.Ordinal.Compare(a.Path, b.Path)) copy
                         Ok copy
-            with errorValue -> error "emitter-failed" "emitter" errorValue.Message
+              with errorValue -> error "emitter-failed" "emitter" errorValue.Message
 
 type internal MemoryArtifactEmitter() =
     interface IArtifactEmitter with

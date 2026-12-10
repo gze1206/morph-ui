@@ -26,6 +26,19 @@ type BackendCapabilities private () =
     static member Render = BackendCapability("morph.render", 1)
     static member Pointer = BackendCapability("morph.pointer", 1)
     static member KeyboardActivate = BackendCapability("morph.keyboard.activate", 1)
+    static member ToolEmit = BackendCapability("morph.tool.emit", 1)
+    /// Validates the standard and owner-scoped extension name grammar.
+    static member IsValidName(name: string) =
+        if String.IsNullOrEmpty name || name.Length > 128 then false
+        else
+            let parts = name.Split('.')
+            let validPart (part: string) =
+                part.Length > 0
+                && part[0] >= 'a' && part[0] <= 'z'
+                && part[part.Length - 1] <> '-'
+                && (part |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-'))
+            ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
+            && (parts |> Array.forall validPart)
 
 /// A user action emitted by a backend. A null Id means no event.
 [<Struct>]

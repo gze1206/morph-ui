@@ -389,17 +389,6 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
 
 type internal MemoryBackend(?renderAvailable: bool) =
     let canRender = defaultArg renderAvailable true
-    let validName (name: string) =
-        if String.IsNullOrEmpty name then false
-        else
-            let parts = name.Split('.')
-            let validPart (part: string) =
-                part.Length > 0
-                && part[0] >= 'a' && part[0] <= 'z'
-                && part[part.Length - 1] <> '-'
-                && (part |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-'))
-            ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
-            && (parts |> Array.forall validPart)
     new () = MemoryBackend(?renderAvailable = None)
     member _.TryCreate(document: Document, required: BackendCapability array, ?diagnosticSink: IDiagnosticSink) =
         let sink = defaultArg diagnosticSink null
@@ -425,9 +414,9 @@ type internal MemoryBackend(?renderAvailable: bool) =
             let mutable i = 0
             while i < required.Length && isNull failureCode do
                 let capability = required[i]
-                if not (validName capability.Name) then
+                if not (BackendCapabilities.IsValidName(capability.Name)) then
                     failureCode <- "invalid-capability-name"
-                    failureCause <- if isNull capability.Name then "<null>" else capability.Name
+                    failureCause <- "Invalid capability name."
                 elif capability.Version <= 0 then
                     failureCode <- "invalid-capability-version"
                     failureCause <- capability.Name + "@" + capability.Version.ToString(Globalization.CultureInfo.InvariantCulture)
