@@ -127,11 +127,11 @@ export function createCanvasBackend(document, { context, required = [], text, im
     if (status === 'failed') return false;
     textError('font-status-failed', node, 'Unknown font status.');
   };
-  const textFor = node => node.bind?.text == null ? (node.text ?? (node.kind === 'icon' && !node.style?.image ? node.icon : null)) : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
   const imageFor = node => {
     const bound = node.bind?.image == null ? undefined : state.get(node.bind.image);
     return typeof bound === 'string' && bound.length ? bound : node.style?.image;
   };
+  const textFor = node => node.bind?.text == null ? (node.text ?? (node.kind === 'icon' && !imageFor(node) ? node.icon : null)) : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
   const sliceAxis = (size, source, start, end) => {
     const sourceScale = start + end > source ? source / (start + end) : 1;
     start *= sourceScale; end *= sourceScale;
@@ -250,7 +250,11 @@ export function createCanvasBackend(document, { context, required = [], text, im
                 throw new RenderFailure(failure('invalid-image-size', 'image', 'Image dimensions must be finite and positive.', item.node.id));
               }
             }
-            const source = item.node.style?.imageTint ? tintImage(image, width, height, item.node.style.imageTint) : image;
+            let source = image;
+            if (item.node.style?.imageTint) {
+              try { source = tintImage(image, width, height, item.node.style.imageTint); }
+              catch (error) { throw new RenderFailure(failure('image-tint-failed', 'style.imageTint', errorCause(error), item.node.id)); }
+            }
             prepared.images.set(item.node.id, { source, slice, width, height });
           }
         }
