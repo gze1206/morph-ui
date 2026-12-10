@@ -95,6 +95,39 @@ public sealed class Backend : IBackendWithDiagnostics
             { return new BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message); }
             finally { busy = false; }
         }
+        // The conformance host supplies a primary failure and a ready fallback.
+        internal bool TryPrepareFontFallback(string primaryCause, string fallbackId, Action measure, out BackendDiagnostic diagnostic)
+        {
+            Check();
+            diagnostic = null;
+            string context = "Font failure: " + primaryCause + "; fallback: " + fallbackId;
+            busy = true;
+            try
+            {
+                if (diagnosticSink == null)
+                {
+                    diagnostic = new BackendDiagnostic("diagnostic-required", "error", null, "font", context + "; diagnostic sink required.");
+                    return false;
+                }
+                try
+                {
+                    diagnosticSink.Emit(new BackendDiagnostic("font-unavailable", "warning", null, "font", primaryCause));
+                    diagnosticSink.Emit(new BackendDiagnostic("font-fallback", "warning", null, "font", fallbackId));
+                }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    diagnostic = new BackendDiagnostic("diagnostic-sink-failed", "error", null, "font", context + "; diagnostic sink failed: " + error.Message);
+                    return false;
+                }
+                try { measure(); return true; }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    diagnostic = new BackendDiagnostic("text-measure-failed", "error", null, "text", error.Message);
+                    return false;
+                }
+            }
+            finally { busy = false; }
+        }
         internal Instance(BackendRenderCommand command) { this.command = command; }
         private void Check() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) throw new ObjectDisposedException("Instance"); }
         public void SetState(string key, string value) { Check(); state[key] = value; }

@@ -75,15 +75,17 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
         if (testCase.GetProperty("operation").GetString() != "font-fallback") continue;
-        var method = typeof(ExternalBackend.Backend).GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
         var mode = testCase.GetProperty("sink").GetString();
         var observer = mode == "none" ? null : new DiagnosticObserver(false);
         if (observer != null) observer.OnEmit = () => { if ((mode == "throw-first" && observer.Count == 1) || (mode == "throw-second" && observer.Count == 2)) throw new InvalidOperationException("sink failed"); };
+        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var fallbackInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        var method = fallbackInstance.GetType().GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
         var measured = 0;
-        var invokeArgs = new object[] { "missing", "fallback", observer, (Action)(() => measured++), null };
-        var ok = (bool)method.Invoke(backend, invokeArgs);
-        var result = (BackendDiagnostic)invokeArgs[4];
+        var invokeArgs = new object[] { "missing", "fallback", (Action)(() => measured++), null };
+        var ok = (bool)method.Invoke(fallbackInstance, invokeArgs);
+        fallbackInstance.Dispose();
+        var result = (BackendDiagnostic)invokeArgs[3];
         var expected = testCase.GetProperty("expectedCode").GetString();
         if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains("missing") || !result.Cause.Contains("fallback"))) || measured != testCase.GetProperty("measured").GetInt32())
             throw new InvalidOperationException($"Font fixture failed: {testCase.GetProperty("id").GetString()}");

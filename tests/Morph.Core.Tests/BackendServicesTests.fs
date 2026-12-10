@@ -858,9 +858,11 @@ let ``GH-46 AC-16 diagnostic fixture replays observable font fallback`` () =
         let mode = testCase.GetProperty("sink").GetString()
         let sink =
             if mode = "none" then None
-            else Some { new IDiagnosticSink with member _.Emit(item) =
-                            seen.Add(item.Code)
-                            if (mode = "throw-first" && seen.Count = 1) || (mode = "throw-second" && seen.Count = 2) then failwith "sink failed" }
+            else
+                Some { new IDiagnosticSink with
+                    member _.Emit(item) =
+                        seen.Add(item.Code)
+                        if (mode = "throw-first" && seen.Count = 1) || (mode = "throw-second" && seen.Count = 2) then failwith "sink failed" }
         let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", ?diagnosticSink = sink)
         let expected = testCase.GetProperty("expectedCode").GetString()
         match session.Prepare("hello") with
