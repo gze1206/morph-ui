@@ -1260,3 +1260,35 @@ let ``GH-46 AC-3 render sink failure propagates and releases reentrancy guard`` 
     Assert.Equal("host failed", error.Message)
     instance.SetState("score", "7")
     Assert.Equal("7", instance.GetState("score"))
+
+[<Fact>]
+let ``GH-46 AC-1 AC-3 overflow geometry is rejected before frame submission`` () =
+    let document = Morph.Core.UI.document "finite" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.panel 10. 10. []])
+    let root = document.root
+    let child = root.children.Head
+    let childAt x y = { child with layout = { child.layout with x = x; y = y } }
+    let cases =
+        [ { root with layout = { root.layout with x = 1e308 }; children = [childAt 1e308 0.] }, "layout.x"
+          { root with layout = { root.layout with y = -1e308 }; children = [childAt 0. -1e308] }, "layout.y"
+          { root with layout = { root.layout with x = 1e308; width = 1e308 } }, "layout.width"
+          { root with layout = { root.layout with y = 1e308; height = 1e308 } }, "layout.height" ]
+    use current = MemoryBackend().Create(document)
+    current.SetState("value", "before")
+    for invalidRoot, field in cases do
+        let candidate = { document with root = invalidRoot }
+        match MemoryBackend().TryCreate(candidate, [||]) with
+        | Error error -> Assert.Equal("invalid-document", error.Code); Assert.Equal(field, error.Field)
+        | Ok instance -> (instance :> IDisposable).Dispose(); failwithf "Overflow %s was accepted at creation." field
+        match current.TryReplace(candidate) with
+        | Error error -> Assert.Equal("invalid-document", error.Code); Assert.Equal(field, error.Field)
+        | Ok () -> failwithf "Overflow %s was accepted at replacement." field
+        Assert.Equal("before", current.GetState("value"))
+    let mutable submitted = false
+    let sink = { new IBackendRenderSink with member _.Submit(_) = submitted <- true }
+    current.SubmitFrame(sink)
+    Assert.True(submitted)
+
+[<Fact>]
+let ``GH-46 AC-12 rectangle factory rejects nonfinite far edges`` () =
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(1e308, 0., 1e308, 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., 1e308, 1., 1e308) |> ignore)) |> ignore
