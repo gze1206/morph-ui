@@ -30,6 +30,13 @@ foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
         throw new InvalidOperationException("Text negotiation failed: " + textError?.Code);
     using (textInstance) if (textInstance is not IBackendText) throw new InvalidOperationException("Negotiated text interface is absent.");
 }
+// GH-46 AC-6, AC-11: both independent and in-memory resource services negotiate publicly.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+{
+    if (!candidate.TryCreate(doc, new[] { BackendCapabilities.Resource }, out var resourceInstance, out var resourceError))
+        throw new InvalidOperationException("Resource negotiation failed: " + resourceError?.Code);
+    using (resourceInstance) if (resourceInstance is not IBackendResources) throw new InvalidOperationException("Negotiated resource interface is absent.");
+}
 // GH-46 AC-5: a null host failure cause still requires an observed fallback.
 foreach (var candidate in new IBackendWithDiagnostics[] { new InMemoryBackend(), diagnosticBackend })
 {
