@@ -329,6 +329,25 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         gate.Enter()
         try sink.Submit(ReadOnlySpan<DrawCommand>(commands))
         finally gate.Exit()
+    member _.SubmitFrame(sink: IBackendRenderSink) =
+        check ()
+        if obj.ReferenceEquals(sink, null) then nullArg "sink"
+        let frame = Frame.build active indices values
+        let commands = Array.zeroCreate<BackendRenderCommand> frame.Length
+        for i = 0 to frame.Length - 1 do
+            let node = frame[i]
+            let slice =
+                if isNull node.ImageSlice then Nullable()
+                else Nullable(BackendImageSlice.Create(node.ImageSlice[0], node.ImageSlice[1], node.ImageSlice[2], node.ImageSlice[3]))
+            let image = BackendRenderImage.Create(node.Image, node.ImageTint, slice)
+            let text = BackendRenderText.Create(node.Text, node.Icon, node.Color, node.FontSize, node.TextAlign, node.VerticalAlign)
+            commands[i] <- BackendRenderCommand.Create(node.Id, node.Kind,
+                BackendRect.Create(node.X, node.Y, node.Width, node.Height),
+                BackendRect.Create(node.ClipX, node.ClipY, node.ClipWidth, node.ClipHeight),
+                node.Visible, node.Background, image, text)
+        gate.Enter()
+        try sink.Submit(ReadOnlySpan<BackendRenderCommand>(commands))
+        finally gate.Exit()
     member _.SnapshotFrame() =
         check ()
         Frame.build active indices values

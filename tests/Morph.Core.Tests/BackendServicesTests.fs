@@ -1172,7 +1172,7 @@ let ``GH-46 AC-3 memory submits semantic render values with alpha and slice`` ()
     use instance = MemoryBackend().Create(document)
     let mutable observed = Array.empty<BackendRenderCommand>
     let sink = { new IBackendRenderSink with member _.Submit(commands) = observed <- commands.ToArray() }
-    let submit = typeof<MemoryInstance>.GetMethod("SubmitFrame", [| typeof<IBackendRenderSink> |])
+    let submit = typeof<MemoryInstance>.GetMethod("SubmitFrame", Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic, null, [| typeof<IBackendRenderSink> |], null)
     Assert.NotNull(submit)
     submit.Invoke(instance, [| box sink |]) |> ignore
     Assert.Single(observed) |> ignore
