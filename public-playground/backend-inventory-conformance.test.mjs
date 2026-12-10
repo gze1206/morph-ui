@@ -1,0 +1,216 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+
+test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources', async t => {
+  const files = new Map([
+    ['/phaser.js', ['text/javascript', new URL('./node_modules/phaser/dist/phaser.min.js', import.meta.url)]],
+    ['/runtimes/phaser/backend.mjs', ['text/javascript', new URL('../runtimes/phaser/backend.mjs', import.meta.url)]],
+    ['/runtimes/canvas/backend.mjs', ['text/javascript', new URL('../runtimes/canvas/backend.mjs', import.meta.url)]],
+    ['/runtimes/canvas/resources.mjs', ['text/javascript', new URL('../runtimes/canvas/resources.mjs', import.meta.url)]],
+    ['/runtimes/threejs/uil-loader.js', ['text/javascript', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)]],
+    ['/assets/frame.png', ['image/png', new URL('../games/assets/ui/panel-frame-small.png', import.meta.url)]],
+    ['/assets/sword.png', ['image/png', new URL('../games/assets/items/sword.png', import.meta.url)]],
+    ['/assets/button.png', ['image/png', new URL('../games/assets/ui/button.png', import.meta.url)]],
+    ['/assets/health.png', ['image/png', new URL('../games/assets/ui/health-bar.png', import.meta.url)]],
+  ]);
+  const server = createServer(async (req, res) => {
+    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<link rel="icon" href="data:,"><canvas id="canvas" width="1280" height="720"></canvas><div id="game"></div>'); return; }
+    const file = files.get(req.url);
+    if (!file) { res.writeHead(404); res.end(); return; }
+    try { res.writeHead(200, { 'content-type': file[0] }); res.end(await readFile(file[1])); } catch { res.destroy(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.addScriptTag({ url: '/phaser.js' });
+  const inventory = JSON.parse(await readFile(new URL('../tests/fixtures/inventory/24-6.json', import.meta.url), 'utf8'));
+  const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
+  const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
+  const inventorySteps = replay.sequences.find(item => item.id === 'inventory-24-first-display').steps;
+  const replacementSteps = replay.sequences.find(item => item.id === 'document-replacement').steps;
+  await page.evaluate(async doc => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const surface = document.createElement('canvas'); surface.width = 1280; surface.height = 720;
+    window.phaserSurface = surface;
+    const logs = [[], []]; window.textLogs = logs;
+    const text = log => ({ host: {
+      status: () => 'ready',
+      measure(policy, value) { const c = surface.getContext('2d'); c.font = `${policy.fontSize}px sans-serif`; return { width: c.measureText(value).width, height: policy.fontSize }; },
+      draw(policy, value, size, box, ctx, style) { log.push({ value, box: { ...box } }); ctx.font = `${policy.fontSize}px sans-serif`; ctx.textBaseline = 'top'; ctx.fillStyle = style.color; ctx.fillText(value, box.x, box.y, policy.wrapWidth); },
+    }, fontId: 'sans-serif' });
+    const canvas = createCanvasBackend(doc, { context: document.querySelector('#canvas').getContext('2d'), images: true, text: text(logs[0]), required: ['image', 'text'] });
+    if (!canvas.ok) throw new Error(JSON.stringify(canvas.diagnostic));
+    window.canvasInstance = canvas.instance;
+    window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 1280, height: 720, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
+      try {
+        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'inventory-fixture', images: true, text: text(logs[1]), required: ['image', 'text'] });
+        if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
+        window.phaserInstance = result.instance; window.ready = true;
+      } catch (error) { try { window.failure = String(error?.stack ?? error); } catch { window.failure = 'Unprintable error'; } }
+    } } });
+  }, inventory);
+  await page.waitForFunction(() => window.ready || window.failure, null, { timeout: 15000 });
+  assert.equal(await page.evaluate(() => window.failure), undefined);
+  const observed = await page.evaluate(async ({ inventory, inventorySteps, replacement, replacementSteps }) => {
+    const instances = [window.canvasInstance, window.phaserInstance];
+    const imageFiles = { '../games/assets/ui/panel-frame-small.png': '/assets/frame.png', '../games/assets/items/sword.png': '/assets/sword.png', 'ui/button.png': '/assets/button.png', 'ui/health-bar.png': '/assets/health.png' };
+    const images = {};
+    for (const [key, url] of Object.entries(imageFiles)) { const image = new Image(); image.src = url; await image.decode(); images[key] = image; }
+    const counts = [0, 0];
+    async function lease(index, id) {
+      const bitmap = await createImageBitmap(images[id]);
+      let released = false;
+      return { resource: bitmap, release() { if (released) throw new Error('Duplicate release'); released = true; counts[index]++; bitmap.close(); } };
+    }
+    async function install(index, nodeId, id) {
+      const slot = instances[index].resourcesFor(nodeId);
+      const result = slot.complete(slot.begin(id), { kind: 'success', lease: await lease(index, id) });
+      if (result.kind !== 'applied') throw new Error(JSON.stringify(result));
+    }
+    const frameId = 'inventory/i0/npopup';
+    const iconId = 'inventory/i0/npopup/ngrid-viewport/nslots/nslot-0/nicon';
+    const frameImage = inventory.root.children[0].style.image;
+    for (let i = 0; i < instances.length; i++) await install(i, frameId, frameImage);
+    const state = patch => instances.forEach(instance => Object.entries(patch).forEach(([key, value]) => instance.setState(key, String(value))));
+    async function render(rect = [499, 367, 32, 32]) {
+      window.textLogs.forEach(log => { log.length = 0; });
+      instances.forEach(instance => { const result = instance.render(); if (!result.ok) throw new Error(JSON.stringify(result.diagnostic)); });
+      await new Promise(resolve => window.game.events.once('postrender', resolve));
+      const canvases = [document.querySelector('#canvas'), window.game.canvas, window.phaserSurface];
+      const pixels = canvases.map(canvas => canvas.getContext('2d').getImageData(...rect).data);
+      let maxDelta = 0, detail = null;
+      for (let n = 0; n < pixels[0].length; n += 4) {
+        const a = pixels[0][n + 3], b = pixels[1][n + 3];
+        maxDelta = Math.max(maxDelta, Math.abs(a - b));
+        for (let c = 0; c < 3; c++) { const delta = Math.abs(pixels[0][n + c] * a / 255 - pixels[1][n + c] * b / 255); if (delta > maxDelta) { maxDelta = delta; detail = [n / 4, [...pixels[0].slice(n, n + 4)], [...pixels[1].slice(n, n + 4)]]; } }
+      }
+      return { pixels: [...pixels[0]], maxDelta, detail, inner: detail ? [...pixels[2].slice(detail[0] * 4, detail[0] * 4 + 4)] : null, texts: window.textLogs.map(log => [...log]) };
+    }
+    state(inventorySteps[0].patch);
+    const sword = inventorySteps[0].patch.slotIcon0;
+    for (let i = 0; i < instances.length; i++) await install(i, iconId, sword);
+    const withSword = await render();
+    const inventoryEvents = instances.map(instance => instance.clickAt(...inventorySteps[1].point));
+    state(inventorySteps[2].patch);
+    const withoutSword = await render();
+    const retainedIds = instances.map(instance => instance.resourcesFor(iconId).currentId);
+    const unboundValues = instances.map(instance => instance.getState('slotIcon0'));
+
+    const oldSlots = instances.map(instance => instance.resourcesFor(iconId));
+    const replacedTickets = oldSlots.map(slot => slot.begin(sword));
+    const firstReplacement = instances.map(instance => instance.replace(replacement.before));
+    const afterFirstReplacement = [...counts];
+    const replacedLate = [];
+    for (let i = 0; i < instances.length; i++) replacedLate.push(oldSlots[i].complete(replacedTickets[i], { kind: 'success', lease: await lease(i, sword) }));
+    for (let i = 0; i < instances.length; i++) await install(i, 'art', 'ui/button.png');
+    const oldEvent = instances.map(instance => instance.clickAt(...replacementSteps[0].point));
+    state(replacementSteps[1].patch);
+    const oldSeven = await render([61, 47, 30, 24]);
+    state(replacementSteps[2].patch);
+    const oldFrame = await render([61, 47, 30, 24]);
+    const rejectedHover = instances.map(instance => instance.replace(replacement.after));
+    const preserved = instances.map(instance => ({ name: instance.document.name, gold: instance.getState('gold') }));
+    // The host explicitly removes the unsupported hover event before retrying.
+    const supportedAfter = structuredClone(replacement.after);
+    delete supportedAfter.root.children.find(node => node.id === 'missing').events;
+    const accepted = instances.map(instance => instance.replace(supportedAfter));
+    const afterSecondReplacement = [...counts];
+    const hiddenState = instances.map(instance => instance.getState('open'));
+    const hiddenEvent = instances.map(instance => instance.clickAt(...replacementSteps[4].point));
+    const invalid = instances.map(instance => instance.replace(replacement.invalid));
+    const afterInvalid = instances.map(instance => ({ name: instance.document.name, gold: instance.getState('gold'), image: instance.resourcesFor('art').currentId }));
+    state(replacementSteps[6].patch);
+    const missing = replacement.expected.missingArt;
+    const fallbackId = replacement.expected.fallbackArt;
+    const missingResponse = await fetch(`/assets/${encodeURIComponent(missing)}`);
+    if (missingResponse.ok) throw new Error('Expected missing asset.');
+    const missingStatus = missingResponse.status;
+    const failedLoad = { kind: 'failure', cause: `HTTP ${missingResponse.status}` };
+    const fallback = [];
+    for (let i = 0; i < instances.length; i++) {
+      await install(i, 'art', fallbackId);
+      const art = instances[i].resourcesFor('art');
+      const failed = art.complete(art.begin(missing, { fallbackId }), failedLoad);
+      if (failed.kind !== 'retry') throw new Error(JSON.stringify(failed));
+      const applied = art.complete(failed.ticket, { kind: 'success', lease: await lease(i, fallbackId) });
+      fallback.push({ failed: failed.kind, applied: applied.kind, id: art.currentId, request: art.currentRequestId });
+      const blank = document.createElement('canvas'); blank.width = 1; blank.height = 1;
+      const absent = instances[i].resourcesFor('missing');
+      const absentFailed = absent.complete(absent.begin(missing, { fallbackId: 'transparent' }), failedLoad);
+      let blankReleased = false;
+      const blankLease = { resource: blank, release() { if (blankReleased) throw new Error('Duplicate release'); blankReleased = true; counts[i]++; } };
+      if (absentFailed.kind !== 'retry' || absent.complete(absentFailed.ticket, { kind: 'success', lease: blankLease }).kind !== 'applied') throw new Error('Missing image fallback failed.');
+    }
+    const afterFallback = [...counts];
+    const afterFrame = await render([16, 48, 30, 24]);
+    const newEvent = instances.map(instance => instance.clickAt(...replacementSteps[7].point));
+    const edgeEvent = instances.map(instance => instance.clickAt(...replacementSteps[8].point));
+    state(replacementSteps[9].patch);
+    for (let i = 0; i < instances.length; i++) await install(i, 'art', replacementSteps[9].patch.art);
+    const finalImage = instances.map(instance => instance.resourcesFor('art').currentId);
+    const finalFrame = await render([16, 48, 30, 24]);
+    const lateSlots = instances.map(instance => instance.resourcesFor('art'));
+    const late = lateSlots.map(slot => slot.begin('ui/button.png'));
+    const disposed = instances.map(instance => instance.dispose() === undefined);
+    const beforeLate = [...counts];
+    const lateResults = [];
+    for (let i = 0; i < instances.length; i++) lateResults.push(lateSlots[i].complete(late[i], { kind: 'success', lease: await lease(i, 'ui/button.png') }));
+    window.game.destroy(true);
+    return { withSword, withoutSword, inventoryEvents, retainedIds, unboundValues, firstReplacement, afterFirstReplacement, replacedAborted: replacedTickets.map(ticket => ticket.signal.aborted), replacedLate, oldEvent, oldSeven, oldFrame, rejectedHover, preserved, accepted, afterSecondReplacement, hiddenState, hiddenEvent, missingStatus, fallback, afterFallback, afterFrame, newEvent, edgeEvent, invalid, afterInvalid, finalImage, finalFrame, lateAborted: late.map(ticket => ticket.signal.aborted), disposed, beforeLate, counts, lateResults };
+  }, { inventory, inventorySteps, replacement, replacementSteps });
+  assert.deepEqual(errors, []);
+  assert.ok(observed.withSword.maxDelta <= 2);
+  assert.ok(observed.withoutSword.maxDelta <= 2);
+  assert.notDeepEqual(observed.withSword.pixels, observed.withoutSword.pixels);
+  assert.ok(observed.withSword.texts[0].some(item => item.value === 'Name'));
+  assert.deepEqual(observed.withSword.texts[0], observed.withSword.texts[1]);
+  assert.deepEqual(observed.inventoryEvents, [inventorySteps[1].expect.events[0], inventorySteps[1].expect.events[0]]);
+  assert.deepEqual(observed.retainedIds, [inventorySteps[0].patch.slotIcon0, inventorySteps[0].patch.slotIcon0]);
+  assert.deepEqual(observed.unboundValues, [inventorySteps[2].patch.slotIcon0, inventorySteps[2].patch.slotIcon0]);
+  assert.equal(inventorySteps[2].expect.bindings.find(binding => binding.id.endsWith('/nicon')).value, null);
+  for (const result of observed.firstReplacement) assert.equal(result.ok, true);
+  assert.deepEqual(observed.afterFirstReplacement, [2, 2]);
+  assert.deepEqual(observed.replacedAborted, [true, true]);
+  assert.deepEqual(observed.replacedLate, [{ kind: 'ignored' }, { kind: 'ignored' }]);
+  assert.deepEqual(observed.oldEvent, [replacementSteps[0].expect.events[0], replacementSteps[0].expect.events[0]]);
+  assert.ok(observed.oldSeven.texts[0].some(item => item.value === replacementSteps[1].expect.bindings[0].value));
+  assert.deepEqual(observed.oldSeven.texts[0], observed.oldSeven.texts[1]);
+  assert.ok(observed.oldFrame.texts[0].some(item => item.value === 'Old 11'));
+  assert.deepEqual(observed.oldFrame.texts[0], observed.oldFrame.texts[1]);
+  assert.ok(observed.oldFrame.pixels.some((value, index) => index % 4 === 3 && value > 0));
+  assert.ok(observed.oldFrame.maxDelta <= 2, `old frame delta ${observed.oldFrame.maxDelta} ${JSON.stringify(observed.oldFrame.detail)} inner=${JSON.stringify(observed.oldFrame.inner)}`);
+  for (const result of observed.rejectedHover) { assert.equal(result.diagnostic.code, 'unsupported-feature'); assert.equal(result.diagnostic.nodeId, 'missing'); assert.equal(result.diagnostic.field, 'events'); }
+  assert.deepEqual(observed.preserved, [{ name: replacement.before.name, gold: '11' }, { name: replacement.before.name, gold: '11' }]);
+  for (const result of observed.accepted) assert.equal(result.ok, true);
+  assert.deepEqual(observed.afterSecondReplacement, [4, 4]);
+  assert.deepEqual(observed.hiddenState, [String(replacementSteps[3].expect.bindings.find(binding => binding.field === 'visible').value), String(replacementSteps[3].expect.bindings.find(binding => binding.field === 'visible').value)]);
+  assert.deepEqual(observed.hiddenEvent, [replacementSteps[4].expect.events[0] ?? null, replacementSteps[4].expect.events[0] ?? null]);
+  assert.equal(observed.missingStatus, 404);
+  for (const result of observed.fallback) assert.deepEqual(result, { failed: 'retry', applied: 'applied', id: replacement.expected.fallbackArt, request: replacement.expected.missingArt });
+  assert.deepEqual(observed.afterFallback, [5, 5]);
+  assert.ok(observed.afterFrame.texts[0].some(item => item.value === 'New 11'));
+  assert.deepEqual(observed.afterFrame.texts[0], observed.afterFrame.texts[1]);
+  assert.ok(observed.afterFrame.maxDelta <= 2, `fallback frame delta ${observed.afterFrame.maxDelta}`);
+  assert.deepEqual(observed.newEvent, [replacementSteps[7].expect.events[0], replacementSteps[7].expect.events[0]]);
+  assert.deepEqual(observed.edgeEvent, [null, null]);
+  for (const result of observed.invalid) assert.equal(result.ok, false);
+  assert.deepEqual(observed.afterInvalid, [{ name: replacement.after.name, gold: '11', image: null }, { name: replacement.after.name, gold: '11', image: null }]);
+  assert.deepEqual(observed.finalImage, [replacementSteps[9].patch.art, replacementSteps[9].patch.art]);
+  assert.deepEqual(observed.finalFrame.texts[0], observed.finalFrame.texts[1]);
+  assert.ok(observed.finalFrame.maxDelta <= 2, `final frame delta ${observed.finalFrame.maxDelta}`);
+  assert.notDeepEqual(observed.afterFrame.pixels, observed.finalFrame.pixels);
+  assert.deepEqual(observed.lateAborted, [true, true]);
+  assert.deepEqual(observed.disposed, [true, true]);
+  assert.deepEqual(observed.lateResults, [{ kind: 'ignored' }, { kind: 'ignored' }]);
+  assert.deepEqual(observed.counts, observed.beforeLate.map(value => value + 1));
+  assert.deepEqual(observed.counts, [9, 9]);
+});
