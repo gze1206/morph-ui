@@ -274,3 +274,39 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
                 disposed <- true
                 try cancelPending ()
                 finally releaseCurrent ()
+
+// Public candidate adapters preserve the internal session's ownership and lifetime checks.
+type internal PublicTextHost(host: IBackendTextHost) =
+    let toPolicy (policy: TextPolicy) = BackendTextPolicy.Create(policy.FontId, policy.Scale, policy.WrapWidth)
+    interface ITextHost with
+        member _.FontStatus(id) =
+            let mutable cause = null
+            match host.FontStatus(id, &cause) with
+            | BackendFontStatus.Pending -> FontPending
+            | BackendFontStatus.Ready -> FontReady
+            | BackendFontStatus.Failed -> FontFailed (if String.IsNullOrEmpty(cause) then "Unknown font failure." else cause)
+            | _ -> invalidOp "Unknown font status."
+        member _.Measure(policy, text) =
+            let size = host.Measure(toPolicy policy, text)
+            { Width = size.Width; Height = size.Height }
+        member _.Draw(policy, text, size) = host.Draw(toPolicy policy, text, BackendTextSize(size.Width, size.Height))
+
+type internal PublicPreparedText(prepared: PreparedText) =
+    member _.Inner = prepared
+    interface IBackendPreparedText
+
+type internal PublicTextSession(session: TextSession) =
+    let diagnostic (value: ServiceDiagnostic) = BackendDiagnostic(value.Code, value.Severity, value.NodeId, value.Field, value.Cause)
+    interface IBackendTextSession with
+        member _.TryPrepare(text, prepared, error) =
+            match session.Prepare(text) with
+            | Ok value -> prepared <- PublicPreparedText(value) :> IBackendPreparedText; error <- Unchecked.defaultof<_>; true
+            | Error value -> prepared <- Unchecked.defaultof<_>; error <- diagnostic value; false
+        member _.TryDraw(prepared, error) =
+            let token =
+                match prepared with
+                | :? PublicPreparedText as value -> value.Inner
+                | _ -> invalidArg "prepared" "Invalid prepared text."
+            match session.DrawPrepared(token) with
+            | Ok () -> error <- Unchecked.defaultof<_>; true
+            | Error value -> error <- diagnostic value; false

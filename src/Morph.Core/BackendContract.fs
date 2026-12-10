@@ -24,6 +24,7 @@ type BackendCapability =
 [<AbstractClass; Sealed>]
 type BackendCapabilities private () =
     static member Render = BackendCapability("morph.render", 1)
+    static member Text = BackendCapability("morph.text", 1)
     static member Pointer = BackendCapability("morph.pointer", 1)
     static member KeyboardActivate = BackendCapability("morph.keyboard.activate", 1)
     static member ToolEmit = BackendCapability("morph.tool.emit", 1)
@@ -206,3 +207,47 @@ type IBackendDiagnosticSink =
 type IBackendWithDiagnostics =
     inherit IBackend
     abstract TryCreateWithDiagnostics: Document * BackendCapability array * IBackendDiagnosticSink * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool
+
+/// Font readiness returned by a borrowed text host.
+type BackendFontStatus =
+    | Pending = 0
+    | Ready = 1
+    | Failed = 2
+
+/// Immutable font, scale and maximum text width. Zero denotes a zero-width limit.
+[<Struct; IsReadOnly>]
+type BackendTextPolicy =
+    val FontId: string
+    val Scale: float
+    val WrapWidth: float
+    private new(fontId, scale, wrapWidth) = { FontId = fontId; Scale = scale; WrapWidth = wrapWidth }
+    static member Create(fontId, scale, wrapWidth) =
+        if String.IsNullOrEmpty(fontId) then invalidArg "fontId" "A font ID is required."
+        if not (Double.IsFinite(scale)) || scale <= 0. then invalidArg "scale" "Scale must be finite and positive."
+        if not (Double.IsFinite(wrapWidth)) || wrapWidth < 0. then invalidArg "wrapWidth" "Wrap width must be finite and nonnegative."
+        BackendTextPolicy(fontId, scale, wrapWidth)
+
+/// Immutable text dimensions.
+[<Struct; IsReadOnly>]
+type BackendTextSize =
+    val Width: float
+    val Height: float
+    new(width, height) = { Width = width; Height = height }
+
+/// Borrowed host, called synchronously on the instance's owner thread.
+type IBackendTextHost =
+    abstract FontStatus: string * outref<string> -> BackendFontStatus
+    abstract Measure: BackendTextPolicy * string -> BackendTextSize
+    abstract Draw: BackendTextPolicy * string * BackendTextSize -> unit
+
+/// Opaque token bound to a text session and document generation.
+type IBackendPreparedText = interface end
+
+/// A text session and its tokens become invalid on document replacement or disposal.
+type IBackendTextSession =
+    abstract TryPrepare: string * outref<IBackendPreparedText> * outref<BackendDiagnostic> -> bool
+    abstract TryDraw: IBackendPreparedText * outref<BackendDiagnostic> -> bool
+
+/// Optional text service, available after negotiating morph.text@1.
+type IBackendText =
+    abstract CreateTextSession: IBackendTextHost * BackendTextPolicy * string -> IBackendTextSession

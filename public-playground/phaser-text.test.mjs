@@ -78,6 +78,44 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
   assert.ok(observed.labelWhite > 0);
   assert.equal(observed.textureRemains, false);
 
+  // GH-46 AC-5: replay the same width bounds on the Phaser surface path.
+  const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-text-width.json', import.meta.url), 'utf8'));
+  const widths = await page.evaluate(async fixture => {
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene = window.game.scene.scenes[0];
+    return fixture.cases.map(item => {
+      const surface = document.createElement('canvas'); surface.width = 100; surface.height = 80;
+      const context = surface.getContext('2d');
+      let measured, drawn, size;
+      const host = {
+        status() { return 'ready'; },
+        measure(policy, text) { measured = policy; return { width: Math.min(text.length * policy.scale, policy.wrapWidth), height: 10 }; },
+        draw(policy, text, measuredSize, box, ctx) { drawn = policy; size = measuredSize; ctx.fillStyle = '#ff0000'; ctx.fillRect(box.x, box.y, measuredSize.width, 10); },
+      };
+      const doc = { version: 1, name: 'width', viewport: { width: 100, height: 80 }, root: {
+        id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [
+          { id: 'text', kind: 'label', text: fixture.text, layout: { x: 5, y: 5, width: item.wrapWidth, height: 20 }, children: [] },
+        ],
+      } };
+      const created = createPhaserBackend(doc, { scene, surface, textureKey: `width-${item.id}`, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'test', scale: fixture.scale } });
+      if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
+      const rendered = created.instance.render();
+      if (!rendered.ok) throw new Error(JSON.stringify(rendered.diagnostic));
+      const pixels = context.getImageData(0, 0, 100, 80).data;
+      let visible = 0;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) visible++;
+      created.instance.dispose();
+      return { id: item.id, measuredWidth: measured.wrapWidth, drawnWidth: drawn.wrapWidth, size: size.width, visible };
+    });
+  }, fixture);
+  for (const [index, item] of fixture.cases.entries()) {
+    assert.equal(widths[index].id, item.id);
+    assert.equal(widths[index].measuredWidth, item.wrapWidth);
+    assert.equal(widths[index].drawnWidth, item.wrapWidth);
+    assert.equal(widths[index].size, item.expectedWidth);
+    assert.equal(widths[index].visible > 0, item.expectedWidth > 0);
+  }
+
   const rollback = await page.evaluate(async () => {
     const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
     const scene = window.game.scene.scenes[0];

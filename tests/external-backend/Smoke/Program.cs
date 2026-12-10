@@ -20,6 +20,28 @@ foreach (var memory in new[] { CSharpConsumer.Consumer.CreateMemoryBackend(), FS
 if (!CSharpConsumer.Consumer.ObserveRenderValues() || !FSharpConsumer.Consumer.observeRenderValues()) throw new InvalidOperationException("Render value consumers failed.");
 // GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
+// GH-46 AC-11: both package consumers expose a text service example.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+    if (!CSharpConsumer.Consumer.ObserveText(candidate, doc) || !FSharpConsumer.Consumer.observeText(candidate, doc)) throw new InvalidOperationException("Text consumer example failed.");
+// GH-46 AC-5, AC-11: independently implemented text capability is publicly negotiable.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+{
+    if (!candidate.TryCreate(doc, new[] { BackendCapabilities.Text }, out var textInstance, out var textError))
+        throw new InvalidOperationException("Text negotiation failed: " + textError?.Code);
+    using (textInstance) if (textInstance is not IBackendText) throw new InvalidOperationException("Negotiated text interface is absent.");
+}
+// GH-46 AC-5: a null host failure cause still requires an observed fallback.
+foreach (var candidate in new IBackendWithDiagnostics[] { new InMemoryBackend(), diagnosticBackend })
+{
+    var observer = new DiagnosticObserver(false);
+    if (!candidate.TryCreateWithDiagnostics(doc, new[] { BackendCapabilities.Text }, observer, out var textInstance, out var textError)) throw new InvalidOperationException(textError?.Code);
+    using (textInstance)
+    {
+        var host = new NullCauseTextHost();
+        var session = ((IBackendText)textInstance).CreateTextSession(host, BackendTextPolicy.Create("primary", 1, 20), "fallback");
+        if (!session.TryPrepare("hello", out var prepared, out textError) || prepared == null || host.Measured != 1 || observer.Codes.Count != 2 || observer.Codes[0] != "font-unavailable" || observer.Codes[1] != "font-fallback" || string.IsNullOrEmpty(observer.Causes[0])) throw new InvalidOperationException("Null cause omitted fallback warnings or their cause.");
+    }
+}
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
 if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOperationException("F# consumer failed.");
 if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
@@ -143,34 +165,6 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         if (ok || result.Code != testCase.GetProperty("expectedCode").GetString() || result.Field != testCase.GetProperty("field").GetString() || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("cause").GetString()) || calls != testCase.GetProperty("emitted").GetInt32())
             throw new InvalidOperationException($"Diagnostic fixture failed: {testCase.GetProperty("id").GetString()} ({result?.Code})");
         if (calls > 0 && observer.Last.Code != "unsupported-version") throw new InvalidOperationException("Unexpected observed diagnostic.");
-    }
-}
-
-// GH-46 AC-16: replay observable fallback outcomes in the independent backend.
-using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
-{
-    foreach (var testCase in fixture.RootElement.EnumerateArray())
-    {
-        if (testCase.GetProperty("operation").GetString() != "font-fallback") continue;
-        var mode = testCase.GetProperty("sink").GetString();
-        var observer = mode == "none" ? null : new DiagnosticObserver(false);
-        if (observer != null) observer.OnEmit = () => { if ((mode == "throw-first" && observer.Count == 1) || (mode == "throw-second" && observer.Count == 2)) throw new InvalidOperationException("sink failed"); };
-        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var fallbackInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
-        var method = fallbackInstance.GetType().GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
-        var measured = 0;
-        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), (Action)(() => measured++), null };
-        var ok = (bool)method.Invoke(fallbackInstance, invokeArgs);
-        fallbackInstance.Dispose();
-        var result = (BackendDiagnostic)invokeArgs[3];
-        var expected = testCase.GetProperty("expectedCode").GetString();
-        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))) || measured != testCase.GetProperty("measured").GetInt32())
-            throw new InvalidOperationException($"Font fixture failed: {testCase.GetProperty("id").GetString()}");
-        var expectedCodes = new System.Collections.Generic.List<string>();
-        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
-        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
-        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Font diagnostic severity differs.");
-        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Font diagnostic order differs.");
     }
 }
 
@@ -352,8 +346,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     var directory = AppContext.BaseDirectory;
     var profiles = new[] {
-        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true),
-        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString()),
+        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true, Text: true),
+        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString(), Text: true),
         new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(false, true), () => ConformanceDocument(true, false), false, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(true, false), () => ConformanceDocument(true, false), true, false, false, false),
@@ -362,7 +356,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     };
     var expectedCapabilities = new[] { 24, 24, 24, 24, 24, 23, 24 };
     var expectedInput = new[] { 16, 0, 16, 1, 2, 0, 0 };
-    var expectedDiagnostics = new[] { 3, 3, 0, 0, 0, 0, 0 };
+    var expectedDiagnostics = new[] { 7, 7, 0, 0, 0, 0, 0 };
     var expectedRender = new[] { 17, 17, 0, 0, 0, 0, 0 };
     var expectedRenderAccepted = new[] { 17, 1, 0, 0, 0, 0, 0 };
     var expectedRenderRejected = new[] { 0, 16, 0, 0, 0, 0, 0 };
@@ -370,7 +364,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     {
         var report = BackendConformance.Run(profiles[i], directory);
         if (report.CapabilityCases != expectedCapabilities[i] || report.AdditionalCapabilityCases != (i == 5 ? 2 : 0) || report.InputCases != expectedInput[i] || report.DiagnosticCases != expectedDiagnostics[i] || report.RenderCases != expectedRender[i] || report.RenderAccepted != expectedRenderAccepted[i] || report.RenderRejected != expectedRenderRejected[i] || report.Skipped.Count == 0) throw new InvalidOperationException("Generic conformance coverage differs.");
-        if (!System.Linq.Enumerable.Contains(report.Skipped, "capability:missing-base-render: needs configurable missing renderer") || !System.Linq.Enumerable.Contains(report.Skipped, "diagnostics:font-observed: optional text/resource contract pending")) throw new InvalidOperationException("Required scope omissions were not reported.");
+        if (!System.Linq.Enumerable.Contains(report.Skipped, "capability:missing-base-render: needs configurable missing renderer")) throw new InvalidOperationException("Required scope omissions were not reported.");
+        if (i < 2 && System.Linq.Enumerable.Any(report.Skipped, value => value.StartsWith("diagnostics:font-", StringComparison.Ordinal))) throw new InvalidOperationException("Public text fixture was skipped.");
         if (i == 5 && !System.Linq.Enumerable.Contains(report.Skipped, "capability:unknown-extension: fixture name is declared supported")) throw new InvalidOperationException("Declared extension collision was not reported.");
         Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} skipped={report.Skipped.Count}");
         foreach (var skip in report.Skipped) Console.WriteLine("  skipped " + skip);
@@ -378,6 +373,14 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     // A broken implementation and an inaccurate input declaration must not pass the suite.
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Policy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Ready text behavior differs"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.FallbackPolicy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text measure and draw differ: font-observed"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Forged), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Invalid text token was accepted"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Foreign), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Cross-instance text token was accepted"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Stale), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Stale text token was accepted"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Sinkless), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text fallback differs: font-without-sink"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.WrongDiagnostic), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text pending diagnostic differs"),
+        (new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false, Text: true), "Declared text capability unavailable"),
         (new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), false, false, true, true), "Input interface contradicts declared availability"),
         (new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, false, true), "Diagnostic interface declaration does not match"),
         (new BackendProfile(new BadRenderBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Root frame or document snapshot differs"),
@@ -397,6 +400,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         catch (InvalidOperationException error) when (error.Message.Contains(test.Item2)) { rejected = true; }
         if (!rejected) throw new InvalidOperationException("Generic conformance failed to detect the intended defect: " + test.Item2);
     }
+    // GH-46 AC-5: successful replacement must not be reported as disposal.
+    var disposedReplacementRejected = false;
+    try { BackendConformance.Run(new BackendProfile(new TextDefectBackend(TextDefect.DisposedAfterReplace), () => ConformanceDocument(false, false), false, false, true, false, Text: true), directory); }
+    catch (ObjectDisposedException) { disposedReplacementRejected = true; }
+    if (!disposedReplacementRejected) throw new InvalidOperationException("Disposed replacement was accepted.");
     // Review probes: valid multi-version and negotiated-only implementations must pass.
     var reviewFailures = new System.Collections.Generic.List<string>();
     try
@@ -470,9 +478,10 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     public BackendDiagnostic Last;
     public readonly System.Collections.Generic.List<string> Codes = new System.Collections.Generic.List<string>();
     public readonly System.Collections.Generic.List<string> Severities = new System.Collections.Generic.List<string>();
+    public readonly System.Collections.Generic.List<string> Causes = new System.Collections.Generic.List<string>();
     public Action OnEmit;
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
-    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); Causes.Add(diagnostic.Cause); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }
 
 sealed class BrokenBackend : IBackend
@@ -785,3 +794,78 @@ sealed class ResetStateBackend : IBackendWithDiagnostics
         public void Dispose() => inner.Dispose();
     }
 }
+
+sealed class NullCauseTextHost : IBackendTextHost
+{
+    public int Measured;
+    public BackendFontStatus FontStatus(string id, out string cause) { cause = null; return id == "primary" ? BackendFontStatus.Failed : BackendFontStatus.Ready; }
+    public BackendTextSize Measure(BackendTextPolicy policy, string text) { Measured++; return new BackendTextSize(text.Length, 1); }
+    public void Draw(BackendTextPolicy policy, string text, BackendTextSize size) { }
+}
+
+// GH-46 AC-5, AC-11: independent mutants prove common text checks detect defects.
+enum TextDefect { Policy, FallbackPolicy, Forged, Foreign, Stale, DisposedAfterReplace, Sinkless, WrongDiagnostic }
+sealed class TextDefectBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    private readonly TextDefect defect;
+    private readonly System.Collections.Generic.HashSet<IBackendPreparedText> issued = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    public TextDefectBackend(TextDefect defect) { this.defect = defect; }
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, issued);
+        return ok;
+    }
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, issued);
+        return ok;
+    }
+    private sealed class Wrapped : IBackendInstance, IBackendText
+    {
+        private readonly IBackendInstance inner;
+        private readonly TextDefect defect;
+        private bool textCreated;
+        private readonly System.Collections.Generic.HashSet<IBackendPreparedText> issued;
+        public Wrapped(IBackendInstance inner, TextDefect defect, System.Collections.Generic.HashSet<IBackendPreparedText> issued) { this.inner = inner; this.defect = defect; this.issued = issued; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { var ok = inner.TryReplace(document, out diagnostic); if (ok && textCreated && defect == TextDefect.DisposedAfterReplace) inner.Dispose(); return ok; }
+        public void Dispose() => inner.Dispose();
+        public IBackendTextSession CreateTextSession(IBackendTextHost host, BackendTextPolicy policy, string fallback)
+        {
+            textCreated = true;
+            var actual = defect == TextDefect.Policy || (defect == TextDefect.FallbackPolicy && fallback != null) ? BackendTextPolicy.Create(policy.FontId, 1, 0) : policy;
+            return new Session(((IBackendText)inner).CreateTextSession(host, actual, fallback), host, actual, defect, issued);
+        }
+    }
+    private sealed class Session : IBackendTextSession
+    {
+        private readonly IBackendTextSession inner;
+        private readonly IBackendTextHost host;
+        private readonly BackendTextPolicy policy;
+        private readonly TextDefect defect;
+        private readonly System.Collections.Generic.HashSet<IBackendPreparedText> issued;
+        private readonly System.Collections.Generic.HashSet<IBackendPreparedText> own = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        public Session(IBackendTextSession inner, IBackendTextHost host, BackendTextPolicy policy, TextDefect defect, System.Collections.Generic.HashSet<IBackendPreparedText> issued) { this.inner = inner; this.host = host; this.policy = policy; this.defect = defect; this.issued = issued; }
+        public bool TryPrepare(string text, out IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
+        {
+            var ok = inner.TryPrepare(text, out prepared, out diagnostic);
+            if (ok) { issued.Add(prepared); own.Add(prepared); }
+            if (!ok && defect == TextDefect.Sinkless && diagnostic.Code == "diagnostic-required") { host.Measure(policy, text); prepared = new BogusTextToken(); diagnostic = null; return true; }
+            if (!ok && defect == TextDefect.WrongDiagnostic && diagnostic.Code == "font-pending") diagnostic = new BackendDiagnostic("font-failed", "error", null, "font", "wrong");
+            return ok;
+        }
+        public bool TryDraw(IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
+        {
+            try { return inner.TryDraw(prepared, out diagnostic); }
+            catch (ArgumentException) when (defect == TextDefect.Forged) { diagnostic = null; return true; }
+            catch (ArgumentException) when (defect == TextDefect.Foreign && prepared != null && issued.Contains(prepared) && !own.Contains(prepared)) { diagnostic = null; return true; }
+            catch (InvalidOperationException error) when (defect == TextDefect.Stale && error is not ObjectDisposedException) { diagnostic = null; return true; }
+        }
+    }
+}
+sealed class BogusTextToken : IBackendPreparedText { }

@@ -34,6 +34,24 @@ public static class Consumer
             return events[0].Event + "," + events[1].Event;
         }
     }
+    private sealed class TextHost : IBackendTextHost
+    {
+        public int Draws;
+        public BackendFontStatus FontStatus(string id, out string cause) { cause = null; return BackendFontStatus.Ready; }
+        public BackendTextSize Measure(BackendTextPolicy policy, string text) => new BackendTextSize(text.Length * policy.Scale, policy.WrapWidth);
+        public void Draw(BackendTextPolicy policy, string text, BackendTextSize size) { if (policy.FontId == "ui" && text == "hello" && size.Width == 10 && size.Height == 40) Draws++; }
+    }
+    // GH-46 AC-5: consume the candidate optional text service from a separate package.
+    public static bool ObserveText(IBackend backend, Document document)
+    {
+        if (!backend.TryCreate(document, new[] { BackendCapabilities.Text }, out var instance, out var diagnostic)) throw new InvalidOperationException(diagnostic.Code);
+        using (instance)
+        {
+            var host = new TextHost();
+            var session = ((IBackendText)instance).CreateTextSession(host, BackendTextPolicy.Create("ui", 2, 40), null);
+            return session.TryPrepare("hello", out var prepared, out diagnostic) && session.TryDraw(prepared, out diagnostic) && host.Draws == 1;
+        }
+    }
     public static string Observe(IBackend backend, Document document)
     {
         if (!backend.TryCreate(document, new[] { BackendCapabilities.Render }, out var instance, out var diagnostic)) throw new InvalidOperationException(diagnostic.Code);
