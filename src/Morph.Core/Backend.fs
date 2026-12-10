@@ -284,6 +284,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
     let lifetime = InstanceLifetime(gate)
     let resources = new ResourceSession(gate, ?diagnosticSink = diagnosticSink)
     let resourceSlots = System.Collections.Generic.Dictionary<string, ResourceSession>(StringComparer.Ordinal)
+    let publicResourceSlots = System.Collections.Generic.Dictionary<string, IBackendResourceSlot>(StringComparer.Ordinal)
     let mutable generation = 0L
     let mutable focusedId: string = null
     let mutable lastDiagnostic: ServiceDiagnostic option = None
@@ -465,6 +466,15 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             | Error error ->
                 diagnostic <- PublicDiagnostics.ofService error
                 false
+    interface IBackendResources with
+        member this.ResourcesFor(slot) =
+            check ()
+            if String.IsNullOrEmpty(slot) then invalidArg "slot" "Resource slot is required."
+            let mutable result = Unchecked.defaultof<IBackendResourceSlot>
+            if not (publicResourceSlots.TryGetValue(slot, &result)) then
+                result <- PublicResourceSlot(this.ResourcesFor(slot)) :> IBackendResourceSlot
+                publicResourceSlots.Add(slot, result)
+            result
     interface IBackendText with
         member this.CreateTextSession(host, policy, fallbackFontId) =
             if obj.ReferenceEquals(host, null) then nullArg "host"
@@ -559,7 +569,7 @@ type internal MemoryBackend(?renderAvailable: bool) =
                 elif capability.Version <= 0 then
                     failureCode <- "invalid-capability-version"
                     failureCause <- capability.Name + "@" + capability.Version.ToString(Globalization.CultureInfo.InvariantCulture)
-                elif capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Text.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
+                elif capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Text.Name && capability.Name <> BackendCapabilities.Resource.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
                     failureCode <- "unsupported-capability"
                     failureCause <- if isNull capability.Name then "<null>" else capability.Name
                 elif capability.Version <> 1 then

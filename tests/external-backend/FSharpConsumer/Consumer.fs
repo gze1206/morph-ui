@@ -70,3 +70,18 @@ module Consumer =
         let session = (instance :?> IBackendText).CreateTextSession(host, BackendTextPolicy.Create("ui", 2., 40.), null)
         let mutable prepared = Unchecked.defaultof<IBackendPreparedText>
         session.TryPrepare("hello", &prepared, &diagnostic) && session.TryDraw(prepared, &diagnostic) && draws = 1
+
+    // GH-46 AC-6: consume a resource slot and ownership from F#.
+    let observeResource (backend: IBackend) (document: Morph.Core.Document) =
+        let mutable instance = Unchecked.defaultof<IBackendInstance>
+        let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+        if not (backend.TryCreate(document, [| BackendCapabilities.Resource |], &instance, &diagnostic)) then failwith diagnostic.Code
+        use instance = instance
+        let mutable releases = 0
+        let lease = { new System.IDisposable with member _.Dispose() = releases <- releases + 1 }
+        let slot = (instance :?> IBackendResources).ResourcesFor("portrait")
+        let ticket = slot.Begin("portrait-id", null)
+        let applied = slot.CompleteSuccess(ticket, lease)
+        let current = applied.Outcome = BackendResourceOutcome.Applied && obj.ReferenceEquals(slot.Current, lease) && slot.CurrentId = "portrait-id"
+        instance.Dispose()
+        current && releases = 1

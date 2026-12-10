@@ -25,6 +25,7 @@ type BackendCapability =
 type BackendCapabilities private () =
     static member Render = BackendCapability("morph.render", 1)
     static member Text = BackendCapability("morph.text", 1)
+    static member Resource = BackendCapability("morph.resource", 1)
     static member Pointer = BackendCapability("morph.pointer", 1)
     static member KeyboardActivate = BackendCapability("morph.keyboard.activate", 1)
     static member ToolEmit = BackendCapability("morph.tool.emit", 1)
@@ -251,3 +252,44 @@ type IBackendTextSession =
 /// Optional text service, available after negotiating morph.text@1.
 type IBackendText =
     abstract CreateTextSession: IBackendTextHost * BackendTextPolicy * string -> IBackendTextSession
+
+/// A request token issued by a resource slot. Cancellation is signalled when invalidated.
+type IBackendResourceTicket =
+    abstract Id: string with get
+    abstract Cancellation: Threading.CancellationToken with get
+
+/// Outcome of a resource completion or cancellation.
+type BackendResourceOutcome =
+    | Applied = 1
+    | Ignored = 2
+    | Retry = 3
+    | Rejected = 4
+
+/// Immutable outcome. Retry supplies a ticket; rejected supplies a diagnostic.
+[<Sealed>]
+type BackendResourceCompletion private (outcome: BackendResourceOutcome, ticket: IBackendResourceTicket, diagnostic: BackendDiagnostic) =
+    member _.Outcome = outcome
+    member _.Ticket = ticket
+    member _.Diagnostic = diagnostic
+    static member Applied() = BackendResourceCompletion(BackendResourceOutcome.Applied, Unchecked.defaultof<_>, Unchecked.defaultof<_>)
+    static member Ignored() = BackendResourceCompletion(BackendResourceOutcome.Ignored, Unchecked.defaultof<_>, Unchecked.defaultof<_>)
+    static member Retry(ticket: IBackendResourceTicket) =
+        if obj.ReferenceEquals(ticket, null) then nullArg "ticket"
+        BackendResourceCompletion(BackendResourceOutcome.Retry, ticket, Unchecked.defaultof<_>)
+    static member Rejected(diagnostic: BackendDiagnostic) =
+        if obj.ReferenceEquals(diagnostic, null) then nullArg "diagnostic"
+        BackendResourceCompletion(BackendResourceOutcome.Rejected, Unchecked.defaultof<_>, diagnostic)
+
+/// Serialized slot. Completion may be called after disposal for previously issued tickets.
+type IBackendResourceSlot =
+    abstract Current: IDisposable with get
+    abstract CurrentId: string with get
+    abstract Begin: string * string -> IBackendResourceTicket
+    abstract Cancel: unit -> BackendResourceCompletion
+    abstract CompleteSuccess: IBackendResourceTicket * IDisposable -> BackendResourceCompletion
+    abstract CompleteFailure: IBackendResourceTicket * string -> BackendResourceCompletion
+    abstract CompleteCancelled: IBackendResourceTicket -> BackendResourceCompletion
+
+/// Optional resource slots, available after negotiating morph.resource@1.
+type IBackendResources =
+    abstract ResourcesFor: string -> IBackendResourceSlot

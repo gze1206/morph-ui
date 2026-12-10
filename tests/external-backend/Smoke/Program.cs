@@ -30,6 +30,27 @@ foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
         throw new InvalidOperationException("Text negotiation failed: " + textError?.Code);
     using (textInstance) if (textInstance is not IBackendText) throw new InvalidOperationException("Negotiated text interface is absent.");
 }
+// GH-46 AC-11: resource service examples exist in both package consumers.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+    if (!CSharpConsumer.Consumer.ObserveResource(candidate, doc) || !FSharpConsumer.Consumer.observeResource(candidate, doc)) throw new InvalidOperationException("Resource consumer example failed.");
+// GH-46 AC-6, AC-11: both independent and in-memory resource services negotiate publicly.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+{
+    if (!candidate.TryCreate(doc, new[] { BackendCapabilities.Resource }, out var resourceInstance, out var resourceError))
+        throw new InvalidOperationException("Resource negotiation failed: " + resourceError?.Code);
+    using (resourceInstance) if (resourceInstance is not IBackendResources) throw new InvalidOperationException("Negotiated resource interface is absent.");
+}
+// GH-46 AC-6, AC-7: an absent host failure cause still produces an actionable diagnostic.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+{
+    if (!candidate.TryCreate(doc, new[] { BackendCapabilities.Resource }, out var resourceInstance, out var resourceError)) throw new InvalidOperationException(resourceError?.Code);
+    using (resourceInstance)
+    {
+        var slot = ((IBackendResources)resourceInstance).ResourcesFor("missing");
+        var result = slot.CompleteFailure(slot.Begin("missing-id", null), null);
+        if (result.Outcome != BackendResourceOutcome.Rejected || result.Diagnostic?.Code != "resource-failed" || string.IsNullOrEmpty(result.Diagnostic.Cause)) throw new InvalidOperationException("Resource failure cause was lost.");
+    }
+}
 // GH-46 AC-5: a null host failure cause still requires an observed fallback.
 foreach (var candidate in new IBackendWithDiagnostics[] { new InMemoryBackend(), diagnosticBackend })
 {
@@ -165,34 +186,6 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         if (ok || result.Code != testCase.GetProperty("expectedCode").GetString() || result.Field != testCase.GetProperty("field").GetString() || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("cause").GetString()) || calls != testCase.GetProperty("emitted").GetInt32())
             throw new InvalidOperationException($"Diagnostic fixture failed: {testCase.GetProperty("id").GetString()} ({result?.Code})");
         if (calls > 0 && observer.Last.Code != "unsupported-version") throw new InvalidOperationException("Unexpected observed diagnostic.");
-    }
-}
-
-// GH-46 AC-16: replay the request-completion resource fallback contract.
-using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
-{
-    foreach (var testCase in fixture.RootElement.EnumerateArray())
-    {
-        if (testCase.GetProperty("operation").GetString() != "resource-fallback") continue;
-        var mode = testCase.GetProperty("sink").GetString();
-        var observer = mode == "none" ? null : new DiagnosticObserver(false);
-        if (observer != null) observer.OnEmit = () => { if (mode == "throw-first") throw new InvalidOperationException("sink failed"); };
-        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var resourceInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
-        var method = resourceInstance.GetType().GetMethod("TryCompleteResourceFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        if (method == null) throw new InvalidOperationException("External backend must implement observable resource completion fallback.");
-        var started = 0;
-        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), testCase.GetProperty("stale").GetBoolean(), (Action)(() => started++), null };
-        var outcome = (string)method.Invoke(resourceInstance, invokeArgs);
-        resourceInstance.Dispose();
-        var result = (BackendDiagnostic)invokeArgs[4];
-        var expected = testCase.GetProperty("expectedCode").GetString();
-        if (outcome != expected || started != testCase.GetProperty("started").GetInt32() || ((expected != "retry" && expected != "ignored") && result == null) || (result != null && (result.Code != expected || result.Field != "resource" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))))
-            throw new InvalidOperationException($"Resource fixture failed: {testCase.GetProperty("id").GetString()}");
-        var expectedCodes = new System.Collections.Generic.List<string>();
-        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
-        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
-        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Resource diagnostic severity differs.");
-        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Resource diagnostic order differs.");
     }
 }
 
@@ -346,8 +339,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     var directory = AppContext.BaseDirectory;
     var profiles = new[] {
-        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true, Text: true),
-        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString(), Text: true),
+        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true, Text: true, Resource: true),
+        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString(), Text: true, Resource: true),
         new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(false, true), () => ConformanceDocument(true, false), false, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(true, false), () => ConformanceDocument(true, false), true, false, false, false),
@@ -356,23 +349,38 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     };
     var expectedCapabilities = new[] { 24, 24, 24, 24, 24, 23, 24 };
     var expectedInput = new[] { 16, 0, 16, 1, 2, 0, 0 };
-    var expectedDiagnostics = new[] { 7, 7, 0, 0, 0, 0, 0 };
+    var expectedDiagnostics = new[] { 11, 11, 0, 0, 0, 0, 0 };
     var expectedRender = new[] { 17, 17, 0, 0, 0, 0, 0 };
     var expectedRenderAccepted = new[] { 17, 1, 0, 0, 0, 0, 0 };
     var expectedRenderRejected = new[] { 0, 16, 0, 0, 0, 0, 0 };
     for (var i = 0; i < profiles.Length; i++)
     {
         var report = BackendConformance.Run(profiles[i], directory);
+        if (i < 2 && report.ResourceCases != 2) throw new InvalidOperationException("Resource lifecycle fixture is not reported.");
         if (report.CapabilityCases != expectedCapabilities[i] || report.AdditionalCapabilityCases != (i == 5 ? 2 : 0) || report.InputCases != expectedInput[i] || report.DiagnosticCases != expectedDiagnostics[i] || report.RenderCases != expectedRender[i] || report.RenderAccepted != expectedRenderAccepted[i] || report.RenderRejected != expectedRenderRejected[i] || report.Skipped.Count == 0) throw new InvalidOperationException("Generic conformance coverage differs.");
         if (!System.Linq.Enumerable.Contains(report.Skipped, "capability:missing-base-render: needs configurable missing renderer")) throw new InvalidOperationException("Required scope omissions were not reported.");
         if (i < 2 && System.Linq.Enumerable.Any(report.Skipped, value => value.StartsWith("diagnostics:font-", StringComparison.Ordinal))) throw new InvalidOperationException("Public text fixture was skipped.");
+        if (i < 2 && System.Linq.Enumerable.Any(report.Skipped, value => value.StartsWith("diagnostics:resource-", StringComparison.Ordinal))) throw new InvalidOperationException("Public resource fixture was skipped.");
         if (i == 5 && !System.Linq.Enumerable.Contains(report.Skipped, "capability:unknown-extension: fixture name is declared supported")) throw new InvalidOperationException("Declared extension collision was not reported.");
-        Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} skipped={report.Skipped.Count}");
+        Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} resource={report.ResourceCases} skipped={report.Skipped.Count}");
         foreach (var skip in report.Skipped) Console.WriteLine("  skipped " + skip);
     }
     // A broken implementation and an inaccurate input declaration must not pass the suite.
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.DisposedRead), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Disposed slot allowed current access"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.ReplacementLeak), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Active resource replacement did not release previous lease"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.RetrySuccess), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Retry resource success differs"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.RetryFailure), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Retry resource failure differs"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SwallowCancellation), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Cancellation callback exception was swallowed"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SwallowRelease), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource release exception was swallowed"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SinkAfterDispose), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource sink called after disposal"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.Reentrant), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource diagnostic reentry was accepted"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.LateLeak), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Late resource release differs"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.ForeignTicket), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Invalid resource ticket transferred ownership"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.WrongThread), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Wrong-thread resource completion transferred ownership"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SinklessRetry), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource fallback differs: resource-without-sink"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.DuplicateRelease), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Duplicate active lease was released"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Policy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Ready text behavior differs"),
         (new BackendProfile(new TextDefectBackend(TextDefect.FallbackPolicy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text measure and draw differ: font-observed"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Forged), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Invalid text token was accepted"),
@@ -405,6 +413,16 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     try { BackendConformance.Run(new BackendProfile(new TextDefectBackend(TextDefect.DisposedAfterReplace), () => ConformanceDocument(false, false), false, false, true, false, Text: true), directory); }
     catch (ObjectDisposedException) { disposedReplacementRejected = true; }
     if (!disposedReplacementRejected) throw new InvalidOperationException("Disposed replacement was accepted.");
+    // GH-46 AC-6: one cancellation callback failure can propagate without an aggregate.
+    try { BackendConformance.Run(new BackendProfile(new ResourceDefectBackend(ResourceDefect.UnwrapCancellation), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), directory); }
+    catch (Exception error) { throw new InvalidOperationException("Single cancellation exception rejected: " + error.Message, error); }
+    // GH-46 AC-6: equivalent facades for a slot need not be the same object.
+    try
+    {
+        var facadeReport = BackendConformance.Run(new BackendProfile(new ResourceFacadeBackend(), () => ConformanceDocument(false, false), false, false, false, false, Resource: true), directory);
+        if (!System.Linq.Enumerable.Contains(facadeReport.Skipped, "diagnostics:resource-observed: diagnostic sink not declared")) throw new InvalidOperationException("Resource diagnostic omission reason differs.");
+    }
+    catch (Exception error) { throw new InvalidOperationException("Equivalent resource facades rejected: " + error.Message, error); }
     // Review probes: valid multi-version and negotiated-only implementations must pass.
     var reviewFailures = new System.Collections.Generic.List<string>();
     try
@@ -869,3 +887,130 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
     }
 }
 sealed class BogusTextToken : IBackendPreparedText { }
+
+// GH-46 AC-6, AC-11: intentionally broken adapters exercise resource conformance.
+enum ResourceDefect { DisposedRead, SinkAfterDispose, Reentrant, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease, ReplacementLeak, RetrySuccess, RetryFailure, SwallowCancellation, SwallowRelease, UnwrapCancellation }
+sealed class ResourceDefectBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    private readonly ResourceDefect defect;
+    public ResourceDefectBackend(ResourceDefect defect) { this.defect = defect; }
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, null);
+        return ok;
+    }
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, sink);
+        return ok;
+    }
+    private sealed class Wrapped : IBackendInstance, IBackendResources
+    {
+        private readonly IBackendInstance inner;
+        private readonly ResourceDefect defect;
+        private readonly int ownerThread = Environment.CurrentManagedThreadId;
+        private readonly IBackendDiagnosticSink sink;
+        private bool disposed;
+        private readonly System.Collections.Generic.Dictionary<string, IBackendResourceSlot> slots = new();
+        public Wrapped(IBackendInstance inner, ResourceDefect defect, IBackendDiagnosticSink sink) { this.inner = inner; this.defect = defect; this.sink = sink; }
+        public bool Disposed => disposed;
+        public IBackendDiagnosticSink Sink => sink;
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key)
+        {
+            try { return inner.GetState(key); }
+            catch (InvalidOperationException error) when (defect == ResourceDefect.Reentrant && error is not ObjectDisposedException && Environment.CurrentManagedThreadId == ownerThread) { return "incorrectly-accepted"; }
+        }
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
+        public void Dispose() { disposed = true; inner.Dispose(); }
+        public IBackendResourceSlot ResourcesFor(string id)
+        {
+            if (!slots.TryGetValue(id, out var slot)) { slot = new Slot(((IBackendResources)inner).ResourcesFor(id), defect, this); slots.Add(id, slot); }
+            return slot;
+        }
+    }
+    private sealed class Slot : IBackendResourceSlot
+    {
+        private readonly IBackendResourceSlot inner;
+        private readonly ResourceDefect defect;
+        private readonly Wrapped parent;
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        private IDisposable overrideCurrent;
+        private string overrideId;
+        private readonly System.Collections.Generic.HashSet<IBackendResourceTicket> retries = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        private readonly System.Collections.Generic.HashSet<IBackendResourceTicket> issued = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        public Slot(IBackendResourceSlot inner, ResourceDefect defect, Wrapped parent) { this.inner = inner; this.defect = defect; this.parent = parent; }
+        public IDisposable Current { get { if (overrideCurrent != null) return overrideCurrent; try { return inner.Current; } catch (ObjectDisposedException) when (defect == ResourceDefect.DisposedRead) { return null; } } }
+        public string CurrentId => overrideCurrent == null ? inner.CurrentId : overrideId;
+        public IBackendResourceTicket Begin(string id, string fallbackId)
+        {
+            IBackendResourceTicket ticket;
+            try { ticket = inner.Begin(id, fallbackId); }
+            catch (AggregateException) when (defect == ResourceDefect.SwallowCancellation) { ticket = inner.Begin(id, fallbackId); }
+            catch (AggregateException error) when (defect == ResourceDefect.UnwrapCancellation && error.Flatten().InnerExceptions.Count == 1)
+            { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw(); throw; }
+            issued.Add(ticket); return ticket;
+        }
+        public BackendResourceCompletion Cancel() => inner.Cancel();
+        public BackendResourceCompletion CompleteSuccess(IBackendResourceTicket ticket, IDisposable lease)
+        {
+            if (defect == ResourceDefect.ReplacementLeak && ticket != null && inner.Current != null && !ReferenceEquals(inner.Current, lease) && !ticket.Cancellation.IsCancellationRequested) { overrideCurrent = lease; overrideId = ticket.Id; return BackendResourceCompletion.Applied(); }
+            if (defect == ResourceDefect.RetrySuccess && ticket != null && retries.Contains(ticket)) return BackendResourceCompletion.Ignored();
+            if (defect == ResourceDefect.ForeignTicket && (ticket == null || !issued.Contains(ticket))) return BackendResourceCompletion.Ignored();
+            if (defect == ResourceDefect.WrongThread && Environment.CurrentManagedThreadId != owner) return BackendResourceCompletion.Applied();
+            if (defect == ResourceDefect.LateLeak && ticket != null && ticket.Cancellation.IsCancellationRequested) return BackendResourceCompletion.Ignored();
+            BackendResourceCompletion result;
+            try { result = inner.CompleteSuccess(ticket, lease); }
+            catch (InvalidOperationException error) when (defect == ResourceDefect.SwallowRelease && error.Message.Contains("lease callback failed")) { return BackendResourceCompletion.Applied(); }
+            if (defect == ResourceDefect.DuplicateRelease && result.Outcome == BackendResourceOutcome.Ignored && !ticket.Cancellation.IsCancellationRequested) lease.Dispose();
+            return result;
+        }
+        public BackendResourceCompletion CompleteFailure(IBackendResourceTicket ticket, string cause)
+        {
+            if (defect == ResourceDefect.SinkAfterDispose && parent.Disposed && parent.Sink != null) parent.Sink.Emit(new BackendDiagnostic("resource-fallback", "warning", null, "resource", "wrong"));
+            if (defect == ResourceDefect.RetryFailure && ticket != null && retries.Contains(ticket)) return BackendResourceCompletion.Ignored();
+            var result = inner.CompleteFailure(ticket, cause);
+            if (result.Outcome == BackendResourceOutcome.Retry) retries.Add(result.Ticket);
+            return defect == ResourceDefect.SinklessRetry && result.Diagnostic?.Code == "diagnostic-required" ? BackendResourceCompletion.Retry(ticket) : result;
+        }
+        public BackendResourceCompletion CompleteCancelled(IBackendResourceTicket ticket) => inner.CompleteCancelled(ticket);
+    }
+}
+
+sealed class ResourceFacadeBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate);
+        return ok;
+    }
+    private sealed class Wrapped : IBackendInstance, IBackendResources
+    {
+        private readonly IBackendInstance inner;
+        public Wrapped(IBackendInstance inner) { this.inner = inner; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
+        public void Dispose() => inner.Dispose();
+        public IBackendResourceSlot ResourcesFor(string id) => new Slot(((IBackendResources)inner).ResourcesFor(id));
+    }
+    private sealed class Slot : IBackendResourceSlot
+    {
+        private readonly IBackendResourceSlot inner;
+        public Slot(IBackendResourceSlot inner) { this.inner = inner; }
+        public IDisposable Current => inner.Current;
+        public string CurrentId => inner.CurrentId;
+        public IBackendResourceTicket Begin(string id, string fallbackId) => inner.Begin(id, fallbackId);
+        public BackendResourceCompletion Cancel() => inner.Cancel();
+        public BackendResourceCompletion CompleteSuccess(IBackendResourceTicket ticket, IDisposable lease) => inner.CompleteSuccess(ticket, lease);
+        public BackendResourceCompletion CompleteFailure(IBackendResourceTicket ticket, string cause) => inner.CompleteFailure(ticket, cause);
+        public BackendResourceCompletion CompleteCancelled(IBackendResourceTicket ticket) => inner.CompleteCancelled(ticket);
+    }
+}

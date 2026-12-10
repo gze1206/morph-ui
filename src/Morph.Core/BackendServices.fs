@@ -184,6 +184,17 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
             currentId <- null
             releaseLease lease
         | None -> ()
+    let reset () =
+        let mutable cancelError: exn option = None
+        try cancelPending () with error -> cancelError <- Some error
+        try releaseCurrent ()
+        with releaseError ->
+            match cancelError with
+            | Some previous -> raise (AggregateException(previous, releaseError))
+            | None -> reraise ()
+        match cancelError with
+        | Some error -> Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()
+        | None -> ()
     let start id fallback =
         revision <- revision + 1L
         let cancellation = new Threading.CancellationTokenSource()
@@ -265,15 +276,13 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
                 ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
     member internal _.Reset() =
         check ()
-        try cancelPending ()
-        finally releaseCurrent ()
+        reset ()
     interface IDisposable with
         member _.Dispose() =
             checkThread ()
             if not disposed then
                 disposed <- true
-                try cancelPending ()
-                finally releaseCurrent ()
+                reset ()
 
 // Public candidate adapters preserve the internal session's ownership and lifetime checks.
 type internal PublicTextHost(host: IBackendTextHost) =
@@ -310,3 +319,36 @@ type internal PublicTextSession(session: TextSession) =
             match session.DrawPrepared(token) with
             | Ok () -> error <- Unchecked.defaultof<_>; true
             | Error value -> error <- diagnostic value; false
+
+// Public ticket wrappers retain the issuing slot identity and expose no mutable fields.
+type internal PublicResourceTicket(owner: obj, ticket: ResourceTicket) =
+    member _.Owner = owner
+    member _.Inner = ticket
+    interface IBackendResourceTicket with
+        member _.Id = ticket.Id
+        member _.Cancellation = ticket.Cancellation
+
+type internal PublicResourceSlot(session: ResourceSession) =
+    let wrap (ticket: ResourceTicket) = PublicResourceTicket(session, ticket) :> IBackendResourceTicket
+    let unwrap (ticket: IBackendResourceTicket) =
+        match ticket with
+        | :? PublicResourceTicket as value when obj.ReferenceEquals(value.Owner, session) -> value.Inner
+        | _ -> invalidArg "ticket" "Ticket belongs to another slot or is invalid."
+    let completion value =
+        match value with
+        | ResourceApplied -> BackendResourceCompletion.Applied()
+        | ResourceIgnored -> BackendResourceCompletion.Ignored()
+        | ResourceRetry ticket -> BackendResourceCompletion.Retry(wrap ticket)
+        | ResourceRejected value -> BackendResourceCompletion.Rejected(BackendDiagnostic(value.Code, value.Severity, value.NodeId, value.Field, value.Cause))
+    interface IBackendResourceSlot with
+        member _.Current = session.Current |> Option.toObj
+        member _.CurrentId = session.CurrentId
+        member _.Begin(id, fallbackId) =
+            let fallback = if isNull fallbackId then None else Some fallbackId
+            session.Begin(id, ?fallbackId = fallback) |> wrap
+        member _.Cancel() = session.Cancel() |> completion
+        member _.CompleteSuccess(ticket, lease) = session.Complete(unwrap ticket, ResourceSuccess lease) |> completion
+        member _.CompleteFailure(ticket, cause) =
+            let reason = if String.IsNullOrEmpty(cause) then "Unknown resource failure." else cause
+            session.Complete(unwrap ticket, ResourceFailure reason) |> completion
+        member _.CompleteCancelled(ticket) = session.Complete(unwrap ticket, ResourceCancelled) |> completion

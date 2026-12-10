@@ -94,7 +94,11 @@
     "operation": "resource-fallback",
     "primaryId": "primary",
     "primaryCause": "missing",
-    "fallbackId": "fallback"
+    "fallbackId": "fallback",
+    "emittedCauses": [
+      "fallback"
+    ],
+    "primaryCausePreserved": false
   },
   {
     "id": "resource-without-sink",
@@ -106,7 +110,9 @@
     "operation": "resource-fallback",
     "primaryId": "primary",
     "primaryCause": "missing",
-    "fallbackId": "fallback"
+    "fallbackId": "fallback",
+    "emittedCauses": [],
+    "primaryCausePreserved": true
   },
   {
     "id": "resource-warning-fails",
@@ -120,7 +126,11 @@
     "operation": "resource-fallback",
     "primaryId": "primary",
     "primaryCause": "missing",
-    "fallbackId": "fallback"
+    "fallbackId": "fallback",
+    "emittedCauses": [
+      "fallback"
+    ],
+    "primaryCausePreserved": true
   },
   {
     "id": "resource-stale-failure",
@@ -132,6 +142,8 @@
     "operation": "resource-fallback",
     "primaryId": "primary",
     "primaryCause": "missing",
-    "fallbackId": "fallback"
+    "fallbackId": "fallback",
+    "emittedCauses": [],
+    "primaryCausePreserved": false
   }
 ]
