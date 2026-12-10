@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createPhaserBackend } from './backend.mjs';
 
-const testContext = (extra = {}) => ({ save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, ...extra });
+const testContext = (extra = {}) => ({ save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage() {}, ...extra });
 
 const document = () => ({
   version: 1, name: 'phaser', viewport: { width: 100, height: 80 },

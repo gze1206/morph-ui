@@ -19,7 +19,7 @@
 
 Canvas·Phaser JavaScript 시제품은 `required`에 `{ name, version }` 객체 배열을 받으며 런타임 공통 fixture를 Canvas와 Phaser 기본·표면 경로에서 재생한다. 정수 버전의 허용 범위는 .NET `Int32`와 같고 양수만 유효하다. 문법 오류, 버전 오류, 미지원 이름과 버전 불일치는 위의 코드와 같은 구조화 진단으로 거부한다. 요구 목록을 판정한 뒤 호스트의 기본 그리기 메서드를 조회한다. 이 순서는 호스트 메서드 getter가 요구 목록을 바꿔 미지원 요구를 통과시키지 못하게 한다. 기본 그리기 메서드가 없는 컨텍스트는 `unsupported-capability`와 `morph.render` 원인으로 거부하며, Canvas와 Phaser 표면 경로에서 공통 fixture의 `renderAvailable: false` 사례를 재생한다. 렌더 호스트 자체가 없거나 호스트 getter가 실패하면 별도의 `invalid-host`로 거부한다. Phaser 기본 Graphics 경로의 호스트 부재·불완전 객체는 별도 시험에서 `invalid-host`로 거부한다. 현재 툴타임 fixture는 인메모리 산출기의 두 .NET 타깃에서 재생하며, 독립 외부 예제는 런타임 사례를 재생한다.
 
-기존 버전 없는 문자열 요구는 안정 API가 아닌 이전 시제품 형태이며 더 이상 받지 않는다. 호스트는 `render`, `pointer`, `keyboard.activate`를 각각 `morph.render`, `morph.pointer`, `morph.keyboard.activate` 이름과 버전 1의 객체로 바꾼다. 텍스트와 이미지는 시제품 소유자 범위의 임시 확장 이름 `ext.morph.text@1`, `ext.morph.image@1`로 요구한다. 각각 텍스트 호스트나 이미지 옵션이 있을 때만 제공한다. `@1`은 문서의 표기이며 실제 객체는 이름과 정수 버전을 별도 필드에 담는다. 이 두 확장 이름을 공통 표준이나 최초 안정 API로 확정한 것은 아니다. 예를 들어 이전 `required: ['render', 'image']` 호출은 다음처럼 바꾼다.
+기존 버전 없는 문자열 요구는 안정 API가 아닌 이전 시제품 형태이며 더 이상 받지 않는다. 호스트는 `render`, `pointer`, `keyboard.activate`를 각각 `morph.render`, `morph.pointer`, `morph.keyboard.activate` 이름과 버전 1의 객체로 바꾼다. 텍스트와 이미지는 시제품 소유자 범위의 임시 확장 이름 `ext.morph.text@1`, `ext.morph.image@1`로 요구한다. 각각 텍스트 호스트나 이미지 옵션이 있을 때만 제공한다. 이미지 옵션을 켠 컨텍스트에 `drawImage`가 없으면 이미지 확장 미지원 진단으로 거부한다. `@1`은 문서의 표기이며 실제 객체는 이름과 정수 버전을 별도 필드에 담는다. 이 두 확장 이름을 공통 표준이나 최초 안정 API로 확정한 것은 아니다. 예를 들어 이전 `required: ['render', 'image']` 호출은 다음처럼 바꾼다.
 
 ```js
 required: [

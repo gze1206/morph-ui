@@ -102,6 +102,7 @@ export function createCanvasBackend(document, options = {}) {
     if (['save', 'restore', 'clearRect', 'beginPath', 'rect', 'clip', 'fillRect'].some(name => typeof context[name] !== 'function')) {
       return failure('unsupported-capability', 'capability', 'morph.render');
     }
+    if (images && typeof context.drawImage !== 'function') return failure('unsupported-capability', 'capability', 'ext.morph.image');
   } catch (error) { return failure('invalid-host', 'context', errorCause(error)); }
   let active = candidate.document;
   let disposed = false;
