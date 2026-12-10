@@ -54,10 +54,10 @@ for (const kind of ['canvas','phaser']) {
     const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-resource-lifecycle.json',import.meta.url),'utf8'));
     for (const scenario of fixture) {
       const instance = create(kind).instance, slot = instance.resourcesFor('fixture');
-      const tickets = new Map(), leases = new Map();
+      const tickets = new Map(), leases = new Map(), notifications = new Map();
       for (const step of scenario.steps) {
         if (step.lease && !leases.has(step.lease)) leases.set(step.lease,lease());
-        if (step.op === 'begin') tickets.set(step.ticket,slot.begin(step.resource));
+        if (step.op === 'begin') { const ticket=slot.begin(step.resource); tickets.set(step.ticket,ticket); notifications.set(step.ticket,0); ticket.onCancel(()=>notifications.set(step.ticket,notifications.get(step.ticket)+1)); }
         if (step.op === 'replace') { assert.equal(instance.replace(doc()).ok,true); assert.equal(tickets.get(step.ticket).signal.aborted,true); }
         if (step.op === 'dispose') { instance.dispose(); assert.equal(tickets.get(step.ticket).signal.aborted,true); }
         let result;
@@ -67,6 +67,7 @@ for (const kind of ['canvas','phaser']) {
         if (step.expected) { assert.equal(result.kind.toLowerCase(),step.expected.toLowerCase(),scenario.id); assert.equal(Object.isFrozen(result),true); }
         if (step.code) assert.equal(result.diagnostic.code,step.code);
         if (step.releases !== undefined) assert.equal(leases.get(step.lease).releases,step.releases,scenario.id);
+        if (['replace','dispose','cancel'].includes(step.op)) assert.equal(notifications.get(step.ticket),1,scenario.id);
       }
       instance.dispose();
     }
@@ -76,6 +77,7 @@ for (const kind of ['canvas','phaser']) {
     const ticket=slot.begin('item');
     assert.throws(() => slot.completeSuccess(ticket,null),TypeError);
     assert.throws(() => slot.completeSuccess(ticket,{}),TypeError);
+    assert.throws(() => slot.completeSuccess(ticket,{get release(){throw null;}}),error => error instanceof TypeError && error.cause === null && /null/.test(error.message));
     assert.throws(() => slot.completeFailure(ticket,123),TypeError);
     assert.equal(ticket.signal.aborted,false);
     const generic = { releases:0, get resource(){throw new Error('generic lease resource inspected');}, release(){this.releases++;} };
@@ -120,3 +122,60 @@ for (const kind of ['canvas','phaser']) {
     ticket.onCancel(()=>calls++); assert.equal(calls,2); instance.dispose();
   });
 }
+
+for (const kind of ['canvas','phaser']) {
+  test(`GH-46 AC-6 ${kind} explicit cancellation and disposal preserve callback exceptions`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot');
+    const first=slot.begin('first'); let called=0;
+    first.onCancel(()=>called++);
+    assert.equal(slot.completeCancelled(first).diagnostic.code,'resource-cancelled');
+    assert.equal(called,1); assert.equal(first.signal.aborted,true);
+    const second=slot.begin('second'); second.onCancel(()=>{throw undefined;});
+    let caught=false; try { instance.dispose(); } catch (error) { caught=true; assert.equal(error,undefined); }
+    assert.equal(caught,true); assert.equal(second.signal.aborted,true);
+    assert.throws(()=>slot.begin('closed'),/disposed/i);
+  });
+}
+
+for (const kind of ['canvas','phaser']) {
+  test(`GH-46 AC-6 ${kind} immediate cancellation callback cannot dispose its instance`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot'), ticket=slot.begin('x');
+    slot.cancel();
+    ticket.onCancel(()=>assert.throws(()=>instance.dispose(),/reentrant/i));
+    assert.equal(instance.document.name,'resource');
+    instance.dispose();
+  });
+  test(`GH-46 AC-6 ${kind} keeps all callback errors and still cleans other slots`, () => {
+    const instance=create(kind).instance, a=instance.resourcesFor('a'), b=instance.resourcesFor('b');
+    const pending=a.begin('x'), active=lease(); b.completeSuccess(b.begin('y'),active);
+    const errors=[null,undefined]; pending.onCancel(()=>{throw errors[0];}); pending.onCancel(()=>{throw errors[1];});
+    assert.throws(()=>instance.replace(doc()), error => error instanceof AggregateError && error.errors.length===2 && error.errors[0]===null && error.errors[1]===undefined);
+    assert.equal(active.releases,1); assert.equal(instance.document.name,'resource');
+    instance.dispose();
+  });
+}
+
+for (const kind of ['canvas','phaser']) {
+  test(`GH-46 AC-6 ${kind} failed begin preserves active lease and leaves no new ticket`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot'), active=lease();
+    slot.completeSuccess(slot.begin('active'),active);
+    const pending=slot.begin('pending'); pending.onCancel(()=>{throw new Error('cancel failure');});
+    assert.throws(()=>slot.begin('new'),/cancel failure/);
+    assert.equal(pending.signal.aborted,true); assert.equal(slot.current,active); assert.equal(slot.currentId,'active'); assert.equal(active.releases,0);
+    const late=lease(); assert.equal(slot.completeSuccess(pending,late).kind,'ignored'); assert.equal(late.releases,1);
+    assert.equal(slot.begin('retry').id,'retry'); instance.dispose(); assert.equal(active.releases,1);
+  });
+}
+
+test('GH-46 AC-6 image lease resource is captured once per frame', () => {
+  let reads=0, drawn;
+  const source=doc(); source.root.style={image:'image'};
+  const ctx=context(); ctx.drawImage = resource => { drawn=resource; };
+  const created=createCanvasBackend(source,{context:ctx,images:true,required:[{name:'morph.resource',version:1}]});
+  const slot=created.instance.resourcesFor('root'), image={};
+  const value={get resource(){reads++; return reads===1 ? image : null;},release(){}};
+  assert.equal(slot.completeSuccess(slot.begin('image'),value).kind,'applied');
+  assert.equal(created.instance.render().ok,true);
+  assert.equal(reads,1); assert.equal(drawn,image);
+  created.instance.dispose();
+});
