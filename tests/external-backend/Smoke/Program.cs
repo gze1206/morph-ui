@@ -22,6 +22,22 @@ instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }
 Console.WriteLine("External C# backend and F#/C# consumers passed.");
 
+// GH-46 AC-3: overflowing rectangle endpoints fail before a frame is produced.
+foreach (bool horizontal in new[] { true, false })
+{
+    var geometry = new Layout { x = horizontal ? 1e308 : 0, y = horizontal ? 0 : 1e308, width = horizontal ? 1e308 : 1, height = horizontal ? 1 : 1e308 };
+    var invalidNode = new Node { id = "root", kind = "panel", layout = geometry, children = FSharpList<Node>.Empty };
+    var invalidDocument = new Document { version = 1, name = "overflow", viewport = new Viewport { width = 100, height = 50 }, root = invalidNode };
+    var field = horizontal ? "layout.width" : "layout.height";
+    if (backend.TryCreate(invalidDocument, Array.Empty<BackendCapability>(), out var candidate, out var failure) || candidate != null || failure.Code != "invalid-document" || failure.Field != field || failure.NodeId != "root") throw new InvalidOperationException("Overflowing external geometry was accepted.");
+    if (!backend.TryCreate(doc, Array.Empty<BackendCapability>(), out var stable, out var creationError)) throw new InvalidOperationException(creationError.Code);
+    using (stable)
+    {
+        stable.SetState("score", "before");
+        if (stable.TryReplace(invalidDocument, out failure) || failure.Code != "invalid-document" || failure.Field != field || stable.GetState("score") != "before") throw new InvalidOperationException("Overflowing replacement changed state.");
+    }
+}
+
 // GH-46 AC-3: replay the render fixture against the independent limited backend.
 using (var renderFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-render.json"))))
 {
