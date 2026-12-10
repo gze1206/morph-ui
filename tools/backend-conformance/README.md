@@ -29,6 +29,6 @@ foreach (string reason in report.Skipped) Console.WriteLine(reason);
 
 `RenderFixtures`는 공통 단일 패널 렌더 fixture를 수용할 수 있는지 나타낸다. `true`이면 `UnsupportedRenderField`가 각 fixture에 대해 null을 반환할 때 생성을 요구하고, 필드명을 반환할 때 해당 필드의 `unsupported-feature` 진단을 요구한다. 함수가 null이면 모든 사례의 생성을 기대한다. 콜백의 `JsonElement`는 검사 호출 중에만 유효하며 보관하려면 복사한다. `false`이면 모든 렌더 fixture를 생략하되 기본 문서의 첫 렌더 명령은 확인한다. 보고서는 렌더 성공과 거부 건수를 구분한다. 픽셀 합성, 실제 엔진 창, 호스트별 글리프는 검증하지 않는다.
 
-검사기는 런타임 capability·입력·생성 진단·렌더 fixture, 상태 격리, 문서 스냅샷, 잘못된 교체, 소유 스레드와 종료를 확인한다. 기본 렌더 부재 사례는 렌더 가용성을 바꾸는 생성 경로가 없어 생략한다. 툴타임 사례와 텍스트·리소스 fallback 사례는 별도 선택 계약이 없어 생략하며 생략 ID를 반환한다. 지원 선언이나 render 정책은 호스트가 제공하므로 적합성의 허용 범위는 결과와 함께 검토한다.
+검사기는 런타임 capability·입력·생성 진단·렌더 fixture, 상태 격리, 문서 스냅샷, 잘못된 교체, 소유 스레드와 종료를 확인한다. 진단 지원 시 콜백 재진입 거부, sink 예외 시 원래 오류와 상태 보존, 종료 후 진단 미전달도 확인한다. 기본 렌더 부재 사례는 렌더 가용성을 바꾸는 생성 경로가 없어 생략한다. 툴타임 사례와 텍스트·리소스 fallback 사례는 별도 선택 계약이 없어 생략하며 생략 ID를 반환한다. 지원 선언이나 render 정책은 호스트가 제공하므로 적합성의 허용 범위는 결과와 함께 검토한다.
 
 `dotnet run --project tests/external-backend/Smoke/Smoke.csproj -c Release`는 저장소 소스를 참조해 예제를 실행한다. `tests/gh-46-external-consumers.test.mjs`는 임시 패키지의 인메모리, 독립 렌더 전용, 독립 입력 구현과 부분 입력·확장 capability 예제에 같은 검사기를 적용한다. 고의로 잘못된 생성 결과, 렌더 명령, 입력 이벤트, 진단 전달과 지원 선언을 검사기가 거부하는지도 확인한다.

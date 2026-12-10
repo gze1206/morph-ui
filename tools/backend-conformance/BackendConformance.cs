@@ -41,7 +41,8 @@ public static class BackendConformance
     {
         public readonly List<BackendDiagnostic> Seen = new();
         public bool Throw;
-        public void Emit(BackendDiagnostic diagnostic) { Seen.Add(diagnostic); if (Throw) throw new InvalidOperationException("sink failed"); }
+        public Action Callback;
+        public void Emit(BackendDiagnostic diagnostic) { Seen.Add(diagnostic); Callback?.Invoke(); if (Throw) throw new InvalidOperationException("sink failed"); }
     }
     private static IBackendInstance Create(BackendProfile profile, BackendCapability[] required)
     {
@@ -209,6 +210,26 @@ public static class BackendConformance
             }
             finally { instance?.Dispose(); }
             diagnostics++;
+        }
+        if (profile.Diagnostics)
+        {
+            var diagnosticBackend = (IBackendWithDiagnostics)profile.Backend;
+            var sink = new DiagnosticSink();
+            var ok = diagnosticBackend.TryCreateWithDiagnostics(profile.CreateDocument(), Array.Empty<BackendCapability>(), sink, out var instance, out var error);
+            using (instance)
+            {
+                Require(ok && instance != null && error == null && sink.Seen.Count == 0, "Diagnostic lifecycle creation failed.");
+                instance.SetState("conformance", "before");
+                var blocked = false;
+                sink.Callback = () => { try { instance.SetState("conformance", "changed"); } catch (InvalidOperationException) { blocked = true; } };
+                Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && blocked && instance.GetState("conformance") == "before" && sink.Seen.Count == 1 && sink.Seen[0].Code == error.Code, "Diagnostic reentry or replacement differs.");
+                sink.Throw = true;
+                Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && error.Cause != null && error.Cause.Contains("sink failed") && instance.GetState("conformance") == "before" && sink.Seen.Count == 2, "Diagnostic sink failure differs.");
+                instance.Dispose();
+                var rejected = false;
+                try { instance.TryReplace(null, out error); } catch (ObjectDisposedException) { rejected = true; }
+                Require(rejected && sink.Seen.Count == 2, "Disposed instance reported a diagnostic.");
+            }
         }
         using (var fixture = Fixture(fixtureDirectory, "backend-render.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
