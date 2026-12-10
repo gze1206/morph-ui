@@ -369,6 +369,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.DisposedRead), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Disposed slot allowed current access"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SinkAfterDispose), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource sink called after disposal"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.LateLeak), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Late resource release differs"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.ForeignTicket), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Invalid resource ticket transferred ownership"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.WrongThread), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Wrong-thread resource completion transferred ownership"),
@@ -872,7 +873,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
 sealed class BogusTextToken : IBackendPreparedText { }
 
 // GH-46 AC-6, AC-11: intentionally broken adapters exercise resource conformance.
-enum ResourceDefect { DisposedRead, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease }
+enum ResourceDefect { DisposedRead, SinkAfterDispose, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease }
 sealed class ResourceDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -881,29 +882,33 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
-        instance = candidate == null ? null : new Wrapped(candidate, defect);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, null);
         return ok;
     }
     public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var candidate, out diagnostic);
-        instance = candidate == null ? null : new Wrapped(candidate, defect);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, sink);
         return ok;
     }
     private sealed class Wrapped : IBackendInstance, IBackendResources
     {
         private readonly IBackendInstance inner;
         private readonly ResourceDefect defect;
+        private readonly IBackendDiagnosticSink sink;
+        private bool disposed;
         private readonly System.Collections.Generic.Dictionary<string, IBackendResourceSlot> slots = new();
-        public Wrapped(IBackendInstance inner, ResourceDefect defect) { this.inner = inner; this.defect = defect; }
+        public Wrapped(IBackendInstance inner, ResourceDefect defect, IBackendDiagnosticSink sink) { this.inner = inner; this.defect = defect; this.sink = sink; }
+        public bool Disposed => disposed;
+        public IBackendDiagnosticSink Sink => sink;
         public void SetState(string key, string value) => inner.SetState(key, value);
         public string GetState(string key) => inner.GetState(key);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
         public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
-        public void Dispose() => inner.Dispose();
+        public void Dispose() { disposed = true; inner.Dispose(); }
         public IBackendResourceSlot ResourcesFor(string id)
         {
-            if (!slots.TryGetValue(id, out var slot)) { slot = new Slot(((IBackendResources)inner).ResourcesFor(id), defect); slots.Add(id, slot); }
+            if (!slots.TryGetValue(id, out var slot)) { slot = new Slot(((IBackendResources)inner).ResourcesFor(id), defect, this); slots.Add(id, slot); }
             return slot;
         }
     }
@@ -911,9 +916,10 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
     {
         private readonly IBackendResourceSlot inner;
         private readonly ResourceDefect defect;
+        private readonly Wrapped parent;
         private readonly int owner = Environment.CurrentManagedThreadId;
         private readonly System.Collections.Generic.HashSet<IBackendResourceTicket> issued = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
-        public Slot(IBackendResourceSlot inner, ResourceDefect defect) { this.inner = inner; this.defect = defect; }
+        public Slot(IBackendResourceSlot inner, ResourceDefect defect, Wrapped parent) { this.inner = inner; this.defect = defect; this.parent = parent; }
         public IDisposable Current { get { try { return inner.Current; } catch (ObjectDisposedException) when (defect == ResourceDefect.DisposedRead) { return null; } } }
         public string CurrentId => inner.CurrentId;
         public IBackendResourceTicket Begin(string id, string fallbackId) { var ticket = inner.Begin(id, fallbackId); issued.Add(ticket); return ticket; }
@@ -929,6 +935,7 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
         }
         public BackendResourceCompletion CompleteFailure(IBackendResourceTicket ticket, string cause)
         {
+            if (defect == ResourceDefect.SinkAfterDispose && parent.Disposed && parent.Sink != null) parent.Sink.Emit(new BackendDiagnostic("resource-fallback", "warning", null, "resource", "wrong"));
             var result = inner.CompleteFailure(ticket, cause);
             return defect == ResourceDefect.SinklessRetry && result.Diagnostic?.Code == "diagnostic-required" ? BackendResourceCompletion.Retry(ticket) : result;
         }
