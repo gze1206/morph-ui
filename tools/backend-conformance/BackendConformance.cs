@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Microsoft.FSharp.Collections;
 using Morph.Core;
@@ -79,7 +80,9 @@ public static class BackendConformance
     private sealed class Lease : IDisposable
     {
         public int Releases;
-        public void Dispose() { Releases++; }
+        public Action Callback;
+        public bool Throw;
+        public void Dispose() { Releases++; Callback?.Invoke(); if (Throw) throw new InvalidOperationException("lease callback failed"); }
     }
     private sealed class ForgedResourceTicket : IBackendResourceTicket
     {
@@ -362,7 +365,23 @@ public static class BackendConformance
                     for (var index = 0; index < expectedCodes.GetArrayLength(); index++)
                     {
                         var warning = resourceSink.Seen[index];
-                        Require(warning.Code == expectedCodes[index].GetString() && warning.Severity == "warning" && warning.Field == "resource" && warning.Cause == item.GetProperty("fallbackId").GetString(), "Resource warning differs: " + Id(item));
+                        Require(warning.Code == expectedCodes[index].GetString() && warning.Severity == "warning" && warning.Field == "resource" && warning.Cause == item.GetProperty("emittedCauses")[index].GetString(), "Resource warning differs: " + Id(item));
+                    }
+                    var primaryCause = item.GetProperty("primaryCause").GetString();
+                    var preserved = (result.Diagnostic?.Cause?.Contains(primaryCause) ?? false) || (resourceSink?.Seen.Any(value => value.Cause != null && value.Cause.Contains(primaryCause)) ?? false);
+                    Require(preserved == item.GetProperty("primaryCausePreserved").GetBoolean(), "Resource primary cause observation differs: " + Id(item));
+                    if (result.Outcome == BackendResourceOutcome.Retry)
+                    {
+                        var retryLease = new Lease();
+                        var completed = slot.CompleteSuccess(result.Ticket, retryLease);
+                        Require(completed.Outcome == BackendResourceOutcome.Applied && completed.Diagnostic == null && ReferenceEquals(slot.Current, retryLease) && slot.CurrentId == item.GetProperty("fallbackId").GetString() && retryLease.Releases == 0, "Retry resource success differs: " + Id(item));
+                        var failedPrimary = slot.Begin(item.GetProperty("primaryId").GetString(), item.GetProperty("fallbackId").GetString());
+                        var secondRetry = slot.CompleteFailure(failedPrimary, item.GetProperty("primaryCause").GetString());
+                        Require(secondRetry.Outcome == BackendResourceOutcome.Retry && secondRetry.Ticket != null, "Second resource fallback request differs: " + Id(item));
+                        var failedRetry = slot.CompleteFailure(secondRetry.Ticket, "fallback missing");
+                        Require(failedRetry.Outcome == BackendResourceOutcome.Rejected && failedRetry.Ticket == null && failedRetry.Diagnostic != null && failedRetry.Diagnostic.Code == "resource-failed" && failedRetry.Diagnostic.Field == "resource" && failedRetry.Diagnostic.Cause == "fallback missing" && ReferenceEquals(slot.Current, retryLease) && resourceSink.Seen.Count == expectedCodes.GetArrayLength() * 2, "Retry resource failure differs: " + Id(item));
+                        resourceInstance.Dispose();
+                        Require(retryLease.Releases == 1, "Retry resource lease was not released: " + Id(item));
                     }
                 }
                 diagnostics++;
@@ -412,6 +431,7 @@ public static class BackendConformance
                 Require(lateSuccess.Outcome == BackendResourceOutcome.Ignored && lateLease.Releases == 1 && lateSink.Seen.Count == 0, "Late resource success after disposal differs.");
             }
         }
+        if (profile.Resource) VerifyResourceCallbacks(profile);
         if (profile.Diagnostics)
         {
             var diagnosticBackend = (IBackendWithDiagnostics)profile.Backend;
@@ -501,6 +521,87 @@ public static class BackendConformance
         }
         return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly(), resourceCases);
     }
+    private static void VerifyResourceCallbacks(BackendProfile profile)
+    {
+        // A failed release leaves neither lease active and does not invoke release twice.
+        using (var instance = Create(profile, new[] { BackendCapabilities.Resource }))
+        {
+            var slot = ((IBackendResources)instance).ResourcesFor("release");
+            var blocked = false;
+            var oldLease = new Lease { Throw = true, Callback = () => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { blocked = true; } } };
+            Require(slot.CompleteSuccess(slot.Begin("old", null), oldLease).Outcome == BackendResourceOutcome.Applied, "Resource callback setup failed.");
+            var next = new Lease();
+            var failed = false;
+            try { slot.CompleteSuccess(slot.Begin("new", null), next); }
+            catch (InvalidOperationException error) when (error.Message.Contains("lease callback failed")) { failed = true; }
+            Require(failed && blocked && oldLease.Releases == 1 && next.Releases == 1 && slot.Current == null, "Resource release exception was swallowed.");
+        }
+        // Begin invalidates the old request before invoking cancellation callbacks.
+        using (var instance = Create(profile, new[] { BackendCapabilities.Resource }))
+        {
+            var slot = ((IBackendResources)instance).ResourcesFor("cancel-callback");
+            var active = new Lease();
+            Require(slot.CompleteSuccess(slot.Begin("active", null), active).Outcome == BackendResourceOutcome.Applied, "Cancellation callback setup failed.");
+            var pending = slot.Begin("pending", null);
+            var blocked = false;
+            using var registration = pending.Cancellation.Register(() => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { blocked = true; } throw new InvalidOperationException("cancel callback failed"); });
+            var failed = false;
+            try { slot.Begin("replacement", null); }
+            catch (AggregateException error) when (error.Flatten().InnerExceptions.Any(e => e.Message.Contains("cancel callback failed"))) { failed = true; }
+            Require(failed && blocked && pending.Cancellation.IsCancellationRequested && slot.Cancel().Outcome == BackendResourceOutcome.Ignored && ReferenceEquals(slot.Current, active) && active.Releases == 0, "Cancellation callback exception was swallowed.");
+            var next = new Lease();
+            Require(slot.CompleteSuccess(slot.Begin("recovered", null), next).Outcome == BackendResourceOutcome.Applied && active.Releases == 1 && ReferenceEquals(slot.Current, next), "Resource slot did not recover after cancellation failure.");
+        }
+        // Failed cleanup across different slots is aggregated; the candidate document is not committed.
+        using (var instance = Create(profile, new[] { BackendCapabilities.Resource }))
+        {
+            var resources = (IBackendResources)instance;
+            var pendingSlot = resources.ResourcesFor("pending-callback");
+            var releaseSlot = resources.ResourcesFor("release-callback");
+            var pending = pendingSlot.Begin("pending", null);
+            var cancelBlocked = false;
+            using var registration = pending.Cancellation.Register(() => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { cancelBlocked = true; } throw new InvalidOperationException("cancel callback failed"); });
+            var releaseBlocked = false;
+            var lease = new Lease { Throw = true, Callback = () => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { releaseBlocked = true; } } };
+            Require(releaseSlot.CompleteSuccess(releaseSlot.Begin("active", null), lease).Outcome == BackendResourceOutcome.Applied, "Replacement callback setup failed.");
+            var before = new RenderSink(); instance.SubmitFrame(before);
+            var nextDocument = profile.CreateDocument(); nextDocument.root.id += "-next";
+            var failed = false;
+            try { instance.TryReplace(nextDocument, out _); }
+            catch (AggregateException error)
+            {
+                var causes = error.Flatten().InnerExceptions;
+                failed = causes.Any(e => e.Message.Contains("cancel callback failed")) && causes.Any(e => e.Message.Contains("lease callback failed"));
+            }
+            var after = new RenderSink(); instance.SubmitFrame(after);
+            Require(failed && cancelBlocked && releaseBlocked && pending.Cancellation.IsCancellationRequested && lease.Releases == 1 && before.Commands.Length > 0 && after.Commands.Length > 0 && before.Commands[0].NodeId == after.Commands[0].NodeId, "Resource replacement callback failure differs.");
+        }
+        // Disposal still marks the instance closed and late owned success is released.
+        {
+            var instance = Create(profile, new[] { BackendCapabilities.Resource });
+            var resources = (IBackendResources)instance;
+            var pendingSlot = resources.ResourcesFor("pending-dispose");
+            var releaseSlot = resources.ResourcesFor("release-dispose");
+            var pending = pendingSlot.Begin("pending", null);
+            var cancelBlocked = false;
+            using var registration = pending.Cancellation.Register(() => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { cancelBlocked = true; } throw new InvalidOperationException("cancel callback failed"); });
+            var releaseBlocked = false;
+            var lease = new Lease { Throw = true, Callback = () => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { releaseBlocked = true; } } };
+            Require(releaseSlot.CompleteSuccess(releaseSlot.Begin("active", null), lease).Outcome == BackendResourceOutcome.Applied, "Disposal callback setup failed.");
+            var failed = false;
+            try { instance.Dispose(); }
+            catch (AggregateException error)
+            {
+                var causes = error.Flatten().InnerExceptions;
+                failed = causes.Any(e => e.Message.Contains("cancel callback failed")) && causes.Any(e => e.Message.Contains("lease callback failed"));
+            }
+            var closed = false;
+            try { instance.GetState("closed"); } catch (ObjectDisposedException) { closed = true; }
+            var late = new Lease();
+            Require(failed && closed && cancelBlocked && releaseBlocked && pending.Cancellation.IsCancellationRequested && lease.Releases == 1 && pendingSlot.CompleteSuccess(pending, late).Outcome == BackendResourceOutcome.Ignored && late.Releases == 1, "Resource disposal callback failure differs.");
+            instance.Dispose();
+        }
+    }
     private static int VerifyResourceFixture(BackendProfile profile, string fixtureDirectory)
     {
         using var fixture = Fixture(fixtureDirectory, "backend-resource-lifecycle.json");
@@ -574,6 +675,10 @@ public static class BackendConformance
             var active = new Lease();
             Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Applied && ReferenceEquals(slot.Current, active) && slot.CurrentId == "first" && ReferenceEquals(alias.Current, active) && alias.CurrentId == "first", "Resource application differs.");
             Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Ignored && active.Releases == 0, "Duplicate active lease was released.");
+            var secondTicket = slot.Begin("same-generation", null);
+            var secondLease = new Lease();
+            Require(slot.CompleteSuccess(secondTicket, secondLease).Outcome == BackendResourceOutcome.Applied && active.Releases == 1 && secondLease.Releases == 0 && ReferenceEquals(slot.Current, secondLease) && slot.CurrentId == "same-generation", "Active resource replacement did not release previous lease.");
+            active = secondLease;
             var pending = alias.Begin("pending", null);
             Require(!otherTicket.Cancellation.IsCancellationRequested, "Resource slots are not independent.");
             var foreign = new Lease();
@@ -583,6 +688,14 @@ public static class BackendConformance
                 try { other.CompleteSuccess(invalid, foreign); } catch (ArgumentException) { rejected = true; }
                 Require(rejected && foreign.Releases == 0, "Invalid resource ticket transferred ownership.");
             }
+            using (var separateInstance = Create(profile, new[] { BackendCapabilities.Resource }))
+            {
+                var separateSlot = ((IBackendResources)separateInstance).ResourcesFor("separate");
+                var separateTicket = separateSlot.Begin("separate", null);
+                var rejected = false;
+                try { slot.CompleteSuccess(separateTicket, foreign); } catch (ArgumentException) { rejected = true; }
+                Require(rejected && foreign.Releases == 0, "Cross-instance resource ticket transferred ownership.");
+            }
             var otherLease = new Lease();
             Require(other.CompleteSuccess(otherTicket, otherLease).Outcome == BackendResourceOutcome.Applied, "Independent resource slot failed.");
             Require(!instance.TryReplace(null, out diagnostic) && diagnostic != null && diagnostic.Code == "invalid-document" && !pending.Cancellation.IsCancellationRequested && ReferenceEquals(slot.Current, active), "Rejected replacement changed resources.");
@@ -590,6 +703,11 @@ public static class BackendConformance
             var late = new Lease();
             Require(slot.CompleteSuccess(pending, late).Outcome == BackendResourceOutcome.Ignored && late.Releases == 1 && slot.CompleteSuccess(pending, late).Outcome == BackendResourceOutcome.Ignored && late.Releases == 1, "Late resource release differs.");
             Require(slot.CompleteFailure(pending, "late").Outcome == BackendResourceOutcome.Ignored && slot.CompleteCancelled(pending).Outcome == BackendResourceOutcome.Ignored, "Stale resource completion was not ignored.");
+            var reusedTicket = slot.Begin("reused", null);
+            var reusedRejected = false;
+            try { slot.CompleteSuccess(reusedTicket, late); } catch (ArgumentException) { reusedRejected = true; }
+            Require(reusedRejected && late.Releases == 1, "Released resource lease was accepted.");
+            Require(slot.Cancel().Outcome == BackendResourceOutcome.Rejected, "Rejected resource lease changed the pending request.");
             var cancelled = slot.Begin("cancel", null);
             var cancellation = slot.Cancel();
             Require(cancellation.Outcome == BackendResourceOutcome.Rejected && cancellation.Diagnostic != null && cancellation.Diagnostic.Code == "resource-cancelled" && cancelled.Cancellation.IsCancellationRequested, "Resource cancellation differs.");

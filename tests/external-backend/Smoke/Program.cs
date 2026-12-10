@@ -953,14 +953,14 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
         public BackendResourceCompletion Cancel() => inner.Cancel();
         public BackendResourceCompletion CompleteSuccess(IBackendResourceTicket ticket, IDisposable lease)
         {
-            if (defect == ResourceDefect.ReplacementLeak && ticket?.Id == "same-generation") { overrideCurrent = lease; overrideId = ticket.Id; return BackendResourceCompletion.Applied(); }
+            if (defect == ResourceDefect.ReplacementLeak && ticket != null && inner.Current != null && !ReferenceEquals(inner.Current, lease) && !ticket.Cancellation.IsCancellationRequested) { overrideCurrent = lease; overrideId = ticket.Id; return BackendResourceCompletion.Applied(); }
             if (defect == ResourceDefect.RetrySuccess && ticket != null && retries.Contains(ticket)) return BackendResourceCompletion.Ignored();
             if (defect == ResourceDefect.ForeignTicket && (ticket == null || !issued.Contains(ticket))) return BackendResourceCompletion.Ignored();
             if (defect == ResourceDefect.WrongThread && Environment.CurrentManagedThreadId != owner) return BackendResourceCompletion.Applied();
             if (defect == ResourceDefect.LateLeak && ticket != null && ticket.Cancellation.IsCancellationRequested) return BackendResourceCompletion.Ignored();
             BackendResourceCompletion result;
             try { result = inner.CompleteSuccess(ticket, lease); }
-            catch (InvalidOperationException) when (defect == ResourceDefect.SwallowRelease) { return BackendResourceCompletion.Applied(); }
+            catch (InvalidOperationException error) when (defect == ResourceDefect.SwallowRelease && error.Message.Contains("lease callback failed")) { return BackendResourceCompletion.Applied(); }
             if (defect == ResourceDefect.DuplicateRelease && result.Outcome == BackendResourceOutcome.Ignored && !ticket.Cancellation.IsCancellationRequested) lease.Dispose();
             return result;
         }
