@@ -8,6 +8,14 @@ var doc = new Document {
     root = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 50 }, children = FSharpList<Node>.Empty }
 };
 IBackend backend = new ExternalBackend.Backend();
+// GH-46 AC-11: public memory adapter is consumed through both language packages.
+foreach (var memory in new[] { CSharpConsumer.Consumer.CreateMemoryBackend(), FSharpConsumer.Consumer.createMemoryBackend() })
+{
+    if (CSharpConsumer.Consumer.Observe(memory, doc) != "7") throw new InvalidOperationException("C# memory consumer failed.");
+    if (FSharpConsumer.Consumer.observe(memory, doc) != "11") throw new InvalidOperationException("F# memory consumer failed.");
+    if (FSharpConsumer.Consumer.observeDiagnostics(memory, doc) != "invalid-document") throw new InvalidOperationException("Memory diagnostic consumer failed.");
+}
+
 if (!CSharpConsumer.Consumer.ObserveRenderValues() || !FSharpConsumer.Consumer.observeRenderValues()) throw new InvalidOperationException("Render value consumers failed.");
 // GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
@@ -243,6 +251,14 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     }
     if (CSharpConsumer.Consumer.ObserveInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("C# input consumer failed.");
     if (FSharpConsumer.Consumer.observeInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("F# input consumer failed.");
+    var memoryButton = new Node { id = "button", kind = "button", text = "", layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
+    var memoryPanel = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = ListModule.OfSeq(new[] { memoryButton }) };
+    var memoryInputDoc = new Document { version = 1, name = "memory-input", viewport = new Viewport { width = 100, height = 80 }, root = memoryPanel };
+    foreach (var memory in new[] { CSharpConsumer.Consumer.CreateMemoryBackend(), FSharpConsumer.Consumer.createMemoryBackend() })
+    {
+        if (CSharpConsumer.Consumer.ObserveInput(memory, memoryInputDoc) != "activate,activate") throw new InvalidOperationException("C# memory input consumer failed.");
+        if (FSharpConsumer.Consumer.observeInput(memory, memoryInputDoc) != "activate,activate") throw new InvalidOperationException("F# memory input consumer failed.");
+    }
     foreach (var missing in new[] { (BackendCapabilities.Pointer, false, true), (BackendCapabilities.KeyboardActivate, true, false) })
     {
         var limited = (IBackend)Activator.CreateInstance(inputBackendType, missing.Item2, missing.Item3);

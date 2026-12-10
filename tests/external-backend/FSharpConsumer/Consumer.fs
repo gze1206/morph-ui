@@ -3,6 +3,9 @@ namespace FSharpConsumer
 open Morph.Core.Backend
 
 module Consumer =
+    // GH-46 AC-11: instantiate the reference adapter from a package consumer.
+    let createMemoryBackend () : IBackend = InMemoryBackend() :> IBackend
+
     let observe (backend: IBackend) (document: Morph.Core.Document) =
         let mutable instance = Unchecked.defaultof<IBackendInstance>
         let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>

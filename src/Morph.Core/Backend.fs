@@ -269,6 +269,10 @@ module internal NodeIndex =
             for child in item.children do visit child
         visit document.root
         indices, nodes.ToArray()
+module internal PublicDiagnostics =
+    let ofService (value: ServiceDiagnostic) =
+        BackendDiagnostic(value.Code, value.Severity, value.NodeId, value.Field, value.Cause)
+
 type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink, ?pointerAvailable: bool, ?keyboardAvailable: bool) =
     let pointerAvailable = defaultArg pointerAvailable true
     let keyboardAvailable = defaultArg keyboardAvailable true
@@ -430,7 +434,9 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
                         try Diagnostics.report diagnosticSink.Value diagnostic
                         finally gate.Exit()
                     diagnostic
-                with error -> { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
+                with
+                | :? OutOfMemoryException -> reraise ()
+                | error -> { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
             lastDiagnostic <- Some reported
             Error reported
         | None ->
@@ -447,6 +453,18 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             Ok ()
     member this.Replace(document: Document) =
         match this.TryReplace(document) with Ok () -> true | Error _ -> false
+    interface IBackendInstance with
+        member this.SetState(key, value) = this.SetState(key, value)
+        member this.GetState(key) = this.GetState(key)
+        member this.SubmitFrame(sink) = this.SubmitFrame(sink)
+        member this.TryReplace(document, diagnostic) =
+            match this.TryReplace(document) with
+            | Ok () ->
+                diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+                true
+            | Error error ->
+                diagnostic <- PublicDiagnostics.ofService error
+                false
     interface IBackendInput with
         member _.Supports(capability) =
             check ()
@@ -508,7 +526,9 @@ type internal MemoryBackend(?renderAvailable: bool) =
             try
                 Diagnostics.report sink diagnostic
                 Error diagnostic
-            with error ->
+            with
+            | :? OutOfMemoryException -> reraise ()
+            | error ->
                 Error { diagnostic with Cause = diagnostic.Cause + "; diagnostic sink failed: " + error.Message }
         let error code field cause =
             fail { Code = code; Severity = "error"; NodeId = null; Field = field; Cause = cause }
@@ -545,3 +565,30 @@ type internal MemoryBackend(?renderAvailable: bool) =
         match this.TryCreate(document, Array.empty) with
         | Ok instance -> instance
         | Error diagnostic -> invalidArg "document" diagnostic.Code
+
+/// Reference backend for testing the public runtime contract.
+/// Its API is a candidate pending the first stable package baseline.
+[<Sealed>]
+type InMemoryBackend() =
+    let backend = MemoryBackend()
+    let create document required (sink: IBackendDiagnosticSink) =
+        let bridge =
+            if obj.ReferenceEquals(sink, null) then None
+            else Some { new IDiagnosticSink with
+                            member _.Emit(value) =
+                                sink.Emit(PublicDiagnostics.ofService value) }
+        backend.TryCreate(document, required, ?diagnosticSink = bridge)
+    interface IBackend with
+        member this.TryCreate(document, required, instance, diagnostic) =
+            (this :> IBackendWithDiagnostics).TryCreateWithDiagnostics(document, required, null, &instance, &diagnostic)
+    interface IBackendWithDiagnostics with
+        member _.TryCreateWithDiagnostics(document, required, sink, instance, diagnostic) =
+            match create document required sink with
+            | Ok memory ->
+                instance <- memory :> IBackendInstance
+                diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+                true
+            | Error error ->
+                instance <- Unchecked.defaultof<IBackendInstance>
+                diagnostic <- PublicDiagnostics.ofService error
+                false
