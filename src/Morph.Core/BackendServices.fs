@@ -79,8 +79,8 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
             | Error diagnostic -> Error diagnostic
             | Ok selected ->
                 match diagnosticSink with
-                | None -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font fallback requires a diagnostic sink." }
-                | Some sink when obj.ReferenceEquals(sink, null) -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font fallback requires a diagnostic sink." }
+                | None -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font failure: " + error.Cause + "; fallback: " + fallback + "; diagnostic sink required." }
+                | Some sink when obj.ReferenceEquals(sink, null) -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font failure: " + error.Cause + "; fallback: " + fallback + "; diagnostic sink required." }
                 | Some sink ->
                     try
                         guard.Enter()
@@ -91,7 +91,7 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
                         Ok selected
                     with
                     | :? OutOfMemoryException -> reraise ()
-                    | error -> Error { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = error.Message }
+                    | sinkError -> Error { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font failure: " + error.Cause + "; fallback: " + fallback + "; diagnostic sink failed: " + sinkError.Message }
         | result, _ -> result
     let measure selected text =
         try
@@ -249,8 +249,8 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
                 match fallback with
                 | Some id ->
                     match diagnosticSink with
-                    | None -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource fallback requires a diagnostic sink." }
-                    | Some sink when obj.ReferenceEquals(sink, null) -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource fallback requires a diagnostic sink." }
+                    | None -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource failure: " + cause + "; fallback: " + id + "; diagnostic sink required." }
+                    | Some sink when obj.ReferenceEquals(sink, null) -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource failure: " + cause + "; fallback: " + id + "; diagnostic sink required." }
                     | Some sink ->
                         try
                             gate.Enter()
@@ -259,7 +259,7 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
                             ResourceRetry (start id None)
                         with
                         | :? OutOfMemoryException -> reraise ()
-                        | error -> ResourceRejected { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = error.Message }
+                        | sinkError -> ResourceRejected { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource failure: " + cause + "; fallback: " + id + "; diagnostic sink failed: " + sinkError.Message }
                 | None -> ResourceRejected { Code = "resource-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = cause }
             | ResourceCancelled ->
                 ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
