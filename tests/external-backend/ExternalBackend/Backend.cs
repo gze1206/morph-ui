@@ -9,7 +9,7 @@ using Morph.Core.Backend;
 
 namespace ExternalBackend {
 // A deliberately limited independent backend for one unstyled panel.
-public sealed class Backend : IBackend
+public sealed class Backend : IBackendWithDiagnostics
 {
     private readonly bool renderAvailable;
     public Backend() : this(true) { }
@@ -62,6 +62,21 @@ public sealed class Backend : IBackend
         instance = new Instance(command);
         return true;
     }
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        if (TryCreate(document, required, out instance, out diagnostic))
+        {
+            ((Instance)instance).SetDiagnosticSink(sink);
+            return true;
+        }
+        if (sink != null)
+        {
+            try { sink.Emit(diagnostic); }
+            catch (Exception error) when (!(error is OutOfMemoryException))
+            { diagnostic = new BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message); }
+        }
+        return false;
+    }
     private sealed class Instance : IBackendInstance
     {
         private readonly Dictionary<string, string> state = new Dictionary<string, string>();
@@ -69,14 +84,84 @@ public sealed class Backend : IBackend
         private bool disposed;
         private readonly int owner = Environment.CurrentManagedThreadId;
         private bool busy;
+        private IBackendDiagnosticSink diagnosticSink;
+        internal void SetDiagnosticSink(IBackendDiagnosticSink sink) { diagnosticSink = sink; }
+        private BackendDiagnostic Report(BackendDiagnostic diagnostic)
+        {
+            if (diagnosticSink == null) return diagnostic;
+            busy = true;
+            try { diagnosticSink.Emit(diagnostic); return diagnostic; }
+            catch (Exception error) when (!(error is OutOfMemoryException))
+            { return new BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message); }
+            finally { busy = false; }
+        }
+        // The conformance host invokes this when a resource request completes.
+        internal string TryCompleteResourceFallback(string primaryCause, string fallbackId, bool stale, Action startFallback, out BackendDiagnostic diagnostic)
+        {
+            Check();
+            diagnostic = null;
+            if (stale) return "ignored";
+            string context = "Resource failure: " + primaryCause + "; fallback: " + fallbackId;
+            busy = true;
+            try
+            {
+                if (diagnosticSink == null)
+                {
+                    diagnostic = new BackendDiagnostic("diagnostic-required", "error", null, "resource", context + "; diagnostic sink required.");
+                    return diagnostic.Code;
+                }
+                try { diagnosticSink.Emit(new BackendDiagnostic("resource-fallback", "warning", null, "resource", fallbackId)); }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    diagnostic = new BackendDiagnostic("diagnostic-sink-failed", "error", null, "resource", context + "; diagnostic sink failed: " + error.Message);
+                    return diagnostic.Code;
+                }
+                startFallback();
+                return "retry";
+            }
+            finally { busy = false; }
+        }
+        // The conformance host supplies a primary failure and a ready fallback.
+        internal bool TryPrepareFontFallback(string primaryCause, string fallbackId, Action measure, out BackendDiagnostic diagnostic)
+        {
+            Check();
+            diagnostic = null;
+            string context = "Font failure: " + primaryCause + "; fallback: " + fallbackId;
+            busy = true;
+            try
+            {
+                if (diagnosticSink == null)
+                {
+                    diagnostic = new BackendDiagnostic("diagnostic-required", "error", null, "font", context + "; diagnostic sink required.");
+                    return false;
+                }
+                try
+                {
+                    diagnosticSink.Emit(new BackendDiagnostic("font-unavailable", "warning", null, "font", primaryCause));
+                    diagnosticSink.Emit(new BackendDiagnostic("font-fallback", "warning", null, "font", fallbackId));
+                }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    diagnostic = new BackendDiagnostic("diagnostic-sink-failed", "error", null, "font", context + "; diagnostic sink failed: " + error.Message);
+                    return false;
+                }
+                try { measure(); return true; }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    diagnostic = new BackendDiagnostic("text-measure-failed", "error", null, "text", error.Message);
+                    return false;
+                }
+            }
+            finally { busy = false; }
+        }
         internal Instance(BackendRenderCommand command) { this.command = command; }
         private void Check() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) throw new ObjectDisposedException("Instance"); }
         public void SetState(string key, string value) { Check(); state[key] = value; }
         public string GetState(string key) { Check(); return state.TryGetValue(key, out var value) ? value : null; }
         public void SubmitFrame(IBackendRenderSink sink) { Check(); busy = true; try { sink.Submit(new[] { command }); } finally { busy = false; } }
-        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { Check(); if (!Validate(document, out var next, out diagnostic)) return false; command = next; return true; }
-        public bool TryClickAt(double x, double y, out BackendEvent value, out BackendDiagnostic diagnostic) { Check(); value = default; diagnostic = Unsupported("pointer"); return false; }
-        public bool TryKeyDown(string key, out BackendEvent value, out BackendDiagnostic diagnostic) { Check(); value = default; diagnostic = Unsupported("keyboard"); return false; }
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { Check(); if (!Validate(document, out var next, out diagnostic)) { diagnostic = Report(diagnostic); return false; } command = next; return true; }
+        public bool TryClickAt(double x, double y, out BackendEvent value, out BackendDiagnostic diagnostic) { Check(); value = default; diagnostic = Report(Unsupported("pointer")); return false; }
+        public bool TryKeyDown(string key, out BackendEvent value, out BackendDiagnostic diagnostic) { Check(); value = default; diagnostic = Report(Unsupported("keyboard")); return false; }
         public void Dispose() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) return; disposed = true; state.Clear(); }
     }
 }

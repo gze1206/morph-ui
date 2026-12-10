@@ -1,0 +1,137 @@
+[
+  {
+    "id": "without-sink",
+    "sink": "none",
+    "expectedCode": "unsupported-version",
+    "field": "version",
+    "cause": "99",
+    "emitted": 0,
+    "operation": "create"
+  },
+  {
+    "id": "observed",
+    "sink": "observe",
+    "expectedCode": "unsupported-version",
+    "field": "version",
+    "cause": "99",
+    "emitted": 1,
+    "operation": "create"
+  },
+  {
+    "id": "sink-throws",
+    "sink": "throw",
+    "expectedCode": "unsupported-version",
+    "field": "version",
+    "cause": "sink failed",
+    "emitted": 1,
+    "operation": "create"
+  },
+  {
+    "id": "font-observed",
+    "operation": "font-fallback",
+    "sink": "observe",
+    "expectedCode": "ok",
+    "emittedCodes": [
+      "font-unavailable",
+      "font-fallback"
+    ],
+    "measured": 1,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
+  },
+  {
+    "id": "font-without-sink",
+    "operation": "font-fallback",
+    "sink": "none",
+    "expectedCode": "diagnostic-required",
+    "emittedCodes": [],
+    "measured": 0,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
+  },
+  {
+    "id": "font-first-warning-fails",
+    "operation": "font-fallback",
+    "sink": "throw-first",
+    "expectedCode": "diagnostic-sink-failed",
+    "emittedCodes": [
+      "font-unavailable"
+    ],
+    "measured": 0,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
+  },
+  {
+    "id": "font-second-warning-fails",
+    "operation": "font-fallback",
+    "sink": "throw-second",
+    "expectedCode": "diagnostic-sink-failed",
+    "emittedCodes": [
+      "font-unavailable",
+      "font-fallback"
+    ],
+    "measured": 0,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
+  },
+  {
+    "id": "resource-observed",
+    "sink": "observe",
+    "expectedCode": "retry",
+    "emittedCodes": [
+      "resource-fallback"
+    ],
+    "started": 1,
+    "stale": false,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  },
+  {
+    "id": "resource-without-sink",
+    "sink": "none",
+    "expectedCode": "diagnostic-required",
+    "emittedCodes": [],
+    "started": 0,
+    "stale": false,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  },
+  {
+    "id": "resource-warning-fails",
+    "sink": "throw-first",
+    "expectedCode": "diagnostic-sink-failed",
+    "emittedCodes": [
+      "resource-fallback"
+    ],
+    "started": 0,
+    "stale": false,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  },
+  {
+    "id": "resource-stale-failure",
+    "sink": "observe",
+    "expectedCode": "ignored",
+    "emittedCodes": [],
+    "started": 0,
+    "stale": true,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  }
+]

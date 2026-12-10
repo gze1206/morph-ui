@@ -68,7 +68,8 @@ let ``GH-46 AC-5 explicit fallback retains policy for measurement and drawing`` 
     host.SetFontStatus("primary", FontFailed "missing")
     host.SetFontStatus("fallback", FontPending)
     let policy = { FontId = "primary"; Scale = 1.5; WrapWidth = 80. }
-    let session = TextSession(host, policy, fallbackFontId = "fallback")
+    let sink = { new IDiagnosticSink with member _.Emit(_) = () }
+    let session = TextSession(host, policy, fallbackFontId = "fallback", diagnosticSink = sink)
     match session.Draw("hello") with
     | Error diagnostic -> Assert.Equal("font-pending", diagnostic.Code); Assert.Equal("fallback", diagnostic.Cause)
     | Ok () -> failwith "Pending fallback must not draw."
@@ -89,7 +90,8 @@ type internal TestLease() =
 [<Fact>]
 let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`` () =
     let doc = Morph.Core.UI.document "resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    use instance = MemoryBackend().Create(doc)
+    let sink = { new IDiagnosticSink with member _.Emit(_) = () }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
     let resources = instance.Resources
     let primary = resources.Begin("primary", fallbackId = "fallback")
     Assert.Equal("primary", primary.Id)
@@ -387,7 +389,8 @@ let ``GH-46 AC-6 producer cancellation signals token and idle cancellation is a 
 [<Fact>]
 let ``GH-46 AC-6 active fallback remains available until replacement`` () =
     let doc = Morph.Core.UI.document "resource-view" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    use instance = MemoryBackend().Create(doc)
+    let sink = { new IDiagnosticSink with member _.Emit(_) = () }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
     let resources = instance.Resources
     let primary = resources.Begin("primary", fallbackId = "fallback")
     let retry = match resources.Complete(primary, ResourceFailure "missing") with ResourceRetry ticket -> ticket | _ -> failwith "Expected fallback."
@@ -695,3 +698,253 @@ let ``GH-46 AC-17 tooltime replays independent capability cases`` () =
             Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
             let mutable expectedCause = Unchecked.defaultof<System.Text.Json.JsonElement>
             if testCase.TryGetProperty("cause", &expectedCause) then Assert.Equal(expectedCause.GetString(), diagnostic.Cause)
+
+[<Fact>]
+let ``GH-46 AC-16 font fallback without diagnostic sink is rejected`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
+    match session.Prepare("hello") with
+    | Error diagnostic -> Assert.Equal("diagnostic-required", diagnostic.Code); Assert.Equal("font", diagnostic.Field)
+    | Ok _ -> failwith "A fallback warning must not be silently lost."
+    Assert.Empty(host.Measurements)
+
+[<Fact>]
+let ``GH-46 AC-16 resource fallback without diagnostic sink is rejected`` () =
+    use resources = new ResourceSession(CallbackGate())
+    let ticket = resources.Begin("primary", fallbackId = "fallback")
+    match resources.Complete(ticket, ResourceFailure "missing") with
+    | ResourceRejected diagnostic -> Assert.Equal("diagnostic-required", diagnostic.Code); Assert.Equal("resource", diagnostic.Field)
+    | _ -> failwith "Resource fallback must not start without an observable warning."
+    Assert.Null(resources.CurrentId)
+
+[<Fact>]
+let ``GH-46 AC-16 public diagnostic sink is an optional backend interface`` () =
+    let assembly = typeof<IBackend>.Assembly
+    let sink = assembly.GetType("Morph.Core.Backend.IBackendDiagnosticSink")
+    let capability = assembly.GetType("Morph.Core.Backend.IBackendWithDiagnostics")
+    Assert.True(not (isNull sink), "The public diagnostic sink is missing.")
+    Assert.True(not (isNull capability), "The optional diagnostic backend interface is missing.")
+    Assert.False(capability.IsAssignableFrom(typeof<IBackend>), "The base backend must not require the optional interface.")
+
+[<Fact>]
+let ``GH-46 AC-16 diagnostic fixture reports failed creation`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
+    let doc = Morph.Core.UI.document "diagnostic-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    for testCase in fixture.RootElement.EnumerateArray() do
+        if testCase.GetProperty("operation").GetString() = "create" then
+            let mutable calls = 0
+            let mutable observed = None
+            let mode = testCase.GetProperty("sink").GetString()
+            let sink =
+                if mode = "none" then None
+                else Some { new IDiagnosticSink with member _.Emit(item) = calls <- calls + 1; observed <- Some item; if mode = "throw" then failwith "sink failed" }
+            match MemoryBackend().TryCreate({ doc with version = 99 }, [||], ?diagnosticSink = sink) with
+            | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Invalid version must fail."
+            | Error diagnostic ->
+                Assert.Equal(testCase.GetProperty("expectedCode").GetString(), diagnostic.Code)
+                Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+                Assert.Equal("error", diagnostic.Severity)
+                Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
+                Assert.Equal(testCase.GetProperty("emitted").GetInt32(), calls)
+                if calls > 0 then Assert.Equal("unsupported-version", observed.Value.Code)
+[<Fact>]
+let ``GH-46 AC-16 fallback warnings are ordered and reject callback reentry`` () =
+    let doc = Morph.Core.UI.document "warning-order" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let mutable current: MemoryInstance option = None
+    let mutable blocked = 0
+    let sink =
+        { new IDiagnosticSink with
+            member _.Emit(item) =
+                seen.Add(item)
+                try current.Value.GetState("score") |> ignore
+                with :? InvalidOperationException -> blocked <- blocked + 1 }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    current <- Some instance
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let text = instance.CreateTextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
+    text.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
+    let resource = instance.Resources
+    let ticket = resource.Begin("primary", fallbackId = "fallback")
+    let retry = match resource.Complete(ticket, ResourceFailure "missing") with ResourceRetry value -> value | _ -> failwith "Expected observed fallback."
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback"; "resource-fallback" |], seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+    Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
+    Assert.Equal(3, blocked)
+    (instance :> IDisposable).Dispose()
+    let late = new TestLease()
+    Assert.Equal(ResourceIgnored, resource.Complete(retry, ResourceSuccess late))
+    Assert.Equal(1, late.Releases)
+    Assert.Equal(3, seen.Count)
+
+[<Fact>]
+let ``GH-46 AC-16 sink failure stops font and resource fallback`` () =
+    let doc = Morph.Core.UI.document "sink-failure" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let mutable calls = 0
+    let sink = { new IDiagnosticSink with member _.Emit(_) = calls <- calls + 1; failwith "sink failed" }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let text = instance.CreateTextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
+    match text.Prepare("hello") with
+    | Error error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Equal("font", error.Field); Assert.Contains("missing", error.Cause); Assert.Contains("fallback", error.Cause)
+    | Ok _ -> failwith "A failed sink must stop fallback."
+    Assert.Empty(host.Measurements)
+    let resource = instance.Resources
+    let ticket = resource.Begin("primary", fallbackId = "fallback")
+    match resource.Complete(ticket, ResourceFailure "missing") with
+    | ResourceRejected error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Equal("resource", error.Field); Assert.Contains("missing", error.Cause); Assert.Contains("fallback", error.Cause)
+    | _ -> failwith "A failed sink must stop resource fallback."
+    Assert.Null(resource.CurrentId)
+    Assert.Equal(2, calls)
+
+[<Fact>]
+let ``GH-46 AC-16 one font fallback delivers multiple ordered warnings`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
+    session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback" |], seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+    Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
+
+[<Fact>]
+let ``GH-46 AC-16 second warning failure stops before measuring`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let seen = Collections.Generic.List<string>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item.Code); if item.Code = "font-fallback" then failwith "second failed" }
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
+    match session.Prepare("hello") with
+    | Error error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Contains("second failed", error.Cause)
+    | Ok _ -> failwith "A failed second warning must stop the operation."
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback" |], seen)
+    Assert.Empty(host.Measurements)
+
+[<Fact>]
+let ``GH-46 AC-16 resource completion rejects cross-thread callback`` () =
+    let mutable calls = 0
+    let sink = { new IDiagnosticSink with member _.Emit(_) = calls <- calls + 1 }
+    use resources = new ResourceSession(CallbackGate(), diagnosticSink = sink)
+    let ticket = resources.Begin("primary", fallbackId = "fallback")
+    let mutable rejected = false
+    let worker = Threading.Thread(Threading.ThreadStart(fun () ->
+        try resources.Complete(ticket, ResourceFailure "missing") |> ignore
+        with :? InvalidOperationException -> rejected <- true))
+    worker.Start()
+    worker.Join()
+    Assert.True(rejected)
+    Assert.Equal(0, calls)
+    match resources.Complete(ticket, ResourceFailure "missing") with
+    | ResourceRetry _ -> Assert.Equal(1, calls)
+    | _ -> failwith "Owner thread must still process the completion."
+
+[<Fact>]
+let ``GH-46 AC-16 diagnostic fixture replays observable font fallback`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if testCase.GetProperty("operation").GetString() = "font-fallback" then
+        let host = TextHost()
+        let primaryId = testCase.GetProperty("primaryId").GetString()
+        let primaryCause = testCase.GetProperty("primaryCause").GetString()
+        let fallbackId = testCase.GetProperty("fallbackId").GetString()
+        host.SetFontStatus(primaryId, FontFailed primaryCause)
+        host.SetFontStatus(fallbackId, FontReady)
+        let seen = Collections.Generic.List<ServiceDiagnostic>()
+        let mode = testCase.GetProperty("sink").GetString()
+        let sink =
+            if mode = "none" then None
+            else
+                Some { new IDiagnosticSink with
+                    member _.Emit(item) =
+                        seen.Add(item)
+                        if (mode = "throw-first" && seen.Count = 1) || (mode = "throw-second" && seen.Count = 2) then failwith "sink failed" }
+        let session = TextSession(host, { FontId = primaryId; Scale = 1.; WrapWidth = 40. }, fallbackFontId = fallbackId, ?diagnosticSink = sink)
+        let expected = testCase.GetProperty("expectedCode").GetString()
+        match session.Prepare(testCase.GetProperty("text").GetString()) with
+        | Ok _ -> Assert.Equal("ok", expected)
+        | Error diagnostic ->
+            Assert.Equal(expected, diagnostic.Code)
+            Assert.Equal("font", diagnostic.Field)
+            Assert.Equal("error", diagnostic.Severity)
+            Assert.Contains(primaryCause, diagnostic.Cause)
+            Assert.Contains(fallbackId, diagnostic.Cause)
+        Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+        Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
+        Assert.Equal(testCase.GetProperty("measured").GetInt32(), host.Measurements.Count)
+
+[<Fact>]
+let ``GH-46 AC-16 stale fallback failure and disposed text do not report`` () =
+    let document = Morph.Core.UI.document "late-diagnostic" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let mutable calls = 0
+    let sink = { new IDiagnosticSink with member _.Emit(_) = calls <- calls + 1 }
+    use instance = MemoryBackend().TryCreate(document, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let resource = instance.Resources
+    let ticket = resource.Begin("primary", fallbackId = "fallback")
+    Assert.True(instance.Replace(document))
+    Assert.Equal(ResourceIgnored, resource.Complete(ticket, ResourceFailure "late"))
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let text = instance.CreateTextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
+    (instance :> IDisposable).Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> text.Prepare("hello") |> ignore) |> ignore
+    Assert.Equal(0, calls)
+
+[<Fact>]
+let ``GH-46 AC-16 font fallback warnings repeat per preparation`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let seen = Collections.Generic.List<string>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item.Code) }
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
+    for _ in 1..2 do session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback"; "font-unavailable"; "font-fallback" |], seen)
+
+[<Fact>]
+let ``GH-46 AC-16 diagnostic fixture replays resource completion fallback`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if testCase.GetProperty("operation").GetString() = "resource-fallback" then
+        let seen = Collections.Generic.List<ServiceDiagnostic>()
+        let mode = testCase.GetProperty("sink").GetString()
+        let sink =
+            if mode = "none" then None
+            else
+                Some { new IDiagnosticSink with
+                    member _.Emit(item) =
+                        seen.Add(item)
+                        if mode = "throw-first" then failwith "sink failed" }
+        let document = Morph.Core.UI.document "resource-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+        use instance = MemoryBackend().TryCreate(document, [||], ?diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+        let resource = instance.Resources
+        let fallbackId = testCase.GetProperty("fallbackId").GetString()
+        let primaryCause = testCase.GetProperty("primaryCause").GetString()
+        let ticket = resource.Begin(testCase.GetProperty("primaryId").GetString(), fallbackId = fallbackId)
+        if testCase.GetProperty("stale").GetBoolean() then Assert.True(instance.Replace(document))
+        let expected = testCase.GetProperty("expectedCode").GetString()
+        let mutable started = 0
+        match resource.Complete(ticket, ResourceFailure primaryCause) with
+        | ResourceRetry retry ->
+            Assert.Equal("retry", expected)
+            Assert.Equal(fallbackId, retry.Id)
+            started <- 1
+        | ResourceIgnored -> Assert.Equal("ignored", expected)
+        | ResourceRejected error ->
+            Assert.Equal(expected, error.Code)
+            Assert.Equal("error", error.Severity)
+            Assert.Equal("resource", error.Field)
+            Assert.Contains(primaryCause, error.Cause)
+            Assert.Contains(fallbackId, error.Cause)
+        | _ -> failwith "Unexpected resource completion."
+        Assert.Equal(testCase.GetProperty("started").GetInt32(), started)
+        Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+        Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))

@@ -8,8 +8,11 @@ var doc = new Document {
     root = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 50 }, children = FSharpList<Node>.Empty }
 };
 IBackend backend = new ExternalBackend.Backend();
+// GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
+if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
 if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOperationException("F# consumer failed.");
+if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
 if (backend.TryCreate(doc, new[] { BackendCapabilities.Pointer }, out _, out var diagnostic) || diagnostic.Field != "capability") throw new InvalidOperationException("Required capability was not rejected.");
 if (!backend.TryCreate(doc, new[] { BackendCapabilities.Render }, out var instance, out diagnostic)) throw new InvalidOperationException("Creation failed.");
 if (instance.TryClickAt(1, 1, out _, out diagnostic) || diagnostic.Field != "pointer") throw new InvalidOperationException("Unsupported input was not diagnosed.");
@@ -46,4 +49,116 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != testCase.GetProperty("field").GetString() || result.Severity != testCase.GetProperty("severity").GetString() || string.IsNullOrEmpty(result.Cause) || (testCase.TryGetProperty("cause", out var expectedCause) && result.Cause != expectedCause.GetString()))))
             throw new InvalidOperationException($"{testCase.GetProperty("id").GetString()}: expected {expected}, got {(ok ? "ok" : result.Code)}");
     }
+}
+
+// GH-46 AC-16: compare diagnostic observation with the in-memory fixture.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("operation").GetString() != "create") continue;
+        var mode = testCase.GetProperty("sink").GetString();
+        var observer = mode == "none" ? null : new DiagnosticObserver(mode == "throw");
+        var invalid = new Document { version = 99, name = doc.name, viewport = doc.viewport, root = doc.root };
+        var ok = diagnosticBackend.TryCreateWithDiagnostics(invalid, Array.Empty<BackendCapability>(), observer, out var candidate, out var result);
+        candidate?.Dispose();
+        var calls = observer?.Count ?? 0;
+        if (ok || result.Code != testCase.GetProperty("expectedCode").GetString() || result.Field != testCase.GetProperty("field").GetString() || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("cause").GetString()) || calls != testCase.GetProperty("emitted").GetInt32())
+            throw new InvalidOperationException($"Diagnostic fixture failed: {testCase.GetProperty("id").GetString()} ({result?.Code})");
+        if (calls > 0 && observer.Last.Code != "unsupported-version") throw new InvalidOperationException("Unexpected observed diagnostic.");
+    }
+}
+
+// GH-46 AC-16: replay observable fallback outcomes in the independent backend.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("operation").GetString() != "font-fallback") continue;
+        var mode = testCase.GetProperty("sink").GetString();
+        var observer = mode == "none" ? null : new DiagnosticObserver(false);
+        if (observer != null) observer.OnEmit = () => { if ((mode == "throw-first" && observer.Count == 1) || (mode == "throw-second" && observer.Count == 2)) throw new InvalidOperationException("sink failed"); };
+        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var fallbackInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        var method = fallbackInstance.GetType().GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
+        var measured = 0;
+        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), (Action)(() => measured++), null };
+        var ok = (bool)method.Invoke(fallbackInstance, invokeArgs);
+        fallbackInstance.Dispose();
+        var result = (BackendDiagnostic)invokeArgs[3];
+        var expected = testCase.GetProperty("expectedCode").GetString();
+        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))) || measured != testCase.GetProperty("measured").GetInt32())
+            throw new InvalidOperationException($"Font fixture failed: {testCase.GetProperty("id").GetString()}");
+        var expectedCodes = new System.Collections.Generic.List<string>();
+        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
+        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
+        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Font diagnostic severity differs.");
+        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Font diagnostic order differs.");
+    }
+}
+
+// GH-46 AC-16: replay the request-completion resource fallback contract.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("operation").GetString() != "resource-fallback") continue;
+        var mode = testCase.GetProperty("sink").GetString();
+        var observer = mode == "none" ? null : new DiagnosticObserver(false);
+        if (observer != null) observer.OnEmit = () => { if (mode == "throw-first") throw new InvalidOperationException("sink failed"); };
+        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var resourceInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        var method = resourceInstance.GetType().GetMethod("TryCompleteResourceFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (method == null) throw new InvalidOperationException("External backend must implement observable resource completion fallback.");
+        var started = 0;
+        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), testCase.GetProperty("stale").GetBoolean(), (Action)(() => started++), null };
+        var outcome = (string)method.Invoke(resourceInstance, invokeArgs);
+        resourceInstance.Dispose();
+        var result = (BackendDiagnostic)invokeArgs[4];
+        var expected = testCase.GetProperty("expectedCode").GetString();
+        if (outcome != expected || started != testCase.GetProperty("started").GetInt32() || ((expected != "retry" && expected != "ignored") && result == null) || (result != null && (result.Code != expected || result.Field != "resource" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))))
+            throw new InvalidOperationException($"Resource fixture failed: {testCase.GetProperty("id").GetString()}");
+        var expectedCodes = new System.Collections.Generic.List<string>();
+        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
+        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
+        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Resource diagnostic severity differs.");
+        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Resource diagnostic order differs.");
+    }
+}
+
+// GH-46 AC-16: callback reentry is rejected and replacement failures preserve state.
+{
+    var observer = new DiagnosticObserver(false);
+    if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var observedInstance, out var result)) throw new InvalidOperationException("Diagnostic creation failed.");
+    observedInstance.SetState("score", "old");
+    var wrongThreadRejected = false;
+    var otherThread = new System.Threading.Thread(() => { try { observedInstance.TryReplace(null, out _); } catch (InvalidOperationException) { wrongThreadRejected = true; } });
+    otherThread.Start();
+    otherThread.Join();
+    if (!wrongThreadRejected || observer.Count != 0) throw new InvalidOperationException("Cross-thread diagnostic callback was not rejected.");
+    var blocked = false;
+    observer.OnEmit = () => { try { observedInstance.GetState("score"); } catch (InvalidOperationException) { blocked = true; } };
+    if (observedInstance.TryReplace(null, out result) || result.Code != "invalid-document" || !blocked || observer.Count != 1 || observedInstance.GetState("score") != "old")
+        throw new InvalidOperationException("Replacement diagnostic reentry was not handled.");
+    observedInstance.Dispose();
+    if (observer.Count != 1) throw new InvalidOperationException("Sink was called after disposal.");
+}
+{
+    var observer = new DiagnosticObserver(true);
+    if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var observedInstance, out var result)) throw new InvalidOperationException("Diagnostic creation failed.");
+    observedInstance.SetState("score", "old");
+    if (observedInstance.TryReplace(null, out result) || result.Code != "invalid-document" || !result.Cause.Contains("sink failed") || observedInstance.GetState("score") != "old" || observer.Count != 1)
+        throw new InvalidOperationException("Sink failure lost the replacement diagnostic or changed state.");
+    observedInstance.Dispose();
+}
+
+sealed class DiagnosticObserver : IBackendDiagnosticSink
+{
+    private readonly bool shouldThrow;
+    public int Count;
+    public BackendDiagnostic Last;
+    public readonly System.Collections.Generic.List<string> Codes = new System.Collections.Generic.List<string>();
+    public readonly System.Collections.Generic.List<string> Severities = new System.Collections.Generic.List<string>();
+    public Action OnEmit;
+    public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }

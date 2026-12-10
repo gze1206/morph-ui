@@ -48,7 +48,7 @@ type internal PreparedText(owner: obj, policy: TextPolicy, text: string, size: T
     member _.Text = text
     member _.Size = size
 
-type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime) =
+type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string, ?lifetime: InstanceLifetime, ?diagnosticSink: IDiagnosticSink) =
     let identity = obj()
     let guard = match lifetime with Some value -> value | None -> InstanceLifetime(CallbackGate())
     let generation = guard.Generation
@@ -75,7 +75,23 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
     let readiness () =
         match status policy, fallbackFontId with
         | Error error, Some fallback when error.Code = "font-failed" && not (String.IsNullOrEmpty(fallback)) ->
-            status { policy with FontId = fallback }
+            match status { policy with FontId = fallback } with
+            | Error diagnostic -> Error diagnostic
+            | Ok selected ->
+                match diagnosticSink with
+                | None -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font failure: " + error.Cause + "; fallback: " + fallback + "; diagnostic sink required." }
+                | Some sink when obj.ReferenceEquals(sink, null) -> Error { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font failure: " + error.Cause + "; fallback: " + fallback + "; diagnostic sink required." }
+                | Some sink ->
+                    try
+                        guard.Enter()
+                        try
+                            sink.Emit({ Code = "font-unavailable"; Severity = "warning"; NodeId = null; Field = "font"; Cause = error.Cause })
+                            sink.Emit({ Code = "font-fallback"; Severity = "warning"; NodeId = null; Field = "font"; Cause = fallback })
+                        finally guard.Exit()
+                        Ok selected
+                    with
+                    | :? OutOfMemoryException -> reraise ()
+                    | sinkError -> Error { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "font"; Cause = "Font failure: " + error.Cause + "; fallback: " + fallback + "; diagnostic sink failed: " + sinkError.Message }
         | result, _ -> result
     let measure selected text =
         try
@@ -127,7 +143,7 @@ type internal ResourceResult = ResourceSuccess of IDisposable | ResourceFailure 
 
 type internal ResourceCompletion = ResourceApplied | ResourceRetry of ResourceTicket | ResourceRejected of ServiceDiagnostic | ResourceIgnored
 
-type internal ResourceSession(gate: CallbackGate) =
+type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSink) =
     let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
     let owner = obj()
     let mutable revision = 0L
@@ -231,7 +247,19 @@ type internal ResourceSession(gate: CallbackGate) =
                 ResourceApplied
             | ResourceFailure cause ->
                 match fallback with
-                | Some id -> ResourceRetry (start id None)
+                | Some id ->
+                    match diagnosticSink with
+                    | None -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource failure: " + cause + "; fallback: " + id + "; diagnostic sink required." }
+                    | Some sink when obj.ReferenceEquals(sink, null) -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource failure: " + cause + "; fallback: " + id + "; diagnostic sink required." }
+                    | Some sink ->
+                        try
+                            gate.Enter()
+                            try sink.Emit({ Code = "resource-fallback"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = id })
+                            finally gate.Exit()
+                            ResourceRetry (start id None)
+                        with
+                        | :? OutOfMemoryException -> reraise ()
+                        | sinkError -> ResourceRejected { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource failure: " + cause + "; fallback: " + id + "; diagnostic sink failed: " + sinkError.Message }
                 | None -> ResourceRejected { Code = "resource-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = cause }
             | ResourceCancelled ->
                 ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
