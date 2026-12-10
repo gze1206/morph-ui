@@ -115,7 +115,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         resourceInstance.Dispose();
         var result = (BackendDiagnostic)invokeArgs[4];
         var expected = testCase.GetProperty("expectedCode").GetString();
-        if (outcome != expected || started != testCase.GetProperty("started").GetInt32() || (result != null && (result.Code != expected || result.Field != "resource" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))))
+        if (outcome != expected || started != testCase.GetProperty("started").GetInt32() || ((expected != "retry" && expected != "ignored") && result == null) || (result != null && (result.Code != expected || result.Field != "resource" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))))
             throw new InvalidOperationException($"Resource fixture failed: {testCase.GetProperty("id").GetString()}");
         var expectedCodes = new System.Collections.Generic.List<string>();
         foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
