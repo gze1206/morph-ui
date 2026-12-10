@@ -615,6 +615,16 @@ let ``GH-46 AC-17 capability requirements have a versioned value type`` () =
     Assert.Equal(contract.MakeArrayType(), requirement)
 
 
+let private capabilityFixtureScope (testCase: System.Text.Json.JsonElement) =
+    let scope = testCase.GetProperty("scope").GetString()
+    Assert.True((scope = "runtime" || scope = "tool"), sprintf "Unknown capability fixture scope: %s" scope)
+    scope
+
+[<Fact>]
+let ``GH-46 AC-17 capability fixture rejects unknown scope`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse("{\"scope\":\"unexpected\"}")
+    Assert.ThrowsAny<Exception>(fun () -> capabilityFixtureScope fixture.RootElement |> ignore) |> ignore
+
 [<Fact>]
 let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
     let path = IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")
@@ -622,7 +632,7 @@ let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
     let document = Morph.Core.UI.document "fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     let backend = MemoryBackend()
     for testCase in fixture.RootElement.EnumerateArray() do
-      if not (testCase.GetProperty("id").GetString().StartsWith("tool-", StringComparison.Ordinal)) then
+      if capabilityFixtureScope testCase = "runtime" then
         let id = testCase.GetProperty("id").GetString()
         let requiredJson = testCase.GetProperty("required")
         let required =
@@ -666,7 +676,7 @@ let ``GH-46 AC-17 tooltime replays independent capability cases`` () =
     let document = Morph.Core.UI.document "tool-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
     for testCase in fixture.RootElement.EnumerateArray() do
-      if testCase.GetProperty("id").GetString().StartsWith("tool-", StringComparison.Ordinal) then
+      if capabilityFixtureScope testCase = "tool" then
         let id = testCase.GetProperty("id").GetString()
         let requiredJson = testCase.GetProperty("required")
         let required =

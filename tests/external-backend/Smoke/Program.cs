@@ -23,7 +23,9 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
-        if (testCase.TryGetProperty("scope", out var scope) && scope.GetString() == "tool") continue;
+        var scope = testCase.GetProperty("scope").GetString();
+        if (scope == "tool") continue;
+        if (scope != "runtime") throw new InvalidOperationException($"Unknown capability fixture scope: {scope}");
         var requiredJson = testCase.GetProperty("required");
         BackendCapability[] required = null;
         if (requiredJson.ValueKind != System.Text.Json.JsonValueKind.Null)

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Morph.Core;
 using Morph.Core.Backend;
 
+// Test-only access for the local Smoke fixture; this is not an extension mechanism.
 [assembly: InternalsVisibleTo("Smoke")]
 
 namespace ExternalBackend {
