@@ -244,6 +244,7 @@ test('GH-46 AC-10 Phaser surface owns image leases and guards resource callbacks
   const instance = created.instance;
   assert.equal(instance.render().diagnostic.code, 'resource-pending');
   const slot = instance.resourcesFor('art');
+  assert.equal(instance.resourcesFor('art'), slot);
   let releases = 0, blocked = false;
   const resource = { width: 4, height: 4 };
   const lease = { resource, release() { releases++; try { instance.dispose(); } catch (error) { blocked = /reentrant/.test(error.message); } } };
@@ -271,10 +272,16 @@ test('GH-46 AC-10 Phaser resource getters and release callbacks report unusual e
   const ticket = slot.begin('image');
   assert.equal(slot.complete(ticket, invalid).diagnostic.cause, 'Unprintable thrown value.');
   let blocked = false;
-  slot.complete(ticket, { kind: 'success', lease: { resource: {}, release() { try { instance.replace(document()); } catch (error) { blocked = /reentrant/.test(error.message); } throw null; } } });
+  assert.equal(slot.complete(ticket, { kind: 'success', lease: { resource: {}, release() { try { instance.replace(document()); } catch (error) { blocked = /reentrant/.test(error.message); } throw null; } } }).kind, 'applied');
   const result = instance.replace(document());
   assert.equal(result.diagnostic.code, 'resource-release-failed');
   assert.match(result.diagnostic.cause, /null/);
   assert.equal(blocked, true);
   instance.dispose();
+});
+
+test('GH-46 AC-10 Phaser consistently diagnoses non-boolean image options', () => {
+  const { scene } = host();
+  const result = createPhaserBackend(document(), { scene, images: null });
+  assert.equal(result.diagnostic.field, 'images');
 });
