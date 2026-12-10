@@ -208,6 +208,19 @@ test('GH-46 AC-10 Canvas diagnoses throwing capability iterators', () => {
   assert.equal(result.diagnostic.cause, 'null');
 });
 
+test('GH-46 AC-10 Canvas diagnoses revoked capability arrays and throwing options', () => {
+  const proxy = Proxy.revocable([], {}); proxy.revoke();
+  const revoked = createCanvasBackend(document(), { context: {}, required: proxy.proxy });
+  assert.equal(revoked.diagnostic.code, 'invalid-capabilities');
+  assert.equal(revoked.diagnostic.field, 'capability');
+  const options = { get required() { throw null; } };
+  const thrown = createCanvasBackend(document(), options);
+  assert.equal(thrown.diagnostic.code, 'invalid-host');
+  assert.equal(thrown.diagnostic.field, 'required');
+  assert.equal(thrown.diagnostic.cause, 'null');
+  assert.equal(createCanvasBackend(document(), null).diagnostic.field, 'options');
+});
+
 test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on rejection', () => {
   const { instance } = createCanvasBackend(document(), { context: {} });
   instance.setState('gold', '7');
