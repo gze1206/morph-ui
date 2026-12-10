@@ -286,6 +286,17 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         apply resources
         for slot in resourceSlots.Values do apply slot
         if failures.Count > 0 then raise (AggregateException(failures))
+    let reportInputFailure (diagnostic: BackendDiagnostic) =
+        try
+            if diagnosticSink.IsSome then
+                gate.Enter()
+                try
+                    Diagnostics.report diagnosticSink.Value { Code = diagnostic.Code; Severity = diagnostic.Severity; NodeId = diagnostic.NodeId; Field = diagnostic.Field; Cause = diagnostic.Cause }
+                finally gate.Exit()
+            diagnostic
+        with
+        | :? OutOfMemoryException -> reraise ()
+        | error -> BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message)
     member _.CreateTextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: string) =
         check ()
         TextSession(host, policy, ?fallbackFontId = fallbackFontId, lifetime = lifetime, ?diagnosticSink = diagnosticSink)
@@ -434,9 +445,10 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
                 i <- i + 1
             if not (obj.ReferenceEquals(diagnostic, null)) then
                 count <- 0
+                diagnostic <- reportInputFailure diagnostic
                 false
             elif events.Length < count then
-                diagnostic <- BackendDiagnostic("buffer-too-small", "error", null, "events", "Output buffer cannot hold all events.")
+                diagnostic <- reportInputFailure (BackendDiagnostic("buffer-too-small", "error", null, "events", "Output buffer cannot hold all events."))
                 false
             else
                 let mutable cursor = 0
