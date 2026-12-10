@@ -683,11 +683,11 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-capabilities.json', import.meta.url)));
   let count = 0;
   for (const testCase of fixture) {
-    // Canvas has no option to disable its base renderer; unavailable host validation is tested separately.
-    if (testCase.scope !== 'runtime' || testCase.renderAvailable === false) continue;
+    if (testCase.scope !== 'runtime') continue;
     count++;
     const source = testCase.documentInvalid ? null : document();
-    const result = createCanvasBackend(source, { context: {}, required: testCase.required });
+    const context = testCase.renderAvailable === false ? {} : { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {} };
+    const result = createCanvasBackend(source, { context, required: testCase.required });
     assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
     if (result.ok) result.instance.dispose();
     else {
@@ -748,4 +748,16 @@ test('GH-46 AC-17 text and image extension requirements follow configured servic
   assert.equal(incompatible.diagnostic.cause, 'ext.morph.image@2');
   assert.equal(createCanvasBackend(document(), { context: null, required: [] }).diagnostic.code, 'invalid-host');
   assert.equal(createCanvasBackend(document(), { context: {}, required: ['render'] }).diagnostic.code, 'invalid-capability-name');
+});
+
+test('GH-46 AC-17 checks the base renderer and handles throwing host accessors', () => {
+  const absent = createCanvasBackend(document(), { context: {}, required: [] });
+  assert.equal(absent.diagnostic.code, 'unsupported-capability');
+  assert.equal(absent.diagnostic.field, 'capability');
+  assert.equal(absent.diagnostic.cause, 'morph.render');
+  const context = { get save() { throw null; } };
+  const throwing = createCanvasBackend(document(), { context, required: [] });
+  assert.equal(throwing.diagnostic.code, 'invalid-host');
+  assert.equal(throwing.diagnostic.field, 'context');
+  assert.equal(throwing.diagnostic.cause, 'null');
 });
