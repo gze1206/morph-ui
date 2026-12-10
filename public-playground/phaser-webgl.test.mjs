@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { launchTestBrowser } from './browser-test-support.mjs';
 
 test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t => {
   const files = new Map([
@@ -20,9 +21,7 @@ test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t 
     try { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(await readFile(file)); } catch { res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  t.after(() => browser.close());
+  const browser = await launchTestBrowser(t, server, () => chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }));
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(`page: ${error.message}`));

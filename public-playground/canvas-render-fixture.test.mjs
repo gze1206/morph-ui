@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { launchTestBrowser } from './browser-test-support.mjs';
 
 test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
   const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-render.json', import.meta.url), 'utf8'));
@@ -20,9 +21,7 @@ test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
     catch { res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
+  const browser = await launchTestBrowser(t, server, () => chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined }));
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const observed = await page.evaluate(async cases => {
