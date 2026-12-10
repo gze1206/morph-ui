@@ -113,7 +113,17 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
 }
 
 // Experimental entry point; the host owns the Phaser scene.
-export function createPhaserBackend(document, { scene, required = [], text, images = false, surface, textureKey } = {}) {
+export function createPhaserBackend(document, options = {}) {
+  if (options == null) return failure('invalid-host', 'options', 'Options are required.');
+  let scene, required, text, images, surface, textureKey, field = 'scene';
+  try {
+    scene = options.scene;
+    field = 'required'; required = options.required; if (required === undefined) required = [];
+    field = 'text'; text = options.text;
+    field = 'images'; images = options.images; if (images === undefined) images = false;
+    field = 'surface'; surface = options.surface;
+    field = 'textureKey'; textureKey = options.textureKey;
+  } catch (error) { return failure('invalid-host', field, errorCause(error)); }
   if (typeof images !== 'boolean') return failure('invalid-host', 'images', 'Images option must be a boolean.');
   if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, images, surface, textureKey });
   if (text !== undefined) return failure('invalid-host', 'surface', 'Text requires an explicit Canvas surface.');
@@ -161,20 +171,30 @@ export function createPhaserBackend(document, { scene, required = [], text, imag
     catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; }
     return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
-  let disposed = false;
+  let disposed = false, busy = false;
+  const call = action => {
+    if (busy) throw new Error('Phaser instance does not support reentrant calls.');
+    if (disposed) throw new Error('Phaser instance is disposed.');
+    busy = true;
+    try { return action(); } finally { busy = false; }
+  };
   const instance = {
-    get document() { return core.document; },
-    setState(key, value) { return core.setState(key, value); },
-    getState(key) { return core.getState(key); },
-    replace(candidate) { return core.replace(candidate); },
-    render() { return core.render(); },
-    clickAt(x, y) { return core.clickAt(x, y); },
-    keyDown(key) { return core.keyDown(key); },
+    get document() { return call(() => core.document); },
+    setState(key, value) { return call(() => core.setState(key, value)); },
+    getState(key) { return call(() => core.getState(key)); },
+    replace(candidate) { return call(() => core.replace(candidate)); },
+    render() { return call(() => core.render()); },
+    clickAt(x, y) { return call(() => core.clickAt(x, y)); },
+    keyDown(key) { return call(() => core.keyDown(key)); },
     dispose() {
-      if (disposed) return;
-      core.dispose();
-      disposed = true;
-      graphics.destroy();
+      if (disposed && !busy) return;
+      return call(() => {
+        disposed = true;
+        const errors = [];
+        try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { errors.push(errorCause(error)); }
+        try { graphics.destroy(); } catch (error) { errors.push(errorCause(error)); }
+        return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : undefined;
+      });
     },
   };
   return { ok: true, instance };

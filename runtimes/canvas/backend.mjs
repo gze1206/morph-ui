@@ -7,7 +7,7 @@ const failure = (code, field, cause, nodeId = null) => ({
   diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
-const valueCause = value => { try { return String(value); } catch { return 'Unprintable thrown value.'; } };
+const valueCause = value => { try { return String(value); } catch { return 'Unprintable capability value.'; } };
 
 function validate(document, textEnabled, imagesEnabled) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -53,7 +53,15 @@ function snapshot(document, textEnabled, imagesEnabled) {
   return problem || { ok: true, document: copy };
 }
 
-export function createCanvasBackend(document, { context, required = [], text, images = false } = {}) {
+export function createCanvasBackend(document, options = {}) {
+  if (options == null) return failure('invalid-host', 'options', 'Options are required.');
+  let context, required, text, images, field = 'context';
+  try {
+    context = options.context;
+    field = 'required'; required = options.required; if (required === undefined) required = [];
+    field = 'text'; text = options.text;
+    field = 'images'; images = options.images; if (images === undefined) images = false;
+  } catch (error) { return failure('invalid-host', field, errorCause(error)); }
   if (typeof images !== 'boolean') return failure('invalid-host', 'images', 'Images option must be a boolean.');
   let textOptions = null;
   try {
@@ -69,7 +77,8 @@ export function createCanvasBackend(document, { context, required = [], text, im
   const candidate = snapshot(document, textOptions !== null, images);
   if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
-  if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
+  try { if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.'); }
+  catch (error) { return failure('invalid-capabilities', 'capability', errorCause(error)); }
   const supported = new Set(['render', 'pointer', 'keyboard.activate']);
   if (textOptions) supported.add('text');
   if (images) supported.add('image');

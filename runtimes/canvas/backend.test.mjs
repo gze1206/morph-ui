@@ -196,7 +196,7 @@ test('GH-46 AC-10 Canvas diagnoses an unprintable capability', () => {
   const result = createCanvasBackend(document(), { context: {}, required: [value] });
   assert.equal(result.diagnostic.code, 'unsupported-capability');
   assert.equal(result.diagnostic.field, 'capability');
-  assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
+  assert.equal(result.diagnostic.cause, 'Unprintable capability value.');
 });
 
 test('GH-46 AC-10 Canvas diagnoses throwing capability iterators', () => {

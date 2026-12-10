@@ -15,7 +15,7 @@ function host() {
 test('GH-46 AC-10 Phaser diagnoses an unprintable capability', () => {
   const result = createPhaserBackend(document(), { scene: host().scene, required: [Object.create(null)] });
   assert.equal(result.diagnostic.code, 'unsupported-capability');
-  assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
+  assert.equal(result.diagnostic.cause, 'Unprintable capability value.');
 });
 
 test('GH-46 AC-10 Phaser diagnoses throwing options and graphics disposal', () => {
