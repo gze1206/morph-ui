@@ -94,16 +94,21 @@ type IBackendInstance =
     abstract SubmitFrame: IBackendRenderSink -> unit
     abstract TryReplace: Document * outref<BackendDiagnostic> -> bool
 
+/// Known input kinds. The default value is not a supported input.
+type BackendInputKind =
+    | Pointer = 1
+    | KeyDown = 2
+
 /// An input item in document coordinates, or a keyboard key.
 [<Struct; IsReadOnly>]
 type BackendInput =
-    val Kind: int
+    val Kind: BackendInputKind
     val X: float
     val Y: float
     val Key: string
     private new(kind, x, y, key) = { Kind = kind; X = x; Y = y; Key = key }
-    static member Pointer(x, y) = BackendInput(1, x, y, null)
-    static member KeyDown(key) = BackendInput(2, 0., 0., key)
+    static member Pointer(x, y) = BackendInput(BackendInputKind.Pointer, x, y, null)
+    static member KeyDown(key) = BackendInput(BackendInputKind.KeyDown, 0., 0., key)
 
 /// Optional input capability. Buffers are caller-owned and borrowed for the call.
 type IBackendInput =

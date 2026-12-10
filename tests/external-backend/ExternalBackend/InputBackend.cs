@@ -58,7 +58,7 @@ public sealed class InputBackend : IBackend
         private bool Step(BackendInput input, ref string nextFocus, out BackendEvent value, out BackendDiagnostic error)
         {
             value = default; error = null;
-            if (input.Kind == 1)
+            if (input.Kind == BackendInputKind.Pointer)
             {
                 if (!Finite(input.X) || !Finite(input.Y)) { error = Error("invalid-input", "pointer", "Pointer coordinates must be finite."); return false; }
                 bool hit = input.X >= geometry.X && input.X < geometry.X + geometry.Width && input.Y >= geometry.Y && input.Y < geometry.Y + geometry.Height && input.X >= 0 && input.X < geometry.ViewWidth && input.Y >= 0 && input.Y < geometry.ViewHeight;
@@ -66,7 +66,7 @@ public sealed class InputBackend : IBackend
                 if (hit) value = new BackendEvent(geometry.ButtonId, geometry.Action);
                 return hit;
             }
-            if (input.Kind == 2)
+            if (input.Kind == BackendInputKind.KeyDown)
             {
                 if (input.Key != "Enter" && input.Key != " ") { error = Error("unsupported-key", "key", input.Key ?? "<null>"); return false; }
                 if (nextFocus == geometry.ButtonId) { value = new BackendEvent(geometry.ButtonId, geometry.Action); return true; }

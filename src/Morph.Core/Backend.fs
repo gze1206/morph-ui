@@ -195,7 +195,7 @@ module internal InputDispatch =
     let step (frame: FrameNode array) (focus: string) (item: BackendInput) =
         let empty = Unchecked.defaultof<BackendEvent>
         let noError = Unchecked.defaultof<BackendDiagnostic>
-        if item.Kind = 1 then
+        if item.Kind = BackendInputKind.Pointer then
             if not (Double.IsFinite(item.X)) || not (Double.IsFinite(item.Y)) then
                 struct (focus, false, empty, BackendDiagnostic("invalid-input", "error", null, "pointer", "Pointer coordinates must be finite."))
             else
@@ -211,7 +211,7 @@ module internal InputDispatch =
                         value <- BackendEvent(node.Id, node.Click)
                     i <- i - 1
                 struct ((if found then value.Id else null), found, value, noError)
-        elif item.Kind = 2 then
+        elif item.Kind = BackendInputKind.KeyDown then
             if item.Key <> "Enter" && item.Key <> " " then
                 struct (focus, false, empty, BackendDiagnostic("unsupported-key", "error", null, "key", if isNull item.Key then "<null>" else item.Key))
             else
