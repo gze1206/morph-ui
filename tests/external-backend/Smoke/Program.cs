@@ -382,6 +382,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         (new BackendProfile(new BadRenderBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Root frame or document snapshot differs"),
         (new BackendProfile(new BadInputBackend(), () => ConformanceDocument(true, false), true, true, false, false), "Input event differs: ordered-two"),
         (new BackendProfile(new BadDiagnosticBackend(), () => ConformanceDocument(false, false), false, false, true, false), "Diagnostic fixture differs: observed"),
+        (new BackendProfile(new BadReentrantBackend(), () => ConformanceDocument(false, false), false, false, true, false), "Diagnostic reentry or replacement differs"),
         (new BackendProfile(new BadReplacementBackend(), () => ConformanceDocument(false, false), false, false, false, true, item => item.GetProperty("expectedField").GetString()), "Rejected render replacement changed state: opaque-rgb"),
     })
     {
@@ -532,6 +533,44 @@ sealed class BadReplacementBackend : IBackend
             if (!ok && value != null) inner.SetState("conformance", "changed");
             return ok;
         }
+        public void Dispose() => inner.Dispose();
+    }
+}
+
+sealed class BadReentrantBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic) => inner.TryCreate(document, required, out instance, out diagnostic);
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var relay = sink == null ? null : new Relay(sink);
+        var ok = inner.TryCreateWithDiagnostics(document, required, relay, out var candidate, out diagnostic);
+        var wrapper = candidate == null ? null : new Instance(candidate);
+        if (relay != null) relay.Owner = wrapper;
+        instance = wrapper;
+        return ok;
+    }
+    private sealed class Relay : IBackendDiagnosticSink
+    {
+        private readonly IBackendDiagnosticSink sink;
+        public Instance Owner;
+        public Relay(IBackendDiagnosticSink value) { sink = value; }
+        public void Emit(BackendDiagnostic diagnostic)
+        {
+            if (Owner != null) Owner.Reporting = true;
+            try { sink.Emit(diagnostic); }
+            finally { if (Owner != null) Owner.Reporting = false; }
+        }
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public bool Reporting;
+        public Instance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) { if (!Reporting) inner.SetState(key, value); }
+        public string GetState(string key) => inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
         public void Dispose() => inner.Dispose();
     }
 }
