@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>disable</Nullable></PropertyGroup>
+  <ItemGroup Condition="'$(ContractVersion)' == ''"><ProjectReference Include="../../src/Morph.Core/Morph.Core.fsproj" /></ItemGroup>
+  <ItemGroup Condition="'$(ContractVersion)' != ''"><PackageReference Include="Morph.Core" Version="$(ContractVersion)" /></ItemGroup>
+</Project>

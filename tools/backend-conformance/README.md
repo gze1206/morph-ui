@@ -1,0 +1,34 @@
+# 백엔드 공통 적합성 검사기
+
+이 도구는 GH-46 AC-11의 .NET 검사기 후보이다. 저장소의 `tools/backend-conformance/Morph.Backend.Conformance.csproj`를 .NET 11 테스트 호스트가 참조하고, 독립 백엔드의 `IBackend`와 지원 범위를 전달해 공통 fixture를 재생한다. 현재 도구는 NuGet으로 배포하지 않으며 안정 런타임 API가 아니다. 백엔드 계약 패키지는 `net11.0`과 `netstandard2.1`을 대상으로 하지만 이 검사기 실행 호스트는 `net11.0`이다. 외부 호스트에서 다른 타깃 어셈블리의 실행 적합성을 이 도구만으로 입증하지 않는다.
+
+```csharp
+using Morph.Backend.Conformance;
+using Morph.Core.Backend;
+
+IBackend backend = CreateMyBackend();
+var profile = new BackendProfile(
+    Backend: backend,
+    CreateDocument: CreateFreshFixtureDocument,
+    Pointer: true,
+    Keyboard: true,
+    Diagnostics: true,
+    RenderFixtures: true,
+    UnsupportedRenderField: testCase => null,
+    AdditionalCapabilities: null);
+ConformanceReport report = BackendConformance.Run(profile, fixtureDirectory);
+Console.WriteLine($"입력 {report.InputCases}, 렌더 성공 {report.RenderAccepted}, 렌더 거부 {report.RenderRejected}");
+foreach (string reason in report.Skipped) Console.WriteLine(reason);
+```
+
+`fixtureDirectory`에는 저장소 `tests/fixtures`의 `backend-capabilities.json`, `backend-input.json`, `backend-diagnostics.json`, `backend-render.json`을 둔다. 호스트는 결과의 `Skipped`를 반드시 검토한다. 예외가 없다는 사실은 생략된 기능을 포함한 전체 적합성을 뜻하지 않는다. 검사는 해당 스레드에서 동기로 실행하고, 생성된 인스턴스와 임시 렌더 버퍼는 검사기가 처리한다.
+
+`CreateDocument`는 호출할 때마다 독립된 유효 UIL 문서를 반환한다. 입력 fixture를 실행하려면 viewport 100×80, 0,0에 100×80 root 패널과 0,0에 50×30 `button` 노드, 버튼 click 이벤트 `activate`를 제공한다. 구현이 허용하는 텍스트 등 다른 필드는 호스트가 채운다. 검사기는 생성 후 입력 문서를 변경해 스냅샷 격리를 확인하므로 같은 객체를 재사용하지 않는다.
+
+`Pointer`, `Keyboard`, `Diagnostics`는 실제 지원 여부다. 검사기는 포인터와 키의 각 필수 capability를 생성 시 요구해 선언이 맞는지 확인한다. 부분 가용성 fixture는 선언된 조합이 일치하는 경우 실행한다. 추가 capability는 `AdditionalCapabilities`에 이름과 양의 버전을 선언한다. 검사기는 선언한 버전의 수용과 다른 양수 버전의 거부를 확인하고, 공통의 미지원 이름과 충돌하는 음성 사례는 생략 사유로 기록한다. 추가 capability 검사 건수는 `AdditionalCapabilityCases`로 별도 보고한다. 선언하지 않은 실제 지원이나 다른 확장의 모든 동작은 이 검사만으로 판별할 수 없다.
+
+`RenderFixtures`는 공통 단일 패널 렌더 fixture를 수용할 수 있는지 나타낸다. `true`이면 `UnsupportedRenderField`가 각 fixture에 대해 null을 반환할 때 생성을 요구하고, 필드명을 반환할 때 해당 필드의 `unsupported-feature` 진단을 요구한다. 함수가 null이면 모든 사례의 생성을 기대한다. 콜백의 `JsonElement`는 검사 호출 중에만 유효하며 보관하려면 복사한다. `false`이면 모든 렌더 fixture를 생략하되 기본 문서의 첫 렌더 명령은 확인한다. 보고서는 렌더 성공과 거부 건수를 구분한다. 픽셀 합성, 실제 엔진 창, 호스트별 글리프는 검증하지 않는다.
+
+검사기는 런타임 capability·입력·생성 진단·렌더 fixture, 상태 격리, 문서 스냅샷, 잘못된 교체, 소유 스레드와 종료를 확인한다. 기본 렌더 부재 사례는 렌더 가용성을 바꾸는 생성 경로가 없어 생략한다. 툴타임 사례와 텍스트·리소스 fallback 사례는 별도 선택 계약이 없어 생략하며 생략 ID를 반환한다. 지원 선언이나 render 정책은 호스트가 제공하므로 적합성의 허용 범위는 결과와 함께 검토한다.
+
+`dotnet run --project tests/external-backend/Smoke/Smoke.csproj -c Release`는 저장소 소스를 참조해 예제를 실행한다. `tests/gh-46-external-consumers.test.mjs`는 임시 패키지의 인메모리, 독립 렌더 전용, 독립 입력 구현과 부분 입력·확장 capability 예제에 같은 검사기를 적용한다. 고의로 잘못된 생성 결과, 렌더 명령, 입력 이벤트, 진단 전달과 지원 선언을 검사기가 거부하는지도 확인한다.
