@@ -957,3 +957,9 @@ let ``GH-46 AC-4 input is an optional interface instead of a base requirement`` 
     let input = baseType.Assembly.GetType("Morph.Core.Backend.IBackendInput")
     Assert.True(not (isNull input), "The optional input interface is missing.")
     Assert.False(input.IsAssignableFrom(baseType), "Input must not be required of every instance.")
+
+[<Fact>]
+let ``GH-46 AC-4 memory instance exposes negotiated input`` () =
+    let document = Morph.Core.UI.document "optional-input" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(document)
+    Assert.True((box instance :? IBackendInput), "Memory instance must implement optional input.")
