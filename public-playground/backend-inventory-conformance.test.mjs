@@ -64,6 +64,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   assert.equal(await page.evaluate(() => window.failure), undefined);
   // GH-46 AC-6: replay shared ownership cases through public resource slots in Chromium.
   const resourceFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-resource-lifecycle.json', import.meta.url), 'utf8'));
+  const diagnosticFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-diagnostics.json', import.meta.url), 'utf8'));
   const resourceChecks = await page.evaluate(async scenarios => {
     const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
     const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
@@ -116,6 +117,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
     }
     return checks;
   }, resourceFixture);
+  assert.equal(resourceChecks.filter(item => item.scenario === 'diagnostic').length, diagnosticFixture.length * 2, 'both backends must replay diagnostic fixture');
   for (const check of resourceChecks) {
     if (check.scenario === 'missing-image') { assert.equal(check.code,'resource-invalid'); assert.equal(check.field,'image'); assert.equal(check.nodeId,'root'); continue; }
     if (check.scenario === 'fallback') { assert.equal(check.foreign,true); assert.equal(check.code,'diagnostic-required'); assert.equal(check.aggregate,true); assert.equal(check.callbacks,1); assert.equal(check.aborted,true); continue; }
