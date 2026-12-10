@@ -94,5 +94,62 @@
     "renderAvailable": false,
     "required": [],
     "expected": "unsupported-capability"
+  },
+  {
+    "id": "tool-empty",
+    "scope": "tool",
+    "target": "memory",
+    "required": [],
+    "expected": "ok"
+  },
+  {
+    "id": "tool-unknown-target",
+    "scope": "tool",
+    "target": "unknown",
+    "required": [],
+    "expected": "unsupported-target"
+  },
+  {
+    "id": "tool-render-is-not-supported",
+    "scope": "tool",
+    "target": "memory",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability"
+  },
+  {
+    "id": "tool-null-list",
+    "scope": "tool",
+    "target": "memory",
+    "required": null,
+    "expected": "invalid-capabilities"
+  },
+  {
+    "id": "tool-emit-v1",
+    "scope": "tool",
+    "target": "memory",
+    "required": [
+      {
+        "name": "morph.tool.emit",
+        "version": 1
+      }
+    ],
+    "expected": "ok"
+  },
+  {
+    "id": "tool-emit-v2",
+    "scope": "tool",
+    "target": "memory",
+    "required": [
+      {
+        "name": "morph.tool.emit",
+        "version": 2
+      }
+    ],
+    "expected": "unsupported-capability-version"
   }
 ]

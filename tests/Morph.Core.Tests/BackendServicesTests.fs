@@ -622,6 +622,7 @@ let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
     let document = Morph.Core.UI.document "fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     let backend = MemoryBackend()
     for testCase in fixture.RootElement.EnumerateArray() do
+      if not (testCase.GetProperty("id").GetString().StartsWith("tool-", StringComparison.Ordinal)) then
         let id = testCase.GetProperty("id").GetString()
         let requiredJson = testCase.GetProperty("required")
         let required =
@@ -653,3 +654,24 @@ let ``GH-46 AC-17 tooltime has independent capability requirements`` () =
     let requirement = typeof<ToolEnvironment>.GetProperty("Required", Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic)
     Assert.True(not (isNull requirement), "Tooltime must accept capability requirements independently of runtime rendering.")
     Assert.Equal(typeof<BackendCapability array>, requirement.PropertyType)
+
+[<Fact>]
+let ``GH-46 AC-17 tooltime replays independent capability cases`` () =
+    let path = IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(path))
+    let document = Morph.Core.UI.document "tool-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if testCase.GetProperty("id").GetString().StartsWith("tool-", StringComparison.Ordinal) then
+        let id = testCase.GetProperty("id").GetString()
+        let requiredJson = testCase.GetProperty("required")
+        let required =
+            if requiredJson.ValueKind = System.Text.Json.JsonValueKind.Null then null
+            else [| for value in requiredJson.EnumerateArray() -> BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()) |]
+        let env = { Target = testCase.GetProperty("target").GetString(); Required = required }
+        let expected = testCase.GetProperty("expected").GetString()
+        match Tooling.emit emitter document env with
+        | Ok artifacts ->
+            Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
+            Assert.Single(artifacts) |> ignore
+        | Error diagnostic -> Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)

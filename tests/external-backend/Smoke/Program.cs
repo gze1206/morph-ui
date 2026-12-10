@@ -23,6 +23,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
+        if (testCase.TryGetProperty("scope", out var scope) && scope.GetString() == "tool") continue;
         var requiredJson = testCase.GetProperty("required");
         BackendCapability[] required = null;
         if (requiredJson.ValueKind != System.Text.Json.JsonValueKind.Null)
