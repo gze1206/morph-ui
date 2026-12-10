@@ -58,9 +58,21 @@ test('GH-46 AC-10 Canvas renders a borrowed image and releases its owned lease',
     slot.complete(slot.begin('green'), { kind: 'success', lease: { resource: sliced, release() { releases++; } } });
     if (!instance.render().ok) throw new Error('Nine-slice rendering failed.');
     const corners = [[10, 10], [39, 10], [10, 29], [39, 29], [20, 20]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+    const tintedDoc = structuredClone(doc);
+    tintedDoc.root.children[0].style.imageTint = '#8040ff80';
+    const tintReplacement = instance.replace(tintedDoc);
+    let tinted;
+    if (tintReplacement.ok) {
+      const source = document.createElement('canvas'); source.width = 1; source.height = 1;
+      const pixels = source.getContext('2d');
+      const pixel = pixels.createImageData(1, 1); pixel.data.set([200, 100, 52, 128]); pixels.putImageData(pixel, 0, 0);
+      slot.complete(slot.begin('green'), { kind: 'success', lease: { resource: source, release() { releases++; } } });
+      if (!instance.render().ok) throw new Error('Tinted image rendering failed.');
+      tinted = [...context.getImageData(15, 15, 1, 1).data];
+    }
     instance.dispose();
     instance.dispose();
-    return { pending, before, rendered, after, outside, corners, releases };
+    return { pending, before, rendered, after, outside, corners, tintReplacement, tinted, releases };
   });
   assert.equal(observed.pending.diagnostic.code, 'resource-pending');
   assert.deepEqual(observed.before, [0, 0, 255, 255]);
@@ -68,5 +80,7 @@ test('GH-46 AC-10 Canvas renders a borrowed image and releases its owned lease',
   assert.deepEqual(observed.after, [0, 255, 0, 255]);
   assert.deepEqual(observed.outside, [0, 0, 0, 0]);
   assert.deepEqual(observed.corners, [[255, 0, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255], [255, 255, 255, 255], [0, 255, 0, 255]]);
-  assert.equal(observed.releases, 2);
+  assert.equal(observed.tintReplacement.ok, true);
+  for (const [value, expected] of observed.tinted.map((value, index) => [value, [100, 25, 52, 64][index]])) assert.ok(Math.abs(value - expected) <= 3, `${value} differs from ${expected}`);
+  assert.equal(observed.releases, 3);
 });
