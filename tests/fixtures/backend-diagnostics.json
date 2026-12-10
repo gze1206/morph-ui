@@ -1,0 +1,26 @@
+[
+  {
+    "id": "without-sink",
+    "sink": "none",
+    "expectedCode": "unsupported-version",
+    "field": "version",
+    "cause": "99",
+    "emitted": 0
+  },
+  {
+    "id": "observed",
+    "sink": "observe",
+    "expectedCode": "unsupported-version",
+    "field": "version",
+    "cause": "99",
+    "emitted": 1
+  },
+  {
+    "id": "sink-throws",
+    "sink": "throw",
+    "expectedCode": "unsupported-version",
+    "field": "version",
+    "cause": "sink failed",
+    "emitted": 1
+  }
+]

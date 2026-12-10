@@ -727,3 +727,24 @@ let ``GH-46 AC-16 public diagnostic sink is an optional backend interface`` () =
     Assert.True(not (isNull sink), "The public diagnostic sink is missing.")
     Assert.True(not (isNull capability), "The optional diagnostic backend interface is missing.")
     Assert.False(capability.IsAssignableFrom(typeof<IBackend>), "The base backend must not require the optional interface.")
+
+[<Fact>]
+let ``GH-46 AC-16 diagnostic fixture reports failed creation`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
+    let doc = Morph.Core.UI.document "diagnostic-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    for testCase in fixture.RootElement.EnumerateArray() do
+        let mutable calls = 0
+        let mutable observed = None
+        let mode = testCase.GetProperty("sink").GetString()
+        let sink =
+            if mode = "none" then None
+            else Some { new IDiagnosticSink with member _.Emit(item) = calls <- calls + 1; observed <- Some item; if mode = "throw" then failwith "sink failed" }
+        match MemoryBackend().TryCreate({ doc with version = 99 }, [||], ?diagnosticSink = sink) with
+        | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Invalid version must fail."
+        | Error diagnostic ->
+            Assert.Equal(testCase.GetProperty("expectedCode").GetString(), diagnostic.Code)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Equal("error", diagnostic.Severity)
+            Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
+            Assert.Equal(testCase.GetProperty("emitted").GetInt32(), calls)
+            if calls > 0 then Assert.Equal("unsupported-version", observed.Value.Code)

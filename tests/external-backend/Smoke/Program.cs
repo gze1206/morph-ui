@@ -49,3 +49,29 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             throw new InvalidOperationException($"{testCase.GetProperty("id").GetString()}: expected {expected}, got {(ok ? "ok" : result.Code)}");
     }
 }
+
+// GH-46 AC-16: compare diagnostic observation with the in-memory fixture.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        var mode = testCase.GetProperty("sink").GetString();
+        var observer = mode == "none" ? null : new DiagnosticObserver(mode == "throw");
+        var invalid = new Document { version = 99, name = doc.name, viewport = doc.viewport, root = doc.root };
+        var ok = diagnosticBackend.TryCreateWithDiagnostics(invalid, Array.Empty<BackendCapability>(), observer, out var candidate, out var result);
+        candidate?.Dispose();
+        var calls = observer?.Count ?? 0;
+        if (ok || result.Code != testCase.GetProperty("expectedCode").GetString() || result.Field != testCase.GetProperty("field").GetString() || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("cause").GetString()) || calls != testCase.GetProperty("emitted").GetInt32())
+            throw new InvalidOperationException($"Diagnostic fixture failed: {testCase.GetProperty("id").GetString()} ({result?.Code})");
+        if (calls > 0 && observer.Last.Code != "unsupported-version") throw new InvalidOperationException("Unexpected observed diagnostic.");
+    }
+}
+
+sealed class DiagnosticObserver : IBackendDiagnosticSink
+{
+    private readonly bool shouldThrow;
+    public int Count;
+    public BackendDiagnostic Last;
+    public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+}
