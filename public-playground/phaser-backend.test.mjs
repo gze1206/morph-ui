@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { launchTestBrowser } from './browser-test-support.mjs';
 
 test('GH-46 AC-10 Phaser scene renders clipped pixels and dispatches pointer input', async t => {
   const files = new Map([
@@ -21,15 +22,7 @@ test('GH-46 AC-10 Phaser scene renders clipped pixels and dispatches pointer inp
     catch { res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  let browser;
-  t.after(async () => {
-    try { if (browser) await browser.close(); }
-    finally {
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
-    }
-  });
-  browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
+  const browser = await launchTestBrowser(t, server, () => chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined }));
   const page = await browser.newPage({ deviceScaleFactor: 2 });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.addScriptTag({ url: '/phaser.js' });

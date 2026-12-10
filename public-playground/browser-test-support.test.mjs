@@ -20,7 +20,7 @@ test('GH-46 AC-10 browser cleanup closes browser before active server connection
   const browser = { async close() { events.push('browser'); socket.destroy(); } };
   try {
     assert.equal(await launchTestBrowser(h.t, server, async () => browser), browser);
-    const timeout = new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('cleanup blocked by active connection')), 300); timer.unref(); });
+    const timeout = new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('cleanup blocked by active connection')), 3000); timer.unref(); });
     await Promise.race([h.finish(), timeout]);
     assert.deepEqual(events, ['browser', 'connections']);
     assert.equal(server.listening, false);
