@@ -71,6 +71,7 @@ test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the act
     [{ id: 'image', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'ui.png' }, children: [] }, 'style.image'],
     [{ id: 'caption', kind: 'label', text: 'hello', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'text'],
     [{ id: 'icon', kind: 'icon', icon: 'gold', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'icon'],
+    [{ id: 'tint', kind: 'panel', style: { imageTint: '#ffffff' }, layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'style.imageTint'],
   ];
   for (const [child, field] of cases) {
     const candidate = document();
@@ -103,7 +104,23 @@ test('GH-46 AC-10 Canvas icon uses text fallback or its image', () => {
   calls.length = 0;
   assert.equal(result.instance.render().ok, true);
   assert.deepEqual(calls, ['image']);
+  const bound = structuredClone(source);
+  bound.root.children[0].bind = { image: 'selected' };
+  assert.equal(result.instance.replace(bound).ok, true);
+  result.instance.setState('selected', 'bound.png');
+  slot.complete(slot.begin('bound.png'), { kind: 'success', lease: { resource: {}, release() {} } });
+  calls.length = 0;
+  assert.equal(result.instance.render().ok, true);
+  assert.deepEqual(calls, ['image']);
   result.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas image icon does not require a text host', () => {
+  const source = document();
+  source.root.children = [{ id: 'icon', kind: 'icon', icon: 'gold', style: { image: 'gold.png' }, layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const created = createCanvasBackend(source, { context: {}, images: true });
+  assert.equal(created.ok, true);
+  created.instance.dispose();
 });
 
 test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () => {
@@ -120,7 +137,9 @@ test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () 
     const slot = instance.resourcesFor('art');
     slot.complete(slot.begin('a'), { kind: 'success', lease: { resource: { width: 1, height: 1 }, release() {} } });
     const result = instance.render();
-    assert.equal(result.diagnostic.code, 'render-failed');
+    assert.equal(result.diagnostic.code, 'image-tint-failed');
+    assert.equal(result.diagnostic.field, 'style.imageTint');
+    assert.equal(result.diagnostic.nodeId, 'art');
     assert.equal(result.diagnostic.cause, 'null');
     assert.equal(cleared, 0);
     instance.dispose();
