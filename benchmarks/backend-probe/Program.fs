@@ -75,7 +75,7 @@ let serviceConformance () =
         match backend.TryCreate({ document with version = 99 }, [||]) with
         | Error diagnostic -> diagnostic.Code
         | Ok unexpected -> (unexpected :> IDisposable).Dispose(); failwith "Unsupported version accepted."
-    let artifacts = Tooling.emit (MemoryArtifactEmitter()) document { Target = "memory" } |> Result.defaultWith (fun error -> failwith error.Code)
+    let artifacts = Tooling.emit (MemoryArtifactEmitter()) document { Target = "memory"; Required = [||] } |> Result.defaultWith (fun error -> failwith error.Code)
     (instance :> IDisposable).Dispose()
     let framework = typeof<Morph.Core.Node>.Assembly.GetCustomAttributes(typeof<System.Runtime.Versioning.TargetFrameworkAttribute>, false)[0] :?> System.Runtime.Versioning.TargetFrameworkAttribute
     let behavior = {| textWidth = prepared.Size.Width; draws = host.Draws; releases = lease.Releases; unsupported = unsupported; path = artifacts[0].Path; bytes = Convert.ToBase64String(artifacts[0].Bytes) |}
