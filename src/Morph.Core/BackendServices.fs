@@ -184,6 +184,17 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
             currentId <- null
             releaseLease lease
         | None -> ()
+    let reset () =
+        let mutable cancelError: exn option = None
+        try cancelPending () with error -> cancelError <- Some error
+        try releaseCurrent ()
+        with releaseError ->
+            match cancelError with
+            | Some previous -> raise (AggregateException(previous, releaseError))
+            | None -> reraise ()
+        match cancelError with
+        | Some error -> Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()
+        | None -> ()
     let start id fallback =
         revision <- revision + 1L
         let cancellation = new Threading.CancellationTokenSource()
@@ -265,15 +276,13 @@ type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSi
                 ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }
     member internal _.Reset() =
         check ()
-        try cancelPending ()
-        finally releaseCurrent ()
+        reset ()
     interface IDisposable with
         member _.Dispose() =
             checkThread ()
             if not disposed then
                 disposed <- true
-                try cancelPending ()
-                finally releaseCurrent ()
+                reset ()
 
 // Public candidate adapters preserve the internal session's ownership and lifetime checks.
 type internal PublicTextHost(host: IBackendTextHost) =

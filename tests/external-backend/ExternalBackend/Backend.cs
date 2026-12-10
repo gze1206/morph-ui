@@ -187,7 +187,15 @@ public sealed class Backend : IBackendWithDiagnostics
             internal void Reset(bool dispose)
             {
                 if (dispose) disposed = true;
-                try { CancelPending(); } finally { ReleaseCurrent(); }
+                Exception cancelError = null;
+                try { CancelPending(); } catch (Exception error) { cancelError = error; }
+                try { ReleaseCurrent(); }
+                catch (Exception releaseError)
+                {
+                    if (cancelError != null) throw new AggregateException(cancelError, releaseError);
+                    throw;
+                }
+                if (cancelError != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cancelError).Throw();
             }
             public IDisposable Current { get { Check(); return current; } }
             public string CurrentId { get { Check(); return currentId; } }
