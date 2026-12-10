@@ -408,7 +408,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     catch (ObjectDisposedException) { disposedReplacementRejected = true; }
     if (!disposedReplacementRejected) throw new InvalidOperationException("Disposed replacement was accepted.");
     // GH-46 AC-6: equivalent facades for a slot need not be the same object.
-    try { BackendConformance.Run(new BackendProfile(new ResourceFacadeBackend(), () => ConformanceDocument(false, false), false, false, false, false, Resource: true), directory); }
+    try
+    {
+        var facadeReport = BackendConformance.Run(new BackendProfile(new ResourceFacadeBackend(), () => ConformanceDocument(false, false), false, false, false, false, Resource: true), directory);
+        if (!System.Linq.Enumerable.Contains(facadeReport.Skipped, "diagnostics:resource-observed: diagnostic sink not declared")) throw new InvalidOperationException("Resource diagnostic omission reason differs.");
+    }
     catch (Exception error) { throw new InvalidOperationException("Equivalent resource facades rejected: " + error.Message, error); }
     // Review probes: valid multi-version and negotiated-only implementations must pass.
     var reviewFailures = new System.Collections.Generic.List<string>();
