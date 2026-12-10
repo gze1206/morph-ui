@@ -422,9 +422,9 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     }
     catch (ArgumentException) { }
     catch (Exception error) { reviewFailures.Add("render policy wrong failure: " + error.Message); }
+    try { BackendConformance.Run(new BackendProfile(new ResetStateBackend(), () => ConformanceDocument(false, false), false, false, true, false), directory); }
+    catch (Exception error) { reviewFailures.Add("valid state reset: " + error.Message); }
     var blocked = new BlockingThreadBackend();
-    var releaseThread = new System.Threading.Thread(() => { System.Threading.Thread.Sleep(4000); blocked.Release.Set(); }) { IsBackground = true };
-    releaseThread.Start();
     try
     {
         BackendConformance.Run(new BackendProfile(blocked, () => ConformanceDocument(false, false), false, false, false, false), directory);
@@ -434,7 +434,12 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     {
         if (!Equals(error.Data["code"], "thread-timeout") || !Equals(error.Data["case"], "lifecycle:wrong-thread")) reviewFailures.Add("thread timeout unstructured: " + error.Message);
     }
-    finally { blocked.Release.Set(); releaseThread.Join(); }
+    finally
+    {
+        if (blocked.ConcurrentDispose) reviewFailures.Add("disposed while wrong-thread call active");
+        blocked.Release.Set();
+        if (!blocked.Exited.Wait(TimeSpan.FromSeconds(10))) reviewFailures.Add("blocked thread did not exit");
+    }
     if (reviewFailures.Count != 0) throw new InvalidOperationException("Conformance review probes: " + string.Join("; ", reviewFailures));
     Console.WriteLine("Generic conformance: memory, external render and external input passed.");
 }
@@ -670,23 +675,32 @@ sealed class BlockingThreadBackend : IBackend
 {
     private readonly IBackend inner = new ExternalBackend.Backend();
     public readonly System.Threading.ManualResetEventSlim Release = new(false);
+    public readonly System.Threading.ManualResetEventSlim Exited = new(false);
+    public int Active;
+    public bool ConcurrentDispose;
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
-        instance = candidate == null ? null : new Instance(candidate, Release);
+        instance = candidate == null ? null : new Instance(candidate, this);
         return ok;
     }
     private sealed class Instance : IBackendInstance
     {
         private readonly IBackendInstance inner;
         private readonly int owner = Environment.CurrentManagedThreadId;
-        private readonly System.Threading.ManualResetEventSlim release;
-        public Instance(IBackendInstance value, System.Threading.ManualResetEventSlim signal) { inner = value; release = signal; }
+        private readonly BlockingThreadBackend backend;
+        public Instance(IBackendInstance value, BlockingThreadBackend backend) { inner = value; this.backend = backend; }
         public void SetState(string key, string value) => inner.SetState(key, value);
-        public string GetState(string key) { if (Environment.CurrentManagedThreadId != owner) release.Wait(); return inner.GetState(key); }
+        public string GetState(string key)
+        {
+            if (Environment.CurrentManagedThreadId == owner) return inner.GetState(key);
+            System.Threading.Interlocked.Increment(ref backend.Active);
+            try { backend.Release.Wait(); return inner.GetState(key); }
+            finally { System.Threading.Interlocked.Decrement(ref backend.Active); backend.Exited.Set(); }
+        }
         public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
-        public void Dispose() => inner.Dispose();
+        public void Dispose() { if (System.Threading.Volatile.Read(ref backend.Active) != 0) backend.ConcurrentDispose = true; inner.Dispose(); }
     }
 }
 
@@ -740,5 +754,34 @@ sealed class BadInputDiagnosticBackend : IBackendWithDiagnostics
         {
             if (diagnostic.Field != "pointer" && diagnostic.Field != "key" && diagnostic.Field != "events") sink.Emit(diagnostic);
         }
+    }
+}
+
+// GH-46 AC-11: successful replacement may reset state.
+sealed class ResetStateBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var result, out diagnostic);
+        instance = result == null ? null : new Instance(result);
+        return ok;
+    }
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var result, out diagnostic);
+        instance = result == null ? null : new Instance(result);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        private bool reset;
+        public Instance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) { inner.SetState(key, value); reset = false; }
+        public string GetState(string key) { var value = inner.GetState(key); return reset ? null : value; }
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { var ok = inner.TryReplace(document, out diagnostic); if (ok) reset = true; return ok; }
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
     }
 }
