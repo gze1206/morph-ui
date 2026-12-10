@@ -208,12 +208,14 @@ for (const kind of ['canvas','phaser']) {
     assert.equal(created.ok,true);
     const slot=created.instance.resourcesFor('root'), pending=created.instance.render();
     assert.equal(pending.diagnostic.code,'resource-pending');
-    const incoming={release(){}};
-    assert.equal(slot.completeSuccess(slot.begin('image'),incoming).kind,'applied');
-    const result=created.instance.render();
-    assert.equal(result.diagnostic.code,'resource-invalid');
-    assert.equal(result.diagnostic.field,'image'); assert.equal(result.diagnostic.nodeId,'root');
-    assert.match(result.diagnostic.cause,/resource/i);
+    for (const resource of [undefined,null]) {
+      const incoming={resource,release(){}};
+      assert.equal(slot.completeSuccess(slot.begin('image'),incoming).kind,'applied');
+      const result=created.instance.render();
+      assert.equal(result.diagnostic.code,'resource-invalid');
+      assert.equal(result.diagnostic.field,'image'); assert.equal(result.diagnostic.nodeId,'root');
+      assert.match(result.diagnostic.cause,/resource/i);
+    }
     created.instance.dispose();
   });
 }

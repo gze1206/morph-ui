@@ -103,10 +103,19 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
       let aggregate=false;
       try { instance.replace(doc()); } catch (error) { aggregate=error instanceof AggregateError && error.errors.some(item=>item?.message==='cancel failure') && error.errors.some(item=>item?.message==='release failure'); }
       checks.push({kind,scenario:'fallback',foreign,code:fallback.diagnostic?.code,aggregate,callbacks,aborted:pending.signal.aborted}); instance.dispose();
+      const imageDoc=doc(); imageDoc.root.style={image:'missing'};
+      const imageOptions={required:[{name:'morph.resource',version:1}],images:true};
+      const imageBackend=kind === 'canvas' ? createCanvasBackend(imageDoc,{...imageOptions,context:surface.getContext('2d')}) : createPhaserBackend(imageDoc,{...imageOptions,scene,surface,textureKey:'missing-resource'});
+      const imageSlot=imageBackend.instance.resourcesFor('root');
+      imageSlot.completeSuccess(imageSlot.begin('missing'),{release(){}});
+      const imageResult=imageBackend.instance.render();
+      checks.push({kind,scenario:'missing-image',code:imageResult.diagnostic?.code,field:imageResult.diagnostic?.field,nodeId:imageResult.diagnostic?.nodeId});
+      imageBackend.instance.dispose();
     }
     return checks;
   }, resourceFixture);
   for (const check of resourceChecks) {
+    if (check.scenario === 'missing-image') { assert.equal(check.code,'resource-invalid'); assert.equal(check.field,'image'); assert.equal(check.nodeId,'root'); continue; }
     if (check.scenario === 'fallback') { assert.equal(check.foreign,true); assert.equal(check.code,'diagnostic-required'); assert.equal(check.aggregate,true); assert.equal(check.callbacks,1); assert.equal(check.aborted,true); continue; }
     for (const step of check.steps) {
       if (step.expected) assert.equal(step.kind.toLowerCase(),step.expected.toLowerCase(),`${check.kind}: ${check.scenario}`);

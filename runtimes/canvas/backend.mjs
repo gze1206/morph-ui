@@ -373,12 +373,13 @@ function createCanvasBackendCore(document, options, sink, required) {
             const imageId = imageFor(item.node);
             if (!item.visible || !imageId) continue;
             const entry = resourceSlots.get(item.node.id);
-            const image = entry && entry.slot.currentRequestId === imageId ? entry.slot.current : null;
-            if (image === null) {
+            if (!entry || entry.slot.currentRequestId !== imageId || entry.slot.currentLease === null) {
               const result = failure('resource-pending', 'image', imageId, item.node.id);
               result.diagnostic.severity = 'warning';
               throw new RenderFailure(result);
             }
+            const image = entry.slot.current;
+            if (image === null) throw new RenderFailure(failure('resource-invalid', 'image', 'The image lease has no resource.', item.node.id));
             const slice = item.node.style?.imageSlice;
             let width, height;
             if (slice || item.node.style?.imageTint) {
