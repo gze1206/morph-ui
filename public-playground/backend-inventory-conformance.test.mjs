@@ -35,6 +35,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
   const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
   const inventorySteps = replay.sequences.find(item => item.id === 'inventory-24-first-display').steps;
+  const inventory100Steps = replay.sequences.find(item => item.id === 'inventory-100-first-display').steps;
   const replacementSteps = replay.sequences.find(item => item.id === 'document-replacement').steps;
   await page.evaluate(async doc => {
     const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
@@ -232,6 +233,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
     return { withSword, withoutSword, inventoryEvents, retainedIds, unboundValues, firstReplacement, afterFirstReplacement, replacedAborted: replacedTickets.map(ticket => ticket.signal.aborted), replacedLate, oldEvent, oldSeven, oldFrame, rejectedHover, preserved, accepted, afterSecondReplacement, hiddenState, hiddenEvent, missingStatus, fallback, afterFallback, afterFrame, newEvent, edgeEvent, invalid, afterInvalid, finalImage, finalFrame, lateAborted: late.map(ticket => ticket.signal.aborted), disposed, beforeLate, counts, lateResults };
   }, { inventory, inventorySteps, replacement, replacementSteps });
   assert.deepEqual(errors, []);
+  assert.deepEqual(observed.inventory100Events, inventory100Steps.slice(1).map(step => [step.expect.events[0] ?? null, step.expect.events[0] ?? null]));
   assert.ok(observed.withSword.maxDelta <= 2);
   assert.ok(observed.withoutSword.maxDelta <= 2);
   assert.notDeepEqual(observed.withSword.pixels, observed.withoutSword.pixels);
