@@ -8,6 +8,7 @@ var doc = new Document {
     root = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 50 }, children = FSharpList<Node>.Empty }
 };
 IBackend backend = new ExternalBackend.Backend();
+if (!CSharpConsumer.Consumer.ObserveRenderValues() || !FSharpConsumer.Consumer.observeRenderValues()) throw new InvalidOperationException("Render value consumers failed.");
 // GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
@@ -20,6 +21,73 @@ instance.Dispose();
 instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }
 Console.WriteLine("External C# backend and F#/C# consumers passed.");
+
+// GH-46 AC-3: overflowing rectangle endpoints fail before a frame is produced.
+foreach (bool horizontal in new[] { true, false })
+{
+    var geometry = new Layout { x = horizontal ? 1e308 : 0, y = horizontal ? 0 : 1e308, width = horizontal ? 1e308 : 1, height = horizontal ? 1 : 1e308 };
+    var invalidNode = new Node { id = "root", kind = "panel", layout = geometry, children = FSharpList<Node>.Empty };
+    var invalidDocument = new Document { version = 1, name = "overflow", viewport = new Viewport { width = 100, height = 50 }, root = invalidNode };
+    var field = horizontal ? "layout.width" : "layout.height";
+    if (backend.TryCreate(invalidDocument, Array.Empty<BackendCapability>(), out var candidate, out var failure) || candidate != null || failure.Code != "invalid-document" || failure.Field != field || failure.NodeId != "root") throw new InvalidOperationException("Overflowing external geometry was accepted.");
+    if (!backend.TryCreate(doc, Array.Empty<BackendCapability>(), out var stable, out var creationError)) throw new InvalidOperationException(creationError.Code);
+    using (stable)
+    {
+        stable.SetState("score", "before");
+        if (stable.TryReplace(invalidDocument, out failure) || failure.Code != "invalid-document" || failure.Field != field || stable.GetState("score") != "before") throw new InvalidOperationException("Overflowing replacement changed state.");
+    }
+}
+
+// GH-46 AC-3: replay the render fixture against the independent limited backend.
+using (var renderFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-render.json"))))
+{
+    foreach (var testCase in renderFixture.RootElement.EnumerateArray())
+    {
+        string background = testCase.GetProperty("background").GetString(), image = testCase.GetProperty("image").GetString(), tint = testCase.GetProperty("tint").GetString(), color = testCase.GetProperty("color").GetString();
+        var sliceValue = testCase.GetProperty("slice");
+        double[] slice = null;
+        if (sliceValue.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            slice = new double[sliceValue.GetArrayLength()]; int n = 0;
+            foreach (var item in sliceValue.EnumerateArray()) slice[n++] = item.GetDouble();
+        }
+        bool hasExtra = testCase.TryGetProperty("extra", out var extra);
+        bool clip = hasExtra && extra.TryGetProperty("clip", out var clipValue) && clipValue.GetBoolean();
+        double? fontSize = hasExtra && extra.TryGetProperty("fontSize", out var fontValue) ? fontValue.GetDouble() : null;
+        string horizontal = hasExtra && extra.TryGetProperty("textAlign", out var horizontalValue) ? horizontalValue.GetString() : null;
+        string vertical = hasExtra && extra.TryGetProperty("verticalAlign", out var verticalValue) ? verticalValue.GetString() : null;
+        string binding = hasExtra && extra.TryGetProperty("bind", out var bindingValue) ? bindingValue.GetString() : null;
+        string action = hasExtra && extra.TryGetProperty("event", out var eventValue) ? eventValue.GetString() : null;
+        string text = hasExtra && extra.TryGetProperty("text", out var textValue) ? textValue.GetString() : null;
+        string icon = hasExtra && extra.TryGetProperty("icon", out var iconValue) ? iconValue.GetString() : null;
+        var style = background == null && image == null && tint == null && color == null && slice == null && !clip && !fontSize.HasValue && horizontal == null && vertical == null ? null : new Style { background = background, image = image, imageTint = tint, color = color, imageSlice = slice, clip = clip, fontSize = fontSize, textAlign = horizontal, verticalAlign = vertical };
+        var node = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = FSharpList<Node>.Empty, style = style, bind = binding == null ? null : new Binding { text = binding }, events = action == null ? null : new Events { click = action }, text = text, icon = icon };
+        var renderDocument = new Document { version = 1, name = "render", viewport = new Viewport { width = 100, height = 80 }, root = node };
+        bool ok = backend.TryCreate(renderDocument, Array.Empty<BackendCapability>(), out var renderInstance, out var result);
+        string expected = testCase.GetProperty("expectedExternal").GetString();
+        var expectedField = testCase.GetProperty("expectedField").GetString();
+        if (ok != (expected == "ok") || (!ok && (renderInstance != null || result.Code != expected || result.Severity != "error" || result.NodeId != "root" || result.Field != expectedField || result.Cause != "Unsupported render feature: " + expectedField + "."))) throw new InvalidOperationException("Render fixture rejection differs: " + testCase.GetProperty("id").GetString());
+        if (!ok)
+        {
+            if (!backend.TryCreate(doc, Array.Empty<BackendCapability>(), out var oldInstance, out var oldError)) throw new InvalidOperationException(oldError.Code);
+            using (oldInstance)
+            {
+                oldInstance.SetState("score", "before");
+                if (oldInstance.TryReplace(renderDocument, out var replaceError) || replaceError.Code != expected || replaceError.NodeId != "root" || replaceError.Field != expectedField || replaceError.Cause != "Unsupported render feature: " + expectedField + "." || oldInstance.GetState("score") != "before") throw new InvalidOperationException("Rejected replacement lost its diagnostic or state.");
+                var oldSink = new RenderObserver(); oldInstance.SubmitFrame(oldSink);
+                if (oldSink.Commands.Length != 1 || oldSink.Commands[0].Bounds.Height != 50) throw new InvalidOperationException("Rejected replacement changed the frame.");
+            }
+        }
+        if (ok)
+        {
+            using (renderInstance)
+            {
+                var sink = new RenderObserver(); renderInstance.SubmitFrame(sink);
+                if (sink.Commands.Length != 1 || sink.Commands[0].Kind != "panel" || sink.Commands[0].Bounds.Width != 100 || sink.Commands[0].Clip.Height != 80 || !sink.Commands[0].Visible || sink.Commands[0].Background != background || sink.Commands[0].Image.Source != image || sink.Commands[0].Image.Tint != tint || sink.Commands[0].Image.Slice.HasValue || sink.Commands[0].Text.Color != color) throw new InvalidOperationException("Render fixture command differs.");
+            }
+        }
+    }
+}
 
 // GH-46 AC-17: replay the same language-neutral capability cases as the memory backend.
 using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json"))))
@@ -159,6 +227,20 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     var button = new Node { id = "button", kind = "button", layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
     var panel = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = ListModule.OfSeq(new[] { button }) };
     var inputDoc = new Document { version = 1, name = "input-fixture", viewport = new Viewport { width = 100, height = 80 }, root = panel };
+    foreach (bool horizontal in new[] { true, false })
+    {
+        var geometry = new Layout { x = horizontal ? 1e308 : 0, y = horizontal ? 0 : 1e308, width = horizontal ? 1e308 : 1, height = horizontal ? 1 : 1e308 };
+        var invalidButton = new Node { id = "button", kind = "button", layout = geometry, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
+        var invalidPanel = new Node { id = "root", kind = "panel", layout = new Layout { width = 100, height = 80 }, children = ListModule.OfSeq(new[] { invalidButton }) };
+        var invalidInputDoc = new Document { version = 1, name = "overflow", viewport = new Viewport { width = 100, height = 80 }, root = invalidPanel };
+        if (inputBackend.TryCreate(invalidInputDoc, Array.Empty<BackendCapability>(), out var invalid, out var inputError) || invalid != null || inputError.Code != "invalid-document") throw new InvalidOperationException("Overflowing input geometry was accepted.");
+        if (!inputBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var stableInput, out inputError)) throw new InvalidOperationException(inputError.Code);
+        using (stableInput)
+        {
+            stableInput.SetState("score", "before");
+            if (stableInput.TryReplace(invalidInputDoc, out inputError) || inputError.Code != "invalid-document" || stableInput.GetState("score") != "before") throw new InvalidOperationException("Overflowing input replacement changed state.");
+        }
+    }
     if (CSharpConsumer.Consumer.ObserveInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("C# input consumer failed.");
     if (FSharpConsumer.Consumer.observeInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("F# input consumer failed.");
     foreach (var missing in new[] { (BackendCapabilities.Pointer, false, true), (BackendCapabilities.KeyboardActivate, true, false) })
@@ -250,6 +332,12 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 }
 
 static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();
+
+sealed class RenderObserver : IBackendRenderSink
+{
+    public BackendRenderCommand[] Commands = Array.Empty<BackendRenderCommand>();
+    public void Submit(ReadOnlySpan<BackendRenderCommand> commands) { Commands = commands.ToArray(); }
+}
 
 sealed class DiagnosticObserver : IBackendDiagnosticSink
 {

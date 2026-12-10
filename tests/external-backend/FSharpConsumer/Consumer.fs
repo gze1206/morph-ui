@@ -42,3 +42,11 @@ module Consumer =
             if not (input.TryDispatch(System.ReadOnlySpan<BackendInput>(actions), System.Span<BackendEvent>(events), &count, &diagnostic)) || count <> 2 || input.FocusedId <> "button" then failwith "Input failed."
             events[0].Event + "," + events[1].Event
         | _ -> failwith "Input capability was not provided."
+
+    // GH-46 AC-12: the same factories are consumable from F#.
+    let observeRenderValues () =
+        let slice = BackendImageSlice.Create(1., 2., 3., 4.)
+        let image = BackendRenderImage.Create("sprite.png", "#ffffff80", System.Nullable slice)
+        let text = BackendRenderText.Create("caption", null, "#11223340", System.Nullable 12., "center", "middle")
+        let command = BackendRenderCommand.Create("node", "panel", BackendRect.Create(1., 2., 30., 40.), BackendRect.Create(0., 0., 20., 20.), true, "#aabbcc80", image, text)
+        command.Bounds.X = 1. && command.Clip.Width = 20. && command.Image.Slice.Value.Bottom = 4. && command.Text.Color = "#11223340" && command.Background = "#aabbcc80"

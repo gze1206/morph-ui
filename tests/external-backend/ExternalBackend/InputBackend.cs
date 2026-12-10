@@ -53,7 +53,7 @@ public sealed class InputBackend : IBackend
             if (panel.style != null || panel.bind != null || panel.events != null || panel.text != null || panel.icon != null || panel.grid != null || panel.layout.x != 0 || panel.layout.y != 0 || panel.layout.width != document.viewport.width || panel.layout.height != document.viewport.height) return false;
             if (panel.kind != "panel" || button == null || button.kind != "button" || button.layout == null || button.events == null || string.IsNullOrEmpty(button.events.click) || string.IsNullOrEmpty(panel.id) || string.IsNullOrEmpty(button.id) || button.children == null || !button.children.IsEmpty || button.style != null || button.bind != null || button.text != null || button.icon != null || button.grid != null || panel.id == button.id) return false;
             double x = panel.layout.x + button.layout.x, y = panel.layout.y + button.layout.y;
-            if (!Finite(x) || !Finite(y) || !Finite(button.layout.width) || !Finite(button.layout.height) || !Finite(document.viewport.width) || !Finite(document.viewport.height) || button.layout.width < 0 || button.layout.height < 0 || document.viewport.width <= 0 || document.viewport.height <= 0) return false;
+            if (!Finite(x) || !Finite(y) || !Finite(button.layout.width) || !Finite(button.layout.height) || !Finite(x + button.layout.width) || !Finite(y + button.layout.height) || !Finite(document.viewport.width) || !Finite(document.viewport.height) || button.layout.width < 0 || button.layout.height < 0 || document.viewport.width <= 0 || document.viewport.height <= 0) return false;
             geometry = new Geometry(panel.id, button.id, button.events.click, x, y, button.layout.width, button.layout.height, document.viewport.width, document.viewport.height);
             return true;
         }
@@ -104,8 +104,8 @@ public sealed class InputBackend : IBackend
         {
             Check(); if (sink == null) throw new ArgumentNullException(nameof(sink));
             var frame = new[] {
-                new BackendRenderCommand(geometry.PanelId, "panel", 0, 0, geometry.ViewWidth, geometry.ViewHeight, 0, 0, geometry.ViewWidth, geometry.ViewHeight, true, null, null, null, null, null, null, null, null, null, false, 0, 0, 0, 0),
-                new BackendRenderCommand(geometry.ButtonId, "button", geometry.X, geometry.Y, geometry.Width, geometry.Height, 0, 0, geometry.ViewWidth, geometry.ViewHeight, true, null, null, null, null, null, null, null, null, null, false, 0, 0, 0, 0)
+                BackendRenderCommand.Create(geometry.PanelId, "panel", BackendRect.Create(0, 0, geometry.ViewWidth, geometry.ViewHeight), BackendRect.Create(0, 0, geometry.ViewWidth, geometry.ViewHeight), true, null, default, default),
+                BackendRenderCommand.Create(geometry.ButtonId, "button", BackendRect.Create(geometry.X, geometry.Y, geometry.Width, geometry.Height), BackendRect.Create(0, 0, geometry.ViewWidth, geometry.ViewHeight), true, null, default, default)
             };
             busy = true; try { sink.Submit(frame); } finally { busy = false; }
         }

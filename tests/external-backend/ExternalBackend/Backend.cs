@@ -14,7 +14,7 @@ public sealed class Backend : IBackendWithDiagnostics
     private readonly bool renderAvailable;
     public Backend() : this(true) { }
     internal Backend(bool renderAvailable) { this.renderAvailable = renderAvailable; }
-    internal static BackendDiagnostic Unsupported(string field) => new BackendDiagnostic("unsupported-feature", "error", null, field, "The example supports one unstyled panel.");
+    internal static BackendDiagnostic Unsupported(string nodeId, string field) => new BackendDiagnostic("unsupported-feature", "error", nodeId, field, "Unsupported render feature: " + field + ".");
     internal static bool Validate(Document document, out BackendRenderCommand command, out BackendDiagnostic diagnostic)
     {
         command = default;
@@ -34,15 +34,38 @@ public sealed class Backend : IBackendWithDiagnostics
             return false;
         }
         var node = document.root;
-        if (node.kind != "panel" || node.children == null || !node.children.IsEmpty || node.style != null || node.bind != null || node.events != null || node.text != null || node.icon != null)
+        if (!Finite(node.layout.x + node.layout.width)) { diagnostic = new BackendDiagnostic("invalid-document", "error", node.id, "layout.width", "Right edge must be finite."); return false; }
+        if (!Finite(node.layout.y + node.layout.height)) { diagnostic = new BackendDiagnostic("invalid-document", "error", node.id, "layout.height", "Bottom edge must be finite."); return false; }
+        string unsupported = null;
+        if (node.kind != "panel") unsupported = "kind";
+        else if (node.children == null || !node.children.IsEmpty) unsupported = "children";
+        else if (node.style != null)
         {
-            diagnostic = Unsupported("root");
+            var style = node.style;
+            if (style.background != null) unsupported = "style.background";
+            else if (style.image != null) unsupported = "style.image";
+            else if (style.imageTint != null) unsupported = "style.imageTint";
+            else if (style.imageSlice != null) unsupported = "style.imageSlice";
+            else if (style.color != null) unsupported = "style.color";
+            else if (style.clip) unsupported = "style.clip";
+            else if (style.fontSize.HasValue) unsupported = "style.fontSize";
+            else if (style.textAlign != null) unsupported = "style.textAlign";
+            else if (style.verticalAlign != null) unsupported = "style.verticalAlign";
+            else unsupported = "style";
+        }
+        else if (node.bind != null) unsupported = "bind";
+        else if (node.events != null) unsupported = "events";
+        else if (node.text != null) unsupported = "text";
+        else if (node.icon != null) unsupported = "icon";
+        if (unsupported != null)
+        {
+            diagnostic = Unsupported(node.id, unsupported);
             return false;
         }
         var layout = node.layout;
-        command = new BackendRenderCommand(node.id, node.kind, layout.x, layout.y, layout.width, layout.height,
-            0, 0, document.viewport.width, document.viewport.height, true, null, null, null, null, null,
-            null, null, null, null, false, 0, 0, 0, 0);
+        command = BackendRenderCommand.Create(node.id, node.kind,
+            BackendRect.Create(layout.x, layout.y, layout.width, layout.height),
+            BackendRect.Create(0, 0, document.viewport.width, document.viewport.height), true, null, default, default);
         return true;
     }
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

@@ -1152,3 +1152,155 @@ let ``GH-46 AC-4 internal input honors unavailable capability and rejects invali
     let coordinateError = Assert.Throws<InputFailureException>(Action(fun () -> available.ClickAt(Double.NaN, 1.) |> ignore))
     Assert.Equal("invalid-input", coordinateError.Diagnostic.Code)
     Assert.Equal(document.root.children.Head.id, available.FocusedId)
+
+[<Fact>]
+let ``GH-46 AC-12 render command exposes immutable semantic values and named factories`` () =
+    let assembly = typeof<IBackend>.Assembly
+    for name in [| "BackendRect"; "BackendImageSlice"; "BackendRenderImage"; "BackendRenderText"; "BackendRenderCommand" |] do
+        let item = assembly.GetType("Morph.Core.Backend." + name)
+        Assert.True(not (isNull item), name + " must exist.")
+        Assert.True(item.IsValueType, name + " must be a value type.")
+        Assert.NotNull(item.GetMethod("Create"))
+        Assert.Empty(item.GetConstructors())
+        let fields = item.GetFields(Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic)
+        Assert.NotEmpty(fields)
+        Assert.True(item.IsDefined(typeof<System.Runtime.CompilerServices.IsReadOnlyAttribute>, false), name + " must be a readonly value type.")
+        for field in fields do Assert.False(field.IsPublic, field.Name + " must not be publicly writable.")
+        for property in item.GetProperties() do Assert.False(property.CanWrite, property.Name + " must be immutable.")
+
+[<Fact>]
+let ``GH-46 AC-3 memory submits semantic render values with alpha and slice`` () =
+    let root = Morph.Core.UI.panel 100. 80. [] |> Morph.Core.UI.background "#10203080" |> Morph.Core.UI.image "art.png" |> Morph.Core.UI.tint "#80ffffff" |> Morph.Core.UI.slice (1., 2., 3., 4.)
+    let document = Morph.Core.UI.document "render" 100. 80. root
+    use instance = MemoryBackend().Create(document)
+    let mutable observed = Array.empty<BackendRenderCommand>
+    let sink = { new IBackendRenderSink with member _.Submit(commands) = observed <- commands.ToArray() }
+    instance.SubmitFrame(sink)
+    Assert.Single(observed) |> ignore
+    let command = observed[0]
+    Assert.Equal(100., command.Bounds.Width)
+    Assert.Equal(80., command.Clip.Height)
+    Assert.Equal("#10203080", command.Background)
+    Assert.Equal("art.png", command.Image.Source)
+    Assert.Equal("#80ffffff", command.Image.Tint)
+    Assert.True(command.Image.Slice.HasValue)
+    Assert.Equal(4., command.Image.Slice.Value.Bottom)
+
+[<Fact>]
+let ``GH-46 AC-3 memory replays render and alpha fixture`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-render.json")))
+    for testCase in fixture.RootElement.EnumerateArray() do
+        let getString (name: string) = testCase.GetProperty(name).GetString()
+        let background, image, tint, color = getString "background", getString "image", getString "tint", getString "color"
+        let sliceJson = testCase.GetProperty("slice")
+        let slice = if sliceJson.ValueKind = System.Text.Json.JsonValueKind.Null then null else sliceJson.EnumerateArray() |> Seq.map (fun x -> x.GetDouble()) |> Seq.toArray
+        let root = Morph.Core.UI.panel 100. 80. []
+        let mutable extra = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let hasExtra = testCase.TryGetProperty("extra", &extra)
+        let mutable property = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let has (name: string) = hasExtra && extra.TryGetProperty(name, &property)
+        let clip = has "clip" && property.GetBoolean()
+        let fontSize = if has "fontSize" then Nullable(property.GetDouble()) else Nullable()
+        let textAlign = if has "textAlign" then property.GetString() else null
+        let verticalAlign = if has "verticalAlign" then property.GetString() else null
+        let binding: Morph.Core.Binding = if has "bind" then { text = property.GetString(); width = null; visible = null; image = null } else Unchecked.defaultof<_>
+        let events: Morph.Core.Events = if has "event" then { click = property.GetString() } else Unchecked.defaultof<_>
+        let text = if has "text" then property.GetString() else null
+        let icon = if has "icon" then property.GetString() else null
+        let style = { root.style with background = background; image = image; imageTint = tint; imageSlice = slice; color = color; clip = clip; fontSize = fontSize; textAlign = textAlign; verticalAlign = verticalAlign }
+        let document = Morph.Core.UI.document "fixture" 100. 80. { root with style = style; bind = binding; events = events; text = text; icon = icon }
+        use instance = MemoryBackend().Create(document)
+        let mutable commands = Array.empty<BackendRenderCommand>
+        let sink = { new IBackendRenderSink with member _.Submit(batch) = commands <- batch.ToArray() }
+        instance.SubmitFrame(sink)
+        Assert.Single(commands) |> ignore
+        let command = commands[0]
+        Assert.Equal("panel", command.Kind)
+        Assert.Equal(100., command.Bounds.Width)
+        Assert.Equal(80., command.Clip.Height)
+        Assert.True(command.Visible)
+        Assert.Equal(background, command.Background)
+        Assert.Equal(image, command.Image.Source)
+        Assert.Equal(tint, command.Image.Tint)
+        Assert.Equal(color, command.Text.Color)
+        Assert.Equal(not (isNull slice), command.Image.Slice.HasValue)
+        if not (isNull slice) then
+            let borders = command.Image.Slice.Value
+            Assert.Equal<float>(slice, [|borders.Left; borders.Top; borders.Right; borders.Bottom|])
+
+[<Fact>]
+let ``GH-46 AC-3 semantic frames retain order clip visibility and reject sink reentrancy`` () =
+    let child = Morph.Core.UI.panel 20. 20. [] |> Morph.Core.UI.named "child" |> Morph.Core.UI.position 90. 70. |> Morph.Core.UI.clip |> Morph.Core.UI.bindVisible "show"
+    let document = Morph.Core.UI.document "clip" 100. 80. (Morph.Core.UI.panel 100. 80. [child])
+    use instance = MemoryBackend().Create(document)
+    instance.SetState("show", "false")
+    let mutable commands = Array.empty<BackendRenderCommand>
+    let mutable rejected = false
+    let sink =
+        { new IBackendRenderSink with
+            member _.Submit(batch) =
+                commands <- batch.ToArray()
+                try instance.SetState("show", "true") with :? InvalidOperationException -> rejected <- true }
+    instance.SubmitFrame(sink)
+    Assert.True(rejected)
+    Assert.Equal<string>([| document.root.id; document.root.children.Head.id |], commands |> Array.map (fun command -> command.NodeId))
+    Assert.False(commands[1].Visible)
+    Assert.Equal((90., 70., 10., 10.), (commands[1].Clip.X, commands[1].Clip.Y, commands[1].Clip.Width, commands[1].Clip.Height))
+    Assert.Equal("false", instance.GetState("show"))
+
+[<Fact>]
+let ``GH-46 AC-12 render factories reject invalid values`` () =
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(Double.NaN, 0., 1., 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., 0., -1., 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., Double.PositiveInfinity, 1., 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendImageSlice.Create(0., 0.5, 0., 0.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendImageSlice.Create(-1., 0., 0., 0.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderImage.Create(null, "red", Nullable()) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, null, Nullable(-1.), null, null) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, "#12gg00", Nullable(), null, null) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, null, Nullable(), "wrong", null) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderCommand.Create(null, "panel", BackendRect.Create(0., 0., 1., 1.), BackendRect.Create(0., 0., 1., 1.), true, null, Unchecked.defaultof<BackendRenderImage>, Unchecked.defaultof<BackendRenderText>) |> ignore)) |> ignore
+    let empty = Unchecked.defaultof<BackendRenderCommand>
+    Assert.Null(empty.NodeId)
+
+[<Fact>]
+let ``GH-46 AC-3 render sink failure propagates and releases reentrancy guard`` () =
+    let document = Morph.Core.UI.document "sink" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(document)
+    let sink = { new IBackendRenderSink with member _.Submit(_) = invalidOp "host failed" }
+    let error = Assert.Throws<InvalidOperationException>(Action(fun () -> instance.SubmitFrame(sink)))
+    Assert.Equal("host failed", error.Message)
+    instance.SetState("score", "7")
+    Assert.Equal("7", instance.GetState("score"))
+
+[<Fact>]
+let ``GH-46 AC-1 AC-3 overflow geometry is rejected before frame submission`` () =
+    let document = Morph.Core.UI.document "finite" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.panel 10. 10. []])
+    let root = document.root
+    let child = root.children.Head
+    let childAt x y = { child with layout = { child.layout with x = x; y = y } }
+    let cases =
+        [ { root with layout = { root.layout with x = 1e308 }; children = [childAt 1e308 0.] }, "layout.x"
+          { root with layout = { root.layout with y = -1e308 }; children = [childAt 0. -1e308] }, "layout.y"
+          { root with layout = { root.layout with x = 1e308; width = 1e308 } }, "layout.width"
+          { root with layout = { root.layout with y = 1e308; height = 1e308 } }, "layout.height" ]
+    use current = MemoryBackend().Create(document)
+    current.SetState("value", "before")
+    for invalidRoot, field in cases do
+        let candidate = { document with root = invalidRoot }
+        match MemoryBackend().TryCreate(candidate, [||]) with
+        | Error error -> Assert.Equal("invalid-document", error.Code); Assert.Equal(field, error.Field)
+        | Ok instance -> (instance :> IDisposable).Dispose(); failwithf "Overflow %s was accepted at creation." field
+        match current.TryReplace(candidate) with
+        | Error error -> Assert.Equal("invalid-document", error.Code); Assert.Equal(field, error.Field)
+        | Ok () -> failwithf "Overflow %s was accepted at replacement." field
+        Assert.Equal("before", current.GetState("value"))
+    let mutable submitted = false
+    let sink = { new IBackendRenderSink with member _.Submit(_) = submitted <- true }
+    current.SubmitFrame(sink)
+    Assert.True(submitted)
+
+[<Fact>]
+let ``GH-46 AC-12 rectangle factory rejects nonfinite far edges`` () =
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(1e308, 0., 1e308, 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., 1e308, 1., 1e308) |> ignore)) |> ignore
