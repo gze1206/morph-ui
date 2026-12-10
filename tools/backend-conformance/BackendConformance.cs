@@ -558,13 +558,14 @@ public static class BackendConformance
             var resources = (IBackendResources)instance;
             var slot = resources.ResourcesFor("image");
             var other = resources.ResourcesFor("other");
-            Require(slot != null && other != null && ReferenceEquals(slot, resources.ResourcesFor("image")), "Resource slot identity differs.");
+            var alias = resources.ResourcesFor("image");
+            Require(slot != null && other != null && alias != null, "Resource slot is absent.");
             var ticket = slot.Begin("first", null);
             var otherTicket = other.Begin("second", null);
             var active = new Lease();
-            Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Applied && ReferenceEquals(slot.Current, active) && slot.CurrentId == "first", "Resource application differs.");
+            Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Applied && ReferenceEquals(slot.Current, active) && slot.CurrentId == "first" && ReferenceEquals(alias.Current, active) && alias.CurrentId == "first", "Resource application differs.");
             Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Ignored && active.Releases == 0, "Duplicate active lease was released.");
-            var pending = slot.Begin("pending", null);
+            var pending = alias.Begin("pending", null);
             Require(!otherTicket.Cancellation.IsCancellationRequested, "Resource slots are not independent.");
             var foreign = new Lease();
             foreach (var invalid in new IBackendResourceTicket[] { null, new ForgedResourceTicket(), pending })
