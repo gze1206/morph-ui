@@ -32,7 +32,7 @@ test('GH-46 AC-10 Canvas renders a borrowed image and releases its owned lease',
         { id: 'art', kind: 'panel', layout: { x: 10, y: 10, width: 30, height: 20 }, style: { image: 'green' }, children: [] },
       ],
     } };
-    const result = createCanvasBackend(doc, { context, images: true, required: ['image'] });
+    const result = createCanvasBackend(doc, { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));
     const instance = result.instance;
     const pending = instance.render();

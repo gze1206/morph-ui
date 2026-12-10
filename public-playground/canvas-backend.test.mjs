@@ -32,7 +32,7 @@ test('GH-46 AC-10 Canvas clips pixels and handles browser pointer coordinates', 
         { id: 'button', kind: 'button', text: '', layout: { x: 20, y: 20, width: 30, height: 20 }, style: { background: '#0000ff' }, events: { click: 'open' }, children: [] },
       ],
     } };
-    const result = createCanvasBackend(doc, { context, required: ['render', 'pointer'] });
+    const result = createCanvasBackend(doc, { context, required: [{ name: 'morph.render', version: 1 }, { name: 'morph.pointer', version: 1 }] });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));
     const instance = result.instance;
     const rendered = instance.render();

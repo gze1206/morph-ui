@@ -14,8 +14,8 @@ function host() {
 
 test('GH-46 AC-10 Phaser diagnoses an unprintable capability', () => {
   const result = createPhaserBackend(document(), { scene: host().scene, required: [Object.create(null)] });
-  assert.equal(result.diagnostic.code, 'unsupported-capability');
-  assert.equal(result.diagnostic.cause, 'Unprintable capability value.');
+  assert.equal(result.diagnostic.code, 'invalid-capability-name');
+  assert.equal(result.diagnostic.cause, 'Invalid capability name.');
 });
 
 test('GH-46 AC-10 Phaser diagnoses throwing options and graphics disposal', () => {
@@ -37,7 +37,7 @@ test('GH-46 AC-10 Phaser diagnoses throwing options and graphics disposal', () =
 test('GH-46 AC-10 Phaser lifecycle owns graphics and preserves invalid replacement state', () => {
   const { scene, graphics } = host();
   assert.equal(createPhaserBackend({ ...document(), version: 99 }, { scene }).diagnostic.code, 'unsupported-version');
-  const created = createPhaserBackend(document(), { scene, required: ['render'] });
+  const created = createPhaserBackend(document(), { scene, required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   instance.setState('score', '7');
@@ -64,7 +64,7 @@ test('GH-46 AC-10 Phaser draws clipped backgrounds in order', () => {
   source.root.layout = { x: 3, y: 4, width: 30, height: 30 };
   source.root.style = { background: '#112233', clip: true };
   source.root.children = [{ id: 'child', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { background: '#ff000080' }, children: [] }];
-  const created = createPhaserBackend(source, { scene, required: ['render'] });
+  const created = createPhaserBackend(source, { scene, required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(created.ok, true);
   assert.deepEqual(created.instance.render(), { ok: true });
   assert.deepEqual(calls, [
@@ -77,7 +77,7 @@ test('GH-46 AC-10 Phaser draws clipped backgrounds in order', () => {
 test('GH-46 AC-10 Phaser replays shared clipped input and keyboard fixture', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
   const { scene } = host();
-  const result = createPhaserBackend(fixture, { scene, required: ['pointer', 'keyboard.activate'] });
+  const result = createPhaserBackend(fixture, { scene, required: [{ name: 'morph.pointer', version: 1 }, { name: 'morph.keyboard.activate', version: 1 }] });
   assert.equal(result.ok, true);
   const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
   const expected = [
@@ -97,7 +97,7 @@ test('GH-46 AC-10 Phaser replays shared clipped input and keyboard fixture', () 
 test('GH-46 AC-10 Phaser rejects an incomplete graphics host and releases it', () => {
   let disposed = 0;
   const scene = { add: { graphics: () => ({ destroy() { disposed++; } }) } };
-  const result = createPhaserBackend(document(), { scene, required: ['render'] });
+  const result = createPhaserBackend(document(), { scene, required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(result.ok, false);
   assert.equal(result.diagnostic.code, 'invalid-host');
   assert.equal(result.diagnostic.field, 'scene');
@@ -114,7 +114,7 @@ test('GH-46 AC-10 Phaser surface mode renders text and releases owned display re
   const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw() { draws++; } };
   const source = document();
   source.root.children = [{ id: 'caption', kind: 'label', text: 'Hello', layout: { x: 5, y: 6, width: 40, height: 20 }, children: [] }];
-  const created = createPhaserBackend(source, { scene, surface, textureKey: 'morph-test', text: { host, fontId: 'main' }, required: ['text'] });
+  const created = createPhaserBackend(source, { scene, surface, textureKey: 'morph-test', text: { host, fontId: 'main' }, required: [{ name: 'ext.morph.text', version: 1 }] });
   assert.equal(created.ok, true);
   assert.equal(created.instance.render().ok, true);
   assert.equal(draws, 1);
@@ -261,7 +261,7 @@ test('GH-46 AC-10 Phaser surface owns image leases and guards resource callbacks
   const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
   const source = document();
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 1, y: 2, width: 20, height: 20 }, style: { image: 'sprite', imageSlice: [1, 1, 1, 1] }, children: [] }];
-  const created = createPhaserBackend(source, { scene, surface, textureKey: 'image', images: true, required: ['image'] });
+  const created = createPhaserBackend(source, { scene, surface, textureKey: 'image', images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   assert.equal(instance.render().diagnostic.code, 'resource-pending');

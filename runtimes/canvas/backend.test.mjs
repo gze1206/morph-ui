@@ -12,7 +12,7 @@ test('GH-46 AC-10 Canvas lifecycle rejects invalid creation and replacement', ()
   const unsupported = createCanvasBackend({ ...document(), version: 99 }, { context: {} });
   assert.equal(unsupported.ok, false);
   assert.deepEqual(unsupported.diagnostic, { code: 'unsupported-version', severity: 'error', nodeId: null, field: 'version', cause: '99' });
-  const missing = createCanvasBackend(document(), { context: {}, required: ['unknown'] });
+  const missing = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.unknown', version: 1 }] });
   assert.equal(missing.ok, false);
   assert.equal(missing.diagnostic.code, 'unsupported-capability');
   assert.equal(missing.diagnostic.field, 'capability');
@@ -48,7 +48,7 @@ test('GH-46 AC-10 Canvas paints in order with inherited clip and visibility', ()
   source.root.style = { background: '#112233', clip: true };
   source.root.layout = { x: 3, y: 4, width: 30, height: 30 };
   source.root.children = [{ id: 'child', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { background: '#ff000080' }, bind: { visible: 'open' }, children: [] }];
-  const created = createCanvasBackend(source, { context, required: ['render'] });
+  const created = createCanvasBackend(source, { context, required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   assert.deepEqual(instance.render(), { ok: true });
@@ -148,7 +148,7 @@ test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () 
 
 test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
-  const created = createCanvasBackend(fixture, { context: {}, required: ['pointer', 'keyboard.activate'] });
+  const created = createCanvasBackend(fixture, { context: {}, required: [{ name: 'morph.pointer', version: 1 }, { name: 'morph.keyboard.activate', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
@@ -182,21 +182,14 @@ test('GH-46 AC-10 Canvas clips the full frame to the viewport', () => {
   instance.dispose();
 });
 
-test('GH-46 AC-10 Canvas rejects invalid capability values', () => {
-  for (const capability of [undefined, null, 42, '']) {
+test('GH-46 AC-17 Canvas rejects malformed capability values without exposing them', () => {
+  for (const capability of [undefined, null, 42, '', Object.create(null)]) {
     const result = createCanvasBackend(document(), { context: {}, required: [capability] });
-    assert.equal(result.ok, false, String(capability));
-    assert.equal(result.diagnostic.code, 'unsupported-capability');
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostic.code, 'invalid-capability-name');
     assert.equal(result.diagnostic.field, 'capability');
+    assert.equal(result.diagnostic.cause, 'Invalid capability name.');
   }
-});
-
-test('GH-46 AC-10 Canvas diagnoses an unprintable capability', () => {
-  const value = Object.create(null);
-  const result = createCanvasBackend(document(), { context: {}, required: [value] });
-  assert.equal(result.diagnostic.code, 'unsupported-capability');
-  assert.equal(result.diagnostic.field, 'capability');
-  assert.equal(result.diagnostic.cause, 'Unprintable capability value.');
 });
 
 test('GH-46 AC-10 Canvas diagnoses throwing capability iterators', () => {
@@ -371,7 +364,7 @@ test('GH-46 AC-10 Canvas text reports readiness and preserves measured policy', 
     measure(policy, text) { measured.push([policy, text]); return { width: 24, height: 12 }; },
     draw(policy, text, size, box) { drawn.push([policy, text, size, box]); },
   };
-  const result = createCanvasBackend(source, { context, required: ['text'], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
+  const result = createCanvasBackend(source, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
   assert.equal(result.ok, true);
   const instance = result.instance;
   assert.equal(instance.render().diagnostic.code, 'font-pending');
@@ -570,7 +563,7 @@ test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'main' }, bind: { image: 'artId' }, children: [] }];
   const draws = [];
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
-  const created = createCanvasBackend(source, { context, images: true, required: ['image'] });
+  const created = createCanvasBackend(source, { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   const slot = instance.resourcesFor('art');
@@ -619,7 +612,7 @@ test('GH-46 AC-10 Canvas draws nine-slice source and destination regions', () =>
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'frame', imageSlice: [1, 1, 1, 1] }, children: [] }];
   const draws = [];
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
-  const result = createCanvasBackend(source, { context, images: true, required: ['image'] });
+  const result = createCanvasBackend(source, { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
   assert.equal(result.ok, true);
   const instance = result.instance;
   const image = { width: 4, height: 4 };

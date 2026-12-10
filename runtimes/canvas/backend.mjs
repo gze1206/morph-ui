@@ -7,7 +7,6 @@ const failure = (code, field, cause, nodeId = null) => ({
   diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
-const valueCause = value => { try { return String(value); } catch { return 'Unprintable capability value.'; } };
 
 function validate(document, textEnabled, imagesEnabled) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -77,14 +76,26 @@ export function createCanvasBackend(document, options = {}) {
   const candidate = snapshot(document, textOptions !== null, images);
   if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
-  try { if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.'); }
-  catch (error) { return failure('invalid-capabilities', 'capability', errorCause(error)); }
-  const supported = new Set(['render', 'pointer', 'keyboard.activate']);
-  if (textOptions) supported.add('text');
-  if (images) supported.add('image');
   try {
+    if (required === null) return failure('invalid-capabilities', 'capability', 'Required capabilities are null.');
+    if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
+    const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate']);
+    if (textOptions) supported.add('ext.morph.text');
+    if (images) supported.add('ext.morph.image');
+    const validName = name => {
+      if (typeof name !== 'string' || name.length === 0 || name.length > 128) return false;
+      const parts = name.split('.');
+      if (!((parts[0] === 'morph' && parts.length >= 2) || (parts[0] === 'ext' && parts.length >= 3))) return false;
+      return parts.every(part => /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/.test(part));
+    };
     for (const capability of required) {
-      if (!supported.has(capability)) return failure('unsupported-capability', 'capability', valueCause(capability));
+      const name = capability?.name;
+      if (!validName(name)) return failure('invalid-capability-name', 'capability', 'Invalid capability name.');
+      const version = capability?.version;
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < -2147483648 || version > 2147483647) return failure('invalid-capability-version', 'capability', 'Invalid capability version.');
+      if (version <= 0) return failure('invalid-capability-version', 'capability', `${name}@${version}`);
+      if (!supported.has(name)) return failure('unsupported-capability', 'capability', name);
+      if (version !== 1) return failure('unsupported-capability-version', 'capability', `${name}@${version}`);
     }
   } catch (error) { return failure('invalid-capabilities', 'capability', errorCause(error)); }
   let active = candidate.document;

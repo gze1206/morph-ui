@@ -61,7 +61,7 @@ test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
           { id: 'label', kind: 'label', text: 'x', layout: { x: 0, y: 0, width: 10, height: 10 }, style, children: [] },
         ] } };
         const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw: (_policy, _text, _size, box, ctx, renderStyle) => { ctx.fillStyle = renderStyle.color; ctx.fillRect(box.x, box.y, box.width, box.height); } };
-        const created = createCanvasBackend(doc, { context, required: ['text'], text: { host, fontId: 'example' } });
+        const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'example' } });
         if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
         const rendered = created.instance.render();
         if (!rendered.ok) throw new Error(JSON.stringify(rendered.diagnostic));

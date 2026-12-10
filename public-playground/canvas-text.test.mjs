@@ -48,7 +48,7 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
         ctx.fillText(text, box.x, box.y, policy.wrapWidth);
       },
     };
-    const created = createCanvasBackend(doc, { context, required: ['text'], text: { host, fontId: 'sans-serif' } });
+    const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'sans-serif' } });
     if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
     const result = created.instance.render();
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));
