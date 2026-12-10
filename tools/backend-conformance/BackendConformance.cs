@@ -385,6 +385,24 @@ public static class BackendConformance
             diagnostics++;
             }
         }
+        if (profile.Resource && profile.Diagnostics)
+        {
+            var lateSink = new DiagnosticSink();
+            var createdResource = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(profile.CreateDocument(), new[] { BackendCapabilities.Resource }, lateSink, out var lateInstance, out var lateError);
+            using (lateInstance)
+            {
+                Require(createdResource && lateInstance is IBackendResources && lateError == null, "Resource diagnostic lifecycle creation failed.");
+                var lateSlot = ((IBackendResources)lateInstance).ResourcesFor("late");
+                var lateTicket = lateSlot.Begin("primary", "fallback");
+                lateInstance.Dispose();
+                Require(lateTicket.Cancellation.IsCancellationRequested, "Resource disposal did not cancel the request.");
+                var lateFailure = lateSlot.CompleteFailure(lateTicket, "late failure");
+                Require(lateFailure.Outcome == BackendResourceOutcome.Ignored && lateFailure.Diagnostic == null && lateSink.Seen.Count == 0, "Resource sink called after disposal.");
+                var lateLease = new Lease();
+                var lateSuccess = lateSlot.CompleteSuccess(lateTicket, lateLease);
+                Require(lateSuccess.Outcome == BackendResourceOutcome.Ignored && lateLease.Releases == 1 && lateSink.Seen.Count == 0, "Late resource success after disposal differs.");
+            }
+        }
         if (profile.Diagnostics)
         {
             var diagnosticBackend = (IBackendWithDiagnostics)profile.Backend;
