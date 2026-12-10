@@ -167,3 +167,12 @@ test('GH-46 AC-16 Phaser graphics forwards error diagnostics and rejects sink re
   assert.deepEqual(events, ['unsupported-version', 'unsupported-key']);
   instance.dispose();
 });
+
+test('GH-46 AC-16 resource fallback failure identifies its node', () => {
+  const instance = create('canvas', document(), { images: true }).instance;
+  const slot = instance.resourcesFor('portrait');
+  const result = slot.complete(slot.begin('missing', { fallbackId: 'default' }), { kind: 'failure', cause: 'not found' });
+  assert.equal(result.diagnostic.code, 'diagnostic-required');
+  assert.equal(result.diagnostic.nodeId, 'portrait');
+  instance.dispose();
+});
