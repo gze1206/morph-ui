@@ -207,7 +207,7 @@ public sealed class Backend : IBackendWithDiagnostics
                     try { status = host.FontStatus(id, out cause); } finally { owner.busy = false; }
                     if (status == BackendFontStatus.Ready) return true;
                     if (status == BackendFontStatus.Pending) error = new BackendDiagnostic("font-pending", "warning", null, "font", id);
-                    else if (status == BackendFontStatus.Failed) error = new BackendDiagnostic("font-failed", "error", null, "font", cause);
+                    else if (status == BackendFontStatus.Failed) error = new BackendDiagnostic("font-failed", "error", null, "font", string.IsNullOrEmpty(cause) ? "Unknown font failure." : cause);
                     else error = new BackendDiagnostic("font-status-failed", "error", null, "font", "Unknown font status.");
                     return false;
                 }

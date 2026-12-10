@@ -284,7 +284,7 @@ type internal PublicTextHost(host: IBackendTextHost) =
             match host.FontStatus(id, &cause) with
             | BackendFontStatus.Pending -> FontPending
             | BackendFontStatus.Ready -> FontReady
-            | BackendFontStatus.Failed -> FontFailed cause
+            | BackendFontStatus.Failed -> FontFailed (if String.IsNullOrEmpty(cause) then "Unknown font failure." else cause)
             | _ -> invalidOp "Unknown font status."
         member _.Measure(policy, text) =
             let size = host.Measure(toPolicy policy, text)
