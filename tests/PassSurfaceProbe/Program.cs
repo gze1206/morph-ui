@@ -2,25 +2,43 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Loader;
 using Morph.Core.Backend;
 
-var forbiddenTypes = new HashSet<string>(StringComparer.Ordinal) { typeof(CanarySemanticDocument).FullName! };
+var forbiddenTypes = new HashSet<string>(StringComparer.Ordinal) { typeof(CanarySemanticDocument).FullName!, "ICompilerPass", "ICompilePass" };
 var forbiddenMembers = new HashSet<string>(StringComparer.Ordinal) { "RegisterCompilerPass" };
 void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 Require(SurfaceScanner.Find(typeof(ForbiddenRegistration), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("RegisterCompilerPass")), "Public compiler pass registration was not detected.");
+Require(SurfaceScanner.Find(typeof(ICompilerPass), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("ICompilerPass")), "Public compiler pass type was not detected.");
+Require(SurfaceScanner.Find(typeof(ICompilePass<>), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("ICompilePass")), "Generic compiler pass type was not detected.");
 Require(SurfaceScanner.Find(typeof(ForbiddenProperty), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("RegisterCompilerPass")), "Public compiler pass property was not detected.");
 Require(SurfaceScanner.Find(typeof(ForbiddenSignature), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Nested public signature was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenField), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Public field signature was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenConstraint<>), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Generic constraint was not detected.");
+Require(SurfaceScanner.Find(typeof(RecursiveConstraint<>), forbiddenTypes, forbiddenMembers).Count == 0, "Recursive generic constraint was misclassified.");
 Require(SurfaceScanner.Find(typeof(SafeSurface), forbiddenTypes, forbiddenMembers).Count == 0, "Private members were incorrectly treated as public.");
-var productionTypes = new HashSet<string>(StringComparer.Ordinal) { "Morph.Core.SemanticIr", "Morph.Core.SemanticIr+SemanticDocument", "Morph.Core.SemanticIr+SemanticNode" };
+var productionTypes = new HashSet<string>(StringComparer.Ordinal) { "Morph.Core.SemanticIr", "Morph.Core.SemanticIr+SemanticDocument", "Morph.Core.SemanticIr+SemanticNode", "ICompilerPass", "ICompilePass", "ICompilerPassPlugin" };
 var productionMembers = new HashSet<string>(StringComparer.Ordinal) { "RegisterCompilerPass", "AddCompilerPass", "RegisterCompilePass", "AddCompilePass" };
 var found = typeof(IBackend).Assembly.GetExportedTypes().SelectMany(type => SurfaceScanner.Find(type, productionTypes, productionMembers)).ToArray();
 Require(found.Length == 0, "Selected forbidden public signatures: " + string.Join(", ", found));
+Require(args.Length == 1 && System.IO.Path.IsPathFullyQualified(args[0]), "Absolute netstandard assembly path is required.");
+var context = new AssemblyLoadContext("netstandard-check", isCollectible: true);
+context.Resolving += (_, name) => AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(assembly => assembly.GetName().Name == name.Name);
+var standard = context.LoadFromAssemblyPath(args[0]);
+found = standard.GetExportedTypes().SelectMany(type => SurfaceScanner.Find(type, productionTypes, productionMembers)).ToArray();
+Require(found.Length == 0, "Selected forbidden netstandard public signatures: " + string.Join(", ", found));
+context.Unload();
 Console.WriteLine("Public signature canaries passed");
 
-public sealed class CanarySemanticDocument { }
+public class CanarySemanticDocument { }
+public interface ICompilerPass { }
+public interface ICompilePass<T> { }
 public sealed class ForbiddenRegistration { public void RegisterCompilerPass(object value) { } }
 public sealed class ForbiddenProperty { public object RegisterCompilerPass { get; set; } = new(); }
 public sealed class ForbiddenSignature { public Dictionary<string, CanarySemanticDocument[]> Describe() => new(); }
+public sealed class ForbiddenField { public CanarySemanticDocument[] Value = Array.Empty<CanarySemanticDocument>(); }
+public sealed class ForbiddenConstraint<T> where T : CanarySemanticDocument { }
+public sealed class RecursiveConstraint<T> where T : IComparable<T> { }
 public sealed class SafeSurface { private CanarySemanticDocument Hidden() => new(); private void RegisterCompilerPass(object value) { } public string Name => "safe"; }
 
 internal static class SurfaceScanner
@@ -35,7 +53,8 @@ internal static class SurfaceScanner
             try {
                 if (candidate.HasElementType) { CheckType(candidate.GetElementType(), location); return; }
                 var identity = candidate.IsGenericType ? candidate.GetGenericTypeDefinition().FullName : candidate.FullName;
-                if (identity != null && forbiddenTypes.Contains(identity)) found.Add(location + ": " + identity);
+                var name = candidate.Name.Split('`')[0];
+                if ((identity != null && forbiddenTypes.Contains(identity)) || forbiddenTypes.Contains(name)) found.Add(location + ": " + (identity ?? name));
                 if (candidate.IsGenericParameter)
                     foreach (var constraint in candidate.GetGenericParameterConstraints()) CheckType(constraint, location);
                 else if (candidate.IsGenericType)
