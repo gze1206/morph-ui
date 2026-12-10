@@ -782,3 +782,18 @@ test('GH-46 AC-17 image capability needs a drawing operation', () => {
   assert.equal(result.diagnostic.code, 'unsupported-capability');
   assert.equal(result.diagnostic.cause, 'ext.morph.image');
 });
+
+test('GH-46 AC-17 snapshots requirements before host and document getters', () => {
+  for (const source of ['context', 'text', 'document']) {
+    const required = [{ name: 'morph.future', version: 1 }];
+    const options = { context: testContext(), required };
+    const candidate = document();
+    if (source === 'context') Object.defineProperty(options, 'context', { get() { required.length = 0; return testContext(); } });
+    if (source === 'text') options.text = { get host() { required.length = 0; return { status: () => 'ready', measure: () => ({ width: 0, height: 0 }), draw() {} }; }, fontId: 'test' };
+    if (source === 'document') Object.defineProperty(candidate, 'name', { enumerable: true, get() { required.length = 0; return 'canvas'; } });
+    const result = createCanvasBackend(candidate, options);
+    assert.equal(result.ok, false, source);
+    assert.equal(result.diagnostic.code, 'unsupported-capability', source);
+    assert.equal(result.diagnostic.cause, 'morph.future', source);
+  }
+});

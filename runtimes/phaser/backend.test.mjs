@@ -366,3 +366,18 @@ test('GH-46 AC-17 Phaser surface requires image drawing before allocating textur
   assert.equal(result.diagnostic.cause, 'ext.morph.image');
   assert.equal(created, 0);
 });
+
+test('GH-46 AC-17 Phaser snapshots requirements before host and document getters', () => {
+  for (const source of ['scene', 'surface', 'document']) {
+    const required = [{ name: 'morph.future', version: 1 }];
+    const options = { scene: host().scene, required };
+    const candidate = document();
+    if (source === 'scene') Object.defineProperty(options, 'scene', { get() { required.length = 0; return host().scene; } });
+    if (source === 'surface') Object.defineProperty(options, 'surface', { get() { required.length = 0; return undefined; } });
+    if (source === 'document') Object.defineProperty(candidate, 'name', { enumerable: true, get() { required.length = 0; return 'phaser'; } });
+    const result = createPhaserBackend(candidate, options);
+    assert.equal(result.ok, false, source);
+    assert.equal(result.diagnostic.code, 'unsupported-capability', source);
+    assert.equal(result.diagnostic.cause, 'morph.future', source);
+  }
+});
