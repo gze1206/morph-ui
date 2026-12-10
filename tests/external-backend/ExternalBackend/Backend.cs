@@ -269,32 +269,6 @@ public sealed class Backend : IBackendWithDiagnostics
                 public Ticket(ResourceSlot owner, string id, string fallback) { Owner = owner; Id = id; Fallback = fallback; Cancellation = Source.Token; }
             }
         }
-        // The conformance host invokes this when a resource request completes.
-        internal string TryCompleteResourceFallback(string primaryCause, string fallbackId, bool stale, Action startFallback, out BackendDiagnostic diagnostic)
-        {
-            Check();
-            diagnostic = null;
-            if (stale) return "ignored";
-            string context = "Resource failure: " + primaryCause + "; fallback: " + fallbackId;
-            busy = true;
-            try
-            {
-                if (diagnosticSink == null)
-                {
-                    diagnostic = new BackendDiagnostic("diagnostic-required", "error", null, "resource", context + "; diagnostic sink required.");
-                    return diagnostic.Code;
-                }
-                try { diagnosticSink.Emit(new BackendDiagnostic("resource-fallback", "warning", null, "resource", fallbackId)); }
-                catch (Exception error) when (!(error is OutOfMemoryException))
-                {
-                    diagnostic = new BackendDiagnostic("diagnostic-sink-failed", "error", null, "resource", context + "; diagnostic sink failed: " + error.Message);
-                    return diagnostic.Code;
-                }
-                startFallback();
-                return "retry";
-            }
-            finally { busy = false; }
-        }
         // The conformance host supplies a primary failure and a ready fallback.
         internal bool TryPrepareFontFallback(string primaryCause, string fallbackId, Action measure, out BackendDiagnostic diagnostic)
         {

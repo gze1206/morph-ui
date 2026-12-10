@@ -9,7 +9,7 @@ using Morph.Core.Backend;
 namespace Morph.Backend.Conformance;
 
 // Test utility, not part of the stable runtime API. The document factory must return a fresh valid document.
-public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null, bool Text = false);
+public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null, bool Text = false, bool Resource = false);
 public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped)
 {
     public int RenderCases => RenderAccepted + RenderRejected;
@@ -75,6 +75,16 @@ public static class BackendConformance
         { Measured++; if (ThrowAt == "measure") throw new InvalidOperationException("measure failed"); MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = InvalidMetrics ? new BackendTextSize(double.NaN, 1) : new BackendTextSize(Math.Min(text.Length * policy.Scale, policy.WrapWidth), policy.WrapWidth); return MeasuredSize; }
         public void Draw(BackendTextPolicy policy, string text, BackendTextSize size)
         { Drawn++; if (ThrowAt == "draw") throw new InvalidOperationException("draw failed"); DrawnPolicy = policy; DrawnText = text; DrawnSize = size; }
+    }
+    private sealed class Lease : IDisposable
+    {
+        public int Releases;
+        public void Dispose() { Releases++; }
+    }
+    private sealed class ForgedResourceTicket : IBackendResourceTicket
+    {
+        public string Id => "forged";
+        public System.Threading.CancellationToken Cancellation => default;
     }
     private static IBackendInstance Create(BackendProfile profile, BackendCapability[] required)
     {
@@ -277,6 +287,7 @@ public static class BackendConformance
             try { Require(!ok && textInstance == null && textError != null && textError.Code == "unsupported-capability-version" && textError.Field == "capability", "Text capability version rejection differs."); }
             finally { textInstance?.Dispose(); }
         }
+        if (profile.Resource) VerifyResourceLifecycle(profile, wrongThreadTimeout);
         using (var fixture = Fixture(fixtureDirectory, "backend-diagnostics.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
@@ -313,6 +324,35 @@ public static class BackendConformance
                         rejected = false;
                         try { session.TryDraw(prepared, out _); } catch (InvalidOperationException staleError) when (staleError is not ObjectDisposedException) { rejected = true; }
                         Require(rejected, "Stale text token was accepted: " + Id(item));
+                    }
+                }
+                diagnostics++;
+                continue;
+            }
+            if (operation == "resource-fallback" && profile.Resource && profile.Diagnostics)
+            {
+                var resourceMode = item.GetProperty("sink").GetString();
+                var resourceSink = resourceMode == "none" ? null : new DiagnosticSink { ThrowAt = resourceMode == "throw-first" ? 1 : 0 };
+                var resourceCreated = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(profile.CreateDocument(), new[] { BackendCapabilities.Resource }, resourceSink, out var resourceInstance, out var resourceError);
+                using (resourceInstance)
+                {
+                    Require(resourceCreated && resourceInstance is IBackendResources && resourceError == null, "Resource capability creation failed: " + Id(item));
+                    var slot = ((IBackendResources)resourceInstance).ResourcesFor("image");
+                    var ticket = slot.Begin(item.GetProperty("primaryId").GetString(), item.GetProperty("fallbackId").GetString());
+                    if (item.GetProperty("stale").GetBoolean())
+                    {
+                        Require(resourceInstance.TryReplace(profile.CreateDocument(), out resourceError) && resourceError == null && ticket.Cancellation.IsCancellationRequested, "Resource replacement did not invalidate the request: " + Id(item));
+                    }
+                    var result = slot.CompleteFailure(ticket, item.GetProperty("primaryCause").GetString());
+                    var expected = item.GetProperty("expectedCode").GetString();
+                    var actual = result.Outcome == BackendResourceOutcome.Retry ? "retry" : result.Outcome == BackendResourceOutcome.Ignored ? "ignored" : result.Diagnostic?.Code;
+                    Require(actual == expected && (result.Outcome == BackendResourceOutcome.Retry ? result.Ticket != null && result.Ticket.Id == item.GetProperty("fallbackId").GetString() && result.Diagnostic == null : result.Ticket == null) && (result.Diagnostic == null || (result.Diagnostic.Severity == "error" && result.Diagnostic.Field == "resource" && result.Diagnostic.Cause != null && result.Diagnostic.Cause.Contains(item.GetProperty("primaryCause").GetString()) && result.Diagnostic.Cause.Contains(item.GetProperty("fallbackId").GetString()))) && (result.Outcome == BackendResourceOutcome.Retry ? 1 : 0) == item.GetProperty("started").GetInt32(), "Resource fallback differs: " + Id(item));
+                    var expectedCodes = item.GetProperty("emittedCodes");
+                    Require((resourceSink?.Seen.Count ?? 0) == expectedCodes.GetArrayLength(), "Resource warning count differs: " + Id(item));
+                    for (var index = 0; index < expectedCodes.GetArrayLength(); index++)
+                    {
+                        var warning = resourceSink.Seen[index];
+                        Require(warning.Code == expectedCodes[index].GetString() && warning.Severity == "warning" && warning.Field == "resource" && warning.Cause == item.GetProperty("fallbackId").GetString(), "Resource warning differs: " + Id(item));
                     }
                 }
                 diagnostics++;
@@ -427,6 +467,71 @@ public static class BackendConformance
             if (ok) renderAccepted++; else renderRejected++;
         }
         return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
+    }
+    private static void VerifyResourceLifecycle(BackendProfile profile, TimeSpan timeout)
+    {
+        var ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { BackendCapabilities.Resource }, out var instance, out var diagnostic);
+        var threadTimedOut = false;
+        try
+        {
+            Require(ok && instance is IBackendResources && diagnostic == null, "Declared resource capability unavailable.");
+            var resources = (IBackendResources)instance;
+            var slot = resources.ResourcesFor("image");
+            var other = resources.ResourcesFor("other");
+            Require(slot != null && other != null && ReferenceEquals(slot, resources.ResourcesFor("image")), "Resource slot identity differs.");
+            var ticket = slot.Begin("first", null);
+            var otherTicket = other.Begin("second", null);
+            var active = new Lease();
+            Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Applied && ReferenceEquals(slot.Current, active) && slot.CurrentId == "first", "Resource application differs.");
+            Require(slot.CompleteSuccess(ticket, active).Outcome == BackendResourceOutcome.Ignored && active.Releases == 0, "Duplicate active lease was released.");
+            var pending = slot.Begin("pending", null);
+            Require(!otherTicket.Cancellation.IsCancellationRequested, "Resource slots are not independent.");
+            var foreign = new Lease();
+            foreach (var invalid in new IBackendResourceTicket[] { null, new ForgedResourceTicket(), pending })
+            {
+                var rejected = false;
+                try { other.CompleteSuccess(invalid, foreign); } catch (ArgumentException) { rejected = true; }
+                Require(rejected && foreign.Releases == 0, "Invalid resource ticket transferred ownership.");
+            }
+            var otherLease = new Lease();
+            Require(other.CompleteSuccess(otherTicket, otherLease).Outcome == BackendResourceOutcome.Applied, "Independent resource slot failed.");
+            Require(!instance.TryReplace(null, out diagnostic) && diagnostic != null && diagnostic.Code == "invalid-document" && !pending.Cancellation.IsCancellationRequested && ReferenceEquals(slot.Current, active), "Rejected replacement changed resources.");
+            Require(instance.TryReplace(profile.CreateDocument(), out diagnostic) && diagnostic == null && pending.Cancellation.IsCancellationRequested && active.Releases == 1 && otherLease.Releases == 1, "Replacement did not invalidate resources.");
+            var late = new Lease();
+            Require(slot.CompleteSuccess(pending, late).Outcome == BackendResourceOutcome.Ignored && late.Releases == 1 && slot.CompleteSuccess(pending, late).Outcome == BackendResourceOutcome.Ignored && late.Releases == 1, "Late resource release differs.");
+            Require(slot.CompleteFailure(pending, "late").Outcome == BackendResourceOutcome.Ignored && slot.CompleteCancelled(pending).Outcome == BackendResourceOutcome.Ignored, "Stale resource completion was not ignored.");
+            var cancelled = slot.Begin("cancel", null);
+            var cancellation = slot.Cancel();
+            Require(cancellation.Outcome == BackendResourceOutcome.Rejected && cancellation.Diagnostic != null && cancellation.Diagnostic.Code == "resource-cancelled" && cancelled.Cancellation.IsCancellationRequested, "Resource cancellation differs.");
+            var cancelledByHost = slot.Begin("cancelled-by-host", null);
+            var cancellationResult = slot.CompleteCancelled(cancelledByHost);
+            Require(cancellationResult.Outcome == BackendResourceOutcome.Rejected && cancellationResult.Diagnostic != null && cancellationResult.Diagnostic.Code == "resource-cancelled" && cancelledByHost.Cancellation.IsCancellationRequested, "Host resource cancellation differs.");
+            var failing = slot.Begin("missing", null);
+            var failure = slot.CompleteFailure(failing, "missing cause");
+            Require(failure.Outcome == BackendResourceOutcome.Rejected && failure.Diagnostic != null && failure.Diagnostic.Code == "resource-failed" && failure.Diagnostic.Severity == "error" && failure.Diagnostic.Field == "resource" && failure.Diagnostic.Cause == "missing cause", "Resource failure differs.");
+            var ownerTicket = slot.Begin("owner", null);
+            var ownerLease = new Lease();
+            var rejectedThread = false;
+            Exception threadError = null;
+            var thread = new System.Threading.Thread(() => { try { slot.CompleteSuccess(ownerTicket, ownerLease); } catch (InvalidOperationException) { rejectedThread = true; } catch (Exception error) { threadError = error; } }) { IsBackground = true };
+            thread.Start();
+            if (!thread.Join(timeout)) { threadTimedOut = true; throw Failure("thread-timeout", "resource:wrong-thread", "Resource completion timed out; active instance was not disposed."); }
+            if (threadError != null) throw Failure("thread-exception", "resource:wrong-thread", "Resource completion raised an unexpected exception.", threadError);
+            Require(rejectedThread && ownerLease.Releases == 0 && slot.CompleteSuccess(ownerTicket, ownerLease).Outcome == BackendResourceOutcome.Applied, "Wrong-thread resource completion transferred ownership.");
+            var afterDispose = slot.Begin("after-dispose", null);
+            instance.Dispose();
+            Require(afterDispose.Cancellation.IsCancellationRequested && ownerLease.Releases == 1, "Resource disposal did not cancel or release.");
+            var lateAfterDispose = new Lease();
+            Require(slot.CompleteSuccess(afterDispose, lateAfterDispose).Outcome == BackendResourceOutcome.Ignored && lateAfterDispose.Releases == 1 && slot.CompleteFailure(afterDispose, "late").Outcome == BackendResourceOutcome.Ignored && slot.CompleteCancelled(afterDispose).Outcome == BackendResourceOutcome.Ignored, "Late completion after disposal differs.");
+            var disposedRejected = false;
+            try { slot.Begin("invalid", null); } catch (ObjectDisposedException) { disposedRejected = true; }
+            Require(disposedRejected, "Disposed slot accepted a request.");
+        }
+        finally { if (!threadTimedOut) instance?.Dispose(); }
+        var version = new BackendCapability(BackendCapabilities.Resource.Name, 2);
+        ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { version }, out var rejectedInstance, out diagnostic);
+        try { Require(!ok && rejectedInstance == null && diagnostic != null && diagnostic.Code == "unsupported-capability-version" && diagnostic.Field == "capability", "Resource capability version rejection differs."); }
+        finally { rejectedInstance?.Dispose(); }
     }
     private sealed class ForgedTextToken : IBackendPreparedText { }
     private static void VerifyTextFailures(BackendProfile profile, string fixtureDirectory)
