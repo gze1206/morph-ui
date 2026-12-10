@@ -369,6 +369,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.DisposedRead), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Disposed slot allowed current access"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.ReplacementLeak), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Active resource replacement did not release previous lease"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.RetrySuccess), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Retry resource success differs"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.RetryFailure), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Retry resource failure differs"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SwallowCancellation), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Cancellation callback exception was swallowed"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SwallowRelease), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource release exception was swallowed"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SinkAfterDispose), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource sink called after disposal"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.Reentrant), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource diagnostic reentry was accepted"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.LateLeak), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Late resource release differs"),
@@ -881,7 +886,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
 sealed class BogusTextToken : IBackendPreparedText { }
 
 // GH-46 AC-6, AC-11: intentionally broken adapters exercise resource conformance.
-enum ResourceDefect { DisposedRead, SinkAfterDispose, Reentrant, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease }
+enum ResourceDefect { DisposedRead, SinkAfterDispose, Reentrant, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease, ReplacementLeak, RetrySuccess, RetryFailure, SwallowCancellation, SwallowRelease }
 sealed class ResourceDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -931,25 +936,40 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
         private readonly ResourceDefect defect;
         private readonly Wrapped parent;
         private readonly int owner = Environment.CurrentManagedThreadId;
+        private IDisposable overrideCurrent;
+        private string overrideId;
+        private readonly System.Collections.Generic.HashSet<IBackendResourceTicket> retries = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
         private readonly System.Collections.Generic.HashSet<IBackendResourceTicket> issued = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
         public Slot(IBackendResourceSlot inner, ResourceDefect defect, Wrapped parent) { this.inner = inner; this.defect = defect; this.parent = parent; }
-        public IDisposable Current { get { try { return inner.Current; } catch (ObjectDisposedException) when (defect == ResourceDefect.DisposedRead) { return null; } } }
-        public string CurrentId => inner.CurrentId;
-        public IBackendResourceTicket Begin(string id, string fallbackId) { var ticket = inner.Begin(id, fallbackId); issued.Add(ticket); return ticket; }
+        public IDisposable Current { get { if (overrideCurrent != null) return overrideCurrent; try { return inner.Current; } catch (ObjectDisposedException) when (defect == ResourceDefect.DisposedRead) { return null; } } }
+        public string CurrentId => overrideCurrent == null ? inner.CurrentId : overrideId;
+        public IBackendResourceTicket Begin(string id, string fallbackId)
+        {
+            IBackendResourceTicket ticket;
+            try { ticket = inner.Begin(id, fallbackId); }
+            catch (AggregateException) when (defect == ResourceDefect.SwallowCancellation) { ticket = inner.Begin(id, fallbackId); }
+            issued.Add(ticket); return ticket;
+        }
         public BackendResourceCompletion Cancel() => inner.Cancel();
         public BackendResourceCompletion CompleteSuccess(IBackendResourceTicket ticket, IDisposable lease)
         {
+            if (defect == ResourceDefect.ReplacementLeak && ticket?.Id == "same-generation") { overrideCurrent = lease; overrideId = ticket.Id; return BackendResourceCompletion.Applied(); }
+            if (defect == ResourceDefect.RetrySuccess && ticket != null && retries.Contains(ticket)) return BackendResourceCompletion.Ignored();
             if (defect == ResourceDefect.ForeignTicket && (ticket == null || !issued.Contains(ticket))) return BackendResourceCompletion.Ignored();
             if (defect == ResourceDefect.WrongThread && Environment.CurrentManagedThreadId != owner) return BackendResourceCompletion.Applied();
             if (defect == ResourceDefect.LateLeak && ticket != null && ticket.Cancellation.IsCancellationRequested) return BackendResourceCompletion.Ignored();
-            var result = inner.CompleteSuccess(ticket, lease);
+            BackendResourceCompletion result;
+            try { result = inner.CompleteSuccess(ticket, lease); }
+            catch (InvalidOperationException) when (defect == ResourceDefect.SwallowRelease) { return BackendResourceCompletion.Applied(); }
             if (defect == ResourceDefect.DuplicateRelease && result.Outcome == BackendResourceOutcome.Ignored && !ticket.Cancellation.IsCancellationRequested) lease.Dispose();
             return result;
         }
         public BackendResourceCompletion CompleteFailure(IBackendResourceTicket ticket, string cause)
         {
             if (defect == ResourceDefect.SinkAfterDispose && parent.Disposed && parent.Sink != null) parent.Sink.Emit(new BackendDiagnostic("resource-fallback", "warning", null, "resource", "wrong"));
+            if (defect == ResourceDefect.RetryFailure && ticket != null && retries.Contains(ticket)) return BackendResourceCompletion.Ignored();
             var result = inner.CompleteFailure(ticket, cause);
+            if (result.Outcome == BackendResourceOutcome.Retry) retries.Add(result.Ticket);
             return defect == ResourceDefect.SinklessRetry && result.Diagnostic?.Code == "diagnostic-required" ? BackendResourceCompletion.Retry(ticket) : result;
         }
         public BackendResourceCompletion CompleteCancelled(IBackendResourceTicket ticket) => inner.CompleteCancelled(ticket);
