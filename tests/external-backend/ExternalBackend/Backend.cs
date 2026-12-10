@@ -42,8 +42,12 @@ public sealed class Backend : IBackend
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         instance = null;
-        if (required == null) { diagnostic = Unsupported("capability"); return false; }
-        foreach (var capability in required) if (capability.Name != BackendCapabilities.Render.Name || capability.Version != BackendCapabilities.Render.Version) { diagnostic = Unsupported("capability"); return false; }
+        if (required == null) { diagnostic = new BackendDiagnostic("invalid-capabilities", "error", null, "capability", "Required capabilities are null."); return false; }
+        foreach (var capability in required)
+        {
+            if (capability.Name != BackendCapabilities.Render.Name) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", capability.Name ?? "<null>"); return false; }
+            if (capability.Version != BackendCapabilities.Render.Version) { diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
+        }
         if (!Validate(document, out var command, out diagnostic)) return false;
         instance = new Instance(command);
         return true;

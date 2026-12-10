@@ -406,14 +406,19 @@ type internal MemoryBackend() =
             | None -> error "invalid-document" "document" "Document does not satisfy UIL v1."
         elif isNull required then error "invalid-capabilities" "capability" "Required capabilities are null."
         else
-            let mutable missing = null
+            let mutable failureCode = null
+            let mutable failureCause = null
             let mutable i = 0
-            while i < required.Length && isNull missing do
+            while i < required.Length && isNull failureCode do
                 let capability = required[i]
-                if (capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name) || capability.Version <> 1 then
-                    missing <- if isNull capability.Name then "<null>" else capability.Name
+                if capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
+                    failureCode <- "unsupported-capability"
+                    failureCause <- if isNull capability.Name then "<null>" else capability.Name
+                elif capability.Version <> 1 then
+                    failureCode <- "unsupported-capability-version"
+                    failureCause <- capability.Name + "@" + capability.Version.ToString(Globalization.CultureInfo.InvariantCulture)
                 i <- i + 1
-            if not (isNull missing) then error "unsupported-capability" "capability" missing
+            if not (isNull failureCode) then error failureCode "capability" failureCause
             else Ok (new MemoryInstance(document, ?diagnosticSink = diagnosticSink))
     member this.Create(document: Document) =
         match this.TryCreate(document, Array.empty) with
