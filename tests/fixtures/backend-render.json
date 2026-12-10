@@ -21,7 +21,14 @@
       100,
       52,
       128
-    ]
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null
   },
   {
     "id": "opaque-rgb",
@@ -55,6 +62,18 @@
       100,
       52,
       128
+    ],
+    "expectedTextRgba": [
+      255,
+      238,
+      221,
+      255
+    ],
+    "expectedCompositeRgba": [
+      76,
+      57,
+      50,
+      255
     ]
   },
   {
@@ -89,6 +108,18 @@
       100,
       52,
       128
+    ],
+    "expectedTextRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedCompositeRgba": [
+      58,
+      49,
+      51,
+      144
     ]
   },
   {
@@ -118,6 +149,18 @@
       100,
       52,
       128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": [
+      0,
+      0,
+      0,
+      0
     ]
   },
   {
@@ -147,7 +190,14 @@
       100,
       52,
       128
-    ]
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null
   },
   {
     "id": "tint-only",
@@ -171,7 +221,14 @@
       100,
       52,
       128
-    ]
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null
   },
   {
     "id": "slice-only",
@@ -200,7 +257,14 @@
       100,
       52,
       128
-    ]
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null
   },
   {
     "id": "color-only",
@@ -224,6 +288,358 @@
       100,
       52,
       128
+    ],
+    "expectedTextRgba": [
+      17,
+      34,
+      51,
+      128
+    ],
+    "expectedCompositeRgba": null
+  },
+  {
+    "id": "clip",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.clip",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "clip": true
+    }
+  },
+  {
+    "id": "font-size",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.fontSize",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "fontSize": 12
+    }
+  },
+  {
+    "id": "horizontal-align",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.textAlign",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "textAlign": "center"
+    }
+  },
+  {
+    "id": "vertical-align",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.verticalAlign",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "verticalAlign": "middle"
+    }
+  },
+  {
+    "id": "binding",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "bind",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "bind": "value"
+    }
+  },
+  {
+    "id": "events",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "events",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "event": "click"
+    }
+  },
+  {
+    "id": "text",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "text",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "text": "label"
+    }
+  },
+  {
+    "id": "icon",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "icon",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "extra": {
+      "icon": "icon"
+    }
+  },
+  {
+    "id": "slice-pattern",
+    "background": null,
+    "image": "sprite.png",
+    "tint": null,
+    "slice": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.image",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "expectedTextRgba": [
+      255,
+      255,
+      255,
+      255
+    ],
+    "expectedCompositeRgba": null,
+    "expectedSliceCorners": [
+      [
+        255,
+        0,
+        0,
+        255
+      ],
+      [
+        0,
+        0,
+        255,
+        255
+      ],
+      [
+        255,
+        255,
+        0,
+        255
+      ],
+      [
+        255,
+        255,
+        255,
+        255
+      ],
+      [
+        0,
+        255,
+        0,
+        255
+      ]
     ]
   }
 ]

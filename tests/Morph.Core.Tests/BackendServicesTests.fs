@@ -1195,8 +1195,20 @@ let ``GH-46 AC-3 memory replays render and alpha fixture`` () =
         let sliceJson = testCase.GetProperty("slice")
         let slice = if sliceJson.ValueKind = System.Text.Json.JsonValueKind.Null then null else sliceJson.EnumerateArray() |> Seq.map (fun x -> x.GetDouble()) |> Seq.toArray
         let root = Morph.Core.UI.panel 100. 80. []
-        let style = { root.style with background = background; image = image; imageTint = tint; imageSlice = slice; color = color }
-        let document = Morph.Core.UI.document "fixture" 100. 80. { root with style = style }
+        let mutable extra = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let hasExtra = testCase.TryGetProperty("extra", &extra)
+        let mutable property = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let has (name: string) = hasExtra && extra.TryGetProperty(name, &property)
+        let clip = has "clip" && property.GetBoolean()
+        let fontSize = if has "fontSize" then Nullable(property.GetDouble()) else Nullable()
+        let textAlign = if has "textAlign" then property.GetString() else null
+        let verticalAlign = if has "verticalAlign" then property.GetString() else null
+        let binding: Morph.Core.Binding = if has "bind" then { text = property.GetString(); width = null; visible = null; image = null } else Unchecked.defaultof<_>
+        let events: Morph.Core.Events = if has "event" then { click = property.GetString() } else Unchecked.defaultof<_>
+        let text = if has "text" then property.GetString() else null
+        let icon = if has "icon" then property.GetString() else null
+        let style = { root.style with background = background; image = image; imageTint = tint; imageSlice = slice; color = color; clip = clip; fontSize = fontSize; textAlign = textAlign; verticalAlign = verticalAlign }
+        let document = Morph.Core.UI.document "fixture" 100. 80. { root with style = style; bind = binding; events = events; text = text; icon = icon }
         use instance = MemoryBackend().Create(document)
         let mutable commands = Array.empty<BackendRenderCommand>
         let sink = { new IBackendRenderSink with member _.Submit(batch) = commands <- batch.ToArray() }

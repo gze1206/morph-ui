@@ -43,6 +43,8 @@ node public-playground/node_modules/playwright-core/cli.js install --only-shell 
 node --test public-playground/*.test.mjs
 ```
 
+`node tools/verify.mjs --skip-godot`에는 이 브라우저 테스트가 포함되지 않으므로 위 명령을 별도로 실행한다. 공통 렌더 fixture의 Canvas 픽셀 검사도 이 브라우저 테스트와 CI의 `Public playground (Chromium)` 작업에서 실행한다.
+
 Ubuntu CI는 Chromium 설치에 `--with-deps`를 사용한다. 설치한 Chrome 또는 Edge를 사용할 때는 `MORPH_CHROMIUM_PATH`에 실행 파일 경로를 지정한다. 브라우저 검증은 임시 디렉터리에 생성한 산출물로 정적 서버를 실행한다. 두 예제의 실제 WebGL 프레임과 UIL 다운로드, 로컬 API 경로의 404 응답, CSP의 연결 차단, 등록 PNG 요청, 잘못된 입력과 취소 및 기한 초과 뒤 복구를 확인한다.
 
 `MORPH_MEASURE_MEMORY=1`을 설정한 뒤 같은 테스트 명령을 실행하면 선택 메모리 검사를 포함한다. 이 검사에는 격리된 페이지에서 `measureUserAgentSpecificMemory()` 호출을 허용하는 Chromium 계열 브라우저가 필요하다. 기본 Playwright Chromium 셸 141.0.7390.37에서 `SecurityError`가 발생하면, 검증한 Edge 158.0.4370.45처럼 호출을 지원하는 브라우저의 실행 파일을 `MORPH_CHROMIUM_PATH`에 지정한다.

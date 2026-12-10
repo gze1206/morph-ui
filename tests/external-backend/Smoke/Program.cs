@@ -51,8 +51,17 @@ using (var renderFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.Re
             slice = new double[sliceValue.GetArrayLength()]; int n = 0;
             foreach (var item in sliceValue.EnumerateArray()) slice[n++] = item.GetDouble();
         }
-        var style = background == null && image == null && tint == null && color == null && slice == null ? null : new Style { background = background, image = image, imageTint = tint, color = color, imageSlice = slice };
-        var node = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = FSharpList<Node>.Empty, style = style };
+        bool hasExtra = testCase.TryGetProperty("extra", out var extra);
+        bool clip = hasExtra && extra.TryGetProperty("clip", out var clipValue) && clipValue.GetBoolean();
+        double? fontSize = hasExtra && extra.TryGetProperty("fontSize", out var fontValue) ? fontValue.GetDouble() : null;
+        string horizontal = hasExtra && extra.TryGetProperty("textAlign", out var horizontalValue) ? horizontalValue.GetString() : null;
+        string vertical = hasExtra && extra.TryGetProperty("verticalAlign", out var verticalValue) ? verticalValue.GetString() : null;
+        string binding = hasExtra && extra.TryGetProperty("bind", out var bindingValue) ? bindingValue.GetString() : null;
+        string action = hasExtra && extra.TryGetProperty("event", out var eventValue) ? eventValue.GetString() : null;
+        string text = hasExtra && extra.TryGetProperty("text", out var textValue) ? textValue.GetString() : null;
+        string icon = hasExtra && extra.TryGetProperty("icon", out var iconValue) ? iconValue.GetString() : null;
+        var style = background == null && image == null && tint == null && color == null && slice == null && !clip && !fontSize.HasValue && horizontal == null && vertical == null ? null : new Style { background = background, image = image, imageTint = tint, color = color, imageSlice = slice, clip = clip, fontSize = fontSize, textAlign = horizontal, verticalAlign = vertical };
+        var node = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = FSharpList<Node>.Empty, style = style, bind = binding == null ? null : new Binding { text = binding }, events = action == null ? null : new Events { click = action }, text = text, icon = icon };
         var renderDocument = new Document { version = 1, name = "render", viewport = new Viewport { width = 100, height = 80 }, root = node };
         bool ok = backend.TryCreate(renderDocument, Array.Empty<BackendCapability>(), out var renderInstance, out var result);
         string expected = testCase.GetProperty("expectedExternal").GetString();
