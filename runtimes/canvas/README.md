@@ -41,3 +41,5 @@ node --test public-playground/canvas-backend.test.mjs
 브라우저 테스트는 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/canvas-text.test.mjs`는 브라우저 폰트의 측정 정책, 표시와 클립을 확인한다. `node --test public-playground/canvas-image.test.mjs`는 일반·9-slice·틴트 이미지 픽셀과 자원 해제를 확인한다. 공통 중첩 fixture는 클립 경계와 가시성에 따른 클릭·키 활성화를 검사한다. 전체 공통 적합성은 이 시험에 포함되지 않는다.
 
 `node --test public-playground/backend-conformance.test.mjs`는 실제 브라우저의 Canvas 2D와 Phaser 기본 경로에서 같은 중첩 fixture와 입력 순서를 재생하고 클립·색상·알파 픽셀, 포인터·포커스·가시성을 비교한다. 텍스트 호스트 없이 생성한 두 백엔드는 공통 문서 교체 fixture의 텍스트 바인딩을 노드·필드 진단과 함께 거부하며 기존 문서와 상태를 보존한다. 이미지 로딩과 텍스트 호스트를 포함한 전체 fixture 재생은 이 비교 범위 밖이다.
+
+`node --test public-playground/backend-hud-conformance.test.mjs`는 공통 HUD와 상태·입력 순서를 Canvas와 Phaser 표면 경로에서 재생한다. Phaser 표면 경로는 Canvas 코어에서 그린 표면을 Phaser 텍스처로 표시한다. 호스트가 제공한 단색 테스트 이미지와 브라우저 폰트로 두 상태의 텍스트 값과 상자, 이미지·너비·가시성 픽셀, 이벤트와 리스 해제를 확인한다. 실제 에셋 로딩, 이미지 바인딩 변경과 다른 공통 fixture 전체는 이 비교 범위 밖이다. 이 테스트는 `public-playground`의 `npm test`에 포함되어 Chromium CI에서 실행된다. `tools/verify.mjs`는 기존 브라우저 테스트와 같이 별도 브라우저 설치가 필요한 이 테스트를 실행하지 않는다.

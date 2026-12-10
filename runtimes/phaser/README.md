@@ -36,3 +36,5 @@ node --test public-playground/phaser-backend.test.mjs
 두 번째 명령은 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/phaser-text.test.mjs`는 실제 Phaser scene의 텍스트와 겹침 순서, 이미지 9-slice 픽셀과 리스·텍스처 해제를 확인한다. 테스트의 고정 의존성 Phaser 3.90.0은 제품 런타임을 설치하거나 호스트의 Phaser 버전을 지정하지 않는다.
 
 `node --test public-playground/backend-conformance.test.mjs`는 Phaser Canvas 렌더러의 기본 `Graphics` 경로와 Canvas 2D에 같은 공통 중첩 fixture와 입력 순서를 적용해 클립·색상·알파 픽셀, 포인터·포커스·가시성을 비교한다. 기본 경로는 공통 교체 fixture의 텍스트 바인딩을 노드·필드 진단과 함께 거부하고 기존 문서와 상태를 보존한다. 이미지 로딩과 텍스트 호스트를 포함한 전체 fixture 재생, WebGL 렌더러는 이 비교 범위 밖이다.
+
+`node --test public-playground/backend-hud-conformance.test.mjs`는 Phaser 표면 경로와 Canvas 2D에서 같은 공통 HUD를 재생한다. Phaser 표면 경로는 Canvas 코어에서 그린 표면을 Phaser 텍스처로 표시한다. 단색 테스트 이미지와 브라우저 폰트로 두 상태의 텍스트 값과 상자, 이미지·너비·가시성 픽셀, 이벤트와 리스 해제를 확인한다. 실제 에셋 로딩, 이미지 바인딩 변경, 다른 공통 fixture 전체와 WebGL은 이 비교 범위 밖이다. 이 테스트는 `public-playground`의 `npm test`에 포함되어 Chromium CI에서 실행된다.
