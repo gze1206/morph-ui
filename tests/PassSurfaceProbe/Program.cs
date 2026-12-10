@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Runtime.Versioning;
 using Morph.Core.Backend;
 
 var forbiddenTypes = new HashSet<string>(StringComparer.Ordinal) { typeof(CanarySemanticDocument).FullName!, "ICompilerPass", "ICompilePass" };
@@ -25,16 +26,32 @@ Require(SurfaceScanner.Find(typeof(ForbiddenEvent), forbiddenTypes, forbiddenMem
 Require(SurfaceScanner.Find(typeof(ForbiddenConstraint<>), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Generic constraint was not detected.");
 Require(SurfaceScanner.Find(typeof(RecursiveConstraint<>), forbiddenTypes, forbiddenMembers).Count == 0, "Recursive generic constraint was misclassified.");
 Require(SurfaceScanner.Find(typeof(SafeSurface), forbiddenTypes, forbiddenMembers).Count == 0, "Private members were incorrectly treated as public.");
-var productionTypes = new HashSet<string>(StringComparer.Ordinal) { "Morph.Core.SemanticIr", "Morph.Core.SemanticIr+SemanticDocument", "Morph.Core.SemanticIr+SemanticNode", "ICompilerPass", "ICompilePass", "ICompilerPassPlugin" };
 var productionMembers = new HashSet<string>(StringComparer.Ordinal) { "RegisterCompilerPass", "AddCompilerPass", "RegisterCompilePass", "AddCompilePass" };
-var found = typeof(IBackend).Assembly.GetExportedTypes().SelectMany(type => SurfaceScanner.Find(type, productionTypes, productionMembers)).ToArray();
-Require(found.Length == 0, "Selected forbidden public signatures: " + string.Join(", ", found));
+void CheckAssembly(Assembly assembly, string expectedFramework)
+{
+    var framework = assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName;
+    Require(framework == expectedFramework, $"Expected {expectedFramework}, found {framework ?? "none"}.");
+    var semantic = assembly.GetType("Morph.Core.SemanticIr", throwOnError: true)!;
+    assembly.GetType("Morph.Core.SemanticIr+SemanticDocument", throwOnError: true);
+    assembly.GetType("Morph.Core.SemanticIr+SemanticNode", throwOnError: true);
+    var productionTypes = new HashSet<string>(StringComparer.Ordinal) { semantic.FullName!, "ICompilerPass", "ICompilePass", "ICompilerPassPlugin" };
+    void AddNested(Type parent) {
+        foreach (var nested in parent.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)) {
+            if (nested.FullName != null) productionTypes.Add(nested.FullName);
+            AddNested(nested);
+        }
+    }
+    AddNested(semantic);
+    var found = assembly.GetExportedTypes().SelectMany(type => SurfaceScanner.Find(type, productionTypes, productionMembers)).ToArray();
+    Require(found.Length == 0, "Selected forbidden public signatures: " + string.Join(", ", found));
+    Console.WriteLine($"Checked {framework}: IR anchors and selected public signatures");
+}
+CheckAssembly(typeof(IBackend).Assembly, ".NETCoreApp,Version=v11.0");
 Require(args.Length == 1 && System.IO.Path.IsPathFullyQualified(args[0]), "Absolute netstandard assembly path is required.");
 var context = new AssemblyLoadContext("netstandard-check", isCollectible: true);
 context.Resolving += (_, name) => AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(assembly => assembly.GetName().Name == name.Name);
 var standard = context.LoadFromAssemblyPath(args[0]);
-found = standard.GetExportedTypes().SelectMany(type => SurfaceScanner.Find(type, productionTypes, productionMembers)).ToArray();
-Require(found.Length == 0, "Selected forbidden netstandard public signatures: " + string.Join(", ", found));
+CheckAssembly(standard, ".NETStandard,Version=v2.1");
 context.Unload();
 Console.WriteLine("Public signature canaries passed");
 
@@ -62,6 +79,8 @@ internal static class SurfaceScanner
     public static IReadOnlyList<string> Find(Type type, ISet<string> forbiddenTypes, ISet<string> forbiddenMembers)
     {
         var found = new List<string>();
+        // Test-only fault injection verifies that each canary fails when its path is omitted.
+        var skip = Environment.GetEnvironmentVariable("MORPH_TEST_SKIP_SIGNATURE");
         var visiting = new HashSet<Type>();
         void CheckType(Type? candidate, string location)
         {
@@ -78,19 +97,19 @@ internal static class SurfaceScanner
             } finally { visiting.Remove(candidate); }
         }
         CheckType(type, type.FullName ?? type.Name);
-        CheckType(type.BaseType, type.Name + " base");
-        foreach (var iface in type.GetInterfaces()) CheckType(iface, type.Name + " interface");
+        if (skip != "base") CheckType(type.BaseType, type.Name + " base");
+        if (skip != "interface") foreach (var iface in type.GetInterfaces()) CheckType(iface, type.Name + " interface");
         foreach (var parameter in type.GetGenericArguments().Where(arg => arg.IsGenericParameter)) CheckType(parameter, type.Name + " constraint");
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        static bool Visible(MethodBase? member) => member != null && (member.IsPublic || member.IsFamily || member.IsFamilyOrAssembly);
+        bool Visible(MethodBase? member) => member != null && (member.IsPublic || (skip != "protected" && member.IsFamily) || (skip != "protected-internal" && member.IsFamilyOrAssembly));
         foreach (var field in type.GetFields(flags))
-            if (field.IsPublic || field.IsFamily || field.IsFamilyOrAssembly) {
+            if (field.IsPublic || (skip != "protected" && field.IsFamily) || (skip != "protected-internal" && field.IsFamilyOrAssembly)) {
                 if (forbiddenMembers.Contains(field.Name)) found.Add(type.Name + "." + field.Name);
                 CheckType(field.FieldType, type.Name + "." + field.Name);
             }
         foreach (var property in type.GetProperties(flags))
             if (property.GetAccessors(true).Any(Visible) && forbiddenMembers.Contains(property.Name)) found.Add(type.Name + "." + property.Name);
-        foreach (var item in type.GetEvents(flags))
+        if (skip != "event") foreach (var item in type.GetEvents(flags))
             if ((Visible(item.GetAddMethod(true)) || Visible(item.GetRemoveMethod(true))) && forbiddenMembers.Contains(item.Name)) found.Add(type.Name + "." + item.Name);
         foreach (var method in type.GetMethods(flags).Cast<MethodBase>().Concat(type.GetConstructors(flags)))
         {
@@ -98,8 +117,9 @@ internal static class SurfaceScanner
             var location = type.Name + "." + method.Name;
             if (forbiddenMembers.Contains(method.Name)) found.Add(location);
             if (method is MethodInfo info) CheckType(info.ReturnType, location + " return");
-            foreach (var parameter in method.GetParameters()) CheckType(parameter.ParameterType, location + " parameter " + parameter.Name);
-            foreach (var parameter in method.GetGenericArguments().Where(arg => arg.IsGenericParameter)) CheckType(parameter, location + " constraint");
+            if (!(method is ConstructorInfo && skip == "constructor-parameter") && !(method is MethodInfo && skip == "method-parameter"))
+                foreach (var parameter in method.GetParameters()) CheckType(parameter.ParameterType, location + " parameter " + parameter.Name);
+            if (skip != "method-constraint") foreach (var parameter in method.GetGenericArguments().Where(arg => arg.IsGenericParameter)) CheckType(parameter, location + " constraint");
         }
         return found;
     }
