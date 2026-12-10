@@ -15,8 +15,10 @@ public sealed class InputBackend : IBackend
         if (required == null) { diagnostic = Error("invalid-capabilities", "capability", "Required capabilities are null."); return false; }
         foreach (var capability in required)
         {
-            if ((capability.Name != BackendCapabilities.Render.Name && capability.Name != BackendCapabilities.Pointer.Name && capability.Name != BackendCapabilities.KeyboardActivate.Name) || capability.Version != 1)
-            { diagnostic = Error("unsupported-capability", "capability", capability.Name ?? "<null>"); return false; }
+            if (!BackendCapabilities.IsValidName(capability.Name)) { diagnostic = Error("invalid-capability-name", "capability", "Invalid capability name."); return false; }
+            if (capability.Version <= 0) { diagnostic = Error("invalid-capability-version", "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
+            if (capability.Name != BackendCapabilities.Render.Name && capability.Name != BackendCapabilities.Pointer.Name && capability.Name != BackendCapabilities.KeyboardActivate.Name) { diagnostic = Error("unsupported-capability", "capability", capability.Name); return false; }
+            if (capability.Version != 1) { diagnostic = Error("unsupported-capability-version", "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
         }
         instance = new InputInstance(geometry);
         return true;
@@ -43,7 +45,8 @@ public sealed class InputBackend : IBackend
             if (document == null || document.version != 1 || document.name == null || document.viewport == null || document.root == null || document.root.layout == null || document.root.children == null || document.root.children.IsEmpty || !document.root.children.Tail.IsEmpty) return false;
             var panel = document.root;
             var button = panel.children.Head;
-            if (panel.kind != "panel" || button == null || button.kind != "button" || button.layout == null || button.events == null || string.IsNullOrEmpty(button.events.click) || string.IsNullOrEmpty(panel.id) || string.IsNullOrEmpty(button.id) || button.children == null || !button.children.IsEmpty) return false;
+            if (panel.style != null || panel.bind != null || panel.events != null || panel.text != null || panel.icon != null || panel.grid != null || panel.layout.x != 0 || panel.layout.y != 0 || panel.layout.width != document.viewport.width || panel.layout.height != document.viewport.height) return false;
+            if (panel.kind != "panel" || button == null || button.kind != "button" || button.layout == null || button.events == null || string.IsNullOrEmpty(button.events.click) || string.IsNullOrEmpty(panel.id) || string.IsNullOrEmpty(button.id) || button.children == null || !button.children.IsEmpty || button.style != null || button.bind != null || button.text != null || button.icon != null || button.grid != null || panel.id == button.id) return false;
             double x = panel.layout.x + button.layout.x, y = panel.layout.y + button.layout.y;
             if (!Finite(x) || !Finite(y) || !Finite(button.layout.width) || !Finite(button.layout.height) || !Finite(document.viewport.width) || !Finite(document.viewport.height) || button.layout.width < 0 || button.layout.height < 0 || document.viewport.width <= 0 || document.viewport.height <= 0) return false;
             geometry = new Geometry(panel.id, button.id, button.events.click, x, y, button.layout.width, button.layout.height, document.viewport.width, document.viewport.height);
