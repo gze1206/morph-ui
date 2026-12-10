@@ -400,6 +400,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         catch (InvalidOperationException error) when (error.Message.Contains(test.Item2)) { rejected = true; }
         if (!rejected) throw new InvalidOperationException("Generic conformance failed to detect the intended defect: " + test.Item2);
     }
+    // GH-46 AC-5: successful replacement must not be reported as disposal.
+    var disposedReplacementRejected = false;
+    try { BackendConformance.Run(new BackendProfile(new TextDefectBackend(TextDefect.DisposedAfterReplace), () => ConformanceDocument(false, false), false, false, true, false, Text: true), directory); }
+    catch (ObjectDisposedException) { disposedReplacementRejected = true; }
+    if (!disposedReplacementRejected) throw new InvalidOperationException("Disposed replacement was accepted.");
     // Review probes: valid multi-version and negotiated-only implementations must pass.
     var reviewFailures = new System.Collections.Generic.List<string>();
     try
@@ -799,7 +804,7 @@ sealed class NullCauseTextHost : IBackendTextHost
 }
 
 // GH-46 AC-5, AC-11: independent mutants prove common text checks detect defects.
-enum TextDefect { Policy, FallbackPolicy, Forged, Foreign, Stale, Sinkless, WrongDiagnostic }
+enum TextDefect { Policy, FallbackPolicy, Forged, Foreign, Stale, DisposedAfterReplace, Sinkless, WrongDiagnostic }
 sealed class TextDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -821,14 +826,16 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
     {
         private readonly IBackendInstance inner;
         private readonly TextDefect defect;
+        private bool textCreated;
         public Wrapped(IBackendInstance inner, TextDefect defect) { this.inner = inner; this.defect = defect; }
         public void SetState(string key, string value) => inner.SetState(key, value);
         public string GetState(string key) => inner.GetState(key);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
-        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { var ok = inner.TryReplace(document, out diagnostic); if (ok && textCreated && defect == TextDefect.DisposedAfterReplace) inner.Dispose(); return ok; }
         public void Dispose() => inner.Dispose();
         public IBackendTextSession CreateTextSession(IBackendTextHost host, BackendTextPolicy policy, string fallback)
         {
+            textCreated = true;
             var actual = defect == TextDefect.Policy || (defect == TextDefect.FallbackPolicy && fallback != null) ? BackendTextPolicy.Create(policy.FontId, 1, 0) : policy;
             return new Session(((IBackendText)inner).CreateTextSession(host, actual, fallback), host, actual, defect);
         }

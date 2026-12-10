@@ -271,7 +271,7 @@ public static class BackendConformance
                 try { session.TryDraw(prepared, out _); } catch (ObjectDisposedException) { disposed = true; }
                 Require(disposed, "Disposed text session accepted a token.");
             }
-            VerifyTextFailures(profile);
+            VerifyTextFailures(profile, fixtureDirectory);
             var unsupportedVersion = new BackendCapability(BackendCapabilities.Text.Name, 2);
             ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { unsupportedVersion }, out textInstance, out textError);
             try { Require(!ok && textInstance == null && textError != null && textError.Code == "unsupported-capability-version" && textError.Field == "capability", "Text capability version rejection differs."); }
@@ -429,7 +429,7 @@ public static class BackendConformance
         return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
     }
     private sealed class ForgedTextToken : IBackendPreparedText { }
-    private static void VerifyTextFailures(BackendProfile profile)
+    private static void VerifyTextFailures(BackendProfile profile, string fixtureDirectory)
     {
         using var instance = Create(profile, new[] { BackendCapabilities.Text });
         var service = (IBackendText)instance;
@@ -449,8 +449,18 @@ public static class BackendConformance
         host.ThrowAt = null; host.InvalidMetrics = true;
         Require(!session.TryPrepare("metrics", out prepared, out error) && prepared == null && error != null && error.Code == "invalid-text-metrics" && error.Field == "text", "Invalid text metrics were accepted.");
         host.InvalidMetrics = false;
-        var unwrapped = service.CreateTextSession(host, BackendTextPolicy.Create("primary", 1.5, 0), null);
-        Require(unwrapped.TryPrepare("unwrapped", out _, out error) && error == null && host.MeasuredPolicy.Scale == 1.5 && host.MeasuredPolicy.WrapWidth == 0, "Unwrapped text policy differs.");
+        using (var widths = Fixture(fixtureDirectory, "backend-text-width.json"))
+        {
+            var widthText = widths.RootElement.GetProperty("text").GetString();
+            var widthScale = widths.RootElement.GetProperty("scale").GetDouble();
+            foreach (var item in widths.RootElement.GetProperty("cases").EnumerateArray())
+            {
+                var maximum = item.GetProperty("wrapWidth").GetDouble();
+                var expectedWidth = item.GetProperty("expectedWidth").GetDouble();
+                var bounded = service.CreateTextSession(host, BackendTextPolicy.Create("primary", widthScale, maximum), null);
+                Require(bounded.TryPrepare(widthText, out var boundedToken, out error) && error == null && host.MeasuredPolicy.Scale == widthScale && host.MeasuredPolicy.WrapWidth == maximum && host.MeasuredSize.Width == expectedWidth && bounded.TryDraw(boundedToken, out error) && error == null && host.DrawnPolicy.WrapWidth == maximum && host.DrawnSize.Width == expectedWidth, "Text width bound differs: " + Id(item));
+            }
+        }
         Require(session.TryPrepare("valid", out prepared, out error) && prepared != null && error == null, "Valid text preparation failed.");
         host.ThrowAt = "draw";
         Require(!session.TryDraw(prepared, out error) && error != null && error.Code == "text-draw-failed" && error.Field == "text" && error.Cause != null && error.Cause.Contains("draw failed"), "Text draw exception differs.");

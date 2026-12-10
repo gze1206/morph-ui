@@ -1,0 +1,9 @@
+{
+  "text": "MMMM",
+  "scale": 1.5,
+  "cases": [
+    { "id": "zero", "wrapWidth": 0, "expectedWidth": 0 },
+    { "id": "bounded", "wrapWidth": 4, "expectedWidth": 4 },
+    { "id": "fits", "wrapWidth": 40, "expectedWidth": 6 }
+  ]
+}
