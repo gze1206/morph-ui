@@ -948,3 +948,12 @@ let ``GH-46 AC-16 diagnostic fixture replays resource completion fallback`` () =
         Assert.Equal(testCase.GetProperty("started").GetInt32(), started)
         Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
         Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
+
+[<Fact>]
+let ``GH-46 AC-4 input is an optional interface instead of a base requirement`` () =
+    let baseType = typeof<IBackendInstance>
+    Assert.Null(baseType.GetMethod("TryClickAt"))
+    Assert.Null(baseType.GetMethod("TryKeyDown"))
+    let input = baseType.Assembly.GetType("Morph.Core.Backend.IBackendInput")
+    Assert.True(not (isNull input), "The optional input interface is missing.")
+    Assert.False(input.IsAssignableFrom(baseType), "Input must not be required of every instance.")
