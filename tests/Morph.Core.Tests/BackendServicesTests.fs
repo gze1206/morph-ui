@@ -1043,7 +1043,7 @@ let ``GH-46 AC-4 input failures reach negotiated diagnostic sink`` () =
 let ``GH-46 AC-4 input kind has a named public enum`` () =
     let kind = typeof<BackendInput>.GetProperty("Kind").PropertyType
     Assert.True(kind.IsEnum, "Input kinds must have named values.")
-    Assert.Contains("Pointer", Enum.GetNames(kind))
+    Assert.Contains("PointerClick", Enum.GetNames(kind))
     Assert.Contains("KeyDown", Enum.GetNames(kind))
 
 [<Fact>]
@@ -1106,3 +1106,9 @@ let ``GH-46 AC-4 input focus survives rejected replacement and ends on disposal`
         let mutable error = Unchecked.defaultof<BackendDiagnostic>
         input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(untouched), &written, &error) |> ignore) |> ignore
     Assert.Equal("sentinel", untouched[0].Id)
+
+[<Fact>]
+let ``GH-46 AC-4 input exposes kind and key queries`` () =
+    let input = typeof<IBackendInput>
+    Assert.NotNull(input.GetMethod("Supports"))
+    Assert.NotNull(input.GetMethod("SupportsKey"))

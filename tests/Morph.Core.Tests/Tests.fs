@@ -829,9 +829,9 @@ let ``GH-46 AC-4 keyboard activation or unsupported input is explicit`` () =
     match instance.KeyDown("Tab") with
     | Morph.Core.Backend.Unsupported diagnostic ->
         Assert.Equal("unsupported-key", diagnostic.Code)
-        Assert.Equal("warning", diagnostic.Severity)
+        Assert.Equal("error", diagnostic.Severity)
         Assert.Equal("key", diagnostic.Field)
-        Assert.Equal("Tab", diagnostic.Cause)
+        Assert.Equal("Unsupported key.", diagnostic.Cause)
     | other -> failwithf "Expected diagnostic, got %A" other
 
 [<Fact>]
