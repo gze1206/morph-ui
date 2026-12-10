@@ -5,8 +5,9 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { launchTestBrowser } from './browser-test-support.mjs';
 
-test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', async t => {
+test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', { timeout: 60000 }, async t => {
   const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-render.json', import.meta.url), 'utf8'));
+  assert.ok(fixture.length >= 17);
   const files = new Map([
     ['/phaser.js', new URL('./node_modules/phaser/dist/phaser.min.js', import.meta.url)],
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
@@ -25,6 +26,7 @@ test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await launchTestBrowser(t, server, () => chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined }));
   const page = await browser.newPage();
+  const pageErrors = []; page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.addScriptTag({ url: '/phaser.js' });
   await page.evaluate(() => new Promise((resolve, reject) => {
@@ -129,4 +131,5 @@ test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', 
     }
   }
   await page.evaluate(() => window.game.destroy(true));
+  assert.deepEqual(pageErrors, []);
 });

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { launchTestBrowser } from './browser-test-support.mjs';
 
-test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources', async t => {
+test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources', { timeout: 60000 }, async t => {
   const files = new Map([
     ['/phaser.js', ['text/javascript', new URL('./node_modules/phaser/dist/phaser.min.js', import.meta.url)]],
     ['/runtimes/phaser/backend.mjs', ['text/javascript', new URL('../runtimes/phaser/backend.mjs', import.meta.url)]],
@@ -65,6 +65,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   // GH-46 AC-6: replay shared ownership cases through public resource slots in Chromium.
   const resourceFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-resource-lifecycle.json', import.meta.url), 'utf8'));
   const diagnosticFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-diagnostics.json', import.meta.url), 'utf8'));
+  assert.ok(resourceFixture.length >= 2); assert.ok(diagnosticFixture.length >= 11);
   const resourceChecks = await page.evaluate(async ({ scenarios, diagnostics }) => {
     const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
     const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
@@ -163,6 +164,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
         if (['diagnostic-required','diagnostic-sink-failed'].includes(item.expectedCode)) {
           assert.ok(check.diagnostic.cause.includes(item.primaryCause)); assert.ok(check.diagnostic.cause.includes(item.fallbackId));
         }
+        if (item.expectedCode==='diagnostic-sink-failed') assert.ok(check.diagnostic.cause.includes('sink failed'));
       }
       continue;
     }

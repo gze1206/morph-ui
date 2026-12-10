@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { launchTestBrowser } from './browser-test-support.mjs';
 
-test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', async t => {
+test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', { timeout: 60000 }, async t => {
   const files = new Map([
     ['/phaser.js', new URL('./node_modules/phaser/dist/phaser.min.js', import.meta.url)],
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
@@ -23,12 +23,14 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await launchTestBrowser(t, server, () => chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined }));
   const page = await browser.newPage();
+  const pageErrors = []; page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.addScriptTag({ url: '/phaser.js' });
   const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/wrappers.json', import.meta.url), 'utf8'));
   const capabilities = JSON.parse(await readFile(new URL('../tests/fixtures/backend-capabilities.json', import.meta.url), 'utf8')).filter(item => item.scope === 'runtime');
   const documentCases = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/cases.json', import.meta.url), 'utf8'));
   const successfulInputs = JSON.parse(await readFile(new URL('../tests/fixtures/backend-input.json', import.meta.url), 'utf8')).filter(item => item.result === 'ok');
+  assert.ok(capabilities.length >= 25); assert.ok(documentCases.length >= 18); assert.ok(successfulInputs.length >= 8);
   const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
   const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
   const sequence = replay.sequences.find(item => item.id === 'nested-wrappers');
@@ -199,4 +201,5 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
   for (let point = 0; point < results.pixels[0].length; point++) for (let channel = 0; channel < 4; channel++) {
     assert.ok(Math.abs(results.pixels[0][point][channel] - results.pixels[1][point][channel]) <= 2, `pixel ${point}, channel ${channel}: ${results.pixels[0][point]} vs ${results.pixels[1][point]}`);
   }
+  assert.deepEqual(pageErrors, []);
 });
