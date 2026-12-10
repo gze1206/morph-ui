@@ -40,6 +40,7 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
       id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, style: { background: '#000000' }, children: [
         { id: 'caption', kind: 'icon', icon: 'WWWW', layout: { x: 10, y: 10, width: 50, height: 25 }, style: { fontSize: 20, color: '#ffffff' }, children: [] },
         { id: 'overlay', kind: 'panel', layout: { x: 10, y: 10, width: 20, height: 25 }, style: { background: '#00ff00' }, children: [] },
+        { id: 'label', kind: 'label', text: 'W', layout: { x: 65, y: 10, width: 30, height: 25 }, style: { fontSize: 20, color: '#ffffff' }, children: [] },
       ],
     } };
     window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 100, height: 80, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
@@ -57,19 +58,24 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const observed = await page.evaluate(() => {
     const pixels = window.game.canvas.getContext('2d').getImageData(0, 0, 100, 80).data;
-    let leftWhite = 0, rightWhite = 0;
+    let leftWhite = 0, rightWhite = 0, labelWhite = 0;
     for (let y = 10; y < 35; y++) for (let x = 10; x < 60; x++) {
       const i = (y * 100 + x) * 4;
       if (pixels[i] > 220 && pixels[i + 1] > 220 && pixels[i + 2] > 220) { if (x < 30) leftWhite++; else rightWhite++; }
     }
+    for (let y = 10; y < 35; y++) for (let x = 65; x < 95; x++) {
+      const i = (y * 100 + x) * 4;
+      if (pixels[i] > 220 && pixels[i + 1] > 220 && pixels[i + 2] > 220) labelWhite++;
+    }
     const samePolicy = window.samePolicy;
     const scene = window.game.scene.scenes[0];
     window.instance.dispose();
-    return { samePolicy, leftWhite, rightWhite, textureRemains: scene.textures.exists('morph-text-test') };
+    return { samePolicy, leftWhite, rightWhite, labelWhite, textureRemains: scene.textures.exists('morph-text-test') };
   });
   assert.equal(observed.samePolicy, true);
   assert.equal(observed.leftWhite, 0);
   assert.ok(observed.rightWhite > 0);
+  assert.ok(observed.labelWhite > 0);
   assert.equal(observed.textureRemains, false);
 
   const rollback = await page.evaluate(async () => {
