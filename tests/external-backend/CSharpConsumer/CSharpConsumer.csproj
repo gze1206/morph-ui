@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFrameworks>net11.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+  <ItemGroup Condition="'$(ContractVersion)' == ''"><ProjectReference Include="../ExternalBackend/ExternalBackend.csproj" /></ItemGroup>
+  <ItemGroup Condition="'$(ContractVersion)' != ''"><PackageReference Include="ExternalBackend" Version="$(ContractVersion)" /></ItemGroup>
+</Project>

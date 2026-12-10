@@ -70,6 +70,8 @@ if (hasSdk) run('Cross-target backend', process.execPath, ['--test', 'tests/gh-4
 else record('Cross-target backend', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend services', process.execPath, ['--test', 'tests/gh-46-services-cross-target.test.mjs']);
 else record('Cross-target backend services', 'SKIP', sdkRequired);
+if (hasSdk) run('External backend package consumers', process.execPath, ['--test', 'tests/gh-46-external-consumers.test.mjs'], 300000);
+else record('External backend package consumers', 'SKIP', sdkRequired);
 if (hasSdk) run('Three.js backend baseline', process.execPath, ['--test', 'tests/gh-46-engine-baseline.test.mjs']);
 else record('Three.js backend baseline', 'SKIP', sdkRequired);
 
