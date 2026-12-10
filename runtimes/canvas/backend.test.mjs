@@ -199,6 +199,15 @@ test('GH-46 AC-10 Canvas diagnoses an unprintable capability', () => {
   assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
 });
 
+test('GH-46 AC-10 Canvas diagnoses throwing capability iterators', () => {
+  const required = [];
+  Object.defineProperty(required, Symbol.iterator, { get() { throw null; } });
+  const result = createCanvasBackend(document(), { context: {}, required });
+  assert.equal(result.diagnostic.code, 'invalid-capabilities');
+  assert.equal(result.diagnostic.field, 'capability');
+  assert.equal(result.diagnostic.cause, 'null');
+});
+
 test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on rejection', () => {
   const { instance } = createCanvasBackend(document(), { context: {} });
   instance.setState('gold', '7');
