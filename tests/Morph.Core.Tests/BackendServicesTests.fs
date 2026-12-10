@@ -1018,3 +1018,19 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
         let focusJson = testCase.GetProperty("focus")
         let expectedFocus = if focusJson.ValueKind = System.Text.Json.JsonValueKind.Null then null else focusJson.GetString()
         Assert.Equal(expectedFocus, input.FocusedId)
+
+[<Fact>]
+let ``GH-46 AC-4 input failures reach negotiated diagnostic sink`` () =
+    let document = Morph.Core.UI.document "input-diagnostic" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    use instance = MemoryBackend().TryCreate(document, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let input = box instance :?> IBackendInput
+    let actions = [| BackendInput.KeyDown("Escape") |]
+    let output = Array.zeroCreate<BackendEvent> 1
+    let mutable count = -1
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.False(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    Assert.Equal("unsupported-key", diagnostic.Code)
+    Assert.Single(seen) |> ignore
+    Assert.Equal(diagnostic.Code, seen[0].Code)
