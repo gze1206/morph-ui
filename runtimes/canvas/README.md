@@ -14,7 +14,11 @@
 | 이미지 틴트와 아이콘 | 이미지 색상·알파에 틴트를 곱한다. 아이콘은 이미지가 없을 때 텍스트 호스트로 이름을 표시한다. |
 | 비동기 폰트·리소스 로딩, DPR 자동 적용, 이벤트 연결 | 호스트가 로딩, 준비 상태, 입력과 컨텍스트를 제공한다. 시제품은 백그라운드 로딩을 시작하지 않는다. |
 
-필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 텍스트 호스트와 `images: true`가 있을 때 각각 임시 확장 `ext.morph.text`와 `ext.morph.image` 버전 1을 제공한다. 기본 그리기 메서드가 없는 Canvas 컨텍스트는 기본 렌더 미지원으로, 이미지 옵션을 켰지만 `drawImage`가 없는 컨텍스트는 이미지 확장 미지원으로 거부한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 문서에 아직 지원하지 않는 의미가 있거나 다른 필수 capability를 요구하면 생성과 교체를 거부한다. 문서 검증에 기존 Three.js UIL 검증기를 사용하므로 독립 확장 패키지 경계는 아직 검증하지 않았다.
+필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 텍스트 호스트가 있으면 `morph.text` 버전 1을 제공하고, `images: true`이면 임시 확장 `ext.morph.image` 버전 1을 제공한다. 이전 `ext.morph.text@1` 요구는 거부하므로 `morph.text@1`로 바꾼다. 기본 그리기 메서드가 없는 Canvas 컨텍스트는 기본 렌더 미지원으로, 이미지 옵션을 켰지만 `drawImage`가 없는 컨텍스트는 이미지 확장 미지원으로 거부한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 문서에 아직 지원하지 않는 의미가 있거나 다른 필수 capability를 요구하면 생성과 교체를 거부한다. 문서 검증에 기존 Three.js UIL 검증기를 사용하므로 독립 확장 패키지 경계는 아직 검증하지 않았다.
+
+## 선택 텍스트 세션
+
+`morph.text@1`을 요구한 인스턴스에서 `createTextSession(host, { fontId, scale, wrapWidth }, fallbackFontId)`를 호출한다. 요구하지 않은 인스턴스에서도 현재 세션을 만들 수 있으나 이 동작은 계약이 보장하지 않는다. 호스트는 `status(id)`, `measure(policy, text)`, `draw(policy, text, size)`를 제공하며 호출자가 소유한다. `tryPrepare(text)`는 성공 시 불투명 `token`을, 실패 시 구조화 진단을 반환한다. `tryDraw(token)`은 준비 때 선택한 정책과 크기를 사용한다. 토큰은 발급한 세션에서만 유효하며 성공 교체 또는 종료 뒤 세션을 사용할 수 없다. 무효 교체는 세션을 보존한다. 폴백에 필요한 경고는 sink에 순서대로 전달하며 sink가 없거나 실패하면 측정하지 않는다. 호스트와 sink 콜백에서 같은 인스턴스에 재진입할 수 없다. 이 세션은 프레임 그리기 호스트와 별도로 제공되며 빌린 호스트를 해제하지 않는다.
 
 ## 호스트 연결
 

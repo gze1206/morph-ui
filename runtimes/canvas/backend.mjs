@@ -99,7 +99,7 @@ function createCanvasBackendCore(document, options, sink, required) {
     if (required === null) return failure('invalid-capabilities', 'capability', 'Required capabilities are null.');
     if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
     const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate']);
-    if (textOptions) supported.add('ext.morph.text');
+    if (textOptions) supported.add('morph.text');
     if (images) supported.add('ext.morph.image');
     for (const capability of required) {
       const name = capability?.name;
@@ -121,6 +121,7 @@ function createCanvasBackendCore(document, options, sink, required) {
   let disposed = false;
   let busy = false;
   let focusedId = null;
+  let textGeneration = 0;
   const state = new Map();
   const resourceSlots = new Map();
   const check = () => {
@@ -226,6 +227,68 @@ function createCanvasBackendCore(document, options, sink, required) {
     get document() { check(); return structuredClone(active); },
     setState(key, value) { check(); state.set(key, value); },
     getState(key) { check(); return state.get(key); },
+    createTextSession(host, policy, fallbackFontId = null) {
+      check();
+      if (!textOptions) throw new Error('Text capability is unavailable.');
+      busy = true;
+      try {
+        if (!host || ['status', 'measure', 'draw'].some(name => typeof host[name] !== 'function')) throw new TypeError('A text host is required.');
+        if (!policy) throw new TypeError('Invalid text policy.');
+        const { fontId, scale, wrapWidth } = policy;
+        if (typeof fontId !== 'string' || !fontId || !Number.isFinite(scale) || scale <= 0 || !Number.isFinite(wrapWidth) || wrapWidth < 0 || (fallbackFontId !== null && (typeof fallbackFontId !== 'string' || !fallbackFontId))) throw new TypeError('Invalid text policy.');
+        const original = Object.freeze({ fontId, scale, wrapWidth });
+        const generation = textGeneration, tokens = new WeakMap();
+        const invoke = action => {
+          check();
+          if (generation !== textGeneration) throw new Error('Text session belongs to a previous document generation.');
+          busy = true;
+          try { return action(); } finally { busy = false; }
+        };
+        const status = id => {
+          try {
+            const response = host.status(id);
+            const value = response && typeof response === 'object' ? response.status : response;
+            if (value === 'ready') return { ok: true };
+            if (value === 'pending') { const result = failure('font-pending', 'font', id); result.diagnostic.severity = 'warning'; return result; }
+            if (value === 'failed') { const cause = response?.cause; return failure('font-failed', 'font', cause == null || cause === '' ? 'Unknown font failure.' : String(cause)); }
+            return failure('font-status-failed', 'font', 'Unknown font status.');
+          } catch (error) { return failure('font-status-failed', 'font', errorCause(error)); }
+        };
+        return Object.freeze({
+          tryPrepare(text) { return invoke(() => {
+            if (typeof text !== 'string') throw new TypeError('Text must be a string.');
+            let selected = original;
+            const first = status(original.fontId);
+            if (!first.ok) {
+              if (first.diagnostic.code !== 'font-failed' || fallbackFontId === null) return first;
+              const next = status(fallbackFontId);
+              if (!next.ok) return next;
+              const cause = `Font failure: ${first.diagnostic.cause}; fallback: ${fallbackFontId}`;
+              if (!sink) return failure('diagnostic-required', 'font', `${cause}; diagnostic sink required.`);
+              try {
+                sink({ code:'font-unavailable', severity:'warning', nodeId:null, field:'font', cause:first.diagnostic.cause });
+                sink({ code:'font-fallback', severity:'warning', nodeId:null, field:'font', cause:fallbackFontId });
+              } catch (error) { return failure('diagnostic-sink-failed', 'font', `${cause}; diagnostic sink failed: ${errorCause(error)}`); }
+              selected = Object.freeze({ ...original, fontId: fallbackFontId });
+            }
+            let size;
+            try { const measured = host.measure(selected, text); size = { width: measured?.width, height: measured?.height }; }
+            catch (error) { return failure('text-measure-failed', 'text', errorCause(error)); }
+            if (!Number.isFinite(size.width) || size.width < 0 || !Number.isFinite(size.height) || size.height < 0) return failure('invalid-text-metrics', 'text', 'Measured dimensions must be finite and nonnegative.');
+            const token = Object.freeze({});
+            tokens.set(token, { policy: selected, text, size: Object.freeze(size) });
+            return { ok: true, token };
+          }); },
+          tryDraw(token) { return invoke(() => {
+            if ((typeof token !== 'object' && typeof token !== 'function') || token === null || !tokens.has(token)) throw new TypeError('Invalid text token.');
+            const prepared = tokens.get(token), ready = status(prepared.policy.fontId);
+            if (!ready.ok) return ready;
+            try { host.draw(prepared.policy, prepared.text, prepared.size); return { ok:true }; }
+            catch (error) { return failure('text-draw-failed', 'text', errorCause(error)); }
+          }); },
+        });
+      } finally { busy = false; }
+    },
     resourcesFor(id) {
       check();
       if (typeof id !== 'string' || !id) throw new TypeError('A resource slot ID is required.');
@@ -396,6 +459,7 @@ function createCanvasBackendCore(document, options, sink, required) {
         const cleanup = clearResources(false);
         if (cleanup) return reportFailure(sink, cleanup);
         active = next.document;
+        textGeneration++;
         focusedId = null;
         return { ok: true };
       } finally { busy = false; }

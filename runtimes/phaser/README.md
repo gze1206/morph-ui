@@ -14,9 +14,11 @@
 | 이미지 틴트와 아이콘 | 선택 표면 경로에서 Canvas 시제품과 같은 틴트 곱셈과 아이콘 텍스트 대체를 제공한다. |
 | 비동기 폰트·자원 로딩, 카메라 변환, DPR 자동 적용 | 호스트가 폰트 준비와 자원 로딩을 제공한다. 호스트는 scene 카메라와 문서 좌표가 일치하도록 구성한다. |
 
-필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 선택 표면 경로에서 텍스트 호스트와 `images: true`가 있을 때 각각 임시 확장 `ext.morph.text`와 `ext.morph.image` 버전 1을 제공한다. 기본 그리기 메서드가 없는 Canvas 컨텍스트는 기본 렌더 미지원으로, 이미지 옵션을 켰지만 `drawImage`가 없는 컨텍스트는 이미지 확장 미지원으로 거부한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
+필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 선택 표면 경로에서 텍스트 호스트가 있으면 `morph.text` 버전 1을 제공하고, `images: true`이면 임시 확장 `ext.morph.image` 버전 1을 제공한다. 이전 `ext.morph.text@1` 요구는 거부하므로 `morph.text@1`로 바꾼다. 기본 그리기 메서드가 없는 Canvas 컨텍스트는 기본 렌더 미지원으로, 이미지 옵션을 켰지만 `drawImage`가 없는 컨텍스트는 이미지 확장 미지원으로 거부한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
 
 ## 선택 표면 경로
+
+텍스트 호스트를 설정한 표면 경로는 `createTextSession`을 제공한다. 세션·토큰·교체 및 진단 규칙은 [Canvas 선택 텍스트 세션](../canvas/README.md#선택-텍스트-세션)과 같다.
 
 생성 옵션에 Canvas `surface`, 다른 텍스처가 사용하지 않는 `textureKey`, Canvas 시제품과 같은 `text` 호스트 설정을 전달한다. 표면은 생성 시 양의 정수 크기여야 하고 문서 viewport보다 작을 수 없다. 생성 후 크기를 바꾸거나 더 큰 viewport로 교체하면 진단을 반환한다. 교체 실패 시 이전 문서와 상태를 보존한다. 호스트는 표면과 텍스처 키를 인스턴스 사용 중 다른 용도로 변경하지 않는다. 텍스처의 크롭은 viewport로 제한하며 `display`는 호스트가 Phaser 깊이 등을 설정할 수 있는 빌린 이미지 객체다.
 

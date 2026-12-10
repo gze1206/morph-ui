@@ -366,7 +366,7 @@ test('GH-46 AC-10 Canvas text reports readiness and preserves measured policy', 
     measure(policy, text) { measured.push([policy, text]); return { width: 24, height: 12 }; },
     draw(policy, text, size, box) { drawn.push([policy, text, size, box]); },
   };
-  const result = createCanvasBackend(source, { context, diagnosticSink() {}, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
+  const result = createCanvasBackend(source, { context, diagnosticSink() {}, required: [{ name: 'morph.text', version: 1 }], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
   assert.equal(result.ok, true);
   const instance = result.instance;
   assert.equal(instance.render().diagnostic.code, 'font-pending');
@@ -736,13 +736,13 @@ test('GH-46 AC-17 validates version shape and does not expose arbitrary values',
 });
 
 test('GH-46 AC-17 text and image extension requirements follow configured services', () => {
-  for (const name of ['ext.morph.text', 'ext.morph.image']) {
+  for (const name of ['morph.text', 'ext.morph.image']) {
     const result = createCanvasBackend(document(), { context: testContext(), required: [{ name, version: 1 }] });
     assert.equal(result.diagnostic.code, 'unsupported-capability');
     assert.equal(result.diagnostic.cause, name);
   }
   const host = { status: () => 'ready', measure: () => ({ width: 0, height: 0 }), draw() {} };
-  const created = createCanvasBackend(document(), { context: testContext(), images: true, text: { host, fontId: 'test' }, required: [{ name: 'ext.morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
+  const created = createCanvasBackend(document(), { context: testContext(), images: true, text: { host, fontId: 'test' }, required: [{ name: 'morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
   assert.equal(created.ok, true);
   created.instance.dispose();
   const incompatible = createCanvasBackend(document(), { context: testContext(), images: true, required: [{ name: 'ext.morph.image', version: 2 }] });

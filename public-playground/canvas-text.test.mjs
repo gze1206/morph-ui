@@ -48,7 +48,7 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
         ctx.fillText(text, box.x, box.y, policy.wrapWidth);
       },
     };
-    const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'sans-serif' } });
+    const created = createCanvasBackend(doc, { context, required: [{ name: 'morph.text', version: 1 }], text: { host, fontId: 'sans-serif' } });
     if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
     const result = created.instance.render();
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));
@@ -85,15 +85,30 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
           { id: 'text', kind: 'label', text: fixture.text, layout: { x: 5, y: 5, width: item.wrapWidth, height: 20 }, children: [] },
         ],
       } };
-      const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'test', scale: fixture.scale } });
+      const created = createCanvasBackend(doc, { context, required: [{ name: 'morph.text', version: 1 }], text: { host, fontId: 'test', scale: fixture.scale } });
       if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
       const rendered = created.instance.render();
       if (!rendered.ok) throw new Error(JSON.stringify(rendered.diagnostic));
       const pixels = context.getImageData(0, 0, 100, 80).data;
       let visible = 0;
       for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) visible++;
+      let sessionWidth = -1;
+      const sessionHost = {
+        status(id) { return id === 'bad' ? { status: 'failed', cause: 'missing' } : 'ready'; },
+        measure(policy, text) { return { width: Math.min(text.length * policy.scale, policy.wrapWidth), height: 10 }; },
+        draw(policy, text, size) { sessionWidth = size.width; },
+      };
+      const session = created.instance.createTextSession(sessionHost, { fontId: 'test', scale: fixture.scale, wrapWidth: item.wrapWidth });
+      const token = session.tryPrepare(fixture.text).token;
+      const sessionDraw = session.tryDraw(token).ok;
+      let foreignRejected = false;
+      try { session.tryDraw({}); } catch (error) { foreignRejected = error instanceof TypeError && /token/i.test(error.message); }
+      const fallback = created.instance.createTextSession(sessionHost, { fontId: 'bad', scale: 1, wrapWidth: 10 }, 'test').tryPrepare('x');
+      const replaced = created.instance.replace(doc).ok;
+      let staleRejected = false;
+      try { session.tryDraw(token); } catch (error) { staleRejected = error instanceof Error && /previous|generation/i.test(error.message); }
       created.instance.dispose();
-      return { id: item.id, measuredWidth: measured.wrapWidth, drawnWidth: drawn.wrapWidth, size: size.width, visible };
+      return { id: item.id, measuredWidth: measured.wrapWidth, drawnWidth: drawn.wrapWidth, size: size.width, visible, sessionWidth, sessionDraw, foreignRejected, fallback: fallback.diagnostic?.code, replaced, staleRejected };
     });
   }, fixture);
   for (const [index, item] of fixture.cases.entries()) {
@@ -101,6 +116,12 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
     assert.equal(widths[index].measuredWidth, item.wrapWidth);
     assert.equal(widths[index].drawnWidth, item.wrapWidth);
     assert.equal(widths[index].size, item.expectedWidth);
+    assert.equal(widths[index].sessionWidth, item.expectedWidth);
+    assert.equal(widths[index].sessionDraw, true);
+    assert.equal(widths[index].foreignRejected, true);
+    assert.equal(widths[index].fallback, 'diagnostic-required');
+    assert.equal(widths[index].replaced, true);
+    assert.equal(widths[index].staleRejected, true);
     assert.equal(widths[index].visible > 0, item.expectedWidth > 0);
   }
 });

@@ -11,7 +11,7 @@
 | `morph.keyboard.activate` | 1 | 키보드 활성화 입력 |
 | `morph.tool.emit` | 1 | 툴타임 산출 |
 
-`morph.text`와 `morph.resource`는 언어 중립 의미를 정리한 후보이며 이름과 버전은 최초 안정 API 기준선에서 확정한다. 현재 이 후보의 공개 세션과 슬롯은 .NET에서만 구현한다.
+`morph.text`와 `morph.resource`는 언어 중립 의미를 정리한 후보이며 이름과 버전은 최초 안정 API 기준선에서 확정한다. 공개 텍스트 세션 후보는 .NET과 Canvas·Phaser 표면 경로에 구현했다. 공개 리소스 슬롯 후보는 .NET에서만 구현했다.
 
 이 묶음의 capability 협상은 요구 버전과 제공 버전이 정확히 일치할 때만 성공한다. 버전은 양의 정수이며 더 크거나 작은 다른 양수 버전의 호환성을 가정하지 않는다. 대문자 이름은 비교 전에 잘못된 이름으로 거부한다. null 요구 배열은 잘못된 입력이고 빈 배열은 추가 요구가 없음을 뜻한다. 런타임 렌더 백엔드는 빈 배열이라도 기본 렌더 의미를 제공한다. 현재 내부 `Tooling.emit`은 산출기와 무관하게 `morph.tool.emit` 버전 1만 협상하며 렌더 장치가 필요 없다. 산출기별 capability 선언이나 확장 기능 협상은 아직 제공하지 않으며 #47 기준선 전에 별도로 검토한다. 산출 대상은 별도로 검증한다.
 
@@ -23,7 +23,7 @@
 
 Canvas·Phaser JavaScript 시제품은 `required`에 `{ name, version }` 객체 배열을 받으며 런타임 공통 fixture를 Canvas와 Phaser 기본·표면 경로에서 재생한다. 정수 버전의 허용 범위는 .NET `Int32`와 같고 양수만 유효하다. 문법 오류, 버전 오류, 미지원 이름과 버전 불일치는 위의 코드와 같은 구조화 진단으로 거부한다. 요구 목록의 이름과 버전을 먼저 복사한다. Canvas와 Phaser 기본 경로는 문서와 요구를 판정한 뒤 호스트의 기본 그리기 메서드를 조회한다. Phaser 표면 경로는 표면의 `getContext`를 호출해 컨텍스트를 얻은 뒤 문서와 요구를 판정하고 기본 그리기 메서드를 조회한다. JavaScript에서는 상속된 `name`과 `version` 속성도 읽는다. 이 순서는 이후 호스트·문서 getter가 원래 요구 목록을 바꿔 미지원 요구를 통과시키지 못하게 한다. 요구 목록을 읽을 때의 getter·반복자 실패는 구조화 진단으로 보존하며, 문서 검증과 순서상 앞선 요구의 실패가 우선할 수 있다. 기본 그리기 메서드가 없는 컨텍스트는 `unsupported-capability`와 `morph.render` 원인으로 거부하며, Canvas와 Phaser 기본·표면 경로에서 공통 fixture의 `renderAvailable: false` 사례를 재생한다. 렌더 호스트 자체가 없거나 호스트 getter가 실패하면 별도의 `invalid-host`로 거부한다. Phaser 기본 Graphics 경로에서 `scene.add.graphics()`가 null을 반환하거나 그리기 메서드가 없으면 기본 렌더 미지원으로 거부한다. scene이나 `scene.add.graphics`가 없거나 Graphics의 정리 메서드가 없으면 `invalid-host`로 거부한다. 현재 툴타임 fixture는 인메모리 산출기의 두 .NET 타깃에서 재생하며, 독립 외부 예제는 런타임 사례를 재생한다.
 
-기존 버전 없는 문자열 요구는 안정 API가 아닌 이전 시제품 형태이며 더 이상 받지 않는다. 호스트는 `render`, `pointer`, `keyboard.activate`를 각각 `morph.render`, `morph.pointer`, `morph.keyboard.activate` 이름과 버전 1의 객체로 바꾼다. 텍스트와 이미지는 시제품 소유자 범위의 임시 확장 이름 `ext.morph.text@1`, `ext.morph.image@1`로 요구한다. 각각 텍스트 호스트나 이미지 옵션이 있을 때만 제공한다. 이미지 옵션을 켠 컨텍스트에 `drawImage`가 없으면 이미지 확장 미지원 진단으로 거부한다. `@1`은 문서의 표기이며 실제 객체는 이름과 정수 버전을 별도 필드에 담는다. 이 두 확장 이름은 최초 안정 API로 확정하지 않았다. .NET 후보 `morph.text@1`과 `morph.resource@1`은 같은 이름으로 Canvas·Phaser에 아직 이식하지 않았고, JavaScript의 확장 이름과 동일한 공개 서비스 계약으로 검증하지 않았다. 이름과 지원 범위는 #47 기준선 결정에서 검토한다. 예를 들어 이전 `required: ['render', 'image']` 호출은 다음처럼 바꾼다.
+기존 버전 없는 문자열 요구는 안정 API가 아닌 이전 시제품 형태이며 더 이상 받지 않는다. 호스트는 `render`, `pointer`, `keyboard.activate`를 각각 `morph.render`, `morph.pointer`, `morph.keyboard.activate` 이름과 버전 1의 객체로 바꾼다. 텍스트 호스트가 있으면 `morph.text@1`을 제공하며 이전 `ext.morph.text@1`은 별칭 기간 없이 즉시 거부하므로 외부 호스트도 이름을 바꾸기 전에는 생성에 실패한다. 이 이름으로 요구한 뒤 선택 텍스트 세션과 토큰을 사용할 수 있다. 이미지는 `images: true`일 때 임시 확장 `ext.morph.image@1`을 제공한다. 이미지 옵션을 켠 컨텍스트에 `drawImage`가 없으면 이미지 확장 미지원 진단으로 거부한다. `@1`은 문서의 표기이며 실제 객체는 이름과 정수 버전을 별도 필드에 담는다. .NET 후보 `morph.resource@1`은 Canvas·Phaser에 아직 이식하지 않았다. 이름과 지원 범위는 #47 기준선 결정에서 검토한다. 예를 들어 이전 `required: ['render', 'image']` 호출은 다음처럼 바꾼다.
 
 ```js
 required: [
