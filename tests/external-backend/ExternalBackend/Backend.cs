@@ -222,15 +222,17 @@ public sealed class Backend : IBackendWithDiagnostics
                 var selected = policy;
                 var ready = Ready(policy.FontId, out diagnostic);
                 string primaryCause = null;
+                var usingFallback = false;
                 if (!ready && diagnostic.Code == "font-failed" && fallback != null)
                 {
                     primaryCause = diagnostic.Cause;
+                    usingFallback = true;
                     if (!Ready(fallback, out diagnostic)) return false;
                     selected = BackendTextPolicy.Create(fallback, policy.Scale, policy.WrapWidth);
                 }
                 else if (!ready) return false;
                 BackendTextSize size = default;
-                if (primaryCause != null)
+                if (usingFallback)
                 {
                     if (!owner.TryPrepareFontFallback(primaryCause, fallback, () => size = host.Measure(selected, text), out diagnostic)) return false;
                 }
