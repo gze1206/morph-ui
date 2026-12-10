@@ -385,6 +385,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         (new BackendProfile(new BadDiagnosticBackend(), () => ConformanceDocument(false, false), false, false, true, false), "Diagnostic fixture differs: observed"),
         (new BackendProfile(new BadReentrantBackend(), () => ConformanceDocument(false, false), false, false, true, false), "Diagnostic reentry or replacement differs"),
         (new BackendProfile(new BadReplacementBackend(), () => ConformanceDocument(false, false), false, false, false, true, item => item.GetProperty("expectedField").GetString()), "Rejected render replacement changed state: opaque-rgb"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.Thread), () => ConformanceDocument(false, false), false, false, false, false), "Instance accepted a call from another thread"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.Disposal), () => ConformanceDocument(false, false), false, false, false, false), "Disposed instance accepted a call"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.Snapshot), () => ConformanceDocument(false, false), false, false, false, false), "Root frame or document snapshot differs"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.ValidReplacement), () => ConformanceDocument(false, false), false, false, false, false), "Valid replacement failed"),
+        (new BackendProfile(new BadInputDiagnosticBackend(), () => ConformanceDocument(true, true), true, true, true, false), "Input diagnostic sink differs"),
     })
     {
         var rejected = false;
@@ -682,5 +687,58 @@ sealed class BlockingThreadBackend : IBackend
         public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
         public void Dispose() => inner.Dispose();
+    }
+}
+
+enum LifetimeDefect { Thread, Disposal, Snapshot, ValidReplacement }
+sealed class LifetimeDefectBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    private readonly LifetimeDefect defect;
+    public LifetimeDefectBackend(LifetimeDefect value) { defect = value; }
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Instance(candidate, document, defect);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        private readonly Document document;
+        private readonly LifetimeDefect defect;
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        public Instance(IBackendInstance value, Document source, LifetimeDefect kind) { inner = value; document = source; defect = kind; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => defect == LifetimeDefect.Thread && Environment.CurrentManagedThreadId != owner ? "wrong-thread" : inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error)
+        {
+            if (value != null && defect == LifetimeDefect.ValidReplacement) { error = new BackendDiagnostic("invalid-document", "error", null, "document", "wrong"); return false; }
+            return inner.TryReplace(value, out error);
+        }
+        public void SubmitFrame(IBackendRenderSink sink)
+        {
+            if (defect != LifetimeDefect.Snapshot) { inner.SubmitFrame(sink); return; }
+            var layout = document.root.layout;
+            var frame = new[] { BackendRenderCommand.Create(document.root.id, "panel", BackendRect.Create(layout.x, layout.y, layout.width, layout.height), BackendRect.Create(0, 0, document.viewport.width, document.viewport.height), true, null, default, default) };
+            sink.Submit(frame);
+        }
+        public void Dispose() { if (defect != LifetimeDefect.Disposal) inner.Dispose(); }
+    }
+}
+sealed class BadInputDiagnosticBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new InMemoryBackend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic) => inner.TryCreate(document, required, out instance, out diagnostic);
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+        => inner.TryCreateWithDiagnostics(document, required, sink == null ? null : new Relay(sink), out instance, out diagnostic);
+    private sealed class Relay : IBackendDiagnosticSink
+    {
+        private readonly IBackendDiagnosticSink sink;
+        public Relay(IBackendDiagnosticSink value) { sink = value; }
+        public void Emit(BackendDiagnostic diagnostic)
+        {
+            if (diagnostic.Field != "input" && diagnostic.Field != "key" && diagnostic.Field != "events") sink.Emit(diagnostic);
+        }
     }
 }
