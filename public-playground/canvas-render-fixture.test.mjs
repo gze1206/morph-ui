@@ -61,6 +61,8 @@ test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
   for (let i = 0; i < fixture.length; i++) {
     const expected = fixture[i]; const actual = observed[i];
     assert.equal(actual.id, expected.id);
+    if (expected.background === null) assert.equal(expected.fillAlpha, null, `${actual.id} has no background fill`);
+    else assert.ok(Math.abs(actual.fill[3] / 255 - expected.fillAlpha) <= 5 / 255, `${actual.id} background alpha differs`);
     for (const [key, expectedKey] of [['fill', 'expectedFillRgba'], ['image', 'expectedImageRgba']]) {
       if (expected[expectedKey] === null) { assert.equal(actual[key], null, `${actual.id} ${key}`); continue; }
       assert.equal(actual[key].length, 4);
