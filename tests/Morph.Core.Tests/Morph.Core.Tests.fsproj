@@ -26,4 +26,5 @@
 
   <ItemGroup><None Include="../fixtures/backend-capabilities.json" Link="backend-capabilities.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><None Include="../fixtures/backend-diagnostics.json" Link="backend-diagnostics.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Include="../fixtures/backend-input.json" Link="backend-input.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

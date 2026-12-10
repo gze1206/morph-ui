@@ -1,0 +1,96 @@
+[
+  {
+    "id": "ordered-two",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 2,
+    "result": "ok",
+    "count": 2,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      },
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": "button"
+  },
+  {
+    "id": "buffer-small",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 1,
+    "result": "buffer-too-small",
+    "count": 2,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "unsupported-key-atomic",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      }
+    ],
+    "capacity": 2,
+    "result": "unsupported-key",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "miss-clears-focus",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 99,
+        "y": 79
+      }
+    ],
+    "capacity": 0,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "unknown-input",
+    "actions": [
+      {
+        "kind": "unknown"
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-input",
+    "count": 0,
+    "events": [],
+    "focus": null
+  }
+]

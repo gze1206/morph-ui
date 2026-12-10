@@ -984,3 +984,37 @@ let ``GH-46 AC-4 batch input preserves state when output buffer is too small`` (
     Assert.Equal<string>([| document.root.children.Head.id; document.root.children.Head.id |], output |> Array.map (fun item -> item.Id))
     Assert.Equal<string>([| "activate"; "activate" |], output |> Array.map (fun item -> item.Event))
     Assert.Equal(document.root.children.Head.id, input.FocusedId)
+
+[<Fact>]
+let ``GH-46 AC-4 memory replays optional input fixture`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")))
+    let source = Morph.Core.UI.document "input-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    let child = { source.root.children.Head with id = "button" }
+    let document = { source with root = { source.root with children = [child] } }
+    for testCase in fixture.RootElement.EnumerateArray() do
+        use instance = MemoryBackend().Create(document)
+        let input = box instance :?> IBackendInput
+        let actions = [| for item in testCase.GetProperty("actions").EnumerateArray() ->
+                            match item.GetProperty("kind").GetString() with
+                            | "pointer" -> BackendInput.Pointer(item.GetProperty("x").GetDouble(), item.GetProperty("y").GetDouble())
+                            | "key" -> BackendInput.KeyDown(item.GetProperty("key").GetString())
+                            | _ -> Unchecked.defaultof<BackendInput> |]
+        let output = Array.create (testCase.GetProperty("capacity").GetInt32()) (BackendEvent("sentinel", "unchanged"))
+        let mutable count = -1
+        let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+        let ok = input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic)
+        let expected = testCase.GetProperty("result").GetString()
+        Assert.Equal(expected = "ok", ok)
+        Assert.Equal(testCase.GetProperty("count").GetInt32(), count)
+        if not ok then
+            Assert.Equal(expected, diagnostic.Code)
+            Assert.Equal("error", diagnostic.Severity)
+            for item in output do Assert.Equal("sentinel", item.Id)
+        else
+            let expectedEvents = testCase.GetProperty("events").EnumerateArray() |> Seq.toArray
+            for i in 0..count-1 do
+                Assert.Equal(expectedEvents[i].GetProperty("id").GetString(), output[i].Id)
+                Assert.Equal(expectedEvents[i].GetProperty("event").GetString(), output[i].Event)
+        let focusJson = testCase.GetProperty("focus")
+        let expectedFocus = if focusJson.ValueKind = System.Text.Json.JsonValueKind.Null then null else focusJson.GetString()
+        Assert.Equal(expectedFocus, input.FocusedId)

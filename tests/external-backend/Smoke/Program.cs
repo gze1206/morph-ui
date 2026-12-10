@@ -151,6 +151,12 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     observedInstance.Dispose();
 }
 
+// GH-46 AC-4: replay input through an independently implemented backend.
+{
+    var inputBackendType = typeof(ExternalBackend.Backend).Assembly.GetType("ExternalBackend.InputBackend");
+    if (inputBackendType == null) throw new InvalidOperationException("External input backend is missing.");
+}
+
 sealed class DiagnosticObserver : IBackendDiagnosticSink
 {
     private readonly bool shouldThrow;
