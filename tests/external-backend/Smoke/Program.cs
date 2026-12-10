@@ -370,7 +370,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     {
         var probe = new CountingBackend();
         var shared = ConformanceDocument(false, false);
-        try { BackendConformance.Run(new BackendProfile(probe, () => shared, false, false, false, false), directory); }
+        try { BackendConformance.Run(new BackendProfile(probe, () => shared, false, false, false, false), directory); hardeningFailures.Add("shared document accepted"); }
         catch (ArgumentException) { }
         catch (Exception error) { hardeningFailures.Add("shared document wrong error: " + error.Message); }
         if (probe.Calls != 0) hardeningFailures.Add("shared document reached backend");
@@ -379,14 +379,14 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         var probe = new CountingBackend();
         var shared = ConformanceDocument(false, false);
         Document Factory() { var value = ConformanceDocument(false, false); value.root.layout = shared.root.layout; return value; }
-        try { BackendConformance.Run(new BackendProfile(probe, Factory, false, false, false, false), directory); }
+        try { BackendConformance.Run(new BackendProfile(probe, Factory, false, false, false, false), directory); hardeningFailures.Add("shared layout accepted"); }
         catch (ArgumentException) { }
         catch (Exception error) { hardeningFailures.Add("shared layout wrong error: " + error.Message); }
         if (probe.Calls != 0) hardeningFailures.Add("shared layout reached backend");
     }
     {
         var probe = new CountingBackend();
-        try { BackendConformance.Run(new BackendProfile(probe, () => ConformanceDocument(false, false), false, false, false, true, _ => "style.background"), directory); }
+        try { BackendConformance.Run(new BackendProfile(probe, () => ConformanceDocument(false, false), false, false, false, true, _ => "style.background"), directory); hardeningFailures.Add("render policy accepted"); }
         catch (ArgumentException) { }
         catch (Exception error) { hardeningFailures.Add("render policy wrong error: " + error.Message); }
         if (probe.Calls != 0) hardeningFailures.Add("render policy reached backend");
@@ -396,7 +396,10 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         try { BackendConformance.Run(new BackendProfile(probe, () => ConformanceDocument(false, false), false, false, false, false), directory); hardeningFailures.Add("backend exception absent"); }
         catch (InvalidOperationException error) { if (!Equals(error.Data["case"], "capability:empty") || error.Message != "host failure") hardeningFailures.Add("backend exception case missing"); }
     }
-    if (typeof(BackendProfile).GetProperty("CreateWithoutRenderer") == null) hardeningFailures.Add("missing renderer factory absent");
+    {
+        var result = BackendConformance.Run(new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, false, CreateWithoutRenderer: () => new ExternalBackend.Backend(false)), directory);
+        if (result.CapabilityCases != 25 || System.Linq.Enumerable.Contains(result.Skipped, "capability:missing-base-render: needs configurable missing renderer")) hardeningFailures.Add("missing renderer case not replayed");
+    }
     var temporary = System.IO.Directory.CreateTempSubdirectory("morph-conformance-");
     var files = new[] { "backend-capabilities.json", "backend-input.json", "backend-diagnostics.json", "backend-render.json", "backend-text-width.json", "backend-resource-lifecycle.json" };
     try
@@ -408,7 +411,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         System.IO.File.WriteAllText(inputPath, inputJson.ToJsonString());
         var rejected = false;
         try { BackendConformance.Run(new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false), temporary.FullName); }
-        catch (InvalidOperationException error) when (error.Message.Contains("Input retry event differs: buffer-small")) { rejected = true; }
+        catch (InvalidOperationException error) when (error.Message.Contains("Input retry event differs: buffer-small") && Equals(error.Data["case"], "input:buffer-small")) { rejected = true; }
         if (!rejected) hardeningFailures.Add("retry expectation ignored");
         System.IO.File.Copy(System.IO.Path.Combine(directory, "backend-input.json"), inputPath, true);
         var diagnosticPath = System.IO.Path.Combine(temporary.FullName, "backend-diagnostics.json");
