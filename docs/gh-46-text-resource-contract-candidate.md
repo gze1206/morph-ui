@@ -18,7 +18,7 @@
 ## 리소스 후보
 
 - `IBackendResources`는 논리 슬롯 ID로 독립 슬롯을 찾거나 만든다. 슬롯의 `Begin(id, fallbackId)`은 해당 슬롯의 기존 보류 요청을 취소하고 새 불투명 요청 티켓을 반환한다. 티켓은 소속 슬롯·세대, 논리 ID와 읽기 전용 취소 토큰을 나타내며 호출자는 임의로 만들거나 변경하지 않는다. 동일 슬롯에 여러 래퍼가 있어도 상태와 티켓을 공유해야 하며 래퍼의 참조 동일성은 요구하지 않는다. 서로 다른 슬롯은 독립적이다.
-- 호스트는 요청을 실행하고 결과를 생성 스레드에 전달한다. `CompleteSuccess(ticket, lease)`, `CompleteFailure(ticket, cause)`, `CompleteCancelled(ticket)`은 적용·무시·대체 요청·구조화 실패를 구분한다. 결과는 불변 `BackendResourceCompletion`과 `BackendResourceOutcome`으로 표현한다. `Retry`는 새 티켓만, `Rejected`는 진단만 제공한다. 대체 요청 결과에 새 티켓이 있으면 호스트가 그 요청을 시작한다. 원본 실패와 대체 ID는 진단에 보존하며 원본 실패 원인이 null 또는 빈 문자열이면 `Unknown resource failure.`를 사용한다. sink 부재·실패 시 대체 티켓을 발급하거나 폴백을 시작하지 않는다.
+- 호스트는 요청을 실행하고 결과를 생성 스레드에 전달한다. `CompleteSuccess(ticket, lease)`, `CompleteFailure(ticket, cause)`, `CompleteCancelled(ticket)`은 적용·무시·대체 요청·구조화 실패를 구분한다. 결과는 불변 `BackendResourceCompletion`과 `BackendResourceOutcome`으로 표현한다. `Retry`는 새 티켓만, `Rejected`는 진단만 제공한다. 대체 요청 결과에 새 티켓이 있으면 호스트가 그 요청을 시작한다. sink 부재·실패로 거부할 때 반환 진단은 원본 실패 원인과 대체 ID를 보존한다. 관찰에 성공한 `resource-fallback` 경고의 원인은 대체 ID이며 원본 실패 원인을 포함하지 않으므로 호스트가 필요하면 별도로 보관한다. 원본 실패 원인이 null 또는 빈 문자열이면 `Unknown resource failure.`를 사용한다. sink 부재·실패 시 대체 티켓을 발급하거나 폴백을 시작하지 않는다.
 - 성공 완료가 정상 호출로 수락되면 리스 소유권은 슬롯으로 이전한다. 활성 리스 조회는 빌린 참조다. 다른 스레드나 잘못된 인자로 호출이 거부되면 소유권은 호출자에게 남는다. 동일 객체의 중복 완료는 두 번 해제하지 않으며 서로 다른 소유 요청은 별도 리스를 제공한다.
 - 취소·새 요청·교체·종료로 무효화된 성공 완료는 적용하지 않고 이전받은 리스를 정확히 한 번 해제한다. 무효화된 실패·취소 완료는 진단과 폴백 없이 무시한다. 교체·종료 후에도 이미 발급된 티켓에 대한 `CompleteSuccess`, `CompleteFailure`, `CompleteCancelled`만 생성 스레드에서 호출할 수 있다. 종료된 인스턴스와 슬롯의 새 요청, 취소, 활성 조회 등 다른 호출은 거부한다. 호스트는 중단 신호가 와도 이미 완료 중인 결과를 이 경로에 전달할 책임이 있다. 해제 콜백 오류를 숨기지 않고 호출 결과 또는 문서화된 예외로 관찰한다.
 
