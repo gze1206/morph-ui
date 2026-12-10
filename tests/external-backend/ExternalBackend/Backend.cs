@@ -241,7 +241,7 @@ public sealed class Backend : IBackendWithDiagnostics
                     try { owner.busy = true; try { size = host.Measure(selected, text); } finally { owner.busy = false; } }
                     catch (Exception error) when (!(error is OutOfMemoryException)) { diagnostic = new BackendDiagnostic("text-measure-failed", "error", null, "text", error.Message); return false; }
                 }
-                if (!double.IsFinite(size.Width) || size.Width < 0 || !double.IsFinite(size.Height) || size.Height < 0)
+                if (!Finite(size.Width) || size.Width < 0 || !Finite(size.Height) || size.Height < 0)
                 { diagnostic = new BackendDiagnostic("invalid-text-metrics", "error", null, "text", "Measured dimensions must be finite and nonnegative."); return false; }
                 prepared = new Token(this, selected, text, size);
                 diagnostic = null;
@@ -250,7 +250,8 @@ public sealed class Backend : IBackendWithDiagnostics
             public bool TryDraw(IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
             {
                 Check();
-                if (prepared is not Token token || !ReferenceEquals(token.Owner, this)) throw new ArgumentException("Text belongs to another session.", nameof(prepared));
+                var token = prepared as Token;
+                if (token == null || !ReferenceEquals(token.Owner, this)) throw new ArgumentException("Text belongs to another session.", nameof(prepared));
                 if (!Ready(token.Policy.FontId, out diagnostic)) return false;
                 try { owner.busy = true; try { host.Draw(token.Policy, token.Text, token.Size); } finally { owner.busy = false; } diagnostic = null; return true; }
                 catch (Exception error) when (!(error is OutOfMemoryException)) { diagnostic = new BackendDiagnostic("text-draw-failed", "error", null, "text", error.Message); return false; }
