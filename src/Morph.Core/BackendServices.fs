@@ -310,3 +310,34 @@ type internal PublicTextSession(session: TextSession) =
             match session.DrawPrepared(token) with
             | Ok () -> error <- Unchecked.defaultof<_>; true
             | Error value -> error <- diagnostic value; false
+
+// Public ticket wrappers retain the issuing slot identity and expose no mutable fields.
+type internal PublicResourceTicket(owner: obj, ticket: ResourceTicket) =
+    member _.Owner = owner
+    member _.Inner = ticket
+    interface IBackendResourceTicket with
+        member _.Id = ticket.Id
+        member _.Cancellation = ticket.Cancellation
+
+type internal PublicResourceSlot(session: ResourceSession) =
+    let wrap (ticket: ResourceTicket) = PublicResourceTicket(session, ticket) :> IBackendResourceTicket
+    let unwrap (ticket: IBackendResourceTicket) =
+        match ticket with
+        | :? PublicResourceTicket as value when obj.ReferenceEquals(value.Owner, session) -> value.Inner
+        | _ -> invalidArg "ticket" "Ticket belongs to another slot or is invalid."
+    let completion value =
+        match value with
+        | ResourceApplied -> BackendResourceCompletion.Applied()
+        | ResourceIgnored -> BackendResourceCompletion.Ignored()
+        | ResourceRetry ticket -> BackendResourceCompletion.Retry(wrap ticket)
+        | ResourceRejected value -> BackendResourceCompletion.Rejected(BackendDiagnostic(value.Code, value.Severity, value.NodeId, value.Field, value.Cause))
+    interface IBackendResourceSlot with
+        member _.Current = session.Current |> Option.toObj
+        member _.CurrentId = session.CurrentId
+        member _.Begin(id, fallbackId) =
+            let fallback = if isNull fallbackId then None else Some fallbackId
+            session.Begin(id, ?fallbackId = fallback) |> wrap
+        member _.Cancel() = session.Cancel() |> completion
+        member _.CompleteSuccess(ticket, lease) = session.Complete(unwrap ticket, ResourceSuccess lease) |> completion
+        member _.CompleteFailure(ticket, cause) = session.Complete(unwrap ticket, ResourceFailure cause) |> completion
+        member _.CompleteCancelled(ticket) = session.Complete(unwrap ticket, ResourceCancelled) |> completion

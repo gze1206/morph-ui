@@ -1552,6 +1552,4 @@ let ``GH-46 AC-6 public resource capability is negotiated and exposes optional s
     let ok = backend.TryCreate(document, [| BackendCapability("morph.resource", 1) |], &instance, &diagnostic)
     Assert.True(ok, if isNull (box diagnostic) then "resource capability rejected" else diagnostic.Code)
     use owned = instance
-    let contract = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.IBackendResources")
-    Assert.NotNull(contract)
-    Assert.True(contract.IsInstanceOfType(instance), "Negotiated resource service is absent.")
+    Assert.IsAssignableFrom<IBackendResources>(instance) |> ignore
