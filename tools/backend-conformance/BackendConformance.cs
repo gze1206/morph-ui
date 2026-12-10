@@ -344,6 +344,9 @@ public static class BackendConformance
                 {
                     Require(resourceCreated && resourceInstance is IBackendResources && resourceError == null, "Resource capability creation failed: " + Id(item));
                     var slot = ((IBackendResources)resourceInstance).ResourcesFor("image");
+                    var reentryBlocked = false;
+                    if (resourceSink != null && resourceMode == "observe" && !item.GetProperty("stale").GetBoolean())
+                        resourceSink.Callback = () => { try { resourceInstance.GetState("reentry"); } catch (InvalidOperationException error) when (error is not ObjectDisposedException) { reentryBlocked = true; } };
                     var ticket = slot.Begin(item.GetProperty("primaryId").GetString(), item.GetProperty("fallbackId").GetString());
                     if (item.GetProperty("stale").GetBoolean())
                     {
@@ -353,6 +356,7 @@ public static class BackendConformance
                     var expected = item.GetProperty("expectedCode").GetString();
                     var actual = result.Outcome == BackendResourceOutcome.Retry ? "retry" : result.Outcome == BackendResourceOutcome.Ignored ? "ignored" : result.Diagnostic?.Code;
                     Require(actual == expected && (result.Outcome == BackendResourceOutcome.Retry ? result.Ticket != null && result.Ticket.Id == item.GetProperty("fallbackId").GetString() && result.Diagnostic == null : result.Ticket == null) && (result.Diagnostic == null || (result.Diagnostic.Severity == "error" && result.Diagnostic.Field == "resource" && result.Diagnostic.Cause != null && result.Diagnostic.Cause.Contains(item.GetProperty("primaryCause").GetString()) && result.Diagnostic.Cause.Contains(item.GetProperty("fallbackId").GetString()))) && (result.Outcome == BackendResourceOutcome.Retry ? 1 : 0) == item.GetProperty("started").GetInt32(), "Resource fallback differs: " + Id(item));
+                    if (resourceSink != null && resourceMode == "observe" && !item.GetProperty("stale").GetBoolean()) Require(reentryBlocked, "Resource diagnostic reentry was accepted.");
                     var expectedCodes = item.GetProperty("emittedCodes");
                     Require((resourceSink?.Seen.Count ?? 0) == expectedCodes.GetArrayLength(), "Resource warning count differs: " + Id(item));
                     for (var index = 0; index < expectedCodes.GetArrayLength(); index++)
