@@ -73,7 +73,7 @@ public sealed class Backend : IBackendWithDiagnostics
         {
             try { sink.Emit(diagnostic); }
             catch (Exception error) when (!(error is OutOfMemoryException))
-            { diagnostic = new BackendDiagnostic("diagnostic-sink-failed", "error", null, diagnostic.Field, error.Message); }
+            { diagnostic = new BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message); }
         }
         return false;
     }
@@ -92,7 +92,7 @@ public sealed class Backend : IBackendWithDiagnostics
             busy = true;
             try { diagnosticSink.Emit(diagnostic); return diagnostic; }
             catch (Exception error) when (!(error is OutOfMemoryException))
-            { return new BackendDiagnostic("diagnostic-sink-failed", "error", null, diagnostic.Field, error.Message); }
+            { return new BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + "; diagnostic sink failed: " + error.Message); }
             finally { busy = false; }
         }
         internal Instance(BackendRenderCommand command) { this.command = command; }
