@@ -60,6 +60,15 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
     get display() { return call(() => image); },
     setState(key, value) { return call(() => core.setState(key, value)); },
     getState(key) { return call(() => core.getState(key)); },
+    createTextSession(host, policy, fallbackFontId) {
+      return call(() => {
+        const session = core.createTextSession(host, policy, fallbackFontId);
+        return Object.freeze({
+          tryPrepare(text) { return call(() => session.tryPrepare(text)); },
+          tryDraw(token) { return call(() => session.tryDraw(token)); },
+        });
+      });
+    },
     resourcesFor(id) {
       return call(() => {
         const slot = core.resourcesFor(id);

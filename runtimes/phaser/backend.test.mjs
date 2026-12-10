@@ -117,7 +117,7 @@ test('GH-46 AC-10 Phaser surface mode renders text and releases owned display re
   const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw() { draws++; } };
   const source = document();
   source.root.children = [{ id: 'caption', kind: 'label', text: 'Hello', layout: { x: 5, y: 6, width: 40, height: 20 }, children: [] }];
-  const created = createPhaserBackend(source, { scene, surface, textureKey: 'morph-test', text: { host, fontId: 'main' }, required: [{ name: 'ext.morph.text', version: 1 }] });
+  const created = createPhaserBackend(source, { scene, surface, textureKey: 'morph-test', text: { host, fontId: 'main' }, required: [{ name: 'morph.text', version: 1 }] });
   assert.equal(created.ok, true);
   assert.equal(created.instance.render().ok, true);
   assert.equal(draws, 1);
