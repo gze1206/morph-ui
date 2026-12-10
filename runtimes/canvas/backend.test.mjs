@@ -3,21 +3,23 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createCanvasBackend } from './backend.mjs';
 
+const testContext = (extra = {}) => ({ save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, ...extra });
+
 const document = () => ({
   version: 1, name: 'canvas', viewport: { width: 100, height: 80 },
   root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [] },
 });
 
 test('GH-46 AC-10 Canvas lifecycle rejects invalid creation and replacement', () => {
-  const unsupported = createCanvasBackend({ ...document(), version: 99 }, { context: {} });
+  const unsupported = createCanvasBackend({ ...document(), version: 99 }, { context: testContext() });
   assert.equal(unsupported.ok, false);
   assert.deepEqual(unsupported.diagnostic, { code: 'unsupported-version', severity: 'error', nodeId: null, field: 'version', cause: '99' });
-  const missing = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.unknown', version: 1 }] });
+  const missing = createCanvasBackend(document(), { context: testContext(), required: [{ name: 'morph.unknown', version: 1 }] });
   assert.equal(missing.ok, false);
   assert.equal(missing.diagnostic.code, 'unsupported-capability');
   assert.equal(missing.diagnostic.field, 'capability');
   const initial = document();
-  const result = createCanvasBackend(initial, { context: {} });
+  const result = createCanvasBackend(initial, { context: testContext() });
   assert.equal(result.ok, true);
   const instance = result.instance;
   initial.name = 'mutated';
@@ -65,7 +67,7 @@ test('GH-46 AC-10 Canvas paints in order with inherited clip and visibility', ()
 
 test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the active document', () => {
   const original = document();
-  const created = createCanvasBackend(original, { context: {} });
+  const created = createCanvasBackend(original, { context: testContext() });
   assert.equal(created.ok, true);
   const cases = [
     [{ id: 'image', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'ui.png' }, children: [] }, 'style.image'],
@@ -118,7 +120,7 @@ test('GH-46 AC-10 Canvas icon uses text fallback or its image', () => {
 test('GH-46 AC-10 Canvas image icon does not require a text host', () => {
   const source = document();
   source.root.children = [{ id: 'icon', kind: 'icon', icon: 'gold', style: { image: 'gold.png' }, layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
-  const created = createCanvasBackend(source, { context: {}, images: true });
+  const created = createCanvasBackend(source, { context: testContext(), images: true });
   assert.equal(created.ok, true);
   created.instance.dispose();
 });
@@ -130,7 +132,7 @@ test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () 
     getContext() { return { drawImage() {}, getImageData() { throw null; } }; }
   };
   try {
-    const context = { clearRect() { cleared++; } };
+    const context = testContext({ clearRect() { cleared++; } });
     const source = document();
     source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'a', imageTint: '#ff0000' }, children: [] }];
     const instance = createCanvasBackend(source, { context, images: true }).instance;
@@ -148,7 +150,7 @@ test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () 
 
 test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
-  const created = createCanvasBackend(fixture, { context: {}, required: [{ name: 'morph.pointer', version: 1 }, { name: 'morph.keyboard.activate', version: 1 }] });
+  const created = createCanvasBackend(fixture, { context: testContext(), required: [{ name: 'morph.pointer', version: 1 }, { name: 'morph.keyboard.activate', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   const points = [[7, 11], [16, 15], [32, 15], [34, 15], [16, 32]];
@@ -184,7 +186,7 @@ test('GH-46 AC-10 Canvas clips the full frame to the viewport', () => {
 
 test('GH-46 AC-17 Canvas rejects malformed capability values without exposing them', () => {
   for (const capability of [undefined, null, 42, '', Object.create(null)]) {
-    const result = createCanvasBackend(document(), { context: {}, required: [capability] });
+    const result = createCanvasBackend(document(), { context: testContext(), required: [capability] });
     assert.equal(result.ok, false);
     assert.equal(result.diagnostic.code, 'invalid-capability-name');
     assert.equal(result.diagnostic.field, 'capability');
@@ -195,7 +197,7 @@ test('GH-46 AC-17 Canvas rejects malformed capability values without exposing th
 test('GH-46 AC-10 Canvas diagnoses throwing capability iterators', () => {
   const required = [];
   Object.defineProperty(required, Symbol.iterator, { get() { throw null; } });
-  const result = createCanvasBackend(document(), { context: {}, required });
+  const result = createCanvasBackend(document(), { context: testContext(), required });
   assert.equal(result.diagnostic.code, 'invalid-capabilities');
   assert.equal(result.diagnostic.field, 'capability');
   assert.equal(result.diagnostic.cause, 'null');
@@ -203,7 +205,7 @@ test('GH-46 AC-10 Canvas diagnoses throwing capability iterators', () => {
 
 test('GH-46 AC-10 Canvas diagnoses revoked capability arrays and throwing options', () => {
   const proxy = Proxy.revocable([], {}); proxy.revoke();
-  const revoked = createCanvasBackend(document(), { context: {}, required: proxy.proxy });
+  const revoked = createCanvasBackend(document(), { context: testContext(), required: proxy.proxy });
   assert.equal(revoked.diagnostic.code, 'invalid-capabilities');
   assert.equal(revoked.diagnostic.field, 'capability');
   const options = { get required() { throw null; } };
@@ -215,7 +217,7 @@ test('GH-46 AC-10 Canvas diagnoses revoked capability arrays and throwing option
 });
 
 test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on rejection', () => {
-  const { instance } = createCanvasBackend(document(), { context: {} });
+  const { instance } = createCanvasBackend(document(), { context: testContext() });
   instance.setState('gold', '7');
   for (const children of [undefined, null]) {
     const candidate = document();
@@ -247,7 +249,7 @@ test('GH-46 AC-10 Canvas width binding uses invariant finite decimal strings', (
 });
 
 test('GH-46 AC-10 Canvas reports snapshot failure without replacing the active document', () => {
-  const created = createCanvasBackend(document(), { context: {} });
+  const created = createCanvasBackend(document(), { context: testContext() });
   const candidate = document();
   candidate.extra = () => {};
   const result = created.instance.replace(candidate);
@@ -255,7 +257,7 @@ test('GH-46 AC-10 Canvas reports snapshot failure without replacing the active d
   assert.equal(result.diagnostic.code, 'invalid-document');
   assert.equal(result.diagnostic.field, 'document');
   assert.equal(created.instance.document.name, 'canvas');
-  assert.equal(createCanvasBackend(candidate, { context: {} }).ok, false);
+  assert.equal(createCanvasBackend(candidate, { context: testContext() }).ok, false);
   created.instance.dispose();
 });
 
@@ -284,7 +286,7 @@ test('GH-46 AC-10 Canvas rejects host reentrancy and reports host failure', () =
 
 test('GH-46 AC-10 Canvas guards replacement snapshot callbacks', () => {
   for (const operation of ['state', 'dispose']) {
-    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    const instance = createCanvasBackend(document(), { context: testContext() }).instance;
     instance.setState('score', 'old');
     const candidate = document();
     if (operation === 'state') candidate.version = 99;
@@ -310,7 +312,7 @@ test('GH-46 AC-10 Canvas guards replacement snapshot callbacks', () => {
 });
 
 test('GH-46 AC-10 Canvas releases replacement guard after a throwing getter', () => {
-  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const instance = createCanvasBackend(document(), { context: testContext() }).instance;
   instance.setState('score', 'old');
   const candidate = document();
   Object.defineProperty(candidate, 'name', { enumerable: true, get() { instance.setState('score', 'changed'); return 'candidate'; } });
@@ -325,7 +327,7 @@ test('GH-46 AC-10 Canvas releases replacement guard after a throwing getter', ()
 
 test('GH-46 AC-10 Canvas diagnoses null and undefined snapshot exceptions', () => {
   for (const thrown of [null, undefined]) {
-    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    const instance = createCanvasBackend(document(), { context: testContext() }).instance;
     instance.setState('score', 'old');
     const candidate = document();
     Object.defineProperty(candidate, 'name', { enumerable: true, get() { throw thrown; } });
@@ -343,7 +345,7 @@ test('GH-46 AC-10 Canvas diagnoses null and undefined snapshot exceptions', () =
 
 test('GH-46 AC-10 Canvas diagnoses null and undefined host exceptions', () => {
   for (const thrown of [null, undefined]) {
-    const context = { save() { throw thrown; } };
+    const context = testContext({ save() { throw thrown; } });
     const instance = createCanvasBackend(document(), { context }).instance;
     const result = instance.render();
     assert.equal(result.ok, false);
@@ -493,7 +495,7 @@ test('GH-46 AC-10 Canvas text failures are diagnosed without disposing the host'
 test('GH-46 AC-10 Canvas diagnoses invalid text host accessors', () => {
   const host = { measure() {}, draw() {} };
   Object.defineProperty(host, 'status', { get() { throw null; } });
-  const result = createCanvasBackend(document(), { context: {}, text: { host, fontId: 'main' } });
+  const result = createCanvasBackend(document(), { context: testContext(), text: { host, fontId: 'main' } });
   assert.equal(result.ok, false);
   assert.equal(result.diagnostic.code, 'invalid-host');
   assert.equal(result.diagnostic.field, 'text');
@@ -518,7 +520,7 @@ test('GH-46 AC-10 Canvas restores context changed by text measurement', () => {
 });
 
 test('GH-46 AC-10 Canvas resets resource slots on replacement and disposal', () => {
-  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const instance = createCanvasBackend(document(), { context: testContext() }).instance;
   const left = instance.resourcesFor('left');
   const right = instance.resourcesFor('right');
   assert.equal(left, instance.resourcesFor('left'));
@@ -542,7 +544,7 @@ test('GH-46 AC-10 Canvas resets resource slots on replacement and disposal', () 
 });
 
 test('GH-46 AC-10 resource callbacks cannot reenter the Canvas instance or another slot', () => {
-  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const instance = createCanvasBackend(document(), { context: testContext() }).instance;
   const left = instance.resourcesFor('left');
   const right = instance.resourcesFor('right');
   let instanceError, otherError;
@@ -589,7 +591,7 @@ test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
 });
 
 test('GH-46 AC-10 Canvas attempts every resource cleanup when a lease fails', () => {
-  const instance = createCanvasBackend(document(), { context: {} }).instance;
+  const instance = createCanvasBackend(document(), { context: testContext() }).instance;
   const left = instance.resourcesFor('left'), right = instance.resourcesFor('right');
   let leftReleases = 0, rightReleases = 0;
   const leftLease = { resource: {}, release() { leftReleases++; throw new Error('release failed'); } };
@@ -663,7 +665,7 @@ test('GH-46 AC-10 Canvas reports unprintable text and image host exceptions', ()
 
 test('GH-46 AC-10 Canvas replacement and disposal report resource cleanup failures', () => {
   for (const operation of ['replace', 'dispose']) {
-    const instance = createCanvasBackend(document(), { context: {} }).instance;
+    const instance = createCanvasBackend(document(), { context: testContext() }).instance;
     const slot = instance.resourcesFor('art');
     let releases = 0;
     slot.complete(slot.begin('art'), { kind: 'success', lease: { resource: {}, release() { releases++; throw null; } } });
@@ -701,7 +703,7 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
 });
 
 test('GH-46 AC-17 accepts a versioned base render capability', () => {
-  const result = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.render', version: 1 }] });
+  const result = createCanvasBackend(document(), { context: testContext(), required: [{ name: 'morph.render', version: 1 }] });
   assert.equal(result.ok, true);
   result.instance.dispose();
 });
@@ -709,25 +711,25 @@ test('GH-46 AC-17 accepts a versioned base render capability', () => {
 test('GH-46 AC-17 validates version shape and does not expose arbitrary values', () => {
   const invalidVersions = [undefined, null, '1', 1.5, NaN, Infinity, 2147483648, -2147483649, 1n, Symbol('version')];
   for (const version of invalidVersions) {
-    const result = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.render', version }] });
+    const result = createCanvasBackend(document(), { context: testContext(), required: [{ name: 'morph.render', version }] });
     assert.equal(result.diagnostic.code, 'invalid-capability-version');
     assert.equal(result.diagnostic.cause, 'Invalid capability version.');
   }
   const revoked = Proxy.revocable({ name: 'morph.render', version: 1 }, {});
   revoked.revoke();
-  assert.equal(createCanvasBackend(document(), { context: {}, required: [revoked.proxy] }).diagnostic.code, 'invalid-capabilities');
+  assert.equal(createCanvasBackend(document(), { context: testContext(), required: [revoked.proxy] }).diagnostic.code, 'invalid-capabilities');
   const unprintable = Object.create(null);
   Object.defineProperty(unprintable, 'message', { get() { throw null; } });
   const throwing = { get name() { throw unprintable; } };
-  assert.equal(createCanvasBackend(document(), { context: {}, required: [throwing] }).diagnostic.cause, 'Unprintable thrown value.');
+  assert.equal(createCanvasBackend(document(), { context: testContext(), required: [throwing] }).diagnostic.cause, 'Unprintable thrown value.');
   const rawName = Object.create(null);
-  const invalidName = createCanvasBackend(document(), { context: {}, required: [{ name: rawName, version: 1 }] });
+  const invalidName = createCanvasBackend(document(), { context: testContext(), required: [{ name: rawName, version: 1 }] });
   assert.equal(invalidName.diagnostic.code, 'invalid-capability-name');
   assert.equal(invalidName.diagnostic.cause, 'Invalid capability name.');
   for (const field of ['name', 'version']) {
     const capability = { name: 'morph.render', version: 1 };
     Object.defineProperty(capability, field, { get() { throw null; } });
-    const result = createCanvasBackend(document(), { context: {}, required: [capability] });
+    const result = createCanvasBackend(document(), { context: testContext(), required: [capability] });
     assert.equal(result.diagnostic.code, 'invalid-capabilities');
     assert.equal(result.diagnostic.cause, 'null');
   }
@@ -735,19 +737,19 @@ test('GH-46 AC-17 validates version shape and does not expose arbitrary values',
 
 test('GH-46 AC-17 text and image extension requirements follow configured services', () => {
   for (const name of ['ext.morph.text', 'ext.morph.image']) {
-    const result = createCanvasBackend(document(), { context: {}, required: [{ name, version: 1 }] });
+    const result = createCanvasBackend(document(), { context: testContext(), required: [{ name, version: 1 }] });
     assert.equal(result.diagnostic.code, 'unsupported-capability');
     assert.equal(result.diagnostic.cause, name);
   }
   const host = { status: () => 'ready', measure: () => ({ width: 0, height: 0 }), draw() {} };
-  const created = createCanvasBackend(document(), { context: {}, images: true, text: { host, fontId: 'test' }, required: [{ name: 'ext.morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
+  const created = createCanvasBackend(document(), { context: testContext(), images: true, text: { host, fontId: 'test' }, required: [{ name: 'ext.morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
   assert.equal(created.ok, true);
   created.instance.dispose();
-  const incompatible = createCanvasBackend(document(), { context: {}, images: true, required: [{ name: 'ext.morph.image', version: 2 }] });
+  const incompatible = createCanvasBackend(document(), { context: testContext(), images: true, required: [{ name: 'ext.morph.image', version: 2 }] });
   assert.equal(incompatible.diagnostic.code, 'unsupported-capability-version');
   assert.equal(incompatible.diagnostic.cause, 'ext.morph.image@2');
   assert.equal(createCanvasBackend(document(), { context: null, required: [] }).diagnostic.code, 'invalid-host');
-  assert.equal(createCanvasBackend(document(), { context: {}, required: ['render'] }).diagnostic.code, 'invalid-capability-name');
+  assert.equal(createCanvasBackend(document(), { context: testContext(), required: ['render'] }).diagnostic.code, 'invalid-capability-name');
 });
 
 test('GH-46 AC-17 checks the base renderer and handles throwing host accessors', () => {

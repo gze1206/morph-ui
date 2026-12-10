@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createPhaserBackend } from './backend.mjs';
 
+const testContext = (extra = {}) => ({ save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, ...extra });
+
 const document = () => ({
   version: 1, name: 'phaser', viewport: { width: 100, height: 80 },
   root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [] },
@@ -163,7 +165,7 @@ test('GH-46 AC-10 Phaser hides a surface after a failed text draw', () => {
 });
 
 test('GH-46 AC-10 Phaser surface rejects texture collisions without touching the existing texture', () => {
-  const context = {};
+  const context = testContext();
   const surface = { width: 100, height: 80, getContext: () => context };
   let added = 0, removed = 0;
   const scene = { textures: { exists: () => true, addCanvas() { added++; }, remove() { removed++; } }, make: { image() {} }, add: { existing() {} } };
@@ -175,7 +177,7 @@ test('GH-46 AC-10 Phaser surface rejects texture collisions without touching the
 });
 
 test('GH-46 AC-10 Phaser surface attempts all cleanup and reports failures once', () => {
-  const context = {};
+  const context = testContext();
   const surface = { width: 100, height: 80, getContext: () => context };
   let destroyed = 0, removed = 0;
   const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() { destroyed++; throw null; } };
@@ -208,7 +210,7 @@ test('GH-46 AC-10 Phaser surface guards refresh callbacks and rejects resized su
 });
 
 test('GH-46 AC-10 Phaser rejects a viewport larger than the supplied surface atomically', () => {
-  const context = {};
+  const context = testContext();
   const surface = { width: 100, height: 80, getContext: () => context };
   let added = 0;
   const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
@@ -229,7 +231,7 @@ test('GH-46 AC-10 Phaser rejects a viewport larger than the supplied surface ato
 });
 
 test('GH-46 AC-10 Phaser rolls back a failed surface setup', () => {
-  const surface = { width: 100, height: 80, getContext: () => ({}) };
+  const surface = { width: 100, height: 80, getContext: () => testContext() };
   let removed = 0;
   const scene = {
     textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() { removed++; throw undefined; } },
@@ -283,7 +285,7 @@ test('GH-46 AC-10 Phaser surface owns image leases and guards resource callbacks
 });
 
 test('GH-46 AC-10 Phaser resource getters and release callbacks report unusual exceptions', () => {
-  const surface = { width: 100, height: 80, getContext: () => ({}) };
+  const surface = { width: 100, height: 80, getContext: () => testContext() };
   const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
   const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
   const instance = createPhaserBackend(document(), { scene, surface, textureKey: 'errors', images: true }).instance;
@@ -318,7 +320,7 @@ test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
     count++;
     const source = testCase.documentInvalid ? null : document();
     const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
-    const surface = { width: 100, height: 80, getContext: () => ({}) };
+    const surface = { width: 100, height: 80, getContext: () => testContext() };
     const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
     const paths = [{ scene: host().scene }, { scene, surface, textureKey: 'fixture' }];
     for (const options of paths) {
@@ -343,7 +345,7 @@ test('GH-46 AC-17 Phaser rejects requirements before creating graphics or textur
   const normal = createPhaserBackend(document(), { scene, required });
   assert.equal(normal.diagnostic.code, 'unsupported-capability-version');
   assert.equal(calls, 0);
-  const surface = { width: 100, height: 80, getContext: () => ({}) };
+  const surface = { width: 100, height: 80, getContext: () => testContext() };
   const surfaceScene = { textures: { exists() { calls++; }, addCanvas() { calls++; }, remove() {} }, make: { image() {} }, add: { existing() {} } };
   const surfaceResult = createPhaserBackend(document(), { scene: surfaceScene, surface, textureKey: 'test', required });
   assert.equal(surfaceResult.diagnostic.code, 'unsupported-capability-version');

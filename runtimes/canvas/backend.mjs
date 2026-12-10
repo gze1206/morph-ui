@@ -77,6 +77,11 @@ export function createCanvasBackend(document, options = {}) {
   if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
   try {
+    if (['save', 'restore', 'clearRect', 'beginPath', 'rect', 'clip', 'fillRect'].some(name => typeof context[name] !== 'function')) {
+      return failure('unsupported-capability', 'capability', 'morph.render');
+    }
+  } catch (error) { return failure('invalid-host', 'context', errorCause(error)); }
+  try {
     if (required === null) return failure('invalid-capabilities', 'capability', 'Required capabilities are null.');
     if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
     const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate']);
