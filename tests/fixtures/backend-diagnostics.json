@@ -35,7 +35,11 @@
       "font-unavailable",
       "font-fallback"
     ],
-    "measured": 1
+    "measured": 1,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
   },
   {
     "id": "font-without-sink",
@@ -43,7 +47,11 @@
     "sink": "none",
     "expectedCode": "diagnostic-required",
     "emittedCodes": [],
-    "measured": 0
+    "measured": 0,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
   },
   {
     "id": "font-first-warning-fails",
@@ -53,7 +61,11 @@
     "emittedCodes": [
       "font-unavailable"
     ],
-    "measured": 0
+    "measured": 0,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
   },
   {
     "id": "font-second-warning-fails",
@@ -64,6 +76,62 @@
       "font-unavailable",
       "font-fallback"
     ],
-    "measured": 0
+    "measured": 0,
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback",
+    "text": "hello"
+  },
+  {
+    "id": "resource-observed",
+    "sink": "observe",
+    "expectedCode": "retry",
+    "emittedCodes": [
+      "resource-fallback"
+    ],
+    "started": 1,
+    "stale": false,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  },
+  {
+    "id": "resource-without-sink",
+    "sink": "none",
+    "expectedCode": "diagnostic-required",
+    "emittedCodes": [],
+    "started": 0,
+    "stale": false,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  },
+  {
+    "id": "resource-warning-fails",
+    "sink": "throw-first",
+    "expectedCode": "diagnostic-sink-failed",
+    "emittedCodes": [
+      "resource-fallback"
+    ],
+    "started": 0,
+    "stale": false,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
+  },
+  {
+    "id": "resource-stale-failure",
+    "sink": "observe",
+    "expectedCode": "ignored",
+    "emittedCodes": [],
+    "started": 0,
+    "stale": true,
+    "operation": "resource-fallback",
+    "primaryId": "primary",
+    "primaryCause": "missing",
+    "fallbackId": "fallback"
   }
 ]

@@ -82,18 +82,46 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         var method = fallbackInstance.GetType().GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
         var measured = 0;
-        var invokeArgs = new object[] { "missing", "fallback", (Action)(() => measured++), null };
+        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), (Action)(() => measured++), null };
         var ok = (bool)method.Invoke(fallbackInstance, invokeArgs);
         fallbackInstance.Dispose();
         var result = (BackendDiagnostic)invokeArgs[3];
         var expected = testCase.GetProperty("expectedCode").GetString();
-        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains("missing") || !result.Cause.Contains("fallback"))) || measured != testCase.GetProperty("measured").GetInt32())
+        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))) || measured != testCase.GetProperty("measured").GetInt32())
             throw new InvalidOperationException($"Font fixture failed: {testCase.GetProperty("id").GetString()}");
         var expectedCodes = new System.Collections.Generic.List<string>();
         foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
         var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
         if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Font diagnostic severity differs.");
         if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Font diagnostic order differs.");
+    }
+}
+
+// GH-46 AC-16: replay the request-completion resource fallback contract.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("operation").GetString() != "resource-fallback") continue;
+        var mode = testCase.GetProperty("sink").GetString();
+        var observer = mode == "none" ? null : new DiagnosticObserver(false);
+        if (observer != null) observer.OnEmit = () => { if (mode == "throw-first") throw new InvalidOperationException("sink failed"); };
+        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var resourceInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        var method = resourceInstance.GetType().GetMethod("TryCompleteResourceFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (method == null) throw new InvalidOperationException("External backend must implement observable resource completion fallback.");
+        var started = 0;
+        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), testCase.GetProperty("stale").GetBoolean(), (Action)(() => started++), null };
+        var outcome = (string)method.Invoke(resourceInstance, invokeArgs);
+        resourceInstance.Dispose();
+        var result = (BackendDiagnostic)invokeArgs[4];
+        var expected = testCase.GetProperty("expectedCode").GetString();
+        if (outcome != expected || started != testCase.GetProperty("started").GetInt32() || (result != null && (result.Code != expected || result.Field != "resource" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))))
+            throw new InvalidOperationException($"Resource fixture failed: {testCase.GetProperty("id").GetString()}");
+        var expectedCodes = new System.Collections.Generic.List<string>();
+        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
+        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
+        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Resource diagnostic severity differs.");
+        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Resource diagnostic order differs.");
     }
 }
 

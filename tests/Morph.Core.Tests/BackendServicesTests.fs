@@ -852,28 +852,32 @@ let ``GH-46 AC-16 diagnostic fixture replays observable font fallback`` () =
     for testCase in fixture.RootElement.EnumerateArray() do
       if testCase.GetProperty("operation").GetString() = "font-fallback" then
         let host = TextHost()
-        host.SetFontStatus("primary", FontFailed "missing")
-        host.SetFontStatus("fallback", FontReady)
-        let seen = Collections.Generic.List<string>()
+        let primaryId = testCase.GetProperty("primaryId").GetString()
+        let primaryCause = testCase.GetProperty("primaryCause").GetString()
+        let fallbackId = testCase.GetProperty("fallbackId").GetString()
+        host.SetFontStatus(primaryId, FontFailed primaryCause)
+        host.SetFontStatus(fallbackId, FontReady)
+        let seen = Collections.Generic.List<ServiceDiagnostic>()
         let mode = testCase.GetProperty("sink").GetString()
         let sink =
             if mode = "none" then None
             else
                 Some { new IDiagnosticSink with
                     member _.Emit(item) =
-                        seen.Add(item.Code)
+                        seen.Add(item)
                         if (mode = "throw-first" && seen.Count = 1) || (mode = "throw-second" && seen.Count = 2) then failwith "sink failed" }
-        let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", ?diagnosticSink = sink)
+        let session = TextSession(host, { FontId = primaryId; Scale = 1.; WrapWidth = 40. }, fallbackFontId = fallbackId, ?diagnosticSink = sink)
         let expected = testCase.GetProperty("expectedCode").GetString()
-        match session.Prepare("hello") with
+        match session.Prepare(testCase.GetProperty("text").GetString()) with
         | Ok _ -> Assert.Equal("ok", expected)
         | Error diagnostic ->
             Assert.Equal(expected, diagnostic.Code)
             Assert.Equal("font", diagnostic.Field)
             Assert.Equal("error", diagnostic.Severity)
-            Assert.Contains("missing", diagnostic.Cause)
-            Assert.Contains("fallback", diagnostic.Cause)
-        Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen)
+            Assert.Contains(primaryCause, diagnostic.Cause)
+            Assert.Contains(fallbackId, diagnostic.Cause)
+        Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+        Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
         Assert.Equal(testCase.GetProperty("measured").GetInt32(), host.Measurements.Count)
 
 [<Fact>]
@@ -904,3 +908,43 @@ let ``GH-46 AC-16 font fallback warnings repeat per preparation`` () =
     let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
     for _ in 1..2 do session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
     Assert.Equal<string>([| "font-unavailable"; "font-fallback"; "font-unavailable"; "font-fallback" |], seen)
+
+[<Fact>]
+let ``GH-46 AC-16 diagnostic fixture replays resource completion fallback`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if testCase.GetProperty("operation").GetString() = "resource-fallback" then
+        let seen = Collections.Generic.List<ServiceDiagnostic>()
+        let mode = testCase.GetProperty("sink").GetString()
+        let sink =
+            if mode = "none" then None
+            else
+                Some { new IDiagnosticSink with
+                    member _.Emit(item) =
+                        seen.Add(item)
+                        if mode = "throw-first" then failwith "sink failed" }
+        let document = Morph.Core.UI.document "resource-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+        use instance = MemoryBackend().TryCreate(document, [||], ?diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+        let resource = instance.Resources
+        let fallbackId = testCase.GetProperty("fallbackId").GetString()
+        let primaryCause = testCase.GetProperty("primaryCause").GetString()
+        let ticket = resource.Begin(testCase.GetProperty("primaryId").GetString(), fallbackId = fallbackId)
+        if testCase.GetProperty("stale").GetBoolean() then Assert.True(instance.Replace(document))
+        let expected = testCase.GetProperty("expectedCode").GetString()
+        let mutable started = 0
+        match resource.Complete(ticket, ResourceFailure primaryCause) with
+        | ResourceRetry retry ->
+            Assert.Equal("retry", expected)
+            Assert.Equal(fallbackId, retry.Id)
+            started <- 1
+        | ResourceIgnored -> Assert.Equal("ignored", expected)
+        | ResourceRejected error ->
+            Assert.Equal(expected, error.Code)
+            Assert.Equal("error", error.Severity)
+            Assert.Equal("resource", error.Field)
+            Assert.Contains(primaryCause, error.Cause)
+            Assert.Contains(fallbackId, error.Cause)
+        | _ -> failwith "Unexpected resource completion."
+        Assert.Equal(testCase.GetProperty("started").GetInt32(), started)
+        Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+        Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
