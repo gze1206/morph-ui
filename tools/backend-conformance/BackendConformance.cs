@@ -56,6 +56,7 @@ public static class BackendConformance
     {
         private readonly string primary, cause, fallback;
         public int Measured, Drawn;
+        public bool PrimaryReady;
         public BackendTextPolicy MeasuredPolicy, DrawnPolicy;
         public string MeasuredText, DrawnText;
         public BackendTextSize MeasuredSize, DrawnSize;
@@ -63,7 +64,7 @@ public static class BackendConformance
         public BackendFontStatus FontStatus(string id, out string reason)
         {
             reason = id == primary ? cause : null;
-            return id == primary ? BackendFontStatus.Failed : id == fallback ? BackendFontStatus.Ready : BackendFontStatus.Pending;
+            return id == primary ? (PrimaryReady ? BackendFontStatus.Ready : BackendFontStatus.Failed) : id == fallback ? BackendFontStatus.Ready : BackendFontStatus.Pending;
         }
         public BackendTextSize Measure(BackendTextPolicy policy, string text)
         { Measured++; MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = new BackendTextSize(text.Length * policy.Scale, policy.WrapWidth); return MeasuredSize; }
@@ -250,6 +251,25 @@ public static class BackendConformance
                 else Require(!ok && instance == null && error != null && error.Code == "unsupported-capability", "Undeclared input was accepted: " + capabilityDeclaration.Item1.Name);
             }
             finally { instance?.Dispose(); }
+        }
+        if (profile.Text)
+        {
+            var ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { BackendCapabilities.Text }, out var textInstance, out var textError);
+            using (textInstance)
+            {
+                Require(ok && textInstance is IBackendText && textError == null, "Declared text capability unavailable.");
+                var host = new TextHost("primary", "missing", "fallback") { PrimaryReady = true };
+                var session = ((IBackendText)textInstance).CreateTextSession(host, BackendTextPolicy.Create("primary", 1.5, 40), null);
+                Require(session.TryPrepare("ready", out var prepared, out textError) && textError == null && prepared != null && session.TryDraw(prepared, out textError) && textError == null && host.Measured == 1 && host.Drawn == 1 && host.MeasuredPolicy.FontId == "primary" && host.DrawnPolicy.FontId == "primary" && host.MeasuredText == host.DrawnText && host.MeasuredSize.Width == host.DrawnSize.Width && host.MeasuredSize.Height == host.DrawnSize.Height, "Ready text behavior differs.");
+                textInstance.Dispose();
+                var disposed = false;
+                try { session.TryDraw(prepared, out _); } catch (ObjectDisposedException) { disposed = true; }
+                Require(disposed, "Disposed text session accepted a token.");
+            }
+            var unsupportedVersion = new BackendCapability(BackendCapabilities.Text.Name, 2);
+            ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { unsupportedVersion }, out textInstance, out textError);
+            try { Require(!ok && textInstance == null && textError != null && textError.Code == "unsupported-capability-version" && textError.Field == "capability", "Text capability version rejection differs."); }
+            finally { textInstance?.Dispose(); }
         }
         using (var fixture = Fixture(fixtureDirectory, "backend-diagnostics.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
