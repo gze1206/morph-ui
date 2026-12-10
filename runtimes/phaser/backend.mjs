@@ -41,6 +41,7 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
     return failure('invalid-host', 'scene', errors.join('; '));
   }
   let disposed = false, busy = false;
+  const resourceFacades = new Map();
   const call = (action, allowDisposed = false) => {
     if (busy) throw new Error('Phaser instance does not support reentrant calls.');
     if (disposed && !allowDisposed) throw new Error('Phaser instance is disposed.');
@@ -55,7 +56,8 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
     resourcesFor(id) {
       return call(() => {
         const slot = core.resourcesFor(id);
-        return {
+        if (resourceFacades.has(id)) return resourceFacades.get(id);
+        const facade = {
           get current() { return call(() => slot.current); },
           get currentId() { return call(() => slot.currentId); },
           get currentRequestId() { return call(() => slot.currentRequestId); },
@@ -63,6 +65,8 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
           complete(ticket, result) { return call(() => slot.complete(ticket, result), true); },
           cancel() { return call(() => slot.cancel()); },
         };
+        resourceFacades.set(id, facade);
+        return facade;
       });
     },
     replace(candidate) {
@@ -110,6 +114,7 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
 
 // Experimental entry point; the host owns the Phaser scene.
 export function createPhaserBackend(document, { scene, required = [], text, images = false, surface, textureKey } = {}) {
+  if (typeof images !== 'boolean') return failure('invalid-host', 'images', 'Images option must be a boolean.');
   if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, images, surface, textureKey });
   if (text !== undefined) return failure('invalid-host', 'surface', 'Text requires an explicit Canvas surface.');
   if (images !== false) return failure('invalid-host', 'surface', 'Images require an explicit Canvas surface.');
