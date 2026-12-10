@@ -146,7 +146,36 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
     }
     assert.equal(actual.active,expected ? 'sentinel' : item.document.name); assert.equal(actual.state,'kept');
   }
+  results.successfulInputs = await page.evaluate(async cases => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene=window.game.scene.scenes[0], observed=[];
+    for (const [index,item] of cases.entries()) for (const path of ['canvas','phaser-graphics','phaser-surface']) {
+      const doc={version:1,name:'input',viewport:{width:100,height:80},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:80},children:[{id:'button',kind:'button',text:'',layout:{x:0,y:0,width:50,height:30},events:{click:'activate'},children:[]}]}};
+      const canvas=document.createElement('canvas'); canvas.width=100; canvas.height=80;
+      const required=[{name:'morph.pointer',version:1},{name:'morph.keyboard.activate',version:1}];
+      const made=path==='canvas' ? createCanvasBackend(doc,{context:canvas.getContext('2d'),required})
+        : path==='phaser-graphics' ? createPhaserBackend(doc,{scene,required})
+        : createPhaserBackend(doc,{scene,surface:canvas,textureKey:`input-${index}`,required});
+      if (!made.ok) throw new Error(JSON.stringify(made.diagnostic));
+      const events=[];
+      for (const action of item.actions) {
+        const outcome=action.kind==='pointer' ? made.instance.clickAt(action.x,action.y) : made.instance.keyDown(action.key);
+        const event=action.kind==='pointer' ? outcome : outcome.event;
+        if (action.kind==='key' && !outcome.ok) throw new Error(JSON.stringify(outcome));
+        if (event) events.push(event);
+      }
+      const focus=made.instance.keyDown('Enter').event?.id ?? null;
+      observed.push({id:item.id,path,events,focus}); made.instance.dispose();
+    }
+    return observed;
+  }, successfulInputs);
   assert.equal(results.successfulInputs?.length, successfulInputs.length * 3, 'three browser paths must replay supported input actions');
+  for (const [index,item] of successfulInputs.entries()) for (let path=0;path<3;path++) {
+    const actual=results.successfulInputs[index*3+path];
+    assert.equal(actual.id,item.id); assert.deepEqual(actual.events,item.events,`${actual.path}: ${item.id}`);
+    assert.equal(actual.focus,item.focus,`${actual.path}: ${item.id} focus`);
+  }
   const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
   assert.deepEqual(results.events, [expected, expected]);
   const focusIndex = sequence.steps.findIndex(step => step.action === 'focus');
