@@ -605,3 +605,12 @@ let ``GH-46 AC-7 boolean replacement retains diagnostic without sink`` () =
     | None -> failwith "Failed replacement must retain its diagnostic."
     Assert.True(instance.Replace(doc))
     Assert.True(instance.LastDiagnostic.IsNone, "Successful replacement clears the last diagnostic.")
+
+[<Fact>]
+let ``GH-46 AC-17 capability requirements have a versioned value type`` () =
+    let contract = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.BackendCapability")
+    Assert.True(not (isNull contract), "BackendCapability value type is required by the public contract.")
+    Assert.True(contract.IsValueType, "Capability requirements must be values.")
+    let requirement = typeof<IBackend>.GetMethod("TryCreate").GetParameters().[1].ParameterType
+    Assert.Equal(contract.MakeArrayType(), requirement)
+
