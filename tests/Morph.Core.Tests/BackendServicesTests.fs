@@ -991,12 +991,16 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
     let source = Morph.Core.UI.document "input-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
     let child = { source.root.children.Head with id = "button" }
     let document = { source with root = { source.root with children = [child] } }
+    let coordinate (value: System.Text.Json.JsonElement) =
+        if value.ValueKind = System.Text.Json.JsonValueKind.String then
+            if value.GetString() = "NaN" then Double.NaN else Double.PositiveInfinity
+        else value.GetDouble()
     for testCase in fixture.RootElement.EnumerateArray() do
         use instance = MemoryBackend().Create(document)
         let input = box instance :?> IBackendInput
         let actions = [| for item in testCase.GetProperty("actions").EnumerateArray() ->
                             match item.GetProperty("kind").GetString() with
-                            | "pointer" -> BackendInput.PointerClick(item.GetProperty("x").GetDouble(), item.GetProperty("y").GetDouble())
+                            | "pointer" -> BackendInput.PointerClick(coordinate (item.GetProperty("x")), coordinate (item.GetProperty("y")))
                             | "key" -> BackendInput.KeyDown(item.GetProperty("key").GetString())
                             | _ -> Unchecked.defaultof<BackendInput> |]
         let output = Array.create (testCase.GetProperty("capacity").GetInt32()) (BackendEvent("sentinel", "unchanged"))
@@ -1112,3 +1116,8 @@ let ``GH-46 AC-4 input exposes kind and key queries`` () =
     let input = typeof<IBackendInput>
     Assert.NotNull(input.GetMethod("Supports"))
     Assert.NotNull(input.GetMethod("SupportsKey"))
+
+[<Fact>]
+let ``GH-46 AC-4 memory supports partial input capabilities`` () =
+    let constructor = typeof<MemoryInstance>.GetConstructors() |> Array.tryFind (fun c -> c.GetParameters().Length = 4)
+    Assert.True(constructor.IsSome, "Partial input capabilities must be configurable for conformance tests.")

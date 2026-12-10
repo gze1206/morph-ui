@@ -226,5 +226,71 @@
     "count": 0,
     "events": [],
     "focus": null
+  },
+  {
+    "id": "nan-coordinate",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": "NaN",
+        "y": 1
+      }
+    ],
+    "capacity": 1,
+    "result": "invalid-input",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "pointer",
+    "cause": "Pointer coordinates must be finite."
+  },
+  {
+    "id": "infinite-coordinate",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": "Infinity"
+      }
+    ],
+    "capacity": 1,
+    "result": "invalid-input",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "pointer",
+    "cause": "Pointer coordinates must be finite."
+  },
+  {
+    "id": "null-key",
+    "actions": [
+      {
+        "kind": "key",
+        "key": null
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-key",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "key",
+    "cause": "Unsupported key."
+  },
+  {
+    "id": "long-key",
+    "actions": [
+      {
+        "kind": "key",
+        "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"
+      }
+    ],
+    "capacity": 1,
+    "result": "unsupported-key",
+    "count": 0,
+    "events": [],
+    "focus": null,
+    "field": "key",
+    "cause": "Unsupported key."
   }
 ]

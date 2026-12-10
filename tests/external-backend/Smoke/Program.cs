@@ -172,7 +172,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             foreach (var item in testCase.GetProperty("actions").EnumerateArray())
             {
                 var kind = item.GetProperty("kind").GetString();
-                actionList.Add(kind == "pointer" ? BackendInput.PointerClick(item.GetProperty("x").GetDouble(), item.GetProperty("y").GetDouble()) : kind == "key" ? BackendInput.KeyDown(item.GetProperty("key").GetString()) : default);
+                actionList.Add(kind == "pointer" ? BackendInput.PointerClick(Coordinate(item.GetProperty("x")), Coordinate(item.GetProperty("y"))) : kind == "key" ? BackendInput.KeyDown(item.GetProperty("key").GetString()) : default);
             }
             var actions = actionList.ToArray();
             var output = new BackendEvent[testCase.GetProperty("capacity").GetInt32()];
@@ -248,3 +248,5 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
     public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }
+
+static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();
