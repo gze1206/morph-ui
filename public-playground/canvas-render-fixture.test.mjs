@@ -92,6 +92,7 @@ test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
     }
     return results;
   }, fixture);
+  assert.equal(observed.filter(item => item.backend === 'phaser').length, fixture.length, 'Phaser must replay every render fixture');
   assert.equal(observed.length, fixture.length);
   for (let i = 0; i < fixture.length; i++) {
     const expected = fixture[i]; const actual = observed[i];
