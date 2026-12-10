@@ -14,6 +14,14 @@ Require(SurfaceScanner.Find(typeof(ICompilePass<>), forbiddenTypes, forbiddenMem
 Require(SurfaceScanner.Find(typeof(ForbiddenProperty), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("RegisterCompilerPass")), "Public compiler pass property was not detected.");
 Require(SurfaceScanner.Find(typeof(ForbiddenSignature), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Nested public signature was not detected.");
 Require(SurfaceScanner.Find(typeof(ForbiddenField), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Public field signature was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenArgument), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("parameter")), "Method parameter was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenConstructor), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("parameter")), "Constructor parameter was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenBase), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(" base")), "Base type was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenInterface), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(" interface")), "Interface was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenMethodConstraint), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(" constraint")), "Method constraint was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenProtected), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("ProtectedLeak")), "Protected member was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenProtectedInternal), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("ProtectedInternalLeak")), "Protected internal member was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenEvent), forbiddenTypes, forbiddenMembers).Any(x => x.EndsWith(".RegisterCompilerPass")), "Public event name was not detected.");
 Require(SurfaceScanner.Find(typeof(ForbiddenConstraint<>), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Generic constraint was not detected.");
 Require(SurfaceScanner.Find(typeof(RecursiveConstraint<>), forbiddenTypes, forbiddenMembers).Count == 0, "Recursive generic constraint was misclassified.");
 Require(SurfaceScanner.Find(typeof(SafeSurface), forbiddenTypes, forbiddenMembers).Count == 0, "Private members were incorrectly treated as public.");
@@ -37,6 +45,14 @@ public sealed class ForbiddenRegistration { public void RegisterCompilerPass(obj
 public sealed class ForbiddenProperty { public object RegisterCompilerPass { get; set; } = new(); }
 public sealed class ForbiddenSignature { public Dictionary<string, CanarySemanticDocument[]> Describe() => new(); }
 public sealed class ForbiddenField { public CanarySemanticDocument[] Value = Array.Empty<CanarySemanticDocument>(); }
+public sealed class ForbiddenArgument { public void Accept(ref CanarySemanticDocument value) { } }
+public sealed class ForbiddenConstructor { public ForbiddenConstructor(CanarySemanticDocument value) { } }
+public sealed class ForbiddenBase : List<CanarySemanticDocument> { }
+public interface ForbiddenInterface : IEnumerable<CanarySemanticDocument> { }
+public sealed class ForbiddenMethodConstraint { public void Check<T>() where T : CanarySemanticDocument { } }
+public class ForbiddenProtected { protected CanarySemanticDocument ProtectedLeak() => new(); }
+public class ForbiddenProtectedInternal { protected internal CanarySemanticDocument ProtectedInternalLeak() => new(); }
+public sealed class ForbiddenEvent { public event EventHandler? RegisterCompilerPass { add { } remove { } } }
 public sealed class ForbiddenConstraint<T> where T : CanarySemanticDocument { }
 public sealed class RecursiveConstraint<T> where T : IComparable<T> { }
 public sealed class SafeSurface { private CanarySemanticDocument Hidden() => new(); private void RegisterCompilerPass(object value) { } public string Name => "safe"; }

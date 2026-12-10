@@ -10,4 +10,18 @@ test('GH-46 AC-15 preparation detects forbidden public signatures without freezi
   const result = spawnSync('dotnet', ['run', '--project', 'tests/PassSurfaceProbe/PassSurfaceProbe.csproj', '-c', 'Release', '--disable-build-servers', '--', standard], { encoding: 'utf8', timeout: 60000 });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
   assert.match(result.stdout, /Public signature canaries passed/);
+  const mutations = new Map([
+    ['method-parameter', 'Method parameter was not detected'],
+    ['constructor-parameter', 'Constructor parameter was not detected'],
+    ['base', 'Base type was not detected'],
+    ['interface', 'Interface was not detected'],
+    ['method-constraint', 'Method constraint was not detected'],
+    ['protected', 'Protected member was not detected'],
+    ['event', 'Public event name was not detected'],
+  ]);
+  for (const [mutation, message] of mutations) {
+    const mutant = spawnSync('dotnet', ['run', '--no-build', '--project', 'tests/PassSurfaceProbe/PassSurfaceProbe.csproj', '-c', 'Release', '--', standard], { encoding: 'utf8', timeout: 15000, env: { ...process.env, MORPH_TEST_SKIP_SIGNATURE: mutation } });
+    assert.notEqual(mutant.status, 0, `${mutation}: missing negative failure`);
+    assert.ok(mutant.stderr.includes(message), `${mutation}: ${mutant.stdout}\n${mutant.stderr}`);
+  }
 });
