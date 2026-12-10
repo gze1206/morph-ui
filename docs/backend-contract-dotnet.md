@@ -8,11 +8,21 @@
 
 호스트는 인스턴스를 소유하고 생성 스레드에서 직렬 호출하며 종료한다. 종료는 멱등이고 종료 이후의 다른 호출 및 재진입은 거부한다. 구현은 입력 문서의 이후 변경이 활성 인스턴스에 영향을 주지 않도록 필요한 내용을 보존한다. `IBackendRenderSink.Submit`은 문서 순서의 `ReadOnlySpan<BackendRenderCommand>`를 받는다. 이 범위는 호출 중에만 유효하며 보관이 필요한 소비자는 복사한다. 명령은 좌표·클립·가시성, 배경, 이미지·슬라이스·틴트와 텍스트 표현을 담는다.
 
-렌더 명령은 `BackendRect`, `BackendImageSlice`, `BackendRenderImage`, `BackendRenderText`의 불변 값과 `BackendRenderCommand.Create`로 구성한다. 사각형은 좌상단 원점 좌표와 너비·높이를, 클립은 조상의 클립을 반영한 교집합을 나타낸다. 슬라이스는 왼쪽·위·오른쪽·아래 순서다. 문자열 null과 빈 선택 값은 해당 선언이 없음을 뜻한다. 렌더 명령은 문서 순서로 제출하며 `Visible=false`인 명령을 그리지 않는다.
+렌더 명령은 `BackendRect`, `BackendImageSlice`, `BackendRenderImage`, `BackendRenderText`의 불변 값과 `BackendRenderCommand.Create`로 구성한다. 사각형은 좌상단 원점 좌표와 너비·높이를, 클립은 조상의 클립을 반영한 교집합을 나타낸다. 슬라이스는 왼쪽·위·오른쪽·아래 순서다. 문자열 null과 `Nullable`의 값 없음은 해당 선언이 없음을 뜻한다. `default(BackendRenderCommand)`는 노드 ID와 종류가 없어 무효이며 생산자는 제출하지 않는다. 팩터리는 유한 좌표, 음수가 아닌 크기, 정수 슬라이스, 색상 형식, 양의 폰트 크기, 정렬 및 필수 ID·종류를 검사하고 잘못된 값에 `ArgumentException`을 던진다. 기본 사각형과 이미지·텍스트 값은 비어 있는 선택 값을 나타내는 데 사용할 수 있다. 구조체는 공개 setter가 없는 readonly 값이다. F# 컴파일러가 생성하는 비공개 백킹 필드는 CLR `initonly`가 아니므로 리플렉션을 통한 변조 방지 경계는 아니다. 렌더 명령은 문서 순서로 제출하며 `Visible=false`인 명령을 그리지 않는다.
 
-색상과 이미지 틴트는 `#RRGGBB` 또는 `#RRGGBBAA`이며 각 채널은 0~255다. 알파는 0이 투명, 255가 불투명이고 여섯 자리 색상의 알파 기본값은 255다. 별도 합성 알파 선언이 없는 현재 UIL에서는 합성 알파가 1이며 이미지의 결과 알파는 원본 알파와 틴트 알파를 곱한다. 이미지 RGB도 틴트의 각 RGB 채널을 곱한다. 배경과 텍스트 색상은 각 색상의 알파를 사용한다. 명령에 별도 불투명도 필드를 추가하거나 픽셀 반올림·색 공간을 규정하지 않는다. 지원할 수 없는 필수 렌더 의미는 생성 또는 교체 때 `unsupported-feature` 등 필드와 원인이 담긴 구조화 진단으로 거부한다.
+색상과 이미지 틴트는 `#RRGGBB` 또는 `#RRGGBBAA`이며 각 채널은 0~255다. 알파는 0이 투명, 255가 불투명이고 여섯 자리 색상의 알파 기본값은 255다. 별도 합성 알파 선언이 없는 현재 UIL에서는 합성 알파가 1이며 이미지의 결과 알파는 원본 알파와 틴트 알파를 곱한다. 이미지 RGB도 틴트의 각 RGB 채널을 곱한다. 배경이 null이면 채우지 않고 틴트가 null이면 모든 채널에 1을 곱한다. 텍스트 색상이 null이면 불투명 흰색을 사용한다. 배경과 텍스트 색상은 각 색상의 알파를 사용한다. 명령에 별도 불투명도 필드를 추가하거나 픽셀 반올림·색 공간을 규정하지 않는다. 지원할 수 없는 필수 렌더 의미는 생성 또는 교체 때 `unsupported-feature` 코드와 노드 ID·필드·원인이 담긴 구조화 진단으로 거부한다.
 
-인메모리 프레임과 독립 외부 예제는 공통 렌더 fixture를 재생한다. 외부 예제는 무스타일 패널만 지원해 색상·이미지·틴트·슬라이스가 있으면 이를 거부한다. fixture는 명령의 선언 값과 알파 계산 예제를 확인하며 실제 GPU의 색 공간·픽셀 반올림은 검증하지 않는다.
+인메모리 프레임과 독립 외부 `Backend` 예제는 공통 렌더 fixture를 재생한다. `Backend` 예제는 무스타일 패널만 지원해 색상·이미지·틴트·슬라이스가 있으면 해당 필드의 진단으로 거부한다. 같은 fixture는 Chromium Canvas에서 배경과 원본 이미지의 틴트를 실제로 그려 RGBA 픽셀을 검증한다. 픽셀 비교는 채널당 허용 오차 5를 두며 다른 브라우저와 물리 GPU의 색 공간·반올림을 검증하지 않는다. 인메모리 제출은 프레임 배열을 할당하며 호출·할당 비용은 #51 측정 대상이다. 렌더 sink의 예외는 호출자에게 전파하고 콜백을 재호출하지 않는다. 이는 선택 진단 sink 실패 시 구조화 결과를 반환하는 규칙과 별개다.
+
+이전 위치형 명령의 대응 필드는 다음과 같다.
+
+| 이전 필드 | 새 필드 |
+| --- | --- |
+| `X`, `Y`, `Width`, `Height` | `Bounds.X`, `Bounds.Y`, `Bounds.Width`, `Bounds.Height` |
+| `ClipX`, `ClipY`, `ClipWidth`, `ClipHeight` | `Clip.X`, `Clip.Y`, `Clip.Width`, `Clip.Height` |
+| `Image`, `ImageTint` | `Image.Source`, `Image.Tint` |
+| `HasImageSlice`, `SliceLeft`·`SliceTop`·`SliceRight`·`SliceBottom` | `Image.Slice.HasValue`, `Image.Slice.Value.Left`·`Top`·`Right`·`Bottom` |
+| `Text`, `Icon`, `Color`, `FontSize`, `TextAlign`, `VerticalAlign` | `Text.Text`, `Text.Icon`, `Text.Color`, `Text.FontSize`, `Text.TextAlign`, `Text.VerticalAlign` |
 
 입력 호스트는 필요한 `morph.pointer`·`morph.keyboard.activate`를 생성 시 요구하고 반환된 인스턴스에서 `IBackendInput`을 확인한다. 요구하지 않은 입력 종류는 `Supports`로 이름과 버전을 질의한다. `Supports`의 대상은 입력 capability이며 렌더 capability는 이 질의에서 거짓이다. `SupportsKey`는 지원하는 활성화 키를 질의한다. 호스트는 원시 키 스트림에서 지원하지 않는 키를 걸러야 한다. 지원하지 않는 종류는 `unsupported-capability`(field `input`), 지원하지 않는 키는 `unsupported-key`(field `key`)로 배치 전체를 거부한다. 알 수 없는 입력 종류는 `unsupported-input`으로 거부한다. 각 입력 항목의 실패 진단 원인은 0부터 시작하는 `input[인덱스]`를 포함하며 키 원문은 포함하지 않는다. 현재 `PointerClick`은 좌상단 원점 문서 좌표의 클릭이며, 키는 `Enter`와 공백 활성화만 지원한다. 공백 활성화는 브라우저 기본 버튼의 keyup과 달리 keydown에서 처리한다. 이동·누름·놓음과 다른 키는 구현 범위 밖이다. 입력 배치는 순서대로 처리하며 클릭의 hit test 결과가 포커스를 바꾸고 이후 키 입력에 적용된다. 빈 곳을 클릭하면 포커스가 해제된다. 성공한 문서 교체는 포커스를 해제하고 거부된 교체는 보존한다.
 

@@ -1175,9 +1175,7 @@ let ``GH-46 AC-3 memory submits semantic render values with alpha and slice`` ()
     use instance = MemoryBackend().Create(document)
     let mutable observed = Array.empty<BackendRenderCommand>
     let sink = { new IBackendRenderSink with member _.Submit(commands) = observed <- commands.ToArray() }
-    let submit = typeof<MemoryInstance>.GetMethod("SubmitFrame", Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic, null, [| typeof<IBackendRenderSink> |], null)
-    Assert.NotNull(submit)
-    submit.Invoke(instance, [| box sink |]) |> ignore
+    instance.SubmitFrame(sink)
     Assert.Single(observed) |> ignore
     let command = observed[0]
     Assert.Equal(100., command.Bounds.Width)
@@ -1219,7 +1217,7 @@ let ``GH-46 AC-3 memory replays render and alpha fixture`` () =
             Assert.Equal<float>(slice, [|borders.Left; borders.Top; borders.Right; borders.Bottom|])
 
 [<Fact>]
-let ``GH-46 AC-3 semantic frames retain order clip visibility and sink lifetime`` () =
+let ``GH-46 AC-3 semantic frames retain order clip visibility and reject sink reentrancy`` () =
     let child = Morph.Core.UI.panel 20. 20. [] |> Morph.Core.UI.named "child" |> Morph.Core.UI.position 90. 70. |> Morph.Core.UI.clip |> Morph.Core.UI.bindVisible "show"
     let document = Morph.Core.UI.document "clip" 100. 80. (Morph.Core.UI.panel 100. 80. [child])
     use instance = MemoryBackend().Create(document)
@@ -1242,9 +1240,23 @@ let ``GH-46 AC-3 semantic frames retain order clip visibility and sink lifetime`
 let ``GH-46 AC-12 render factories reject invalid values`` () =
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(Double.NaN, 0., 1., 1.) |> ignore)) |> ignore
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., 0., -1., 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., Double.PositiveInfinity, 1., 1.) |> ignore)) |> ignore
     Assert.Throws<ArgumentException>(Action(fun () -> BackendImageSlice.Create(0., 0.5, 0., 0.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendImageSlice.Create(-1., 0., 0., 0.) |> ignore)) |> ignore
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderImage.Create(null, "red", Nullable()) |> ignore)) |> ignore
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, null, Nullable(-1.), null, null) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, "#12gg00", Nullable(), null, null) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, null, Nullable(), "wrong", null) |> ignore)) |> ignore
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderCommand.Create(null, "panel", BackendRect.Create(0., 0., 1., 1.), BackendRect.Create(0., 0., 1., 1.), true, null, Unchecked.defaultof<BackendRenderImage>, Unchecked.defaultof<BackendRenderText>) |> ignore)) |> ignore
     let empty = Unchecked.defaultof<BackendRenderCommand>
     Assert.Null(empty.NodeId)
+
+[<Fact>]
+let ``GH-46 AC-3 render sink failure propagates and releases reentrancy guard`` () =
+    let document = Morph.Core.UI.document "sink" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    use instance = MemoryBackend().Create(document)
+    let sink = { new IBackendRenderSink with member _.Submit(_) = invalidOp "host failed" }
+    let error = Assert.Throws<InvalidOperationException>(Action(fun () -> instance.SubmitFrame(sink)))
+    Assert.Equal("host failed", error.Message)
+    instance.SetState("score", "7")
+    Assert.Equal("7", instance.GetState("score"))
