@@ -113,8 +113,9 @@ public static class BackendConformance
             Require(created && instance != null && creationError == null, "Valid lifecycle document creation failed.");
             using var other = Create(profile, Array.Empty<BackendCapability>());
             source.root.layout.width += 10;
+            other.SetState("conformance", "other");
             instance.SetState("conformance", "value");
-            Require(instance.GetState("conformance") == "value" && other.GetState("conformance") == null, "Instance state isolation failed.");
+            Require(instance.GetState("conformance") == "value" && other.GetState("conformance") == "other", "Instance state isolation failed.");
             if (instance is IBackendInput baselineInput)
                 Require(baselineInput.Supports(BackendCapabilities.Pointer) == profile.Pointer && baselineInput.Supports(BackendCapabilities.KeyboardActivate) == profile.Keyboard && baselineInput.SupportsKey("Enter") == profile.Keyboard, "Input interface contradicts declared availability.");
             else Require(!profile.Pointer && !profile.Keyboard, "Declared input interface is absent.");
