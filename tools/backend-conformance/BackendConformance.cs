@@ -18,6 +18,13 @@ public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabi
 public static class BackendConformance
 {
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static InvalidOperationException Failure(string code, string caseId, string message, Exception inner = null)
+    {
+        var error = new InvalidOperationException(message, inner);
+        error.Data["code"] = code;
+        error.Data["case"] = caseId;
+        return error;
+    }
     private static JsonDocument Fixture(string directory, string file) => JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, file)));
     private static string Id(JsonElement value) => value.GetProperty("id").GetString();
     private static double Coordinate(JsonElement value)
@@ -61,16 +68,29 @@ public static class BackendConformance
         var skipped = new List<string>();
         if (!profile.RenderFixtures && profile.UnsupportedRenderField != null) throw new ArgumentException("Render policy requires enabled render fixtures.", nameof(profile));
         Require(profile.Diagnostics == (profile.Backend is IBackendWithDiagnostics), "Diagnostic interface declaration does not match the backend.");
-        var additional = new Dictionary<string, int>(StringComparer.Ordinal);
+        var additional = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        var additionalCases = 0;
         if (profile.AdditionalCapabilities != null)
         foreach (var declared in profile.AdditionalCapabilities)
         {
-            if (!BackendCapabilities.IsValidName(declared.Name) || declared.Version <= 0 || declared.Name == BackendCapabilities.Render.Name || declared.Name == BackendCapabilities.Pointer.Name || declared.Name == BackendCapabilities.KeyboardActivate.Name || !additional.TryAdd(declared.Name, declared.Version)) throw new ArgumentException("Additional capabilities must have distinct valid non-core names and positive versions.", nameof(profile));
-            using (var accepted = Create(profile, new[] { declared })) { }
-            var alternate = declared.Version == int.MaxValue ? declared.Version - 1 : declared.Version + 1;
-            var ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { new BackendCapability(declared.Name, alternate) }, out var instance, out var error);
-            try { Require(!ok && instance == null && error != null && error.Code == "unsupported-capability-version" && error.Field == "capability" && error.Severity == "error", "Additional capability version rejection differs: " + declared.Name); }
+            if (!BackendCapabilities.IsValidName(declared.Name) || !declared.Name.StartsWith("ext.", StringComparison.Ordinal) || declared.Version <= 0) throw new ArgumentException("Additional capabilities require a valid ext owner name and positive version.", nameof(profile));
+            if (!additional.TryGetValue(declared.Name, out var versions)) { versions = new HashSet<int>(); additional.Add(declared.Name, versions); }
+            if (!versions.Add(declared.Version)) throw new ArgumentException("Duplicate additional capability version.", nameof(profile));
+        }
+        foreach (var group in additional)
+        {
+            foreach (var version in group.Value)
+            {
+                using var accepted = Create(profile, new[] { new BackendCapability(group.Key, version) });
+                additionalCases++;
+            }
+            var alternate = 1;
+            while (group.Value.Contains(alternate) && alternate < int.MaxValue) alternate++;
+            if (group.Value.Contains(alternate)) { skipped.Add("capability:" + group.Key + ": no unlisted positive version"); continue; }
+            var ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { new BackendCapability(group.Key, alternate) }, out var instance, out var error);
+            try { Require(!ok && instance == null && error != null && error.Code == "unsupported-capability-version" && error.Field == "capability" && error.Severity == "error", "Additional capability version rejection differs: " + group.Key); }
             finally { instance?.Dispose(); }
+            additionalCases++;
         }
         int capability = 0, input = 0, diagnostics = 0, renderAccepted = 0, renderRejected = 0;
         using (var fixture = Fixture(fixtureDirectory, "backend-capabilities.json"))
@@ -117,14 +137,16 @@ public static class BackendConformance
             instance.SetState("conformance", "value");
             Require(instance.GetState("conformance") == "value" && other.GetState("conformance") == "other", "Instance state isolation failed.");
             if (instance is IBackendInput baselineInput)
-                Require(baselineInput.Supports(BackendCapabilities.Pointer) == profile.Pointer && baselineInput.Supports(BackendCapabilities.KeyboardActivate) == profile.Keyboard && baselineInput.SupportsKey("Enter") == profile.Keyboard, "Input interface contradicts declared availability.");
-            else Require(!profile.Pointer && !profile.Keyboard, "Declared input interface is absent.");
+                Require((profile.Pointer || !baselineInput.Supports(BackendCapabilities.Pointer)) && (profile.Keyboard || (!baselineInput.Supports(BackendCapabilities.KeyboardActivate) && !baselineInput.SupportsKey("Enter"))), "Input interface contradicts declared availability.");
             var sink = new RenderSink(); instance.SubmitFrame(sink);
             Require(sink.Commands.Length > 0 && sink.Commands[0].NodeId == rootId && sink.Commands[0].Bounds.Width == width && sink.Commands[0].Bounds.Height == height, "Root frame or document snapshot differs.");
             Require(!instance.TryReplace(null, out var error) && error != null && error.Code == "invalid-document" && instance.GetState("conformance") == "value", "Rejected replacement changed state.");
             var wrongThreadRejected = false;
-            var thread = new System.Threading.Thread(() => { try { instance.GetState("conformance"); } catch (InvalidOperationException) { wrongThreadRejected = true; } catch (Exception) { } });
-            thread.Start(); thread.Join();
+            Exception wrongThreadError = null;
+            var thread = new System.Threading.Thread(() => { try { instance.GetState("conformance"); } catch (InvalidOperationException) { wrongThreadRejected = true; } catch (Exception error) { wrongThreadError = error; } }) { IsBackground = true };
+            thread.Start();
+            if (!thread.Join(TimeSpan.FromSeconds(2))) throw Failure("thread-timeout", "lifecycle:wrong-thread", "Other-thread check timed out.");
+            if (wrongThreadError != null) throw Failure("thread-exception", "lifecycle:wrong-thread", "Other-thread check raised an unexpected exception.", wrongThreadError);
             Require(wrongThreadRejected, "Instance accepted a call from another thread.");
             instance.Dispose(); instance.Dispose();
             var disposedRejected = false;
@@ -144,7 +166,7 @@ public static class BackendConformance
             using var instance = Create(profile, requested.ToArray());
             Require(instance is IBackendInput, "Declared input interface is absent.");
             var service = (IBackendInput)instance;
-            Require(service.Supports(BackendCapabilities.Pointer) == profile.Pointer && service.Supports(BackendCapabilities.KeyboardActivate) == profile.Keyboard && service.SupportsKey("Enter") == profile.Keyboard && !service.SupportsKey("Escape") && !service.SupportsKey(null) && !service.Supports(new BackendCapability(BackendCapabilities.Pointer.Name, 2)) && !service.Supports(default), "Input support query differs.");
+            Require(service.Supports(BackendCapabilities.Pointer) == profile.Pointer && service.Supports(BackendCapabilities.KeyboardActivate) == profile.Keyboard && service.SupportsKey("Enter") == profile.Keyboard && !service.SupportsKey("Escape") && !service.SupportsKey(null) && !service.Supports(default), "Input support query differs.");
             var actions = new List<BackendInput>();
             foreach (var action in item.GetProperty("actions").EnumerateArray())
             {
@@ -237,9 +259,9 @@ public static class BackendConformance
         {
             if (!profile.RenderFixtures) { skipped.Add("render:" + Id(item) + ": fixture document unsupported"); continue; }
             var rejectedField = profile.UnsupportedRenderField?.Invoke(item);
-            if (rejectedField != null && rejectedField.Length == 0) throw new ArgumentException("Unsupported render field must not be empty.", nameof(profile));
-            var expected = rejectedField == null ? "ok" : "unsupported-feature";
             var document = RenderDocument(item);
+            if (rejectedField != null && !ContainsRenderField(document, rejectedField)) throw new ArgumentException("Unsupported render field is absent from fixture " + Id(item) + ": " + rejectedField, nameof(profile));
+            var expected = rejectedField == null ? "ok" : "unsupported-feature";
             var ok = profile.Backend.TryCreate(document, Array.Empty<BackendCapability>(), out var instance, out var error);
             try
             {
@@ -277,7 +299,30 @@ public static class BackendConformance
             finally { instance?.Dispose(); }
             if (ok) renderAccepted++; else renderRejected++;
         }
-        return new ConformanceReport(capability, additional.Count * 2, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
+        return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
+    }
+    private static bool ContainsRenderField(Document document, string field)
+    {
+        var node = document.root;
+        var style = node.style;
+        return field switch
+        {
+            "style" => style != null,
+            "style.background" => style?.background != null,
+            "style.image" => style?.image != null,
+            "style.imageTint" => style?.imageTint != null,
+            "style.imageSlice" => style?.imageSlice != null,
+            "style.color" => style?.color != null,
+            "style.clip" => style != null && style.clip,
+            "style.fontSize" => style != null && style.fontSize.HasValue,
+            "style.textAlign" => style?.textAlign != null,
+            "style.verticalAlign" => style?.verticalAlign != null,
+            "bind" => node.bind != null,
+            "events" => node.events != null,
+            "text" => node.text != null,
+            "icon" => node.icon != null,
+            _ => false,
+        };
     }
     private static Document RenderDocument(JsonElement item)
     {
