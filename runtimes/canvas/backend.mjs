@@ -73,9 +73,11 @@ export function createCanvasBackend(document, { context, required = [], text, im
   const supported = new Set(['render', 'pointer', 'keyboard.activate']);
   if (textOptions) supported.add('text');
   if (images) supported.add('image');
-  for (const capability of required) {
-    if (!supported.has(capability)) return failure('unsupported-capability', 'capability', valueCause(capability));
-  }
+  try {
+    for (const capability of required) {
+      if (!supported.has(capability)) return failure('unsupported-capability', 'capability', valueCause(capability));
+    }
+  } catch (error) { return failure('invalid-capabilities', 'capability', errorCause(error)); }
   let active = candidate.document;
   let disposed = false;
   let busy = false;
