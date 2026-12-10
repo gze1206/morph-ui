@@ -388,6 +388,17 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             resetResources true
 
 type internal MemoryBackend() =
+    let validName (name: string) =
+        if String.IsNullOrEmpty name then false
+        else
+            let parts = name.Split('.')
+            let validPart (part: string) =
+                part.Length > 0
+                && part[0] >= 'a' && part[0] <= 'z'
+                && part[part.Length - 1] <> '-'
+                && (part |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-'))
+            ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
+            && (parts |> Array.forall validPart)
     member _.TryCreate(document: Document, required: BackendCapability array, ?diagnosticSink: IDiagnosticSink) =
         let sink = defaultArg diagnosticSink null
         let fail (diagnostic: ServiceDiagnostic) : Result<MemoryInstance, ServiceDiagnostic> =
@@ -411,7 +422,13 @@ type internal MemoryBackend() =
             let mutable i = 0
             while i < required.Length && isNull failureCode do
                 let capability = required[i]
-                if capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
+                if not (validName capability.Name) then
+                    failureCode <- "invalid-capability-name"
+                    failureCause <- if isNull capability.Name then "<null>" else capability.Name
+                elif capability.Version <= 0 then
+                    failureCode <- "invalid-capability-version"
+                    failureCause <- capability.Name + "@" + capability.Version.ToString(Globalization.CultureInfo.InvariantCulture)
+                elif capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
                     failureCode <- "unsupported-capability"
                     failureCause <- if isNull capability.Name then "<null>" else capability.Name
                 elif capability.Version <> 1 then

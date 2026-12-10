@@ -39,12 +39,26 @@ public sealed class Backend : IBackend
         return true;
     }
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+    private static bool ValidCapabilityName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        var parts = name.Split('.');
+        if (!((parts[0] == "morph" && parts.Length >= 2) || (parts[0] == "ext" && parts.Length >= 3))) return false;
+        foreach (var part in parts)
+        {
+            if (part.Length == 0 || part[0] < 'a' || part[0] > 'z' || part[part.Length - 1] == '-') return false;
+            foreach (var c in part) if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-') return false;
+        }
+        return true;
+    }
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         instance = null;
         if (required == null) { diagnostic = new BackendDiagnostic("invalid-capabilities", "error", null, "capability", "Required capabilities are null."); return false; }
         foreach (var capability in required)
         {
+            if (!ValidCapabilityName(capability.Name)) { diagnostic = new BackendDiagnostic("invalid-capability-name", "error", null, "capability", capability.Name ?? "<null>"); return false; }
+            if (capability.Version <= 0) { diagnostic = new BackendDiagnostic("invalid-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
             if (capability.Name != BackendCapabilities.Render.Name) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", capability.Name ?? "<null>"); return false; }
             if (capability.Version != BackendCapabilities.Render.Version) { diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
         }
