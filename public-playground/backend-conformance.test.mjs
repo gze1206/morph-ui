@@ -28,6 +28,7 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
   const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/wrappers.json', import.meta.url), 'utf8'));
   const capabilities = JSON.parse(await readFile(new URL('../tests/fixtures/backend-capabilities.json', import.meta.url), 'utf8')).filter(item => item.scope === 'runtime');
   const documentCases = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/cases.json', import.meta.url), 'utf8'));
+  const successfulInputs = JSON.parse(await readFile(new URL('../tests/fixtures/backend-input.json', import.meta.url), 'utf8')).filter(item => item.result === 'ok');
   const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
   const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
   const sequence = replay.sequences.find(item => item.id === 'nested-wrappers');
@@ -145,6 +146,7 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
     }
     assert.equal(actual.active,expected ? 'sentinel' : item.document.name); assert.equal(actual.state,'kept');
   }
+  assert.equal(results.successfulInputs?.length, successfulInputs.length * 3, 'three browser paths must replay supported input actions');
   const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
   assert.deepEqual(results.events, [expected, expected]);
   const focusIndex = sequence.steps.findIndex(step => step.action === 'focus');
