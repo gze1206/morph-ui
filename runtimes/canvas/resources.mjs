@@ -1,5 +1,5 @@
 // Experimental resource ownership prototype.
-export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompletion = null) {
+export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompletion = null, registrationGate = action => action()) {
   let disposed = false;
   let busy = false;
   let pending = null;
@@ -16,7 +16,10 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompl
   function cancelPending() {
     const old = pending;
     pending = null;
-    if (old) old.controller.abort();
+    if (old) {
+      old.controller.abort();
+      old.notifyCancel();
+    }
   }
   function release(handle) {
     if (!released.has(handle.lease)) {
@@ -26,29 +29,55 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompl
   }
   function take(lease) {
     if (!lease || (typeof lease !== 'object' && typeof lease !== 'function')) throw new TypeError('A resource lease is required.');
-    const resource = lease.resource, releaseMethod = lease.release;
-    if (resource == null || typeof releaseMethod !== 'function') throw new TypeError('A resource and release function are required.');
-    return { lease, resource, release: releaseMethod };
+    const releaseMethod = lease.release;
+    if (typeof releaseMethod !== 'function') throw new TypeError('A release function is required.');
+    return { lease, release: releaseMethod };
   }
   function start(id, fallbackId, requestId = id) {
     const controller = new AbortController();
-    const ticket = Object.freeze({ id, signal: controller.signal });
-    pending = { ticket, controller, fallbackId, requestId };
+    const callbacks = new Set();
+    const ticket = Object.freeze({
+      id, signal: controller.signal,
+      onCancel(callback) {
+        return registrationGate(() => run(true, () => {
+          if (typeof callback !== 'function') throw new TypeError('A cancellation callback is required.');
+          if (controller.signal.aborted) { callback(); return () => {}; }
+          const registration = { callback };
+          callbacks.add(registration);
+          return () => registrationGate(() => run(true, () => { callbacks.delete(registration); }));
+        }));
+      },
+    });
+    const notifyCancel = () => {
+      const errors = [];
+      const registrations = [...callbacks]; callbacks.clear();
+      for (const registration of registrations) { try { registration.callback(); } catch (error) { errors.push(error); } }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) throw new AggregateError(errors, 'Cancellation callbacks failed.');
+    };
+    pending = { ticket, controller, fallbackId, requestId, notifyCancel };
     return ticket;
   }
   const diagnostic = (code, cause, severity = 'error') => ({
     kind: 'rejected', diagnostic: { code, severity, nodeId, field: 'resource', cause },
   });
   function cleanup() {
-    const errors = [];
-    try { cancelPending(); } catch (error) { errors.push(cause(error)); }
+    let cancelFailed = false, cancelError, releaseFailed = false, releaseError;
+    try { cancelPending(); } catch (error) { cancelFailed = true; cancelError = error; }
     const old = current;
     current = null;
-    try { if (old) release(old); } catch (error) { errors.push(cause(error)); }
-    return errors.length ? diagnostic('resource-release-failed', errors.join('; ')) : undefined;
+    try { if (old) release(old); } catch (error) { releaseFailed = true; releaseError = error; }
+    if (cancelFailed && releaseFailed) throw new AggregateError([cancelError, releaseError], 'Cancellation and resource release failed.');
+    if (cancelFailed) throw cancelError;
+    if (releaseFailed) {
+      const result = diagnostic('resource-release-failed', cause(releaseError));
+      Object.defineProperty(result, 'cleanupCauses', { value: [releaseError] });
+      return result;
+    }
   }
   return {
-    get current() { return run(false, () => current?.resource ?? null); },
+    get current() { return run(false, () => current?.lease.resource ?? null); },
+    get currentLease() { return run(false, () => current?.lease ?? null); },
     get currentId() { return run(false, () => current?.id ?? null); },
     get currentRequestId() { return run(false, () => current?.requestId ?? null); },
     begin(id, options = {}) {
@@ -60,7 +89,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompl
         return start(id, fallbackId);
       });
     },
-    complete(ticket, result) {
+    complete(ticket, result, strict = false) {
       return run(true, () => {
         if (onCompletion) onCompletion(!disposed && pending?.ticket === ticket);
         let kind, handle;
@@ -68,18 +97,24 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompl
           kind = result?.kind;
           if (!['success', 'failure', 'cancelled'].includes(kind)) throw new TypeError('A valid resource result is required.');
           handle = kind === 'success' ? take(result.lease) : null;
-        } catch (error) { return diagnostic('resource-invalid', cause(error)); }
+        } catch (error) { if (strict) throw new TypeError(`Invalid resource result: ${cause(error)}`, { cause: error }); return diagnostic('resource-invalid', cause(error)); }
         if (disposed || !pending || pending.ticket !== ticket) {
           try { if (handle && current?.lease !== handle.lease) release(handle); }
           catch (error) { return diagnostic('resource-release-failed', cause(error)); }
           return { kind: 'ignored' };
         }
-        if (handle && released.has(handle.lease)) return diagnostic('resource-invalid', 'The resource lease was already released.');
+        if (handle && released.has(handle.lease)) {
+          if (strict) throw new TypeError('The resource lease was already released.');
+          return diagnostic('resource-invalid', 'The resource lease was already released.');
+        }
         const request = pending;
         let failureCause;
         if (kind === 'failure') {
-          try { failureCause = String(result.cause); }
-          catch (error) { return diagnostic('resource-invalid', cause(error)); }
+          try {
+            const value = result.cause;
+            if (strict && value != null && typeof value !== 'string') throw new TypeError('Resource failure cause must be a string.');
+            failureCause = value == null || value === '' ? 'Unknown resource failure.' : String(value);
+          } catch (error) { if (strict) throw new TypeError(`Invalid resource result: ${cause(error)}`, { cause: error }); return diagnostic('resource-invalid', cause(error)); }
         }
         pending = null;
         if (kind === 'success') {
@@ -100,6 +135,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null, onCompl
         }
         if (kind === 'cancelled') {
           request.controller.abort();
+          request.notifyCancel();
           return diagnostic('resource-cancelled', request.ticket.id, 'warning');
         }
         if (request.fallbackId !== undefined) {

@@ -10,6 +10,38 @@ const reportFailure = (sink, result) => {
   return result;
 };
 
+// Wrap every ticket operation in the Phaser gate, including immediate callbacks on cancelled tickets.
+function wrapResourceSlot(slot, call) {
+  const tickets = new WeakMap();
+  const wrap = inner => {
+    const outer = Object.freeze({
+      id: inner.id, signal: inner.signal,
+      onCancel(callback) {
+        const unsubscribe = call(() => inner.onCancel(callback), true);
+        return () => call(() => unsubscribe(), true);
+      },
+    });
+    tickets.set(outer, inner);
+    return outer;
+  };
+  const unwrap = ticket => {
+    if ((typeof ticket !== 'object' && typeof ticket !== 'function') || ticket === null || !tickets.has(ticket)) throw new TypeError('Ticket belongs to another slot or is invalid.');
+    return tickets.get(ticket);
+  };
+  const outcome = result => result?.kind === 'retry' ? Object.freeze({ ...result, ticket: wrap(result.ticket) }) : result;
+  return Object.freeze({
+    get current() { return call(() => slot.current); },
+    get currentId() { return call(() => slot.currentId); },
+    get currentRequestId() { return call(() => slot.currentRequestId); },
+    begin(resourceId, options) { return call(() => wrap(slot.begin(resourceId, options))); },
+    complete(ticket, result) { return call(() => outcome(slot.complete(unwrap(ticket), result)), true); },
+    completeSuccess(ticket, lease) { return call(() => outcome(slot.completeSuccess(unwrap(ticket), lease)), true); },
+    completeFailure(ticket, cause) { return call(() => outcome(slot.completeFailure(unwrap(ticket), cause)), true); },
+    completeCancelled(ticket) { return call(() => outcome(slot.completeCancelled(unwrap(ticket))), true); },
+    cancel() { return call(() => slot.cancel()); },
+  });
+}
+
 function createSurfaceBackend(document, { scene, required, text, images, surface, textureKey, diagnosticSink }) {
   let context, width, height;
   try {
@@ -73,14 +105,7 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
       return call(() => {
         const slot = core.resourcesFor(id);
         if (resourceFacades.has(id)) return resourceFacades.get(id);
-        const facade = {
-          get current() { return call(() => slot.current); },
-          get currentId() { return call(() => slot.currentId); },
-          get currentRequestId() { return call(() => slot.currentRequestId); },
-          begin(resourceId, options) { return call(() => slot.begin(resourceId, options)); },
-          complete(ticket, result) { return call(() => slot.complete(ticket, result), true); },
-          cancel() { return call(() => slot.cancel()); },
-        };
+        const facade = wrapResourceSlot(slot, call);
         resourceFacades.set(id, facade);
         return facade;
       });
@@ -118,11 +143,13 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
       if (disposed && !busy) return;
       return call(() => {
         disposed = true;
-        const errors = [];
-        try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { errors.push(errorCause(error)); }
+        const errors = [], causes = [];
+        let callbackFailed = false;
+        try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { callbackFailed = true; errors.push(errorCause(error)); causes.push(error); }
         diagnosticSink = null;
-        try { image.destroy(); } catch (error) { errors.push(errorCause(error)); }
-        try { scene.textures.remove(textureKey); } catch (error) { errors.push(errorCause(error)); }
+        try { image.destroy(); } catch (error) { errors.push(errorCause(error)); causes.push(error); }
+        try { scene.textures.remove(textureKey); } catch (error) { errors.push(errorCause(error)); causes.push(error); }
+        if (callbackFailed) { if (causes.length === 1) throw causes[0]; throw new AggregateError(causes, 'Phaser cleanup failed.'); }
         return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : undefined;
       });
     },
@@ -203,16 +230,24 @@ function createPhaserBackendCore(document, options, diagnosticSink, required) {
     return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
   let disposed = false, busy = false;
-  const call = action => {
+  const call = (action, allowDisposed = false) => {
     if (busy) throw new Error('Phaser instance does not support reentrant calls.');
-    if (disposed) throw new Error('Phaser instance is disposed.');
+    if (disposed && !allowDisposed) throw new Error('Phaser instance is disposed.');
     busy = true;
     try { return action(); } finally { busy = false; }
   };
+  const resourceFacades = new Map();
   const instance = {
     get document() { return call(() => core.document); },
     setState(key, value) { return call(() => core.setState(key, value)); },
     getState(key) { return call(() => core.getState(key)); },
+    resourcesFor(id) {
+      return call(() => {
+        const slot = core.resourcesFor(id);
+        if (!resourceFacades.has(id)) resourceFacades.set(id, wrapResourceSlot(slot, call));
+        return resourceFacades.get(id);
+      });
+    },
     replace(candidate) { return call(() => core.replace(candidate)); },
     render() { return call(() => core.render()); },
     clickAt(x, y) { return call(() => core.clickAt(x, y)); },
@@ -221,9 +256,11 @@ function createPhaserBackendCore(document, options, diagnosticSink, required) {
       if (disposed && !busy) return;
       return call(() => {
         disposed = true;
-        const errors = [];
-        try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { errors.push(errorCause(error)); }
-        try { graphics.destroy(); } catch (error) { errors.push(errorCause(error)); }
+        const errors = [], causes = [];
+        let callbackFailed = false;
+        try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { callbackFailed = true; errors.push(errorCause(error)); causes.push(error); }
+        try { graphics.destroy(); } catch (error) { errors.push(errorCause(error)); causes.push(error); }
+        if (callbackFailed) { if (causes.length === 1) throw causes[0]; throw new AggregateError(causes, 'Phaser cleanup failed.'); }
         return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : undefined;
       });
     },

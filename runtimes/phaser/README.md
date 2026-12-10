@@ -2,7 +2,7 @@
 
 이 디렉터리는 [GH-46 명세](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. Phaser 3.90.0의 Canvas 렌더러와 Chromium SwiftShader WebGL에서 일부 사례를 검증했으며 공개 API나 공식 지원 완료를 뜻하지 않는다. Phaser 4, Chromium 외 브라우저와 물리 GPU 환경은 확인하지 않았다.
 
-시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용한다. 기본 경로는 배경 사각형을 Phaser `Graphics`에 출력한다. 선택 표면 경로는 빌린 Canvas 표면에서 배경, 이미지와 텍스트를 합성하고 Phaser Canvas 텍스처와 이미지 객체로 표시한다. 인스턴스가 만든 `Graphics` 또는 텍스처와 이미지 객체는 인스턴스가 종료 시 해제한다. scene, 표면과 텍스트 호스트는 빌린다. 자원 슬롯은 이미지 리스를 소유하며 `current`로 얻는 자원은 빌린 참조다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
+시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용한다. 기본 경로는 배경 사각형을 Phaser `Graphics`에 출력한다. 선택 표면 경로는 빌린 Canvas 표면에서 배경, 이미지와 텍스트를 합성하고 Phaser Canvas 텍스처와 이미지 객체로 표시한다. 인스턴스가 만든 `Graphics` 또는 텍스처와 이미지 객체는 인스턴스가 종료 시 해제한다. scene, 표면과 텍스트 호스트는 빌린다. 자원 슬롯은 리스를 소유하며 `current`로 얻는 리스는 빌린 참조다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
 
 | 기능 | 상태 |
 | --- | --- |
@@ -14,7 +14,7 @@
 | 이미지 틴트와 아이콘 | 선택 표면 경로에서 Canvas 시제품과 같은 틴트 곱셈과 아이콘 텍스트 대체를 제공한다. |
 | 비동기 폰트·자원 로딩, 카메라 변환, DPR 자동 적용 | 호스트가 폰트 준비와 자원 로딩을 제공한다. 호스트는 scene 카메라와 문서 좌표가 일치하도록 구성한다. |
 
-필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 선택 표면 경로에서 텍스트 호스트가 있으면 `morph.text` 버전 1을 제공하고, `images: true`이면 임시 확장 `ext.morph.image` 버전 1을 제공한다. 이전 `ext.morph.text@1` 요구는 거부하므로 `morph.text@1`로 바꾼다. 기본 그리기 메서드가 없는 Canvas 컨텍스트는 기본 렌더 미지원으로, 이미지 옵션을 켰지만 `drawImage`가 없는 컨텍스트는 이미지 확장 미지원으로 거부한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
+필수 capability는 `{ name, version }` 객체로 요구한다. `morph.render`, `morph.pointer`, `morph.keyboard.activate` 버전 1을 제공하고, 선택 표면 경로에서 텍스트 호스트가 있으면 `morph.text` 버전 1을 제공하고, `morph.resource` 버전 1은 이미지 옵션과 무관하게 제공한다. 이전 `ext.morph.image@1` 요구는 별칭 기간 없이 거부하므로 외부 호스트는 `morph.resource@1`로 바꾸기 전 생성에 실패한다. 이전 `ext.morph.text@1` 요구는 거부하므로 `morph.text@1`로 바꾼다. 기본 그리기 메서드가 없는 Canvas 컨텍스트는 기본 렌더 미지원으로, 이미지 옵션을 켰지만 `drawImage`가 없는 컨텍스트는 `invalid-host`로 거부한다. 이전 문자열 요구는 거부하므로 호스트는 객체 배열로 전환한다. 자세한 규칙과 공통 fixture의 예외는 [capability 협상](../../docs/gh-46-capabilities.md)을 따른다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
 
 ## 선택 표면 경로
 
