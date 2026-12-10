@@ -695,3 +695,14 @@ let ``GH-46 AC-17 tooltime replays independent capability cases`` () =
             Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
             let mutable expectedCause = Unchecked.defaultof<System.Text.Json.JsonElement>
             if testCase.TryGetProperty("cause", &expectedCause) then Assert.Equal(expectedCause.GetString(), diagnostic.Cause)
+
+[<Fact>]
+let ``GH-46 AC-16 font fallback without diagnostic sink is rejected`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
+    match session.Prepare("hello") with
+    | Error diagnostic -> Assert.Equal("diagnostic-required", diagnostic.Code); Assert.Equal("font", diagnostic.Field)
+    | Ok _ -> failwith "A fallback warning must not be silently lost."
+    Assert.Empty(host.Measurements)
