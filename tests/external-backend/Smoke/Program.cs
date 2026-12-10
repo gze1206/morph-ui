@@ -738,7 +738,7 @@ sealed class BadInputDiagnosticBackend : IBackendWithDiagnostics
         public Relay(IBackendDiagnosticSink value) { sink = value; }
         public void Emit(BackendDiagnostic diagnostic)
         {
-            if (diagnostic.Field != "input" && diagnostic.Field != "key" && diagnostic.Field != "events") sink.Emit(diagnostic);
+            if (diagnostic.Field != "pointer" && diagnostic.Field != "key" && diagnostic.Field != "events") sink.Emit(diagnostic);
         }
     }
 }

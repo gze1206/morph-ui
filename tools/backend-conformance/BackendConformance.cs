@@ -65,7 +65,11 @@ public static class BackendConformance
     {
         if (profile == null || profile.Backend == null || profile.CreateDocument == null) throw new ArgumentNullException(nameof(profile));
         if (string.IsNullOrWhiteSpace(fixtureDirectory)) throw new ArgumentException("Fixture directory is required.", nameof(fixtureDirectory));
-        var skipped = new List<string>();
+        var skipped = new List<string> {
+            "lifecycle:replacement-focus: not checked",
+            "lifecycle:other-thread-other-members: only GetState checked",
+            "lifecycle:disposed-other-members: only GetState and diagnostic TryReplace checked"
+        };
         if (!profile.RenderFixtures && profile.UnsupportedRenderField != null) throw new ArgumentException("Render policy requires enabled render fixtures.", nameof(profile));
         Require(profile.Diagnostics == (profile.Backend is IBackendWithDiagnostics), "Diagnostic interface declaration does not match the backend.");
         var additional = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
@@ -141,6 +145,11 @@ public static class BackendConformance
             var sink = new RenderSink(); instance.SubmitFrame(sink);
             Require(sink.Commands.Length > 0 && sink.Commands[0].NodeId == rootId && sink.Commands[0].Bounds.Width == width && sink.Commands[0].Bounds.Height == height, "Root frame or document snapshot differs.");
             Require(!instance.TryReplace(null, out var error) && error != null && error.Code == "invalid-document" && instance.GetState("conformance") == "value", "Rejected replacement changed state.");
+            var replacement = profile.CreateDocument();
+            Require(instance.TryReplace(replacement, out error) && error == null && instance.GetState("conformance") == "value", "Valid replacement failed.");
+            var replacedFrame = new RenderSink(); instance.SubmitFrame(replacedFrame);
+            Require(replacedFrame.Commands.Length > 0 && replacedFrame.Commands[0].NodeId == replacement.root.id && replacedFrame.Commands[0].Bounds.Width == replacement.root.layout.width && replacedFrame.Commands[0].Bounds.Height == replacement.root.layout.height, "Valid replacement frame differs.");
+            skipped.Add("lifecycle:changed-replacement-frame: no alternate fixture document");
             var wrongThreadRejected = false;
             Exception wrongThreadError = null;
             var thread = new System.Threading.Thread(() => { try { instance.GetState("conformance"); } catch (InvalidOperationException) { wrongThreadRejected = true; } catch (Exception error) { wrongThreadError = error; } }) { IsBackground = true };
@@ -246,6 +255,7 @@ public static class BackendConformance
                 var blocked = false;
                 sink.Callback = () => { try { instance.SetState("conformance", "changed"); } catch (InvalidOperationException) { blocked = true; } };
                 Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && blocked && instance.GetState("conformance") == "before" && sink.Seen.Count == 1 && sink.Seen[0].Code == error.Code, "Diagnostic reentry or replacement differs.");
+                Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null && sink.Seen.Count == 1 && instance.GetState("conformance") == "before", "Successful replacement diagnostic differs.");
                 sink.Throw = true;
                 Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && error.Cause != null && error.Cause.Contains("sink failed") && instance.GetState("conformance") == "before" && sink.Seen.Count == 2, "Diagnostic sink failure differs.");
                 instance.Dispose();
@@ -254,6 +264,26 @@ public static class BackendConformance
                 Require(rejected && sink.Seen.Count == 2, "Disposed instance reported a diagnostic.");
             }
         }
+        if (profile.Diagnostics && (profile.Pointer || profile.Keyboard))
+        {
+            var diagSink = new DiagnosticSink();
+            var requested = new[] { profile.Pointer ? BackendCapabilities.Pointer : BackendCapabilities.KeyboardActivate };
+            var ok = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(profile.CreateDocument(), requested, diagSink, out var inputInstance, out var error);
+            using (inputInstance)
+            {
+                Require(ok && inputInstance is IBackendInput && error == null, "Diagnostic input creation failed.");
+                var service = (IBackendInput)inputInstance;
+                var action = profile.Pointer ? BackendInput.PointerClick(double.NaN, 0) : BackendInput.KeyDown("Escape");
+                var expectedCode = profile.Pointer ? "invalid-input" : "unsupported-key";
+                var expectedField = profile.Pointer ? "pointer" : "key";
+                var buffer = new[] { new BackendEvent("sentinel", "unchanged") };
+                Require(!service.TryDispatch(new[] { action }, buffer, out var count, out error) && count == 0 && error != null && error.Code == expectedCode && error.Field == expectedField && error.Severity == "error" && diagSink.Seen.Count == 1 && diagSink.Seen[0].Code == expectedCode && buffer[0].Id == "sentinel" && service.FocusedId == null, "Input diagnostic sink differs.");
+                diagSink.Throw = true;
+                Require(!service.TryDispatch(new[] { action }, buffer, out count, out error) && count == 0 && error != null && error.Code == expectedCode && error.Cause != null && error.Cause.Contains("sink failed") && diagSink.Seen.Count == 2 && buffer[0].Id == "sentinel" && service.FocusedId == null, "Input diagnostic sink failure differs.");
+            }
+            skipped.Add("diagnostics:input-buffer: not checked");
+        }
+        else skipped.Add("diagnostics:input: diagnostic sink or input unavailable");
         using (var fixture = Fixture(fixtureDirectory, "backend-render.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
