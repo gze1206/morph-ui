@@ -27,6 +27,18 @@ foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
         throw new InvalidOperationException("Text negotiation failed: " + textError?.Code);
     using (textInstance) if (textInstance is not IBackendText) throw new InvalidOperationException("Negotiated text interface is absent.");
 }
+// GH-46 AC-5: a null host failure cause still requires an observed fallback.
+foreach (var candidate in new IBackendWithDiagnostics[] { new InMemoryBackend(), diagnosticBackend })
+{
+    var observer = new DiagnosticObserver(false);
+    if (!candidate.TryCreateWithDiagnostics(doc, new[] { BackendCapabilities.Text }, observer, out var textInstance, out var textError)) throw new InvalidOperationException(textError?.Code);
+    using (textInstance)
+    {
+        var host = new NullCauseTextHost();
+        var session = ((IBackendText)textInstance).CreateTextSession(host, BackendTextPolicy.Create("primary", 1, 20), "fallback");
+        if (!session.TryPrepare("hello", out var prepared, out textError) || prepared == null || host.Measured != 1 || observer.Codes.Count != 2 || observer.Codes[0] != "font-unavailable" || observer.Codes[1] != "font-fallback") throw new InvalidOperationException("Null cause omitted fallback warnings.");
+    }
+}
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
 if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOperationException("F# consumer failed.");
 if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
@@ -764,4 +776,12 @@ sealed class ResetStateBackend : IBackendWithDiagnostics
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
         public void Dispose() => inner.Dispose();
     }
+}
+
+sealed class NullCauseTextHost : IBackendTextHost
+{
+    public int Measured;
+    public BackendFontStatus FontStatus(string id, out string cause) { cause = null; return id == "primary" ? BackendFontStatus.Failed : BackendFontStatus.Ready; }
+    public BackendTextSize Measure(BackendTextPolicy policy, string text) { Measured++; return new BackendTextSize(text.Length, 1); }
+    public void Draw(BackendTextPolicy policy, string text, BackendTextSize size) { }
 }
