@@ -53,3 +53,20 @@ module Consumer =
         let text = BackendRenderText.Create("caption", null, "#11223340", System.Nullable 12., "center", "middle")
         let command = BackendRenderCommand.Create("node", "panel", BackendRect.Create(1., 2., 30., 40.), BackendRect.Create(0., 0., 20., 20.), true, "#aabbcc80", image, text)
         command.Bounds.X = 1. && command.Clip.Width = 20. && command.Image.Slice.Value.Bottom = 4. && command.Text.Color = "#11223340" && command.Background = "#aabbcc80"
+
+    // GH-46 AC-5: use the candidate text service from F#.
+    let observeText (backend: IBackend) (document: Morph.Core.Document) =
+        let mutable instance = Unchecked.defaultof<IBackendInstance>
+        let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+        if not (backend.TryCreate(document, [| BackendCapabilities.Text |], &instance, &diagnostic)) then failwith diagnostic.Code
+        use instance = instance
+        let mutable draws = 0
+        let host =
+            { new IBackendTextHost with
+                member _.FontStatus(_, cause) = cause <- null; BackendFontStatus.Ready
+                member _.Measure(policy, text) = BackendTextSize(float text.Length * policy.Scale, policy.WrapWidth)
+                member _.Draw(policy, text, size) =
+                    if policy.FontId = "ui" && text = "hello" && size.Width = 10. && size.Height = 40. then draws <- draws + 1 }
+        let session = (instance :?> IBackendText).CreateTextSession(host, BackendTextPolicy.Create("ui", 2., 40.), null)
+        let mutable prepared = Unchecked.defaultof<IBackendPreparedText>
+        session.TryPrepare("hello", &prepared, &diagnostic) && session.TryDraw(prepared, &diagnostic) && draws = 1

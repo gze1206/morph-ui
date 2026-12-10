@@ -21,7 +21,8 @@ if (!CSharpConsumer.Consumer.ObserveRenderValues() || !FSharpConsumer.Consumer.o
 // GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
 // GH-46 AC-11: both package consumers expose a text service example.
-if (typeof(CSharpConsumer.Consumer).GetMethod("ObserveText") == null || typeof(FSharpConsumer.Consumer).GetMethod("observeText") == null) throw new InvalidOperationException("Text consumer example is absent.");
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+    if (!CSharpConsumer.Consumer.ObserveText(candidate, doc) || !FSharpConsumer.Consumer.observeText(candidate, doc)) throw new InvalidOperationException("Text consumer example failed.");
 // GH-46 AC-5, AC-11: independently implemented text capability is publicly negotiable.
 foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
 {
