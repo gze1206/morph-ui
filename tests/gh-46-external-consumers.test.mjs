@@ -25,6 +25,7 @@ test('GH-46 AC-11 independent package and F#/C# consumers build against both tar
     }
     const output = dotnet(['run', '--project', 'tests/external-backend/Smoke/Smoke.csproj', '-c', 'Release', '--disable-build-servers', ...options]);
     assert.match(output, /External C# backend and F#\/C# consumers passed\./);
+    assert.match(output, /Generic conformance: memory, external render and external input passed\./);
     assert.ok(existsSync(join(packages, 'morph.core', version)));
     assert.ok(existsSync(join(packages, 'externalbackend', version)));
   } finally { rmSync(feed, { recursive: true, force: true }); }
