@@ -7,7 +7,7 @@ function lease(name) {
 }
 
 test('GH-46 AC-10 resource slot handles fallback and late completion ownership', () => {
-  const slot = createResourceSlot();
+  const slot = createResourceSlot(() => {});
   const primary = slot.begin('primary', { fallbackId: 'fallback' });
   assert.equal(primary.signal.aborted, false);
   const retry = slot.complete(primary, { kind: 'failure', cause: 'missing' });
@@ -212,5 +212,11 @@ test('GH-46 AC-10 resource reports both release failures and consumes ownership 
   assert.equal(slot.complete(ticket, { kind: 'success', lease: next }).kind, 'ignored');
   assert.equal(old.releases, 1);
   assert.equal(next.releases, 1);
+  slot.dispose();
+});
+
+test('GH-46 AC-16 resource slot does not expose internal pending inspection', () => {
+  const slot = createResourceSlot();
+  assert.equal(Object.hasOwn(slot, 'isPending'), false);
   slot.dispose();
 });

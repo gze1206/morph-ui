@@ -21,9 +21,15 @@ test('GH-46 AC-10 Phaser scene renders clipped pixels and dispatches pointer inp
     catch { res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => {
+    try { if (browser) await browser.close(); }
+    finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+  browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
   const page = await browser.newPage({ deviceScaleFactor: 2 });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.addScriptTag({ url: '/phaser.js' });

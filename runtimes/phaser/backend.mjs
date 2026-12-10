@@ -3,8 +3,14 @@ import { captureRequirements } from '../canvas/capabilities.mjs';
 
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
 const failure = (code, field, cause) => ({ ok: false, diagnostic: { code, severity: 'error', nodeId: null, field, cause } });
+const reportFailure = (sink, result) => {
+  if (!sink) return result;
+  try { sink({ ...result.diagnostic }); }
+  catch (error) { return { ...result, diagnostic: { ...result.diagnostic, cause: `${result.diagnostic.cause}; diagnostic sink failed: ${errorCause(error)}` } }; }
+  return result;
+};
 
-function createSurfaceBackend(document, { scene, required, text, images, surface, textureKey }) {
+function createSurfaceBackend(document, { scene, required, text, images, surface, textureKey, diagnosticSink }) {
   let context, width, height;
   try {
     if (!surface || typeof surface.getContext !== 'function') throw new Error('A Canvas surface is required.');
@@ -14,7 +20,7 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
     if (!context) throw new Error('A Canvas 2D context is required.');
     if (typeof textureKey !== 'string' || !textureKey) throw new Error('A texture key is required.');
   } catch (error) { return failure('invalid-host', 'surface', errorCause(error)); }
-  const created = createCanvasBackend(document, { context, required, text, images });
+  const created = createCanvasBackend(document, { context, required, text, images, diagnosticSink });
   if (!created.ok) return created;
   const core = created.instance;
   const initialViewport = core.document.viewport;
@@ -74,11 +80,11 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
       return call(() => {
         let copy;
         try { copy = structuredClone(candidate); }
-        catch (error) { return failure('invalid-document', 'document', errorCause(error)); }
+        catch (error) { return reportFailure(diagnosticSink, failure('invalid-document', 'document', errorCause(error))); }
         try {
           const viewport = copy?.viewport;
-          if (surface.width !== width || surface.height !== height || (viewport && (viewport.width > width || viewport.height > height))) return failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.');
-        } catch (error) { return failure('invalid-surface', 'surface', errorCause(error)); }
+          if (surface.width !== width || surface.height !== height || (viewport && (viewport.width > width || viewport.height > height))) return reportFailure(diagnosticSink, failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.'));
+        } catch (error) { return reportFailure(diagnosticSink, failure('invalid-surface', 'surface', errorCause(error))); }
         return core.replace(copy);
       });
     },
@@ -89,14 +95,14 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
         try {
           image.setVisible(false);
           const viewport = core.document.viewport;
-          if (surface.width !== width || surface.height !== height || viewport.width > width || viewport.height > height) return failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.');
+          if (surface.width !== width || surface.height !== height || viewport.width > width || viewport.height > height) return reportFailure(diagnosticSink, failure('invalid-surface', 'surface', 'Surface dimensions changed or are smaller than the viewport.'));
           const result = core.render();
           if (!result.ok) return result;
           image.setCrop(0, 0, viewport.width, viewport.height);
           texture.refresh();
           image.setVisible(true);
           return { ok: true };
-        } catch (error) { return failure('render-failed', 'scene', errorCause(error)); }
+        } catch (error) { return reportFailure(diagnosticSink, failure('render-failed', 'scene', errorCause(error))); }
       });
     },
     dispose() {
@@ -105,6 +111,7 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
         disposed = true;
         const errors = [];
         try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { errors.push(errorCause(error)); }
+        diagnosticSink = null;
         try { image.destroy(); } catch (error) { errors.push(errorCause(error)); }
         try { scene.textures.remove(textureKey); } catch (error) { errors.push(errorCause(error)); }
         return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : undefined;
@@ -115,18 +122,30 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
 
 // Experimental entry point; the host owns the Phaser scene.
 export function createPhaserBackend(document, options = {}) {
+  let sink, required, requirementError, delivered = false;
+  try { required = captureRequirements(options?.required); }
+  catch (error) { requirementError = failure('invalid-host', 'required', errorCause(error)); }
+  try { sink = options?.diagnosticSink; }
+  catch (error) { return requirementError ?? failure('invalid-host', 'diagnosticSink', errorCause(error)); }
+  if (sink != null && typeof sink !== 'function') return failure('invalid-host', 'diagnosticSink', 'Diagnostic sink must be a function.');
+  const relay = sink && (diagnostic => { delivered = true; sink(diagnostic); });
+  const result = requirementError || createPhaserBackendCore(document, options, relay, required);
+  if (!result.ok && sink && !delivered) return reportFailure(sink, result);
+  return result;
+}
+
+function createPhaserBackendCore(document, options, diagnosticSink, required) {
   if (options == null) return failure('invalid-host', 'options', 'Options are required.');
-  let scene, required, text, images, surface, textureKey, field = 'required';
+  let scene, text, images, surface, textureKey, field = 'scene';
   try {
-    required = captureRequirements(options.required);
-    field = 'scene'; scene = options.scene;
+    scene = options.scene;
     field = 'text'; text = options.text;
     field = 'images'; images = options.images; if (images === undefined) images = false;
     field = 'surface'; surface = options.surface;
     field = 'textureKey'; textureKey = options.textureKey;
   } catch (error) { return failure('invalid-host', field, errorCause(error)); }
   if (typeof images !== 'boolean') return failure('invalid-host', 'images', 'Images option must be a boolean.');
-  if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, images, surface, textureKey });
+  if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, images, surface, textureKey, diagnosticSink });
   if (text !== undefined) return failure('invalid-host', 'surface', 'Text requires an explicit Canvas surface.');
   if (images !== false) return failure('invalid-host', 'surface', 'Images require an explicit Canvas surface.');
   let graphics;
@@ -156,7 +175,7 @@ export function createPhaserBackend(document, options = {}) {
       graphics.fillRect(left, top, right - left, bottom - top);
     },
   };
-  const result = createCanvasBackend(document, { context, required });
+  const result = createCanvasBackend(document, { context, required, diagnosticSink });
   if (!result.ok) return result;
   const core = result.instance;
   let missingRender = false;
