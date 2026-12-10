@@ -1531,3 +1531,16 @@ let ``GH-46 AC-11 public memory adapter replays supported capability fixture`` (
                     if testCase.TryGetProperty("cause", &cause) then Assert.Equal(cause.GetString(), diagnostic.Cause)
     Assert.Equal<string>([| "missing-base-render" |], skipped.ToArray())
     Assert.Equal(24, exercised)
+
+[<Fact>]
+let ``GH-46 AC-5 public text capability is negotiated and exposes optional service`` () =
+    let document = Morph.Core.UI.document "text" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = InMemoryBackend() :> IBackend
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    let ok = backend.TryCreate(document, [| BackendCapability("morph.text", 1) |], &instance, &diagnostic)
+    Assert.True(ok, if isNull (box diagnostic) then "text capability rejected" else diagnostic.Code)
+    use owned = instance
+    let contract = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.IBackendText")
+    Assert.NotNull(contract)
+    Assert.True(contract.IsInstanceOfType(instance), "Negotiated text service is absent.")
