@@ -376,6 +376,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         (new BackendProfile(new TextDefectBackend(TextDefect.Policy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Ready text behavior differs"),
         (new BackendProfile(new TextDefectBackend(TextDefect.FallbackPolicy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text measure and draw differ: font-observed"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Forged), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Invalid text token was accepted"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Foreign), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Cross-instance text token was accepted"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Stale), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Stale text token was accepted"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Sinkless), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text fallback differs: font-without-sink"),
         (new BackendProfile(new TextDefectBackend(TextDefect.WrongDiagnostic), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text pending diagnostic differs"),
@@ -798,7 +799,7 @@ sealed class NullCauseTextHost : IBackendTextHost
 }
 
 // GH-46 AC-5, AC-11: independent mutants prove common text checks detect defects.
-enum TextDefect { Policy, FallbackPolicy, Forged, Stale, Sinkless, WrongDiagnostic }
+enum TextDefect { Policy, FallbackPolicy, Forged, Foreign, Stale, Sinkless, WrongDiagnostic }
 sealed class TextDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -850,6 +851,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
         {
             try { return inner.TryDraw(prepared, out diagnostic); }
             catch (ArgumentException) when (defect == TextDefect.Forged) { diagnostic = null; return true; }
+            catch (ArgumentException) when (defect == TextDefect.Foreign && prepared != null && prepared.GetType().Name == "Token") { diagnostic = null; return true; }
             catch (InvalidOperationException error) when (defect == TextDefect.Stale && error is not ObjectDisposedException) { diagnostic = null; return true; }
         }
     }

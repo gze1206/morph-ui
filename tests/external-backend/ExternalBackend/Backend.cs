@@ -80,7 +80,7 @@ public sealed class Backend : IBackendWithDiagnostics
             if (!BackendCapabilities.IsValidName(capability.Name)) { diagnostic = new BackendDiagnostic("invalid-capability-name", "error", null, "capability", "Invalid capability name."); return false; }
             if (capability.Version <= 0) { diagnostic = new BackendDiagnostic("invalid-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
             if (capability.Name != BackendCapabilities.Render.Name && capability.Name != BackendCapabilities.Text.Name) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", capability.Name ?? "<null>"); return false; }
-            if (capability.Version != BackendCapabilities.Render.Version) { diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
+            if (capability.Version != (capability.Name == BackendCapabilities.Text.Name ? BackendCapabilities.Text.Version : BackendCapabilities.Render.Version)) { diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
         }
         instance = new Instance(command);
         return true;

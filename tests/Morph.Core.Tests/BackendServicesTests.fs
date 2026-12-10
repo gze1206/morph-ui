@@ -1541,6 +1541,4 @@ let ``GH-46 AC-5 public text capability is negotiated and exposes optional servi
     let ok = backend.TryCreate(document, [| BackendCapability("morph.text", 1) |], &instance, &diagnostic)
     Assert.True(ok, if isNull (box diagnostic) then "text capability rejected" else diagnostic.Code)
     use owned = instance
-    let contract = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.IBackendText")
-    Assert.NotNull(contract)
-    Assert.True(contract.IsInstanceOfType(instance), "Negotiated text service is absent.")
+    Assert.IsAssignableFrom<IBackendText>(instance) |> ignore

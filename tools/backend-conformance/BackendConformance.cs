@@ -449,6 +449,8 @@ public static class BackendConformance
         host.ThrowAt = null; host.InvalidMetrics = true;
         Require(!session.TryPrepare("metrics", out prepared, out error) && prepared == null && error != null && error.Code == "invalid-text-metrics" && error.Field == "text", "Invalid text metrics were accepted.");
         host.InvalidMetrics = false;
+        var unwrapped = service.CreateTextSession(host, BackendTextPolicy.Create("primary", 1.5, 0), null);
+        Require(unwrapped.TryPrepare("unwrapped", out _, out error) && error == null && host.MeasuredPolicy.Scale == 1.5 && host.MeasuredPolicy.WrapWidth == 0, "Unwrapped text policy differs.");
         Require(session.TryPrepare("valid", out prepared, out error) && prepared != null && error == null, "Valid text preparation failed.");
         host.ThrowAt = "draw";
         Require(!session.TryDraw(prepared, out error) && error != null && error.Code == "text-draw-failed" && error.Field == "text" && error.Cause != null && error.Cause.Contains("draw failed"), "Text draw exception differs.");
