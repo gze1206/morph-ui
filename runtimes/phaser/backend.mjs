@@ -159,17 +159,19 @@ export function createPhaserBackend(document, options = {}) {
   const result = createCanvasBackend(document, { context, required });
   if (!result.ok) return result;
   const core = result.instance;
+  let missingRender = false;
   try {
     if (!scene || typeof scene.add?.graphics !== 'function') throw new Error('A Phaser scene is required.');
     graphics = scene.add.graphics();
-    if (!graphics || ['destroy', 'clear', 'fillStyle', 'fillRect'].some(name => typeof graphics[name] !== 'function')) {
-      throw new Error('The scene must create disposable graphics with drawing methods.');
-    }
+    missingRender = !graphics || ['clear', 'fillStyle', 'fillRect'].some(name => typeof graphics[name] !== 'function');
+    if (missingRender) throw new Error('The scene must create graphics with drawing methods.');
+    if (typeof graphics.destroy !== 'function') throw new Error('The scene must create disposable graphics.');
   } catch (error) {
     core.dispose();
     let cause = errorCause(error);
     try { if (typeof graphics?.destroy === 'function') graphics.destroy(); }
-    catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; }
+    catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; missingRender = false; }
+    if (missingRender) return failure('unsupported-capability', 'capability', 'morph.render');
     return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
   let disposed = false, busy = false;

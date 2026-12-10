@@ -390,3 +390,19 @@ test('GH-46 AC-17 Phaser snapshots individual versions before scene access', () 
   assert.equal(result.diagnostic.code, 'unsupported-capability-version');
   assert.equal(result.diagnostic.cause, 'morph.render@2');
 });
+
+test('GH-46 AC-17 Phaser accepts inherited capability fields and preserves failure order', () => {
+  const inherited = Object.create({ name: 'morph.render', version: 1 });
+  const valid = createPhaserBackend(document(), { scene: host().scene, required: [inherited] });
+  assert.equal(valid.ok, true);
+  valid.instance.dispose();
+  let graphicsCalls = 0, contextCalls = 0;
+  const scene = { add: { graphics() { graphicsCalls++; return {}; } } };
+  const result = createPhaserBackend(document(), { scene, required: [{ name: 'morph.future', version: 1 }] });
+  assert.equal(result.diagnostic.cause, 'morph.future');
+  assert.equal(graphicsCalls, 0);
+  const surface = { width: 100, height: 80, getContext() { contextCalls++; return {}; } };
+  const surfaceResult = createPhaserBackend(document(), { scene, surface, textureKey: 'order', required: [{ name: 'morph.future', version: 1 }] });
+  assert.equal(surfaceResult.diagnostic.cause, 'morph.future');
+  assert.equal(contextCalls, 1);
+});
