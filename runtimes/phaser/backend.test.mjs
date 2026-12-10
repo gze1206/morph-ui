@@ -230,3 +230,58 @@ test('GH-46 AC-10 Phaser diagnoses unprintable graphics host failures', () => {
   assert.equal(result.diagnostic.code, 'invalid-host');
   assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
 });
+
+test('GH-46 AC-10 Phaser surface owns image leases and guards resource callbacks', () => {
+  const drawn = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { drawn.push(args); } };
+  const surface = { width: 100, height: 80, getContext: () => context };
+  const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
+  const source = document();
+  source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 1, y: 2, width: 20, height: 20 }, style: { image: 'sprite', imageSlice: [1, 1, 1, 1] }, children: [] }];
+  const created = createPhaserBackend(source, { scene, surface, textureKey: 'image', images: true, required: ['image'] });
+  assert.equal(created.ok, true);
+  const instance = created.instance;
+  assert.equal(instance.render().diagnostic.code, 'resource-pending');
+  const slot = instance.resourcesFor('art');
+  assert.equal(instance.resourcesFor('art'), slot);
+  let releases = 0, blocked = false;
+  const resource = { width: 4, height: 4 };
+  const lease = { resource, release() { releases++; try { instance.dispose(); } catch (error) { blocked = /reentrant/.test(error.message); } } };
+  assert.equal(slot.complete(slot.begin('sprite'), { kind: 'success', lease }).kind, 'applied');
+  assert.equal(instance.render().ok, true);
+  assert.equal(drawn.length, 9);
+  assert.equal(instance.replace(document()).ok, true);
+  assert.equal(releases, 1);
+  assert.equal(blocked, true);
+  const pending = slot.begin('late');
+  instance.dispose();
+  assert.equal(slot.complete(pending, { kind: 'success', lease: { resource, release() { releases++; } } }).kind, 'ignored');
+  assert.equal(releases, 2);
+});
+
+test('GH-46 AC-10 Phaser resource getters and release callbacks report unusual exceptions', () => {
+  const surface = { width: 100, height: 80, getContext: () => ({}) };
+  const image = { setOrigin() {}, setCrop() {}, setVisible() {}, destroy() {} };
+  const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
+  const instance = createPhaserBackend(document(), { scene, surface, textureKey: 'errors', images: true }).instance;
+  const slot = instance.resourcesFor('art');
+  const strange = Object.create(null);
+  Object.defineProperty(strange, 'message', { get() { throw null; } });
+  const invalid = { get kind() { throw strange; } };
+  const ticket = slot.begin('image');
+  assert.equal(slot.complete(ticket, invalid).diagnostic.cause, 'Unprintable thrown value.');
+  let blocked = false;
+  assert.equal(slot.complete(ticket, { kind: 'success', lease: { resource: {}, release() { try { instance.replace(document()); } catch (error) { blocked = /reentrant/.test(error.message); } throw null; } } }).kind, 'applied');
+  const result = instance.replace(document());
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.match(result.diagnostic.cause, /null/);
+  assert.equal(blocked, true);
+  instance.dispose();
+});
+
+test('GH-46 AC-10 Phaser consistently diagnoses non-boolean image options', () => {
+  const { scene } = host();
+  const result = createPhaserBackend(document(), { scene, images: null });
+  assert.equal(result.diagnostic.field, 'images');
+});

@@ -88,4 +88,39 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
   assert.equal(rollback.textureFailure.diagnostic.code, 'invalid-host');
   assert.deepEqual([rollback.textureRemains, rollback.imageRemains, rollback.imageTextureRemains], [false, false, false]);
   assert.equal(rollback.imageFailure.diagnostic.code, 'invalid-host');
+
+  const imageResult = await page.evaluate(async () => {
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene = window.game.scene.scenes[0];
+    const surface = document.createElement('canvas'); surface.width = 100; surface.height = 80;
+    surface.getContext('2d').imageSmoothingEnabled = false;
+    const doc = { version: 1, name: 'image', viewport: { width: 100, height: 80 }, root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [
+      { id: 'art', kind: 'panel', layout: { x: 10, y: 10, width: 30, height: 20 }, style: { image: 'sprite', imageSlice: [1, 1, 1, 1] }, children: [] },
+    ] } };
+    const created = createPhaserBackend(doc, { scene, surface, textureKey: 'image-test', images: true, required: ['image'] });
+    if (!created.ok) return { creation: created };
+    const instance = created.instance;
+    const pending = instance.render();
+    const source = document.createElement('canvas'); source.width = 4; source.height = 4;
+    const ctx = source.getContext('2d'); ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, 4, 4);
+    ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 1, 1);
+    let releases = 0;
+    const slot = instance.resourcesFor('art');
+    slot.complete(slot.begin('sprite'), { kind: 'success', lease: { resource: source, release() { releases++; } } });
+    const rendered = instance.render();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const pixels = window.game.canvas.getContext('2d');
+    const corner = [...pixels.getImageData(10, 10, 1, 1).data];
+    const center = [...pixels.getImageData(25, 20, 1, 1).data];
+    const disposal = instance.dispose();
+    return { pending, rendered, corner, center, releases, disposal, textureRemains: scene.textures.exists('image-test') };
+  });
+  assert.equal(imageResult.creation, undefined, JSON.stringify(imageResult.creation));
+  assert.equal(imageResult.pending.diagnostic.code, 'resource-pending');
+  assert.equal(imageResult.rendered.ok, true);
+  assert.deepEqual(imageResult.corner, [255, 0, 0, 255]);
+  assert.deepEqual(imageResult.center, [0, 255, 0, 255]);
+  assert.equal(imageResult.releases, 1);
+  assert.equal(imageResult.disposal, undefined);
+  assert.equal(imageResult.textureRemains, false);
 });

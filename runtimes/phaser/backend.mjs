@@ -3,7 +3,7 @@ import { createCanvasBackend } from '../canvas/backend.mjs';
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
 const failure = (code, field, cause) => ({ ok: false, diagnostic: { code, severity: 'error', nodeId: null, field, cause } });
 
-function createSurfaceBackend(document, { scene, required, text, surface, textureKey }) {
+function createSurfaceBackend(document, { scene, required, text, images, surface, textureKey }) {
   let context, width, height;
   try {
     if (!surface || typeof surface.getContext !== 'function') throw new Error('A Canvas surface is required.');
@@ -13,7 +13,7 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
     if (!context) throw new Error('A Canvas 2D context is required.');
     if (typeof textureKey !== 'string' || !textureKey) throw new Error('A texture key is required.');
   } catch (error) { return failure('invalid-host', 'surface', errorCause(error)); }
-  const created = createCanvasBackend(document, { context, required, text });
+  const created = createCanvasBackend(document, { context, required, text, images });
   if (!created.ok) return created;
   const core = created.instance;
   const initialViewport = core.document.viewport;
@@ -41,9 +41,10 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
     return failure('invalid-host', 'scene', errors.join('; '));
   }
   let disposed = false, busy = false;
-  const call = action => {
+  const resourceFacades = new Map();
+  const call = (action, allowDisposed = false) => {
     if (busy) throw new Error('Phaser instance does not support reentrant calls.');
-    if (disposed) throw new Error('Phaser instance is disposed.');
+    if (disposed && !allowDisposed) throw new Error('Phaser instance is disposed.');
     busy = true;
     try { return action(); } finally { busy = false; }
   };
@@ -52,6 +53,22 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
     get display() { return call(() => image); },
     setState(key, value) { return call(() => core.setState(key, value)); },
     getState(key) { return call(() => core.getState(key)); },
+    resourcesFor(id) {
+      return call(() => {
+        const slot = core.resourcesFor(id);
+        if (resourceFacades.has(id)) return resourceFacades.get(id);
+        const facade = {
+          get current() { return call(() => slot.current); },
+          get currentId() { return call(() => slot.currentId); },
+          get currentRequestId() { return call(() => slot.currentRequestId); },
+          begin(resourceId, options) { return call(() => slot.begin(resourceId, options)); },
+          complete(ticket, result) { return call(() => slot.complete(ticket, result), true); },
+          cancel() { return call(() => slot.cancel()); },
+        };
+        resourceFacades.set(id, facade);
+        return facade;
+      });
+    },
     replace(candidate) {
       return call(() => {
         let copy;
@@ -96,9 +113,11 @@ function createSurfaceBackend(document, { scene, required, text, surface, textur
 }
 
 // Experimental entry point; the host owns the Phaser scene.
-export function createPhaserBackend(document, { scene, required = [], text, surface, textureKey } = {}) {
-  if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, surface, textureKey });
+export function createPhaserBackend(document, { scene, required = [], text, images = false, surface, textureKey } = {}) {
+  if (typeof images !== 'boolean') return failure('invalid-host', 'images', 'Images option must be a boolean.');
+  if (surface !== undefined) return createSurfaceBackend(document, { scene, required, text, images, surface, textureKey });
   if (text !== undefined) return failure('invalid-host', 'surface', 'Text requires an explicit Canvas surface.');
+  if (images !== false) return failure('invalid-host', 'surface', 'Images require an explicit Canvas surface.');
   let graphics;
   let clip = null;
   let path = null;
