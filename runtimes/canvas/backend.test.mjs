@@ -684,3 +684,30 @@ test('GH-46 AC-10 Canvas replacement and disposal report resource cleanup failur
     instance.dispose();
   }
 });
+
+// GH-46 AC-17: replay the language-neutral runtime capability requirements.
+test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-capabilities.json', import.meta.url)));
+  let count = 0;
+  for (const testCase of fixture) {
+    if (testCase.scope !== 'runtime' || testCase.renderAvailable === false) continue;
+    count++;
+    const source = testCase.documentInvalid ? null : document();
+    const result = createCanvasBackend(source, { context: {}, required: testCase.required });
+    assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
+    if (result.ok) result.instance.dispose();
+    else {
+      assert.equal(result.diagnostic.code, testCase.expected, testCase.id);
+      assert.equal(result.diagnostic.severity, testCase.severity, testCase.id);
+      assert.equal(result.diagnostic.field, testCase.field, testCase.id);
+      if ('cause' in testCase) assert.equal(result.diagnostic.cause, testCase.cause, testCase.id);
+    }
+  }
+  assert.ok(count >= 20, 'runtime fixture coverage must not be empty');
+});
+
+test('GH-46 AC-17 accepts a versioned base render capability', () => {
+  const result = createCanvasBackend(document(), { context: {}, required: [{ name: 'morph.render', version: 1 }] });
+  assert.equal(result.ok, true);
+  result.instance.dispose();
+});

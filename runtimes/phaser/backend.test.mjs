@@ -307,3 +307,24 @@ test('GH-46 AC-10 Phaser consistently diagnoses non-boolean image options', () =
   const result = createPhaserBackend(document(), { scene, images: null });
   assert.equal(result.diagnostic.field, 'images');
 });
+
+// GH-46 AC-17: replay the language-neutral runtime capability requirements.
+test('GH-46 AC-17 replays the shared versioned capability fixture', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-capabilities.json', import.meta.url)));
+  let count = 0;
+  for (const testCase of fixture) {
+    if (testCase.scope !== 'runtime' || testCase.renderAvailable === false) continue;
+    count++;
+    const source = testCase.documentInvalid ? null : document();
+    const result = createPhaserBackend(source, { scene: host().scene, required: testCase.required });
+    assert.equal(result.ok, testCase.expected === 'ok', testCase.id);
+    if (result.ok) result.instance.dispose();
+    else {
+      assert.equal(result.diagnostic.code, testCase.expected, testCase.id);
+      assert.equal(result.diagnostic.severity, testCase.severity, testCase.id);
+      assert.equal(result.diagnostic.field, testCase.field, testCase.id);
+      if ('cause' in testCase) assert.equal(result.diagnostic.cause, testCase.cause, testCase.id);
+    }
+  }
+  assert.ok(count >= 20, 'runtime fixture coverage must not be empty');
+});
