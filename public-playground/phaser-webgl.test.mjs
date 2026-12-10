@@ -13,16 +13,19 @@ test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t 
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
-    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<div id="game"></div>'); return; }
+    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<link rel="icon" href="data:," /><div id="game"></div>'); return; }
     const file = files.get(req.url);
     if (!file) { res.writeHead(404); res.end(); return; }
     try { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(await readFile(file)); } catch { res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(`page: ${error.message}`));
+  page.on('console', message => { if (message.type() === 'error') errors.push(`console: ${message.text()}`); });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.addScriptTag({ url: '/phaser.js' });
   await page.evaluate(async () => {
@@ -67,8 +70,16 @@ test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t 
     window.instance.setState('show', 'false');
     const render = window.instance.render();
     const after = await pixel(20, 20);
+    const scene = window.game.scene.scenes[0];
+    const display = window.instance.display;
+    const source = scene.textures.get('webgl-test').source[0];
+    const wrapper = source.glTexture;
+    const gl = window.game.renderer.gl;
+    const handle = wrapper.webGLTexture;
+    const beforeCleanup = { displayed: scene.children.list.includes(display), texture: gl.isTexture(handle) };
     const disposal = window.instance.dispose();
-    return { rendererType, expectedRenderer: Phaser.WEBGL, before, after, click, activated, render, disposal, samePolicy: window.samePolicy, releases: window.releases, textureRemains: window.game.scene.scenes[0].textures.exists('webgl-test') };
+    const afterCleanup = { displayed: scene.children.list.includes(display), texture: gl.isTexture(handle), sourceTexture: source.glTexture, wrapperTexture: wrapper.webGLTexture };
+    return { rendererType, expectedRenderer: Phaser.WEBGL, before, after, click, activated, render, disposal, beforeCleanup, afterCleanup, samePolicy: window.samePolicy, releases: window.releases, textureRemains: scene.textures.exists('webgl-test') };
   });
   assert.equal(result.rendererType, result.expectedRenderer);
   assert.deepEqual(result.before, [[0, 255, 0, 255], [128, 0, 0, 255], [255, 255, 255, 255]]);
@@ -80,4 +91,7 @@ test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t 
   assert.equal(result.samePolicy, true);
   assert.equal(result.releases, 1);
   assert.equal(result.textureRemains, false);
+  assert.deepEqual(result.beforeCleanup, { displayed: true, texture: true });
+  assert.deepEqual(result.afterCleanup, { displayed: false, texture: false, sourceTexture: null, wrapperTexture: null });
+  assert.deepEqual(errors, []);
 });
