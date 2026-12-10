@@ -47,6 +47,27 @@ type BackendEvent =
     val Event: string
     new(id, eventName) = { Id = id; Event = eventName }
 
+module private RenderValueValidation =
+    let finite name value =
+        if not (Double.IsFinite(value)) then invalidArg name "Value must be finite."
+    let nonnegative name value =
+        finite name value
+        if value < 0. then invalidArg name "Value must be nonnegative."
+    let slice name value =
+        nonnegative name value
+        if value > float Int32.MaxValue || Math.Floor(value) <> value then invalidArg name "Slice must be an integer within range."
+    let color name (value: string) =
+        if not (isNull value) then
+            let mutable valid = (value.Length = 7 || value.Length = 9) && value[0] = '#'
+            let mutable index = 1
+            while valid && index < value.Length do
+                let c = value[index]
+                valid <- (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+                index <- index + 1
+            if not valid then invalidArg name "Color must be #RRGGBB or #RRGGBBAA."
+    let required name value =
+        if String.IsNullOrEmpty(value) then invalidArg name "Value is required."
+
 /// Bounds in document coordinates or an intersected clip rectangle.
 [<Struct; IsReadOnly>]
 type BackendRect =
@@ -55,7 +76,12 @@ type BackendRect =
     val Width: float
     val Height: float
     private new(x, y, width, height) = { X = x; Y = y; Width = width; Height = height }
-    static member Create(x, y, width, height) = BackendRect(x, y, width, height)
+    static member Create(x, y, width, height) =
+        RenderValueValidation.finite "x" x
+        RenderValueValidation.finite "y" y
+        RenderValueValidation.nonnegative "width" width
+        RenderValueValidation.nonnegative "height" height
+        BackendRect(x, y, width, height)
 
 /// Source image border widths in left, top, right, bottom order.
 [<Struct; IsReadOnly>]
@@ -65,7 +91,12 @@ type BackendImageSlice =
     val Right: float
     val Bottom: float
     private new(left, top, right, bottom) = { Left = left; Top = top; Right = right; Bottom = bottom }
-    static member Create(left, top, right, bottom) = BackendImageSlice(left, top, right, bottom)
+    static member Create(left, top, right, bottom) =
+        RenderValueValidation.slice "left" left
+        RenderValueValidation.slice "top" top
+        RenderValueValidation.slice "right" right
+        RenderValueValidation.slice "bottom" bottom
+        BackendImageSlice(left, top, right, bottom)
 
 /// Optional image source, tint and slice. Null strings mean absent values.
 [<Struct; IsReadOnly>]
@@ -74,7 +105,9 @@ type BackendRenderImage =
     val Tint: string
     val Slice: Nullable<BackendImageSlice>
     private new(source, tint, slice) = { Source = source; Tint = tint; Slice = slice }
-    static member Create(source, tint, slice: Nullable<BackendImageSlice>) = BackendRenderImage(source, tint, slice)
+    static member Create(source, tint, slice: Nullable<BackendImageSlice>) =
+        RenderValueValidation.color "tint" tint
+        BackendRenderImage(source, tint, slice)
 
 /// Text and icon presentation; null fields mean unspecified values.
 [<Struct; IsReadOnly>]
@@ -88,6 +121,12 @@ type BackendRenderText =
     private new(text, icon, color, fontSize, textAlign, verticalAlign) =
         { Text = text; Icon = icon; Color = color; FontSize = fontSize; TextAlign = textAlign; VerticalAlign = verticalAlign }
     static member Create(text, icon, color, fontSize: Nullable<float>, textAlign, verticalAlign) =
+        RenderValueValidation.color "color" color
+        if fontSize.HasValue then
+            RenderValueValidation.finite "fontSize" fontSize.Value
+            if fontSize.Value <= 0. then invalidArg "fontSize" "Font size must be positive."
+        if not (isNull textAlign) && textAlign <> "left" && textAlign <> "center" && textAlign <> "right" then invalidArg "textAlign" "Invalid alignment."
+        if not (isNull verticalAlign) && verticalAlign <> "top" && verticalAlign <> "middle" && verticalAlign <> "bottom" then invalidArg "verticalAlign" "Invalid alignment."
         BackendRenderText(text, icon, color, fontSize, textAlign, verticalAlign)
 
 /// A single backend rendering command, submitted in document order.
@@ -105,6 +144,9 @@ type BackendRenderCommand =
         { NodeId = nodeId; Kind = kind; Bounds = bounds; Clip = clip; Visible = visible
           Background = background; Image = image; Text = text }
     static member Create(nodeId, kind, bounds: BackendRect, clip: BackendRect, visible, background, image: BackendRenderImage, text: BackendRenderText) =
+        RenderValueValidation.required "nodeId" nodeId
+        RenderValueValidation.required "kind" kind
+        RenderValueValidation.color "background" background
         BackendRenderCommand(nodeId, kind, bounds, clip, visible, background, image, text)
 
 /// Receives a borrowed span; the implementation must copy commands it retains.
