@@ -1,6 +1,6 @@
 # Phaser 백엔드 시제품
 
-이 디렉터리는 [GH-46 명세](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. Phaser 3.90.0의 Canvas 렌더러에서 검증했으며 공개 API나 공식 지원 완료를 뜻하지 않는다. Phaser 4와 WebGL 렌더러는 확인하지 않았다.
+이 디렉터리는 [GH-46 명세](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. Phaser 3.90.0의 Canvas 렌더러와 Chromium SwiftShader WebGL에서 일부 사례를 검증했으며 공개 API나 공식 지원 완료를 뜻하지 않는다. Phaser 4, Chromium 외 브라우저와 물리 GPU 환경은 확인하지 않았다.
 
 시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용한다. 기본 경로는 배경 사각형을 Phaser `Graphics`에 출력한다. 선택 표면 경로는 빌린 Canvas 표면에서 배경, 이미지와 텍스트를 합성하고 Phaser Canvas 텍스처와 이미지 객체로 표시한다. 인스턴스가 만든 `Graphics` 또는 텍스처와 이미지 객체는 인스턴스가 종료 시 해제한다. scene, 표면과 텍스트 호스트는 빌린다. 자원 슬롯은 이미지 리스를 소유하며 `current`로 얻는 자원은 빌린 참조다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
 
@@ -20,7 +20,7 @@
 
 생성 옵션에 Canvas `surface`, 다른 텍스처가 사용하지 않는 `textureKey`, Canvas 시제품과 같은 `text` 호스트 설정을 전달한다. 표면은 생성 시 양의 정수 크기여야 하고 문서 viewport보다 작을 수 없다. 생성 후 크기를 바꾸거나 더 큰 viewport로 교체하면 진단을 반환한다. 교체 실패 시 이전 문서와 상태를 보존한다. 호스트는 표면과 텍스처 키를 인스턴스 사용 중 다른 용도로 변경하지 않는다. 텍스처의 크롭은 viewport로 제한하며 `display`는 호스트가 Phaser 깊이 등을 설정할 수 있는 빌린 이미지 객체다.
 
-표시 객체는 첫 성공 프레임 전까지 숨긴다. 렌더링을 시도할 때마다 숨기고 성공 후 텍스처를 갱신해 다시 표시한다. 폰트 대기나 그리기 실패 시에는 이전 프레임 대신 숨긴 상태로 남으며 호스트가 다시 `render()`를 호출한다. 텍스트 호스트의 폰트·스케일·줄바꿈, 클립, 측정과 표시 조건은 Canvas 시제품과 같다. WebGL에서의 텍스처 갱신 비용과 적합성은 측정하지 않았다.
+표시 객체는 첫 성공 프레임 전까지 숨긴다. 렌더링을 시도할 때마다 숨기고 성공 후 텍스처를 갱신해 다시 표시한다. 폰트 대기나 그리기 실패 시에는 이전 프레임 대신 숨긴 상태로 남으며 호스트가 다시 `render()`를 호출한다. 텍스트 호스트의 폰트·스케일·줄바꿈, 클립, 측정과 표시 조건은 Canvas 시제품과 같다. WebGL에서의 텍스처 갱신 비용과 전체 적합성은 측정하지 않았다.
 
 이미지를 사용하려면 표면 경로에서 `images: true`를 지정한다. `resourcesFor(nodeId)`의 슬롯은 Canvas 시제품과 같은 요청·완료·취소 및 소유권 규칙을 따른다. 호스트가 제공한 이미지 리스는 성공한 문서 교체나 자원 교체 또는 종료 시 해제하고, 문서 교체·종료 뒤 도착한 성공 리스도 해제한다. 로딩은 호스트가 맡으며 자원 대기나 오류가 있는 프레임은 숨긴다. 픽셀 읽기와 WebGL 텍스처 업로드에는 동일 출처 또는 CORS가 허용된 이미지가 필요하다.
 
@@ -38,3 +38,5 @@ node --test public-playground/phaser-backend.test.mjs
 `node --test public-playground/backend-conformance.test.mjs`는 Phaser Canvas 렌더러의 기본 `Graphics` 경로와 Canvas 2D에 같은 공통 중첩 fixture와 입력 순서를 적용해 클립·색상·알파 픽셀, 포인터·포커스·가시성을 비교한다. 기본 경로는 공통 교체 fixture의 텍스트 바인딩을 노드·필드 진단과 함께 거부하고 기존 문서와 상태를 보존한다. 이미지 로딩과 텍스트 호스트를 포함한 전체 fixture 재생, WebGL 렌더러는 이 비교 범위 밖이다.
 
 `node --test public-playground/backend-hud-conformance.test.mjs`는 Phaser 표면 경로와 Canvas 2D에서 같은 공통 HUD를 재생한다. Phaser 표면 경로는 Canvas 코어에서 그린 표면을 Phaser 텍스처로 표시한다. 단색 테스트 이미지와 브라우저 폰트로 두 상태의 텍스트 값과 상자, 이미지·너비·가시성 픽셀, 이벤트와 리스 해제를 확인한다. 실제 에셋 로딩, 이미지 바인딩 변경, 다른 공통 fixture 전체와 WebGL은 이 비교 범위 밖이다. 이 테스트는 `public-playground`의 `npm test`에 포함되어 Chromium CI에서 실행된다.
+
+`node --test public-playground/phaser-webgl.test.mjs`는 Chromium SwiftShader에서 실제 Phaser WebGL 렌더러를 선택한다. 틴트·중첩·텍스트 호스트 출력은 Canvas 표면에서 합성하고 WebGL은 완성된 텍스처를 표시한다. 테스트는 표시 픽셀, 입력, 가시성 갱신, 이미지 리스 해제와 표시 객체·텍스처 등록 제거 및 WebGL 텍스처 해제를 확인한다. 텍스트 호스트는 테스트용 사각형을 그리므로 실제 글꼴 표시 검증이 아니다. 이 검증은 소프트웨어 렌더러에 한정되며 물리 GPU와 다른 브라우저의 적합성, 컨텍스트 손실 복구 및 성능은 확인하지 않는다.
