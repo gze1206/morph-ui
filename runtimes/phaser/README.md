@@ -2,7 +2,7 @@
 
 이 디렉터리는 [GH-46 명세](../../docs/spec/GH-46-backend-contract.md) AC-10의 내부 실험이다. Phaser 3.90.0의 Canvas 렌더러에서 검증했으며 공개 API나 공식 지원 완료를 뜻하지 않는다. Phaser 4와 WebGL 렌더러는 확인하지 않았다.
 
-시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용한다. 기본 경로는 배경 사각형을 Phaser `Graphics`에 출력한다. 선택 표면 경로는 빌린 Canvas 표면에서 배경, 이미지와 텍스트를 합성하고 Phaser Canvas 텍스처와 이미지 객체로 표시한다. 인스턴스가 만든 `Graphics` 또는 텍스처와 이미지 객체는 인스턴스가 종료 시 해제한다. scene, 표면과 텍스트 호스트는 빌린다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
+시제품은 [Canvas 시제품](../canvas/README.md)의 문서 검증, 수명주기, 상태와 입력 처리를 재사용한다. 기본 경로는 배경 사각형을 Phaser `Graphics`에 출력한다. 선택 표면 경로는 빌린 Canvas 표면에서 배경, 이미지와 텍스트를 합성하고 Phaser Canvas 텍스처와 이미지 객체로 표시한다. 인스턴스가 만든 `Graphics` 또는 텍스처와 이미지 객체는 인스턴스가 종료 시 해제한다. scene, 표면과 텍스트 호스트는 빌린다. 자원 슬롯은 이미지 리스를 소유하며 `current`로 얻는 자원은 빌린 참조다. 호스트는 인스턴스를 scene 종료 전에 종료하고, 포인터의 문서 좌표를 `clickAt`, 키를 `keyDown`에 명시적으로 전달한다. scene의 이벤트 리스너는 호스트가 연결하고 해제한다.
 
 | 기능 | 상태 |
 | --- | --- |
@@ -12,7 +12,7 @@
 | 텍스트와 텍스트 바인딩 | 선택 표면 경로에서 Canvas 텍스트 호스트의 준비·측정·표시 정책을 사용한다. |
 | 이미지, 9-slice와 이미지 바인딩 | 선택 표면 경로에서 노드별 자원 슬롯을 통해 표시한다. |
 | 이미지 틴트와 아이콘 | 미지원. 생성·교체 시 노드와 필드를 포함한 진단으로 거부한다. |
-| 비동기 폰트·리소스, 카메라 변환, DPR 자동 적용 | 미구현. 호스트는 scene 카메라와 문서 좌표가 일치하도록 구성한다. |
+| 비동기 폰트·자원 로딩, 카메라 변환, DPR 자동 적용 | 호스트가 폰트 준비와 자원 로딩을 제공한다. 호스트는 scene 카메라와 문서 좌표가 일치하도록 구성한다. |
 
 필수 capability는 `render`, `pointer`, `keyboard.activate`, 선택 표면 경로에서 텍스트 호스트를 제공했을 때의 `text`와 `images: true`일 때의 `image`를 인식한다. 미지원 의미나 다른 필수 capability는 거부한다. 공통 계약 적합성의 일부 사례만 통과했으며 전체 AC-10은 미완료다.
 
@@ -22,7 +22,7 @@
 
 표시 객체는 첫 성공 프레임 전까지 숨긴다. 렌더링을 시도할 때마다 숨기고 성공 후 텍스처를 갱신해 다시 표시한다. 폰트 대기나 그리기 실패 시에는 이전 프레임 대신 숨긴 상태로 남으며 호스트가 다시 `render()`를 호출한다. 텍스트 호스트의 폰트·스케일·줄바꿈, 클립, 측정과 표시 조건은 Canvas 시제품과 같다. WebGL에서의 텍스처 갱신 비용과 적합성은 측정하지 않았다.
 
-이미지를 사용하려면 표면 경로에서 `images: true`를 지정한다. `resourcesFor(nodeId)`의 슬롯은 Canvas 시제품과 같은 요청·완료·취소 및 소유권 규칙을 따른다. 호스트가 제공한 이미지 리스는 성공한 교체 또는 종료 시 해제하고, 종료 후 도착한 성공 리스도 해제한다. 로딩은 호스트가 맡으며 리소스 대기나 오류가 있는 프레임은 숨긴다.
+이미지를 사용하려면 표면 경로에서 `images: true`를 지정한다. `resourcesFor(nodeId)`의 슬롯은 Canvas 시제품과 같은 요청·완료·취소 및 소유권 규칙을 따른다. 호스트가 제공한 이미지 리스는 성공한 문서 교체나 자원 교체 또는 종료 시 해제하고, 문서 교체·종료 뒤 도착한 성공 리스도 해제한다. 로딩은 호스트가 맡으며 자원 대기나 오류가 있는 프레임은 숨긴다. 픽셀 읽기와 WebGL 텍스처 업로드에는 동일 출처 또는 CORS가 허용된 이미지가 필요하다.
 
 ## 확인
 
@@ -31,4 +31,4 @@ node --test runtimes/phaser/backend.test.mjs
 node --test public-playground/phaser-backend.test.mjs
 ```
 
-두 번째 명령은 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/phaser-text.test.mjs`는 실제 Phaser scene의 텍스트와 겹침 순서를 확인한다. 테스트의 고정 의존성 Phaser 3.90.0은 제품 런타임을 설치하거나 호스트의 Phaser 버전을 지정하지 않는다.
+두 번째 명령은 `public-playground`의 `npm ci --ignore-scripts`와 Playwright Chromium이 필요하다. `node --test public-playground/phaser-text.test.mjs`는 실제 Phaser scene의 텍스트와 겹침 순서, 이미지 9-slice 픽셀과 리스·텍스처 해제를 확인한다. 테스트의 고정 의존성 Phaser 3.90.0은 제품 런타임을 설치하거나 호스트의 Phaser 버전을 지정하지 않는다.

@@ -112,13 +112,15 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
     const pixels = window.game.canvas.getContext('2d');
     const corner = [...pixels.getImageData(10, 10, 1, 1).data];
     const center = [...pixels.getImageData(25, 20, 1, 1).data];
-    instance.dispose();
-    return { pending, rendered, corner, center, releases, textureRemains: scene.textures.exists('image-test') };
+    const disposal = instance.dispose();
+    return { pending, rendered, corner, center, releases, disposal, textureRemains: scene.textures.exists('image-test') };
   });
+  assert.equal(imageResult.creation, undefined, JSON.stringify(imageResult.creation));
   assert.equal(imageResult.pending.diagnostic.code, 'resource-pending');
   assert.equal(imageResult.rendered.ok, true);
   assert.deepEqual(imageResult.corner, [255, 0, 0, 255]);
   assert.deepEqual(imageResult.center, [0, 255, 0, 255]);
   assert.equal(imageResult.releases, 1);
+  assert.equal(imageResult.disposal, undefined);
   assert.equal(imageResult.textureRemains, false);
 });
