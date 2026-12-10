@@ -48,3 +48,75 @@ for (const kind of ['canvas','phaser']) {
     }
   });
 }
+
+for (const kind of ['canvas','phaser']) {
+  test(`GH-46 AC-6 ${kind} replays common resource lifecycle fixture`, () => {
+    const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/backend-resource-lifecycle.json',import.meta.url),'utf8'));
+    for (const scenario of fixture) {
+      const instance = create(kind).instance, slot = instance.resourcesFor('fixture');
+      const tickets = new Map(), leases = new Map();
+      for (const step of scenario.steps) {
+        if (step.lease && !leases.has(step.lease)) leases.set(step.lease,lease());
+        if (step.op === 'begin') tickets.set(step.ticket,slot.begin(step.resource));
+        if (step.op === 'replace') { assert.equal(instance.replace(doc()).ok,true); assert.equal(tickets.get(step.ticket).signal.aborted,true); }
+        if (step.op === 'dispose') { instance.dispose(); assert.equal(tickets.get(step.ticket).signal.aborted,true); }
+        let result;
+        if (step.op === 'success') result=slot.completeSuccess(tickets.get(step.ticket),leases.get(step.lease));
+        if (step.op === 'failure') result=slot.completeFailure(tickets.get(step.ticket),step.cause);
+        if (step.op === 'cancel') { result=slot.cancel(); assert.equal(tickets.get(step.ticket).signal.aborted,true); }
+        if (step.expected) { assert.equal(result.kind.toLowerCase(),step.expected.toLowerCase(),scenario.id); assert.equal(Object.isFrozen(result),true); }
+        if (step.code) assert.equal(result.diagnostic.code,step.code);
+        if (step.releases !== undefined) assert.equal(leases.get(step.lease).releases,step.releases,scenario.id);
+      }
+      instance.dispose();
+    }
+  });
+  test(`GH-46 AC-6 ${kind} rejects invalid leases without consuming ownership`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot');
+    const ticket=slot.begin('item');
+    assert.throws(() => slot.completeSuccess(ticket,null),TypeError);
+    assert.throws(() => slot.completeSuccess(ticket,{}),TypeError);
+    assert.throws(() => slot.completeFailure(ticket,123),TypeError);
+    assert.equal(ticket.signal.aborted,false);
+    const generic = { releases:0, get resource(){throw new Error('generic lease resource inspected');}, release(){this.releases++;} };
+    assert.equal(slot.completeSuccess(ticket,generic).kind,'applied');
+    assert.equal(slot.current,generic); instance.dispose(); assert.equal(generic.releases,1);
+  });
+}
+
+test('GH-46 AC-17 legacy image name is rejected and Phaser graphics provides generic resources', () => {
+  const graphics={clear(){},fillStyle(){},fillRect(){},destroy(){}};
+  const scene={add:{graphics:()=>graphics}};
+  const previous=createCanvasBackend(doc(),{context:context(),images:true,required:[{name:'ext.morph.image',version:1}]});
+  assert.equal(previous.diagnostic.code,'unsupported-capability');
+  const created=createPhaserBackend(doc(),{scene,required:[{name:'morph.resource',version:1}]});
+  assert.equal(created.ok,true);
+  const slot=created.instance.resourcesFor('slot'), ticket=slot.begin('item'), value=lease();
+  assert.equal(slot.completeSuccess(ticket,value).kind,'applied');
+  assert.equal(slot.current,value); created.instance.dispose(); assert.equal(value.releases,1);
+});
+
+for (const kind of ['canvas','phaser']) {
+  test(`GH-46 AC-6 ${kind} synchronous cancellation callbacks preserve errors and cleanup`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot');
+    const active=lease(); active.release=()=>{active.releases++;throw new Error('release failure');};
+    assert.equal(slot.completeSuccess(slot.begin('active'),active).kind,'applied');
+    const pending=slot.begin('pending'); let calls=0;
+    pending.onCancel(()=>{calls++;throw new Error('cancel failure');});
+    assert.throws(() => instance.replace(doc()), error => error instanceof AggregateError && error.errors.some(e=>e?.message==='cancel failure') && error.errors.some(e=>e?.message==='release failure'));
+    assert.equal(calls,1); assert.equal(pending.signal.aborted,true); assert.equal(active.releases,1);
+    assert.equal(instance.document.name,'resource');
+    const retry=slot.begin('retry'); retry.onCancel(()=>{throw null;});
+    let caught = false; try { slot.begin('new'); } catch (error) { caught = true; assert.equal(error,null); }
+    assert.equal(caught,true); assert.equal(retry.signal.aborted,true);
+    const next=slot.begin('after-error'); assert.equal(next.id,'after-error'); instance.dispose();
+  });
+  test(`GH-46 AC-6 ${kind} cancellation registrations can be removed and run once`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot'), ticket=slot.begin('first');
+    let calls=0; const unsubscribe=ticket.onCancel(()=>calls++); unsubscribe();
+    ticket.onCancel(()=>{calls++; assert.throws(()=>slot.begin('nested'),/reentrant/i);});
+    assert.equal(slot.cancel().diagnostic.code,'resource-cancelled');
+    assert.equal(calls,1); assert.equal(ticket.signal.aborted,true);
+    ticket.onCancel(()=>calls++); assert.equal(calls,2); instance.dispose();
+  });
+}
