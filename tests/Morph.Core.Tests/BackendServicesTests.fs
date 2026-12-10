@@ -875,3 +875,32 @@ let ``GH-46 AC-16 diagnostic fixture replays observable font fallback`` () =
             Assert.Contains("fallback", diagnostic.Cause)
         Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen)
         Assert.Equal(testCase.GetProperty("measured").GetInt32(), host.Measurements.Count)
+
+[<Fact>]
+let ``GH-46 AC-16 stale fallback failure and disposed text do not report`` () =
+    let document = Morph.Core.UI.document "late-diagnostic" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let mutable calls = 0
+    let sink = { new IDiagnosticSink with member _.Emit(_) = calls <- calls + 1 }
+    use instance = MemoryBackend().TryCreate(document, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let resource = instance.Resources
+    let ticket = resource.Begin("primary", fallbackId = "fallback")
+    Assert.True(instance.Replace(document))
+    Assert.Equal(ResourceIgnored, resource.Complete(ticket, ResourceFailure "late"))
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let text = instance.CreateTextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
+    (instance :> IDisposable).Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> text.Prepare("hello") |> ignore) |> ignore
+    Assert.Equal(0, calls)
+
+[<Fact>]
+let ``GH-46 AC-16 font fallback warnings repeat per preparation`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let seen = Collections.Generic.List<string>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item.Code) }
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
+    for _ in 1..2 do session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback"; "font-unavailable"; "font-fallback" |], seen)

@@ -92,6 +92,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         var expectedCodes = new System.Collections.Generic.List<string>();
         foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
         var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
+        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Font diagnostic severity differs.");
         if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Font diagnostic order differs.");
     }
 }
@@ -101,6 +102,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     var observer = new DiagnosticObserver(false);
     if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var observedInstance, out var result)) throw new InvalidOperationException("Diagnostic creation failed.");
     observedInstance.SetState("score", "old");
+    var wrongThreadRejected = false;
+    var otherThread = new System.Threading.Thread(() => { try { observedInstance.TryReplace(null, out _); } catch (InvalidOperationException) { wrongThreadRejected = true; } });
+    otherThread.Start();
+    otherThread.Join();
+    if (!wrongThreadRejected || observer.Count != 0) throw new InvalidOperationException("Cross-thread diagnostic callback was not rejected.");
     var blocked = false;
     observer.OnEmit = () => { try { observedInstance.GetState("score"); } catch (InvalidOperationException) { blocked = true; } };
     if (observedInstance.TryReplace(null, out result) || result.Code != "invalid-document" || !blocked || observer.Count != 1 || observedInstance.GetState("score") != "old")
@@ -123,7 +129,8 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     public int Count;
     public BackendDiagnostic Last;
     public readonly System.Collections.Generic.List<string> Codes = new System.Collections.Generic.List<string>();
+    public readonly System.Collections.Generic.List<string> Severities = new System.Collections.Generic.List<string>();
     public Action OnEmit;
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
-    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }
