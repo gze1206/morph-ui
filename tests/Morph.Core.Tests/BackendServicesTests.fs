@@ -1396,3 +1396,17 @@ let ``GH-46 AC-11 public memory adapter returns capability failures without an i
     Assert.True(isNull (box instance))
     Assert.Equal("unsupported-capability-version", diagnostic.Code)
     Assert.Equal("morph.pointer@2", diagnostic.Cause)
+
+[<Fact>]
+let ``GH-46 AC-11 public memory adapter propagates fatal sink failures`` () =
+    let backend = InMemoryBackend() :> IBackendWithDiagnostics
+    let document = Morph.Core.UI.document "fatal-sink" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let sink = { new IBackendDiagnosticSink with member _.Emit(_) = raise (OutOfMemoryException("simulated")) }
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.Throws<OutOfMemoryException>(fun () -> backend.TryCreateWithDiagnostics({ document with version = 99 }, [||], sink, &instance, &diagnostic) |> ignore) |> ignore
+    Assert.True(backend.TryCreateWithDiagnostics(document, [||], sink, &instance, &diagnostic))
+    use instance = instance
+    instance.SetState("score", "before")
+    Assert.Throws<OutOfMemoryException>(fun () -> instance.TryReplace(Unchecked.defaultof<Morph.Core.Document>, &diagnostic) |> ignore) |> ignore
+    Assert.Equal("before", instance.GetState("score"))
