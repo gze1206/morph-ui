@@ -12,7 +12,7 @@ public static class Consumer
     }
     public static string Observe(IBackend backend, Document document)
     {
-        if (!backend.TryCreate(document, new[] { "render" }, out var instance, out var diagnostic)) throw new InvalidOperationException(diagnostic.Code);
+        if (!backend.TryCreate(document, new[] { BackendCapabilities.Render }, out var instance, out var diagnostic)) throw new InvalidOperationException(diagnostic.Code);
         using (instance)
         {
             instance.SetState("score", "7");

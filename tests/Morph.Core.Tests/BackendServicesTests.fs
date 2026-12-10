@@ -244,13 +244,13 @@ let ``GH-46 AC-7 unsupported version and required capability return structured e
         Assert.Equal("version", diagnostic.Field)
         Assert.Equal("99", diagnostic.Cause)
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
-    match backend.TryCreate(doc, [| "render"; "unsupported-feature" |]) with
+    match backend.TryCreate(doc, [| BackendCapabilities.Render; BackendCapability("ext.example.unsupported-feature", 1) |]) with
     | Error diagnostic ->
         Assert.Equal("unsupported-capability", diagnostic.Code)
         Assert.Equal("capability", diagnostic.Field)
-        Assert.Equal("unsupported-feature", diagnostic.Cause)
+        Assert.Equal("ext.example.unsupported-feature", diagnostic.Cause)
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing required capability must fail."
-    match backend.TryCreate(doc, [| "render"; "pointer" |]) with
+    match backend.TryCreate(doc, [| BackendCapabilities.Render; BackendCapabilities.Pointer |]) with
     | Ok instance -> (instance :> IDisposable).Dispose()
     | Error error -> failwith error.Code
 
@@ -272,7 +272,7 @@ let ``GH-46 AC-7 disabled diagnostic sink does not allocate`` () =
 [<Fact>]
 let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` () =
     let doc = Morph.Core.UI.document "artifact" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    let env = { Target = "memory" }
+    let env = { Target = "memory"; Required = [||] }
     let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
     let first = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
     let second = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
@@ -292,7 +292,7 @@ let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` (
 [<Fact>]
 let ``GH-46 AC-8 artifact file and descendant paths conflict regardless of case`` () =
     let doc = Morph.Core.UI.document "artifact-conflict" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    let env = { Target = "memory" }
+    let env = { Target = "memory"; Required = [||] }
     let collision =
         { new IArtifactEmitter with
             member _.Emit(_, _) = Ok [| { Path = "Dir/file.txt"; Bytes = [| 1uy |] }; { Path = "dir"; Bytes = [| 2uy |] } |] }
@@ -321,7 +321,7 @@ let ``GH-46 AC-5 invalid host text metrics are diagnosed before drawing`` () =
 [<Fact>]
 let ``GH-46 AC-8 invalid paths failures and artifact order are explicit`` () =
     let doc = Morph.Core.UI.document "tool-errors" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    let env = { Target = "memory" }
+    let env = { Target = "memory"; Required = [||] }
     for path in [ "../outside"; "/absolute"; "a\\b"; "C:/absolute"; "a//b" ] do
         let emitter = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = path; Bytes = [||] } |] }
         match Tooling.emit emitter doc env with
@@ -605,3 +605,93 @@ let ``GH-46 AC-7 boolean replacement retains diagnostic without sink`` () =
     | None -> failwith "Failed replacement must retain its diagnostic."
     Assert.True(instance.Replace(doc))
     Assert.True(instance.LastDiagnostic.IsNone, "Successful replacement clears the last diagnostic.")
+
+[<Fact>]
+let ``GH-46 AC-17 capability requirements have a versioned value type`` () =
+    let contract = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.BackendCapability")
+    Assert.True(not (isNull contract), "BackendCapability value type is required by the public contract.")
+    Assert.True(contract.IsValueType, "Capability requirements must be values.")
+    let requirement = typeof<IBackend>.GetMethod("TryCreate").GetParameters().[1].ParameterType
+    Assert.Equal(contract.MakeArrayType(), requirement)
+
+
+let private capabilityFixtureScope (testCase: System.Text.Json.JsonElement) =
+    let scope = testCase.GetProperty("scope").GetString()
+    Assert.True((scope = "runtime" || scope = "tool"), sprintf "Unknown capability fixture scope: %s" scope)
+    scope
+
+[<Fact>]
+let ``GH-46 AC-17 capability fixture rejects unknown scope`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse("{\"scope\":\"unexpected\"}")
+    Assert.ThrowsAny<Exception>(fun () -> capabilityFixtureScope fixture.RootElement |> ignore) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
+    let path = IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(path))
+    let document = Morph.Core.UI.document "fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = MemoryBackend()
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if capabilityFixtureScope testCase = "runtime" then
+        let id = testCase.GetProperty("id").GetString()
+        let requiredJson = testCase.GetProperty("required")
+        let required =
+            if requiredJson.ValueKind = System.Text.Json.JsonValueKind.Null then null
+            else [| for value in requiredJson.EnumerateArray() -> BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()) |]
+        let expected = testCase.GetProperty("expected").GetString()
+        let mutable renderProperty = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let instanceBackend =
+            if testCase.TryGetProperty("renderAvailable", &renderProperty) then
+                MemoryBackend(renderAvailable = renderProperty.GetBoolean())
+            else backend
+        let mutable invalidDocument = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let inputDocument = if testCase.TryGetProperty("documentInvalid", &invalidDocument) then Unchecked.defaultof<Morph.Core.Document> else document
+        match instanceBackend.TryCreate(inputDocument, required) with
+        | Ok instance ->
+            (instance :> IDisposable).Dispose()
+            Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
+        | Error diagnostic ->
+            Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Equal(testCase.GetProperty("severity").GetString(), diagnostic.Severity)
+            Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+            let mutable expectedCause = Unchecked.defaultof<System.Text.Json.JsonElement>
+            if testCase.TryGetProperty("cause", &expectedCause) then Assert.Equal(expectedCause.GetString(), diagnostic.Cause)
+
+[<Fact>]
+let ``GH-46 AC-2 memory backend keeps its parameterless constructor`` () =
+    let instance = Activator.CreateInstance(typeof<MemoryBackend>)
+    Assert.NotNull(instance)
+
+[<Fact>]
+let ``GH-46 AC-17 tooltime has independent capability requirements`` () =
+    let requirement = typeof<ToolEnvironment>.GetProperty("Required", Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic)
+    Assert.True(not (isNull requirement), "Tooltime must accept capability requirements independently of runtime rendering.")
+    Assert.Equal(typeof<BackendCapability array>, requirement.PropertyType)
+
+[<Fact>]
+let ``GH-46 AC-17 tooltime replays independent capability cases`` () =
+    let path = IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(path))
+    let document = Morph.Core.UI.document "tool-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if capabilityFixtureScope testCase = "tool" then
+        let id = testCase.GetProperty("id").GetString()
+        let requiredJson = testCase.GetProperty("required")
+        let required =
+            if requiredJson.ValueKind = System.Text.Json.JsonValueKind.Null then null
+            else [| for value in requiredJson.EnumerateArray() -> BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()) |]
+        let env = { Target = testCase.GetProperty("target").GetString(); Required = required }
+        let expected = testCase.GetProperty("expected").GetString()
+        match Tooling.emit emitter document env with
+        | Ok artifacts ->
+            Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
+            Assert.Single(artifacts) |> ignore
+        | Error diagnostic ->
+            Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Equal(testCase.GetProperty("severity").GetString(), diagnostic.Severity)
+            Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+            let mutable expectedCause = Unchecked.defaultof<System.Text.Json.JsonElement>
+            if testCase.TryGetProperty("cause", &expectedCause) then Assert.Equal(expectedCause.GetString(), diagnostic.Cause)

@@ -1,12 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Morph.Core;
 using Morph.Core.Backend;
+
+// Test-only access for the local Smoke fixture; this is not an extension mechanism.
+[assembly: InternalsVisibleTo("Smoke")]
 
 namespace ExternalBackend {
 // A deliberately limited independent backend for one unstyled panel.
 public sealed class Backend : IBackend
 {
+    private readonly bool renderAvailable;
+    public Backend() : this(true) { }
+    internal Backend(bool renderAvailable) { this.renderAvailable = renderAvailable; }
     internal static BackendDiagnostic Unsupported(string field) => new BackendDiagnostic("unsupported-feature", "error", null, field, "The example supports one unstyled panel.");
     internal static bool Validate(Document document, out BackendRenderCommand command, out BackendDiagnostic diagnostic)
     {
@@ -39,12 +46,19 @@ public sealed class Backend : IBackend
         return true;
     }
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
-    public bool TryCreate(Document document, string[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         instance = null;
-        if (required == null) { diagnostic = Unsupported("capability"); return false; }
-        foreach (var capability in required) if (capability != "render") { diagnostic = Unsupported("capability"); return false; }
         if (!Validate(document, out var command, out diagnostic)) return false;
+        if (required == null) { diagnostic = new BackendDiagnostic("invalid-capabilities", "error", null, "capability", "Required capabilities are null."); return false; }
+        if (!renderAvailable) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", BackendCapabilities.Render.Name); return false; }
+        foreach (var capability in required)
+        {
+            if (!BackendCapabilities.IsValidName(capability.Name)) { diagnostic = new BackendDiagnostic("invalid-capability-name", "error", null, "capability", "Invalid capability name."); return false; }
+            if (capability.Version <= 0) { diagnostic = new BackendDiagnostic("invalid-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
+            if (capability.Name != BackendCapabilities.Render.Name) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", capability.Name ?? "<null>"); return false; }
+            if (capability.Version != BackendCapabilities.Render.Version) { diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
+        }
         instance = new Instance(command);
         return true;
     }

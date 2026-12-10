@@ -1,6 +1,7 @@
 namespace Morph.Core.Backend
 
 open System
+open System.Runtime.CompilerServices
 open Morph.Core
 
 /// Structured explanation of a backend failure.
@@ -11,6 +12,33 @@ type BackendDiagnostic(code: string, severity: string, nodeId: string, field: st
     member _.NodeId = nodeId
     member _.Field = field
     member _.Cause = cause
+
+/// A capability name and its independently versioned contract.
+[<Struct; IsReadOnly>]
+type BackendCapability =
+    val Name: string
+    val Version: int
+    new(name, version) = { Name = name; Version = version }
+
+/// Standard capability requirements supported by the backend contract.
+[<AbstractClass; Sealed>]
+type BackendCapabilities private () =
+    static member Render = BackendCapability("morph.render", 1)
+    static member Pointer = BackendCapability("morph.pointer", 1)
+    static member KeyboardActivate = BackendCapability("morph.keyboard.activate", 1)
+    static member ToolEmit = BackendCapability("morph.tool.emit", 1)
+    /// Validates the standard and owner-scoped extension name grammar.
+    static member IsValidName(name: string) =
+        if String.IsNullOrEmpty name || name.Length > 128 then false
+        else
+            let parts = name.Split('.')
+            let validPart (part: string) =
+                part.Length > 0
+                && part[0] >= 'a' && part[0] <= 'z'
+                && part[part.Length - 1] <> '-'
+                && (part |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-'))
+            ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
+            && (parts |> Array.forall validPart)
 
 /// A user action emitted by a backend. A null Id means no event.
 [<Struct>]
@@ -70,4 +98,4 @@ type IBackendInstance =
 
 /// Implemented by independent backend packages.
 type IBackend =
-    abstract TryCreate: Document * string array * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool
+    abstract TryCreate: Document * BackendCapability array * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool

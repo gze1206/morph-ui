@@ -10,10 +10,40 @@ var doc = new Document {
 IBackend backend = new ExternalBackend.Backend();
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
 if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOperationException("F# consumer failed.");
-if (backend.TryCreate(doc, new[] { "pointer" }, out _, out var diagnostic) || diagnostic.Field != "capability") throw new InvalidOperationException("Required capability was not rejected.");
-if (!backend.TryCreate(doc, new[] { "render" }, out var instance, out diagnostic)) throw new InvalidOperationException("Creation failed.");
+if (backend.TryCreate(doc, new[] { BackendCapabilities.Pointer }, out _, out var diagnostic) || diagnostic.Field != "capability") throw new InvalidOperationException("Required capability was not rejected.");
+if (!backend.TryCreate(doc, new[] { BackendCapabilities.Render }, out var instance, out diagnostic)) throw new InvalidOperationException("Creation failed.");
 if (instance.TryClickAt(1, 1, out _, out diagnostic) || diagnostic.Field != "pointer") throw new InvalidOperationException("Unsupported input was not diagnosed.");
 instance.Dispose();
 instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }
 Console.WriteLine("External C# backend and F#/C# consumers passed.");
+
+// GH-46 AC-17: replay the same language-neutral capability cases as the memory backend.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        var scope = testCase.GetProperty("scope").GetString();
+        if (scope == "tool") continue;
+        if (scope != "runtime") throw new InvalidOperationException($"Unknown capability fixture scope: {scope}");
+        var requiredJson = testCase.GetProperty("required");
+        BackendCapability[] required = null;
+        if (requiredJson.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            var list = new System.Collections.Generic.List<BackendCapability>();
+            foreach (var value in requiredJson.EnumerateArray()) list.Add(new BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()));
+            required = list.ToArray();
+        }
+        var expected = testCase.GetProperty("expected").GetString();
+        var selectedBackend = backend;
+        if (testCase.TryGetProperty("renderAvailable", out var renderProperty))
+        {
+            selectedBackend = new ExternalBackend.Backend(renderProperty.GetBoolean());
+        }
+        var inputDocument = testCase.TryGetProperty("documentInvalid", out _) ? null : doc;
+        var ok = selectedBackend.TryCreate(inputDocument, required, out var candidate, out var result);
+        candidate?.Dispose();
+        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != testCase.GetProperty("field").GetString() || result.Severity != testCase.GetProperty("severity").GetString() || string.IsNullOrEmpty(result.Cause) || (testCase.TryGetProperty("cause", out var expectedCause) && result.Cause != expectedCause.GetString()))))
+            throw new InvalidOperationException($"{testCase.GetProperty("id").GetString()}: expected {expected}, got {(ok ? "ok" : result.Code)}");
+    }
+}

@@ -4,4 +4,5 @@
     <ProjectReference Include="../CSharpConsumer/CSharpConsumer.csproj" />
     <ProjectReference Include="../FSharpConsumer/FSharpConsumer.fsproj" />
   </ItemGroup>
+  <ItemGroup><None Include="../../fixtures/backend-capabilities.json" Link="backend-capabilities.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

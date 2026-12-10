@@ -1,0 +1,450 @@
+[
+  {
+    "id": "empty",
+    "required": [],
+    "expected": "ok",
+    "scope": "runtime"
+  },
+  {
+    "id": "null-list",
+    "required": null,
+    "expected": "invalid-capabilities",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Required capabilities are null.",
+    "scope": "runtime"
+  },
+  {
+    "id": "render-v1",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 1
+      }
+    ],
+    "expected": "ok",
+    "scope": "runtime"
+  },
+  {
+    "id": "future-version",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 2
+      }
+    ],
+    "expected": "unsupported-capability-version",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.render@2",
+    "scope": "runtime"
+  },
+  {
+    "id": "unknown-standard",
+    "required": [
+      {
+        "name": "morph.future",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.future",
+    "scope": "runtime"
+  },
+  {
+    "id": "unknown-extension",
+    "required": [
+      {
+        "name": "ext.example.sparkle",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability",
+    "severity": "error",
+    "field": "capability",
+    "cause": "ext.example.sparkle",
+    "scope": "runtime"
+  },
+  {
+    "id": "unqualified-extension",
+    "required": [
+      {
+        "name": "example.sparkle",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "reserved-prefix",
+    "required": [
+      {
+        "name": "morphx.render",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "missing-extension-owner",
+    "required": [
+      {
+        "name": "ext..sparkle",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "invalid-version",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 0
+      }
+    ],
+    "expected": "invalid-capability-version",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.render@0",
+    "scope": "runtime"
+  },
+  {
+    "id": "missing-base-render",
+    "renderAvailable": false,
+    "required": [],
+    "expected": "unsupported-capability",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.render",
+    "scope": "runtime"
+  },
+  {
+    "id": "tool-empty",
+    "scope": "tool",
+    "target": "memory",
+    "required": [],
+    "expected": "ok"
+  },
+  {
+    "id": "tool-unknown-target",
+    "scope": "tool",
+    "target": "unknown",
+    "required": [],
+    "expected": "unsupported-target",
+    "severity": "error",
+    "field": "target",
+    "cause": "unknown"
+  },
+  {
+    "id": "tool-render-is-not-supported",
+    "scope": "tool",
+    "target": "memory",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.render"
+  },
+  {
+    "id": "tool-null-list",
+    "scope": "tool",
+    "target": "memory",
+    "required": null,
+    "expected": "invalid-capabilities",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Required capabilities are null."
+  },
+  {
+    "id": "tool-emit-v1",
+    "scope": "tool",
+    "target": "memory",
+    "required": [
+      {
+        "name": "morph.tool.emit",
+        "version": 1
+      }
+    ],
+    "expected": "ok"
+  },
+  {
+    "id": "tool-emit-v2",
+    "scope": "tool",
+    "target": "memory",
+    "required": [
+      {
+        "name": "morph.tool.emit",
+        "version": 2
+      }
+    ],
+    "expected": "unsupported-capability-version",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.tool.emit@2"
+  },
+  {
+    "id": "null-name",
+    "required": [
+      {
+        "name": null,
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "uppercase",
+    "required": [
+      {
+        "name": "Morph.render",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "trailing-hyphen",
+    "required": [
+      {
+        "name": "morph.render-",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "digit-segment",
+    "required": [
+      {
+        "name": "ext.1owner.part",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "standard-prefix-only",
+    "required": [
+      {
+        "name": "morph",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "extension-owner-only",
+    "required": [
+      {
+        "name": "ext.example",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "negative-version",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": -1
+      }
+    ],
+    "expected": "invalid-capability-version",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.render@-1",
+    "scope": "runtime"
+  },
+  {
+    "id": "duplicate-compatible",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 1
+      },
+      {
+        "name": "morph.render",
+        "version": 1
+      }
+    ],
+    "expected": "ok",
+    "scope": "runtime"
+  },
+  {
+    "id": "duplicate-with-unsupported-version",
+    "required": [
+      {
+        "name": "morph.render",
+        "version": 1
+      },
+      {
+        "name": "morph.render",
+        "version": 2
+      }
+    ],
+    "expected": "unsupported-capability-version",
+    "severity": "error",
+    "field": "capability",
+    "cause": "morph.render@2",
+    "scope": "runtime"
+  },
+  {
+    "id": "first-error",
+    "required": [
+      {
+        "name": "ext.example.missing",
+        "version": 1
+      },
+      {
+        "name": "invalid",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability",
+    "severity": "error",
+    "field": "capability",
+    "cause": "ext.example.missing",
+    "scope": "runtime"
+  },
+  {
+    "id": "oversized-name",
+    "required": [
+      {
+        "name": "morph.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "severity": "error",
+    "field": "capability",
+    "cause": "Invalid capability name.",
+    "scope": "runtime"
+  },
+  {
+    "id": "document-before-capability",
+    "documentInvalid": true,
+    "required": null,
+    "expected": "invalid-document",
+    "field": "document",
+    "severity": "error",
+    "scope": "runtime"
+  },
+  {
+    "id": "name-128",
+    "scope": "runtime",
+    "required": [
+      {
+        "name": "morph.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability",
+    "field": "capability",
+    "severity": "error",
+    "cause": "morph.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "id": "name-129",
+    "scope": "runtime",
+    "required": [
+      {
+        "name": "morph.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "field": "capability",
+    "severity": "error",
+    "cause": "Invalid capability name."
+  },
+  {
+    "id": "tool-invalid-name",
+    "scope": "tool",
+    "required": [
+      {
+        "name": "ext..broken",
+        "version": 1
+      }
+    ],
+    "expected": "invalid-capability-name",
+    "target": "memory",
+    "field": "capability",
+    "severity": "error",
+    "cause": "Invalid capability name."
+  },
+  {
+    "id": "tool-negative-version",
+    "scope": "tool",
+    "required": [
+      {
+        "name": "morph.tool.emit",
+        "version": -1
+      }
+    ],
+    "expected": "invalid-capability-version",
+    "target": "memory",
+    "field": "capability",
+    "severity": "error",
+    "cause": "morph.tool.emit@-1"
+  },
+  {
+    "id": "tool-extension",
+    "scope": "tool",
+    "required": [
+      {
+        "name": "ext.morph.render",
+        "version": 1
+      }
+    ],
+    "expected": "unsupported-capability",
+    "target": "memory",
+    "field": "capability",
+    "severity": "error",
+    "cause": "ext.morph.render"
+  }
+]
