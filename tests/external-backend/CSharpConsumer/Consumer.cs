@@ -52,6 +52,25 @@ public static class Consumer
             return session.TryPrepare("hello", out var prepared, out diagnostic) && session.TryDraw(prepared, out diagnostic) && host.Draws == 1;
         }
     }
+    private sealed class ResourceLease : IDisposable
+    {
+        public int Releases;
+        public void Dispose() { Releases++; }
+    }
+    // GH-46 AC-6: consume a resource slot from a separate package.
+    public static bool ObserveResource(IBackend backend, Document document)
+    {
+        if (!backend.TryCreate(document, new[] { BackendCapabilities.Resource }, out var instance, out var diagnostic)) throw new InvalidOperationException(diagnostic.Code);
+        using (instance)
+        {
+            var slot = ((IBackendResources)instance).ResourcesFor("portrait");
+            var ticket = slot.Begin("portrait-id", null);
+            var lease = new ResourceLease();
+            if (slot.CompleteSuccess(ticket, lease).Outcome != BackendResourceOutcome.Applied || !ReferenceEquals(slot.Current, lease) || slot.CurrentId != "portrait-id") return false;
+            instance.Dispose();
+            return lease.Releases == 1;
+        }
+    }
     public static string Observe(IBackend backend, Document document)
     {
         if (!backend.TryCreate(document, new[] { BackendCapabilities.Render }, out var instance, out var diagnostic)) throw new InvalidOperationException(diagnostic.Code);
