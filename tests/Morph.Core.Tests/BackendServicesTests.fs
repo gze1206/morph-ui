@@ -647,3 +647,9 @@ let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
 let ``GH-46 AC-2 memory backend keeps its parameterless constructor`` () =
     let instance = Activator.CreateInstance(typeof<MemoryBackend>)
     Assert.NotNull(instance)
+
+[<Fact>]
+let ``GH-46 AC-17 tooltime has independent capability requirements`` () =
+    let requirement = typeof<ToolEnvironment>.GetProperty("Required")
+    Assert.True(not (isNull requirement), "Tooltime must accept capability requirements independently of runtime rendering.")
+    Assert.Equal(typeof<BackendCapability array>, requirement.PropertyType)
