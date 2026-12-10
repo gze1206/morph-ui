@@ -159,6 +159,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     var button = new Node { id = "button", kind = "button", layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
     var panel = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = ListModule.OfSeq(new[] { button }) };
     var inputDoc = new Document { version = 1, name = "input-fixture", viewport = new Viewport { width = 100, height = 80 }, root = panel };
+    if (CSharpConsumer.Consumer.ObserveInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("C# input consumer failed.");
+    if (FSharpConsumer.Consumer.observeInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("F# input consumer failed.");
     using var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")));
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
@@ -177,7 +179,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             for (int i = 0; i < output.Length; i++) output[i] = new BackendEvent("sentinel", "unchanged");
             var ok = input.TryDispatch(actions, output, out var count, out var result);
             var expected = testCase.GetProperty("result").GetString();
-            if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error"))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
+            if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error" || result.Field != testCase.GetProperty("field").GetString() || !result.Cause.Contains(testCase.GetProperty("cause").GetString())))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
             var expectedFocus = testCase.GetProperty("focus").ValueKind == System.Text.Json.JsonValueKind.Null ? null : testCase.GetProperty("focus").GetString();
             if (input.FocusedId != expectedFocus) throw new InvalidOperationException("Input focus differs.");
             if (!ok) { foreach (var item in output) if (item.Id != "sentinel") throw new InvalidOperationException("Failed input changed the output buffer."); }
@@ -189,7 +191,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             if (expected == "buffer-too-small")
             {
                 var retry = new BackendEvent[count];
-                if (!input.TryDispatch(actions, retry, out var written, out result) || written != 2 || retry[0].Event != "activate" || retry[1].Event != "activate" || input.FocusedId != "button") throw new InvalidOperationException("Input retry failed.");
+                if (!input.TryDispatch(actions, retry, out var written, out result) || written != count || input.FocusedId != "button") throw new InvalidOperationException("Input retry failed.");
+                foreach (var item in retry) if (item.Id != "button" || item.Event != "activate") throw new InvalidOperationException("Input retry event differs.");
             }
         }
     }

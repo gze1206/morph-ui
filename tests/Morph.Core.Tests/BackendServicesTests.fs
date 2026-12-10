@@ -1009,6 +1009,8 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
         if not ok then
             Assert.Equal(expected, diagnostic.Code)
             Assert.Equal("error", diagnostic.Severity)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
             for item in output do Assert.Equal("sentinel", item.Id)
         else
             let expectedEvents = testCase.GetProperty("events").EnumerateArray() |> Seq.toArray
@@ -1041,3 +1043,33 @@ let ``GH-46 AC-4 input kind has a named public enum`` () =
     Assert.True(kind.IsEnum, "Input kinds must have named values.")
     Assert.Contains("Pointer", Enum.GetNames(kind))
     Assert.Contains("KeyDown", Enum.GetNames(kind))
+
+[<Fact>]
+let ``GH-46 AC-4 input sink failure preserves focus and event buffer`` () =
+    let document = Morph.Core.UI.document "input-sink" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    let mutable current: IBackendInput option = None
+    let mutable blocked = false
+    let sink =
+        { new IDiagnosticSink with
+            member _.Emit(_) =
+                try current.Value.FocusedId |> ignore
+                with :? InvalidOperationException -> blocked <- true
+                failwith "sink failed" }
+    use instance = MemoryBackend().TryCreate(document, [||], diagnosticSink = sink) |> Result.defaultWith (fun error -> failwith error.Code)
+    let input = box instance :?> IBackendInput
+    current <- Some input
+    let mutable count = 0
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    let output = Array.create 1 (BackendEvent("sentinel", "unchanged"))
+    let hit = [| BackendInput.Pointer(1., 1.) |]
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(hit), Span<BackendEvent>(output), &count, &diagnostic))
+    let previousFocus = input.FocusedId
+    output[0] <- BackendEvent("sentinel", "unchanged")
+    let unsupported = [| BackendInput.Pointer(99., 79.); BackendInput.KeyDown("Escape") |]
+    Assert.False(input.TryDispatch(ReadOnlySpan<BackendInput>(unsupported), Span<BackendEvent>(output), &count, &diagnostic))
+    Assert.Equal("unsupported-key", diagnostic.Code)
+    Assert.Contains("sink failed", diagnostic.Cause)
+    Assert.True(blocked)
+    Assert.Equal(previousFocus, input.FocusedId)
+    Assert.Equal("sentinel", output[0].Id)
+    Assert.Equal(0, count)

@@ -27,3 +27,18 @@ module Consumer =
             if isNull (box seen) || seen.Code <> diagnostic.Code then failwith "Sink did not observe failure."
             seen.Code
         | _ -> failwith "Diagnostic capability is unavailable."
+
+    // GH-46 AC-4: consume the independently implemented input capability.
+    let observeInput (backend: IBackend) (document: Morph.Core.Document) =
+        let mutable instance = Unchecked.defaultof<IBackendInstance>
+        let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+        if not (backend.TryCreate(document, [| BackendCapabilities.Pointer; BackendCapabilities.KeyboardActivate |], &instance, &diagnostic)) then failwith diagnostic.Code
+        use instance = instance
+        match instance with
+        | :? IBackendInput as input ->
+            let actions = [| BackendInput.Pointer(1., 1.); BackendInput.KeyDown("Enter") |]
+            let events = Array.zeroCreate<BackendEvent> 2
+            let mutable count = 0
+            if not (input.TryDispatch(System.ReadOnlySpan<BackendInput>(actions), System.Span<BackendEvent>(events), &count, &diagnostic)) || count <> 2 || input.FocusedId <> "button" then failwith "Input failed."
+            events[0].Event + "," + events[1].Event
+        | _ -> failwith "Input capability was not provided."

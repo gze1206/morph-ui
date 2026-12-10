@@ -44,7 +44,9 @@
     "result": "buffer-too-small",
     "count": 2,
     "events": [],
-    "focus": null
+    "focus": null,
+    "field": "events",
+    "cause": "Output buffer"
   },
   {
     "id": "unsupported-key-atomic",
@@ -63,7 +65,9 @@
     "result": "unsupported-key",
     "count": 0,
     "events": [],
-    "focus": null
+    "focus": null,
+    "field": "key",
+    "cause": "Escape"
   },
   {
     "id": "miss-clears-focus",
@@ -91,6 +95,107 @@
     "result": "unsupported-input",
     "count": 0,
     "events": [],
+    "focus": null,
+    "field": "input",
+    "cause": "Unknown input"
+  },
+  {
+    "id": "focus-then-miss",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "pointer",
+        "x": 99,
+        "y": 79
+      }
+    ],
+    "capacity": 1,
+    "result": "ok",
+    "count": 1,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
     "focus": null
+  },
+  {
+    "id": "space-activation",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "kind": "key",
+        "key": " "
+      }
+    ],
+    "capacity": 2,
+    "result": "ok",
+    "count": 2,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      },
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": "button"
+  },
+  {
+    "id": "key-without-focus",
+    "actions": [
+      {
+        "kind": "key",
+        "key": "Enter"
+      }
+    ],
+    "capacity": 0,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "pointer-edge",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 50,
+        "y": 1
+      }
+    ],
+    "capacity": 0,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
+  },
+  {
+    "id": "zero-buffer",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      }
+    ],
+    "capacity": 0,
+    "result": "buffer-too-small",
+    "count": 1,
+    "events": [],
+    "focus": null,
+    "field": "events",
+    "cause": "Output buffer"
   }
 ]
