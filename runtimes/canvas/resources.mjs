@@ -48,6 +48,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null) {
     return errors.length ? diagnostic('resource-release-failed', errors.join('; ')) : undefined;
   }
   return {
+    isPending(ticket) { return run(true, () => !disposed && pending?.ticket === ticket); },
     get current() { return run(false, () => current?.resource ?? null); },
     get currentId() { return run(false, () => current?.id ?? null); },
     get currentRequestId() { return run(false, () => current?.requestId ?? null); },
@@ -126,7 +127,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null) {
       if (disposed && !busy) return;
       return run(false, () => {
         disposed = true;
-        return cleanup();
+        try { return cleanup(); } finally { diagnosticSink = null; }
       });
     },
   };

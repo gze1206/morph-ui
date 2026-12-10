@@ -6,7 +6,7 @@ const failure = (code, field, cause) => ({ ok: false, diagnostic: { code, severi
 const reportFailure = (sink, result) => {
   if (!sink) return result;
   try { sink({ ...result.diagnostic }); }
-  catch (error) { result.diagnostic.cause += `; diagnostic sink failed: ${errorCause(error)}`; }
+  catch (error) { return { ...result, diagnostic: { ...result.diagnostic, cause: `${result.diagnostic.cause}; diagnostic sink failed: ${errorCause(error)}` } }; }
   return result;
 };
 
@@ -111,6 +111,7 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
         disposed = true;
         const errors = [];
         try { const result = core.dispose(); if (result?.ok === false) errors.push(result.diagnostic.cause); } catch (error) { errors.push(errorCause(error)); }
+        diagnosticSink = null;
         try { image.destroy(); } catch (error) { errors.push(errorCause(error)); }
         try { scene.textures.remove(textureKey); } catch (error) { errors.push(errorCause(error)); }
         return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : undefined;
@@ -125,14 +126,11 @@ export function createPhaserBackend(document, options = {}) {
   try { required = captureRequirements(options?.required); }
   catch (error) { requirementError = failure('invalid-host', 'required', errorCause(error)); }
   try { sink = options?.diagnosticSink; }
-  catch (error) { return failure('invalid-host', 'diagnosticSink', errorCause(error)); }
+  catch (error) { return requirementError ?? failure('invalid-host', 'diagnosticSink', errorCause(error)); }
   if (sink != null && typeof sink !== 'function') return failure('invalid-host', 'diagnosticSink', 'Diagnostic sink must be a function.');
   const relay = sink && (diagnostic => { delivered = true; sink(diagnostic); });
   const result = requirementError || createPhaserBackendCore(document, options, relay, required);
-  if (!result.ok && sink && !delivered) {
-    try { sink({ ...result.diagnostic }); }
-    catch (error) { result.diagnostic.cause += `; diagnostic sink failed: ${errorCause(error)}`; }
-  }
+  if (!result.ok && sink && !delivered) return reportFailure(sink, result);
   return result;
 }
 

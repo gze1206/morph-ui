@@ -259,3 +259,23 @@ test('GH-46 AC-16 Phaser delivers creation errors exactly once', () => {
   assert.match(result.diagnostic.cause, /null/);
   assert.equal(calls, 1);
 });
+for (const kind of ['canvas', 'phaser']) {
+  test(`GH-46 AC-16 ${kind} preserves requirement failure when sink getter also throws`, () => {
+    const options = { get required() { throw 'requirement'; }, get diagnosticSink() { throw 'sink'; } };
+    const result = kind === 'canvas' ? createCanvasBackend(document(), options) : createPhaserBackend(document(), options);
+    assert.equal(result.diagnostic.field, 'required');
+    assert.equal(result.diagnostic.cause, 'requirement');
+  });
+  test(`GH-46 AC-16 ${kind} contains throwing font status getters`, () => {
+    const seen = [];
+    const doc = document();
+    doc.root.children.push({ id: 'caption', kind: 'label', text: 'x', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] });
+    const host = { status() { return { get status() { throw null; } }; }, measure() { throw new Error('unexpected'); }, draw() {} };
+    const instance = create(kind, doc, { text: { host, fontId: 'main' }, diagnosticSink: event => seen.push(event) }).instance;
+    const result = instance.render();
+    assert.equal(result.diagnostic.code, 'font-status-failed');
+    assert.equal(result.diagnostic.cause, 'null');
+    assert.equal(seen.length, 1);
+    instance.dispose();
+  });
+}
