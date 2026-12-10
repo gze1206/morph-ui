@@ -238,6 +238,7 @@ public sealed class Backend : IBackendWithDiagnostics
                 var value = Validate(ticket);
                 if (disposed || !ReferenceEquals(pending, value)) return BackendResourceCompletion.Ignored();
                 pending = null; value.Source.Dispose();
+                if (string.IsNullOrEmpty(cause)) cause = "Unknown resource failure.";
                 if (value.Fallback == null) return BackendResourceCompletion.Rejected(new BackendDiagnostic("resource-failed", "error", null, "resource", cause));
                 var context = "Resource failure: " + cause + "; fallback: " + value.Fallback;
                 if (owner.diagnosticSink == null) return BackendResourceCompletion.Rejected(new BackendDiagnostic("diagnostic-required", "error", null, "resource", context + "; diagnostic sink required."));

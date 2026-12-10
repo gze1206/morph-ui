@@ -339,5 +339,7 @@ type internal PublicResourceSlot(session: ResourceSession) =
             session.Begin(id, ?fallbackId = fallback) |> wrap
         member _.Cancel() = session.Cancel() |> completion
         member _.CompleteSuccess(ticket, lease) = session.Complete(unwrap ticket, ResourceSuccess lease) |> completion
-        member _.CompleteFailure(ticket, cause) = session.Complete(unwrap ticket, ResourceFailure cause) |> completion
+        member _.CompleteFailure(ticket, cause) =
+            let reason = if String.IsNullOrEmpty(cause) then "Unknown resource failure." else cause
+            session.Complete(unwrap ticket, ResourceFailure reason) |> completion
         member _.CompleteCancelled(ticket) = session.Complete(unwrap ticket, ResourceCancelled) |> completion
