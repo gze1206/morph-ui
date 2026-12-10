@@ -7,6 +7,7 @@ const failure = (code, field, cause, nodeId = null) => ({
   diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
+const valueCause = value => { try { return String(value); } catch { return 'Unprintable thrown value.'; } };
 
 function validate(document, textEnabled, imagesEnabled) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -73,7 +74,7 @@ export function createCanvasBackend(document, { context, required = [], text, im
   if (textOptions) supported.add('text');
   if (images) supported.add('image');
   for (const capability of required) {
-    if (!supported.has(capability)) return failure('unsupported-capability', 'capability', String(capability));
+    if (!supported.has(capability)) return failure('unsupported-capability', 'capability', valueCause(capability));
   }
   let active = candidate.document;
   let disposed = false;
