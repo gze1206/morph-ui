@@ -176,3 +176,14 @@ test('GH-46 AC-16 resource fallback failure identifies its node', () => {
   assert.equal(result.diagnostic.nodeId, 'portrait');
   instance.dispose();
 });
+
+test('GH-46 AC-16 resource lookup never inspects host resource properties', () => {
+  const seen = [];
+  const instance = create('canvas', document(), { images: true, diagnosticSink: diagnostic => seen.push(diagnostic) }).instance;
+  const slot = instance.resourcesFor('portrait');
+  const resource = { get kind() { throw new Error('host resource inspected'); } };
+  assert.equal(slot.complete(slot.begin('portrait'), { kind: 'success', lease: { resource, release() {} } }).kind, 'applied');
+  assert.equal(slot.current, resource);
+  assert.deepEqual(seen, []);
+  instance.dispose();
+});
