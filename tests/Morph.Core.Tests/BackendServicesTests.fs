@@ -1152,3 +1152,15 @@ let ``GH-46 AC-4 internal input honors unavailable capability and rejects invali
     let coordinateError = Assert.Throws<InputFailureException>(Action(fun () -> available.ClickAt(Double.NaN, 1.) |> ignore))
     Assert.Equal("invalid-input", coordinateError.Diagnostic.Code)
     Assert.Equal(document.root.children.Head.id, available.FocusedId)
+
+[<Fact>]
+let ``GH-46 AC-12 render command exposes immutable semantic values and named factories`` () =
+    let assembly = typeof<IBackend>.Assembly
+    for name in [| "BackendRect"; "BackendImageSlice"; "BackendRenderImage"; "BackendRenderText"; "BackendRenderCommand" |] do
+        let item = assembly.GetType("Morph.Core.Backend." + name)
+        Assert.True(not (isNull item), name + " must exist.")
+        Assert.True(item.IsValueType, name + " must be a value type.")
+        Assert.NotNull(item.GetMethod("Create"))
+        Assert.Empty(item.GetConstructors())
+        for field in item.GetFields() do Assert.True(field.IsInitOnly, field.Name + " must be immutable.")
+        for property in item.GetProperties() do Assert.False(property.CanWrite, property.Name + " must be immutable.")
