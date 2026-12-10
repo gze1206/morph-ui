@@ -707,3 +707,12 @@ let ``GH-46 AC-16 font fallback without diagnostic sink is rejected`` () =
     | Error diagnostic -> Assert.Equal("diagnostic-required", diagnostic.Code); Assert.Equal("font", diagnostic.Field)
     | Ok _ -> failwith "A fallback warning must not be silently lost."
     Assert.Empty(host.Measurements)
+
+[<Fact>]
+let ``GH-46 AC-16 resource fallback without diagnostic sink is rejected`` () =
+    use resources = new ResourceSession(CallbackGate())
+    let ticket = resources.Begin("primary", fallbackId = "fallback")
+    match resources.Complete(ticket, ResourceFailure "missing") with
+    | ResourceRejected diagnostic -> Assert.Equal("diagnostic-required", diagnostic.Code); Assert.Equal("resource", diagnostic.Field)
+    | _ -> failwith "Resource fallback must not start without an observable warning."
+    Assert.Null(resources.CurrentId)
