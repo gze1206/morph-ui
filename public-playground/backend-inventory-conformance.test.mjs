@@ -65,7 +65,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   // GH-46 AC-6: replay shared ownership cases through public resource slots in Chromium.
   const resourceFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-resource-lifecycle.json', import.meta.url), 'utf8'));
   const diagnosticFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-diagnostics.json', import.meta.url), 'utf8'));
-  const resourceChecks = await page.evaluate(async scenarios => {
+  const resourceChecks = await page.evaluate(async ({ scenarios, diagnostics }) => {
     const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
     const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
     const scene = window.game.scene.scenes[0];
@@ -115,10 +115,57 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
       checks.push({kind,scenario:'missing-image',code:imageResult.diagnostic?.code,field:imageResult.diagnostic?.field,nodeId:imageResult.diagnostic?.nodeId});
       imageBackend.instance.dispose();
     }
+    for (const kind of ['canvas','phaser']) for (const [index,item] of diagnostics.entries()) {
+      const surface=document.createElement('canvas'); surface.width=10; surface.height=10;
+      const documentValue=doc(); if (item.operation==='create') documentValue.version=item.documentVersion;
+      const emitted=[]; let measured=0;
+      const sink=item.sink==='none' ? undefined : diagnostic=>{
+        emitted.push({...diagnostic});
+        if (item.sink==='throw' || item.sink==='throw-first' || (item.sink==='throw-second' && emitted.length===2)) throw new Error('sink failed');
+      };
+      const host={status:id=>id===item.primaryId ? {status:'failed',cause:item.primaryCause} : 'ready',measure(){measured++;return {width:1,height:1};},draw(){}};
+      const options={diagnosticSink:sink,required:[]};
+      if (item.operation==='font-fallback') { options.text={host,fontId:item.primaryId}; options.required=[{name:'morph.text',version:1}]; }
+      if (item.operation==='resource-fallback') options.required=[{name:'morph.resource',version:1}];
+      const made=kind==='canvas' ? createCanvasBackend(documentValue,{...options,context:surface.getContext('2d')}) : createPhaserBackend(documentValue,{...options,scene,surface,textureKey:`diagnostic-${index}`});
+      let result=made;
+      if (item.operation==='font-fallback') result=made.instance.createTextSession(host,{fontId:item.primaryId,scale:1,wrapWidth:10},item.fallbackId).tryPrepare(item.text);
+      if (item.operation==='resource-fallback') {
+        const slot=made.instance.resourcesFor('fixture'), ticket=slot.begin(item.primaryId,item.fallbackId);
+        if (item.stale) slot.begin('new');
+        result=slot.completeFailure(ticket,item.primaryCause);
+      }
+      const code=result.ok===true ? 'ok' : ['retry','ignored'].includes(result.kind) ? result.kind : result.diagnostic?.code;
+      checks.push({scenario:'diagnostic',kind,id:item.id,code,diagnostic:result.diagnostic ?? null,emitted,measured,started:Number(result.kind==='retry')});
+      if (made.ok) made.instance.dispose();
+    }
     return checks;
-  }, resourceFixture);
+  }, {scenarios:resourceFixture,diagnostics:diagnosticFixture});
   assert.equal(resourceChecks.filter(item => item.scenario === 'diagnostic').length, diagnosticFixture.length * 2, 'both backends must replay diagnostic fixture');
   for (const check of resourceChecks) {
+    if (check.scenario === 'diagnostic') {
+      const item=diagnosticFixture.find(value=>value.id===check.id);
+      assert.equal(check.code,item.expectedCode,`${check.kind}: ${item.id}`);
+      if (item.emittedCodes) {
+        assert.deepEqual(check.emitted.map(value=>value.code),item.emittedCodes);
+        for (const event of check.emitted) {
+          assert.equal(event.severity,'warning');
+          assert.equal(event.field,item.operation==='font-fallback' ? 'font' : 'resource');
+          assert.equal(event.cause,event.code==='font-unavailable' ? item.primaryCause : item.fallbackId);
+        }
+      } else assert.equal(check.emitted.length,item.emitted);
+      if (item.measured !== undefined) assert.equal(check.measured,item.measured);
+      if (item.started !== undefined) assert.equal(check.started,item.started);
+      if (check.diagnostic) {
+        assert.equal(check.diagnostic.severity,'error');
+        assert.equal(check.diagnostic.field,item.field ?? (item.operation==='font-fallback' ? 'font' : 'resource'));
+        if (item.cause) assert.ok(check.diagnostic.cause.includes(item.cause));
+        if (['diagnostic-required','diagnostic-sink-failed'].includes(item.expectedCode)) {
+          assert.ok(check.diagnostic.cause.includes(item.primaryCause)); assert.ok(check.diagnostic.cause.includes(item.fallbackId));
+        }
+      }
+      continue;
+    }
     if (check.scenario === 'missing-image') { assert.equal(check.code,'resource-invalid'); assert.equal(check.field,'image'); assert.equal(check.nodeId,'root'); continue; }
     if (check.scenario === 'fallback') { assert.equal(check.foreign,true); assert.equal(check.code,'diagnostic-required'); assert.equal(check.aggregate,true); assert.equal(check.callbacks,1); assert.equal(check.aborted,true); continue; }
     for (const step of check.steps) {
