@@ -54,11 +54,13 @@ public sealed class InputBackend : IBackend
         }
         private static bool Finite(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
         private void Check() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) throw new ObjectDisposedException("InputInstance"); }
+        public bool Supports(BackendCapability capability) { Check(); return capability.Version == 1 && (capability.Name == BackendCapabilities.Pointer.Name || capability.Name == BackendCapabilities.KeyboardActivate.Name); }
+        public bool SupportsKey(string key) { Check(); return key == "Enter" || key == " "; }
         public string FocusedId { get { Check(); return focus; } }
         private bool Step(BackendInput input, ref string nextFocus, out BackendEvent value, out BackendDiagnostic error)
         {
             value = default; error = null;
-            if (input.Kind == BackendInputKind.Pointer)
+            if (input.Kind == BackendInputKind.PointerClick)
             {
                 if (!Finite(input.X) || !Finite(input.Y)) { error = Error("invalid-input", "pointer", "Pointer coordinates must be finite."); return false; }
                 bool hit = input.X >= geometry.X && input.X < geometry.X + geometry.Width && input.Y >= geometry.Y && input.Y < geometry.Y + geometry.Height && input.X >= 0 && input.X < geometry.ViewWidth && input.Y >= 0 && input.Y < geometry.ViewHeight;
@@ -68,7 +70,7 @@ public sealed class InputBackend : IBackend
             }
             if (input.Kind == BackendInputKind.KeyDown)
             {
-                if (input.Key != "Enter" && input.Key != " ") { error = Error("unsupported-key", "key", input.Key ?? "<null>"); return false; }
+                if (input.Key != "Enter" && input.Key != " ") { error = Error("unsupported-key", "key", "Unsupported key."); return false; }
                 if (nextFocus == geometry.ButtonId) { value = new BackendEvent(geometry.ButtonId, geometry.Action); return true; }
                 return false;
             }

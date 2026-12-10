@@ -36,7 +36,7 @@ module Consumer =
         use instance = instance
         match instance with
         | :? IBackendInput as input ->
-            let actions = [| BackendInput.Pointer(1., 1.); BackendInput.KeyDown("Enter") |]
+            let actions = [| BackendInput.PointerClick(1., 1.); BackendInput.KeyDown("Enter") |]
             let events = Array.zeroCreate<BackendEvent> 2
             let mutable count = 0
             if not (input.TryDispatch(System.ReadOnlySpan<BackendInput>(actions), System.Span<BackendEvent>(events), &count, &diagnostic)) || count <> 2 || input.FocusedId <> "button" then failwith "Input failed."

@@ -17,7 +17,7 @@ public static class Consumer
         using (instance)
         {
             if (!(instance is IBackendInput input)) throw new InvalidOperationException("Input capability was not provided.");
-            var actions = new[] { BackendInput.Pointer(1, 1), BackendInput.KeyDown("Enter") };
+            var actions = new[] { BackendInput.PointerClick(1, 1), BackendInput.KeyDown("Enter") };
             var events = new BackendEvent[2];
             if (!input.TryDispatch(actions, events, out var count, out diagnostic) || count != 2 || input.FocusedId != "button") throw new InvalidOperationException(diagnostic?.Code ?? "Input failed.");
             return events[0].Event + "," + events[1].Event;

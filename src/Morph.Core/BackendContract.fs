@@ -40,7 +40,7 @@ type BackendCapabilities private () =
             ((parts[0] = "morph" && parts.Length >= 2) || (parts[0] = "ext" && parts.Length >= 3))
             && (parts |> Array.forall validPart)
 
-/// A user action emitted by a backend. A null Id means no event.
+/// A user action emitted by a backend.
 [<Struct>]
 type BackendEvent =
     val Id: string
@@ -96,7 +96,7 @@ type IBackendInstance =
 
 /// Known input kinds. The default value is not a supported input.
 type BackendInputKind =
-    | Pointer = 1
+    | PointerClick = 1
     | KeyDown = 2
 
 /// An input item in document coordinates, or a keyboard key.
@@ -107,7 +107,7 @@ type BackendInput =
     val Y: float
     val Key: string
     private new(kind, x, y, key) = { Kind = kind; X = x; Y = y; Key = key }
-    static member Pointer(x, y) = BackendInput(BackendInputKind.Pointer, x, y, null)
+    static member PointerClick(x, y) = BackendInput(BackendInputKind.PointerClick, x, y, null)
     static member KeyDown(key) = BackendInput(BackendInputKind.KeyDown, 0., 0., key)
 
 /// Optional input capability, negotiated at creation. Input and output buffers are
@@ -117,6 +117,9 @@ type BackendInput =
 /// Other failures set count to zero and likewise leave the buffer and focus unchanged.
 type IBackendInput =
     /// The focused node ID, or null when nothing is focused.
+    abstract Supports: BackendCapability -> bool
+    /// Reports whether the given key is accepted for keyboard activation.
+    abstract SupportsKey: string -> bool
     abstract FocusedId: string with get
     abstract TryDispatch: ReadOnlySpan<BackendInput> * Span<BackendEvent> * outref<int> * outref<BackendDiagnostic> -> bool
 

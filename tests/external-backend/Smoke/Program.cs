@@ -172,7 +172,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             foreach (var item in testCase.GetProperty("actions").EnumerateArray())
             {
                 var kind = item.GetProperty("kind").GetString();
-                actionList.Add(kind == "pointer" ? BackendInput.Pointer(item.GetProperty("x").GetDouble(), item.GetProperty("y").GetDouble()) : kind == "key" ? BackendInput.KeyDown(item.GetProperty("key").GetString()) : default);
+                actionList.Add(kind == "pointer" ? BackendInput.PointerClick(item.GetProperty("x").GetDouble(), item.GetProperty("y").GetDouble()) : kind == "key" ? BackendInput.KeyDown(item.GetProperty("key").GetString()) : default);
             }
             var actions = actionList.ToArray();
             var output = new BackendEvent[testCase.GetProperty("capacity").GetInt32()];
@@ -202,10 +202,10 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     if (!inputBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var lifetimeInstance, out var lifetimeError)) throw new InvalidOperationException(lifetimeError.Code);
     var lifetimeInput = (IBackendInput)lifetimeInstance;
     var lifetimeEvents = new BackendEvent[1];
-    if (!lifetimeInput.TryDispatch(new[] { BackendInput.Pointer(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus setup failed.");
+    if (!lifetimeInput.TryDispatch(new[] { BackendInput.PointerClick(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus setup failed.");
     if (lifetimeInstance.TryReplace(null, out lifetimeError) || lifetimeInput.FocusedId != "button") throw new InvalidOperationException("Rejected replacement changed focus.");
     if (!lifetimeInstance.TryReplace(inputDoc, out lifetimeError) || lifetimeInput.FocusedId != null) throw new InvalidOperationException("Successful replacement did not clear focus.");
-    if (!lifetimeInput.TryDispatch(new[] { BackendInput.Pointer(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus reset failed.");
+    if (!lifetimeInput.TryDispatch(new[] { BackendInput.PointerClick(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus reset failed.");
     var wrongThreadRejected = false;
     var worker = new System.Threading.Thread(() => { try { _ = lifetimeInput.FocusedId; } catch (InvalidOperationException) { wrongThreadRejected = true; } });
     worker.Start(); worker.Join();
@@ -213,7 +213,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     lifetimeInstance.Dispose();
     try { _ = lifetimeInput.FocusedId; throw new InvalidOperationException("Disposed input remained available."); } catch (ObjectDisposedException) { }
     var untouched = new[] { new BackendEvent("sentinel", "unchanged") };
-    try { lifetimeInput.TryDispatch(new[] { BackendInput.Pointer(1, 1) }, untouched, out _, out _); throw new InvalidOperationException("Disposed input accepted a batch."); } catch (ObjectDisposedException) { }
+    try { lifetimeInput.TryDispatch(new[] { BackendInput.PointerClick(1, 1) }, untouched, out _, out _); throw new InvalidOperationException("Disposed input accepted a batch."); } catch (ObjectDisposedException) { }
     if (untouched[0].Id != "sentinel") throw new InvalidOperationException("Disposed input changed the buffer.");
     // GH-46 AC-17: the input-capable example must also honor capability negotiation.
     using var capabilityFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")));

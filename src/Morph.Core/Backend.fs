@@ -195,7 +195,7 @@ module internal InputDispatch =
     let step (frame: FrameNode array) (focus: string) (item: BackendInput) =
         let empty = Unchecked.defaultof<BackendEvent>
         let noError = Unchecked.defaultof<BackendDiagnostic>
-        if item.Kind = BackendInputKind.Pointer then
+        if item.Kind = BackendInputKind.PointerClick then
             if not (Double.IsFinite(item.X)) || not (Double.IsFinite(item.Y)) then
                 struct (focus, false, empty, BackendDiagnostic("invalid-input", "error", null, "pointer", "Pointer coordinates must be finite."))
             else
@@ -213,7 +213,7 @@ module internal InputDispatch =
                 struct ((if found then value.Id else null), found, value, noError)
         elif item.Kind = BackendInputKind.KeyDown then
             if item.Key <> "Enter" && item.Key <> " " then
-                struct (focus, false, empty, BackendDiagnostic("unsupported-key", "error", null, "key", if isNull item.Key then "<null>" else item.Key))
+                struct (focus, false, empty, BackendDiagnostic("unsupported-key", "error", null, "key", "Unsupported key."))
             else
                 let mutable i = 0
                 let mutable found = false
@@ -328,33 +328,18 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         focusedId
     member _.ClickAt(x: float, y: float) =
         check ()
-        let frame = Frame.build active indices values
-        let mutable i = frame.Length - 1
-        let mutable found = None
-        while i >= 0 && found.IsNone do
-            let node = frame[i]
-            if node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty(node.Click))
-               && x >= node.X && x < node.X + node.Width && y >= node.Y && y < node.Y + node.Height
-               && x >= node.ClipX && x < node.ClipX + node.ClipWidth && y >= node.ClipY && y < node.ClipY + node.ClipHeight then
-                found <- Some { Id = node.Id; Event = node.Click }
-            i <- i - 1
-        focusedId <- match found with Some item -> item.Id | None -> null
-        found
+        let struct (focus, emitted, value, failure) = InputDispatch.step (Frame.build active indices values) focusedId (BackendInput.PointerClick(x, y))
+        if obj.ReferenceEquals(failure, null) then focusedId <- focus
+        if emitted then Some { Id = value.Id; Event = value.Event } else None
     member _.ActivateFocused() =
         check ()
-        let frame = Frame.build active indices values
-        let mutable i = 0
-        let mutable found = None
-        while i < frame.Length && found.IsNone do
-            let node = frame[i]
-            if node.Id = focusedId && node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty(node.Click)) then
-                found <- Some { Id = node.Id; Event = node.Click }
-            i <- i + 1
-        found
-    member this.KeyDown(key: string) =
+        let struct (_, emitted, value, _) = InputDispatch.step (Frame.build active indices values) focusedId (BackendInput.KeyDown("Enter"))
+        if emitted then Some { Id = value.Id; Event = value.Event } else None
+    member _.KeyDown(key: string) =
         check ()
-        if key = "Enter" || key = " " then Handled(this.ActivateFocused())
-        else Unsupported { Code = "unsupported-key"; Severity = "warning"; NodeId = null; Field = "key"; Cause = key }
+        let struct (_, emitted, value, failure) = InputDispatch.step (Frame.build active indices values) focusedId (BackendInput.KeyDown(key))
+        if obj.ReferenceEquals(failure, null) then Handled(if emitted then Some { Id = value.Id; Event = value.Event } else None)
+        else Unsupported { Code = failure.Code; Severity = failure.Severity; NodeId = failure.NodeId; Field = failure.Field; Cause = failure.Cause }
     member _.Document =
         check ()
         Snapshot.document active
@@ -426,6 +411,12 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
     member this.Replace(document: Document) =
         match this.TryReplace(document) with Ok () -> true | Error _ -> false
     interface IBackendInput with
+        member _.Supports(capability) =
+            check ()
+            capability.Version = 1 && (capability.Name = BackendCapabilities.Pointer.Name || capability.Name = BackendCapabilities.KeyboardActivate.Name)
+        member _.SupportsKey(key) =
+            check ()
+            key = "Enter" || key = " "
         member _.FocusedId =
             check ()
             focusedId

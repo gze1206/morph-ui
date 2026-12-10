@@ -67,10 +67,10 @@
     "events": [],
     "focus": null,
     "field": "key",
-    "cause": "Escape"
+    "cause": "Unsupported key."
   },
   {
-    "id": "miss-clears-focus",
+    "id": "miss-without-focus",
     "actions": [
       {
         "kind": "pointer",
