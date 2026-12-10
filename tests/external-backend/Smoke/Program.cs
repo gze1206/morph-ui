@@ -153,34 +153,6 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     }
 }
 
-// GH-46 AC-16: replay observable fallback outcomes in the independent backend.
-using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
-{
-    foreach (var testCase in fixture.RootElement.EnumerateArray())
-    {
-        if (testCase.GetProperty("operation").GetString() != "font-fallback") continue;
-        var mode = testCase.GetProperty("sink").GetString();
-        var observer = mode == "none" ? null : new DiagnosticObserver(false);
-        if (observer != null) observer.OnEmit = () => { if ((mode == "throw-first" && observer.Count == 1) || (mode == "throw-second" && observer.Count == 2)) throw new InvalidOperationException("sink failed"); };
-        if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var fallbackInstance, out var creationError)) throw new InvalidOperationException(creationError.Code);
-        var method = fallbackInstance.GetType().GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
-        var measured = 0;
-        var invokeArgs = new object[] { testCase.GetProperty("primaryCause").GetString(), testCase.GetProperty("fallbackId").GetString(), (Action)(() => measured++), null };
-        var ok = (bool)method.Invoke(fallbackInstance, invokeArgs);
-        fallbackInstance.Dispose();
-        var result = (BackendDiagnostic)invokeArgs[3];
-        var expected = testCase.GetProperty("expectedCode").GetString();
-        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("primaryCause").GetString()) || !result.Cause.Contains(testCase.GetProperty("fallbackId").GetString()))) || measured != testCase.GetProperty("measured").GetInt32())
-            throw new InvalidOperationException($"Font fixture failed: {testCase.GetProperty("id").GetString()}");
-        var expectedCodes = new System.Collections.Generic.List<string>();
-        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
-        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
-        if (observer != null && observer.Severities.Exists(severity => severity != "warning")) throw new InvalidOperationException("Font diagnostic severity differs.");
-        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Font diagnostic order differs.");
-    }
-}
-
 // GH-46 AC-16: replay the request-completion resource fallback contract.
 using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
 {
@@ -359,8 +331,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     var directory = AppContext.BaseDirectory;
     var profiles = new[] {
-        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true),
-        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString()),
+        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true, Text: true),
+        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString(), Text: true),
         new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(false, true), () => ConformanceDocument(true, false), false, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(true, false), () => ConformanceDocument(true, false), true, false, false, false),
@@ -369,7 +341,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     };
     var expectedCapabilities = new[] { 24, 24, 24, 24, 24, 23, 24 };
     var expectedInput = new[] { 16, 0, 16, 1, 2, 0, 0 };
-    var expectedDiagnostics = new[] { 3, 3, 0, 0, 0, 0, 0 };
+    var expectedDiagnostics = new[] { 7, 7, 0, 0, 0, 0, 0 };
     var expectedRender = new[] { 17, 17, 0, 0, 0, 0, 0 };
     var expectedRenderAccepted = new[] { 17, 1, 0, 0, 0, 0, 0 };
     var expectedRenderRejected = new[] { 0, 16, 0, 0, 0, 0, 0 };

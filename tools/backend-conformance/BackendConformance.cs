@@ -9,7 +9,7 @@ using Morph.Core.Backend;
 namespace Morph.Backend.Conformance;
 
 // Test utility, not part of the stable runtime API. The document factory must return a fresh valid document.
-public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null);
+public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null, bool Text = false);
 public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped)
 {
     public int RenderCases => RenderAccepted + RenderRejected;
@@ -48,8 +48,27 @@ public static class BackendConformance
     {
         public readonly List<BackendDiagnostic> Seen = new();
         public bool Throw;
+        public int ThrowAt;
         public Action Callback;
-        public void Emit(BackendDiagnostic diagnostic) { Seen.Add(diagnostic); Callback?.Invoke(); if (Throw) throw new InvalidOperationException("sink failed"); }
+        public void Emit(BackendDiagnostic diagnostic) { Seen.Add(diagnostic); Callback?.Invoke(); if (Throw || (ThrowAt > 0 && Seen.Count == ThrowAt)) throw new InvalidOperationException("sink failed"); }
+    }
+    private sealed class TextHost : IBackendTextHost
+    {
+        private readonly string primary, cause, fallback;
+        public int Measured, Drawn;
+        public BackendTextPolicy MeasuredPolicy, DrawnPolicy;
+        public string MeasuredText, DrawnText;
+        public BackendTextSize MeasuredSize, DrawnSize;
+        public TextHost(string primary, string cause, string fallback) { this.primary = primary; this.cause = cause; this.fallback = fallback; }
+        public BackendFontStatus FontStatus(string id, out string reason)
+        {
+            reason = id == primary ? cause : null;
+            return id == primary ? BackendFontStatus.Failed : id == fallback ? BackendFontStatus.Ready : BackendFontStatus.Pending;
+        }
+        public BackendTextSize Measure(BackendTextPolicy policy, string text)
+        { Measured++; MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = new BackendTextSize(text.Length * policy.Scale, policy.WrapWidth); return MeasuredSize; }
+        public void Draw(BackendTextPolicy policy, string text, BackendTextSize size)
+        { Drawn++; DrawnPolicy = policy; DrawnText = text; DrawnSize = size; }
     }
     private static IBackendInstance Create(BackendProfile profile, BackendCapability[] required)
     {
@@ -235,8 +254,47 @@ public static class BackendConformance
         using (var fixture = Fixture(fixtureDirectory, "backend-diagnostics.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
-            if (item.GetProperty("operation").GetString() != "create") { skipped.Add("diagnostics:" + Id(item) + ": optional text/resource contract pending"); continue; }
+            var operation = item.GetProperty("operation").GetString();
+            if (operation == "font-fallback" && profile.Text && profile.Diagnostics)
+            {
+                var mode = item.GetProperty("sink").GetString();
+                var sink = mode == "none" ? null : new DiagnosticSink { ThrowAt = mode == "throw-first" ? 1 : mode == "throw-second" ? 2 : 0 };
+                var host = new TextHost(item.GetProperty("primaryId").GetString(), item.GetProperty("primaryCause").GetString(), item.GetProperty("fallbackId").GetString());
+                var ok = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(profile.CreateDocument(), new[] { BackendCapabilities.Text }, sink, out var instance, out var error);
+                using (instance)
+                {
+                    Require(ok && instance is IBackendText && error == null, "Text capability creation failed: " + Id(item));
+                    var session = ((IBackendText)instance).CreateTextSession(host, BackendTextPolicy.Create(item.GetProperty("primaryId").GetString(), 1.5, 40), item.GetProperty("fallbackId").GetString());
+                    ok = session.TryPrepare(item.GetProperty("text").GetString(), out var prepared, out error);
+                    var expected = item.GetProperty("expectedCode").GetString();
+                    Require(ok == (expected == "ok") && host.Measured == item.GetProperty("measured").GetInt32() && (ok ? prepared != null && error == null : prepared == null && error != null && error.Code == expected && error.Field == "font" && error.Severity == "error" && error.Cause != null && error.Cause.Contains(item.GetProperty("primaryCause").GetString()) && error.Cause.Contains(item.GetProperty("fallbackId").GetString())), "Text fallback differs: " + Id(item));
+                    var expectedCodes = item.GetProperty("emittedCodes");
+                    Require((sink?.Seen.Count ?? 0) == expectedCodes.GetArrayLength(), "Text warning count differs: " + Id(item));
+                    for (var i = 0; i < expectedCodes.GetArrayLength(); i++)
+                    {
+                        var warning = sink.Seen[i];
+                        var expectedCause = i == 0 ? item.GetProperty("primaryCause").GetString() : item.GetProperty("fallbackId").GetString();
+                        Require(warning.Code == expectedCodes[i].GetString() && warning.Severity == "warning" && warning.Field == "font" && warning.Cause == expectedCause, "Text warning differs: " + Id(item));
+                    }
+                    if (ok)
+                    {
+                        Require(session.TryDraw(prepared, out error) && error == null && host.Drawn == 1 && host.MeasuredPolicy.FontId == item.GetProperty("fallbackId").GetString() && host.DrawnPolicy.FontId == host.MeasuredPolicy.FontId && host.DrawnPolicy.Scale == host.MeasuredPolicy.Scale && host.DrawnPolicy.WrapWidth == host.MeasuredPolicy.WrapWidth && host.DrawnText == host.MeasuredText && host.DrawnSize.Width == host.MeasuredSize.Width && host.DrawnSize.Height == host.MeasuredSize.Height, "Text measure and draw differ: " + Id(item));
+                        var other = ((IBackendText)instance).CreateTextSession(host, BackendTextPolicy.Create(item.GetProperty("primaryId").GetString(), 1.5, 40), item.GetProperty("fallbackId").GetString());
+                        var rejected = false;
+                        try { other.TryDraw(prepared, out _); } catch (ArgumentException) { rejected = true; }
+                        Require(rejected, "Foreign text token was accepted: " + Id(item));
+                        Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null, "Text document replacement failed: " + Id(item));
+                        rejected = false;
+                        try { session.TryDraw(prepared, out _); } catch (InvalidOperationException) { rejected = true; }
+                        Require(rejected, "Stale text token was accepted: " + Id(item));
+                    }
+                }
+                diagnostics++;
+                continue;
+            }
+            if (operation != "create") { skipped.Add("diagnostics:" + Id(item) + ": optional text/resource contract pending"); continue; }
             if (!profile.Diagnostics) { skipped.Add("diagnostics:" + Id(item) + ": not declared"); continue; }
+            {
             Require(profile.Backend is IBackendWithDiagnostics, "Declared diagnostic interface is absent.");
             var mode = item.GetProperty("sink").GetString();
             var sink = mode == "none" ? null : new DiagnosticSink { Throw = mode == "throw" };
@@ -253,6 +311,7 @@ public static class BackendConformance
             }
             finally { instance?.Dispose(); }
             diagnostics++;
+            }
         }
         if (profile.Diagnostics)
         {
