@@ -370,6 +370,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.DisposedRead), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Disposed slot allowed current access"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.SinkAfterDispose), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource sink called after disposal"),
+        (new BackendProfile(new ResourceDefectBackend(ResourceDefect.Reentrant), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Resource diagnostic reentry was accepted"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.LateLeak), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Late resource release differs"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.ForeignTicket), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Invalid resource ticket transferred ownership"),
         (new BackendProfile(new ResourceDefectBackend(ResourceDefect.WrongThread), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), "Wrong-thread resource completion transferred ownership"),
@@ -880,7 +881,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
 sealed class BogusTextToken : IBackendPreparedText { }
 
 // GH-46 AC-6, AC-11: intentionally broken adapters exercise resource conformance.
-enum ResourceDefect { DisposedRead, SinkAfterDispose, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease }
+enum ResourceDefect { DisposedRead, SinkAfterDispose, Reentrant, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease }
 sealed class ResourceDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -902,6 +903,7 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
     {
         private readonly IBackendInstance inner;
         private readonly ResourceDefect defect;
+        private readonly int ownerThread = Environment.CurrentManagedThreadId;
         private readonly IBackendDiagnosticSink sink;
         private bool disposed;
         private readonly System.Collections.Generic.Dictionary<string, IBackendResourceSlot> slots = new();
@@ -909,7 +911,11 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
         public bool Disposed => disposed;
         public IBackendDiagnosticSink Sink => sink;
         public void SetState(string key, string value) => inner.SetState(key, value);
-        public string GetState(string key) => inner.GetState(key);
+        public string GetState(string key)
+        {
+            try { return inner.GetState(key); }
+            catch (InvalidOperationException error) when (defect == ResourceDefect.Reentrant && error is not ObjectDisposedException && Environment.CurrentManagedThreadId == ownerThread) { return "incorrectly-accepted"; }
+        }
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
         public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
         public void Dispose() { disposed = true; inner.Dispose(); }
