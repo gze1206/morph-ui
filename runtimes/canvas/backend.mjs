@@ -1,5 +1,6 @@
 import { validateUil } from '../threejs/uil-loader.js';
 import { createResourceSlot } from './resources.mjs';
+import { captureRequirements, isValidCapabilityName } from './capabilities.mjs';
 
 // Experimental internal prototype. This is not a stable public API.
 const failure = (code, field, cause, nodeId = null) => ({
@@ -54,10 +55,10 @@ function snapshot(document, textEnabled, imagesEnabled) {
 
 export function createCanvasBackend(document, options = {}) {
   if (options == null) return failure('invalid-host', 'options', 'Options are required.');
-  let context, required, text, images, field = 'context';
+  let context, required, text, images, field = 'required';
   try {
-    context = options.context;
-    field = 'required'; required = options.required; if (required === undefined) required = [];
+    required = captureRequirements(options.required);
+    field = 'context'; context = options.context;
     field = 'text'; text = options.text;
     field = 'images'; images = options.images; if (images === undefined) images = false;
   } catch (error) { return failure('invalid-host', field, errorCause(error)); }
@@ -82,15 +83,9 @@ export function createCanvasBackend(document, options = {}) {
     const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate']);
     if (textOptions) supported.add('ext.morph.text');
     if (images) supported.add('ext.morph.image');
-    const validName = name => {
-      if (typeof name !== 'string' || name.length === 0 || name.length > 128) return false;
-      const parts = name.split('.');
-      if (!((parts[0] === 'morph' && parts.length >= 2) || (parts[0] === 'ext' && parts.length >= 3))) return false;
-      return parts.every(part => /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/.test(part));
-    };
     for (const capability of required) {
       const name = capability?.name;
-      if (!validName(name)) return failure('invalid-capability-name', 'capability', 'Invalid capability name.');
+      if (!isValidCapabilityName(name)) return failure('invalid-capability-name', 'capability', 'Invalid capability name.');
       const version = capability?.version;
       if (typeof version !== 'number' || !Number.isInteger(version) || version < -2147483648 || version > 2147483647) return failure('invalid-capability-version', 'capability', 'Invalid capability version.');
       if (version <= 0) return failure('invalid-capability-version', 'capability', `${name}@${version}`);

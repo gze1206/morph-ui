@@ -783,6 +783,23 @@ test('GH-46 AC-17 image capability needs a drawing operation', () => {
   assert.equal(result.diagnostic.cause, 'ext.morph.image');
 });
 
+test('GH-46 AC-17 preserves first-error order when later getters throw', () => {
+  const required = [{ name: 'morph.future', version: 1 }, { get name() { throw null; } }];
+  const result = createCanvasBackend(document(), { context: testContext(), required });
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.cause, 'morph.future');
+  const invalid = { name: 'bad', get version() { throw null; } };
+  assert.equal(createCanvasBackend(document(), { context: testContext(), required: [invalid] }).diagnostic.code, 'invalid-capability-name');
+});
+
+test('GH-46 AC-17 snapshots individual capability values before options getters', () => {
+  const requirement = { name: 'morph.render', version: 2 };
+  const options = { required: [requirement], get context() { requirement.version = 1; return testContext(); } };
+  const result = createCanvasBackend(document(), options);
+  assert.equal(result.diagnostic.code, 'unsupported-capability-version');
+  assert.equal(result.diagnostic.cause, 'morph.render@2');
+});
+
 test('GH-46 AC-17 snapshots requirements before host and document getters', () => {
   for (const source of ['context', 'text', 'document']) {
     const required = [{ name: 'morph.future', version: 1 }];

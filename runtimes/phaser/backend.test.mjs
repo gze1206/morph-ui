@@ -381,3 +381,11 @@ test('GH-46 AC-17 Phaser snapshots requirements before host and document getters
     assert.equal(result.diagnostic.cause, 'morph.future', source);
   }
 });
+
+test('GH-46 AC-17 Phaser snapshots individual versions before scene access', () => {
+  const requirement = { name: 'morph.render', version: 2 };
+  const options = { required: [requirement], get scene() { requirement.version = 1; return host().scene; } };
+  const result = createPhaserBackend(document(), options);
+  assert.equal(result.diagnostic.code, 'unsupported-capability-version');
+  assert.equal(result.diagnostic.cause, 'morph.render@2');
+});

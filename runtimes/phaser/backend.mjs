@@ -1,4 +1,5 @@
 import { createCanvasBackend } from '../canvas/backend.mjs';
+import { captureRequirements } from '../canvas/capabilities.mjs';
 
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
 const failure = (code, field, cause) => ({ ok: false, diagnostic: { code, severity: 'error', nodeId: null, field, cause } });
@@ -115,10 +116,10 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
 // Experimental entry point; the host owns the Phaser scene.
 export function createPhaserBackend(document, options = {}) {
   if (options == null) return failure('invalid-host', 'options', 'Options are required.');
-  let scene, required, text, images, surface, textureKey, field = 'scene';
+  let scene, required, text, images, surface, textureKey, field = 'required';
   try {
-    scene = options.scene;
-    field = 'required'; required = options.required; if (required === undefined) required = [];
+    required = captureRequirements(options.required);
+    field = 'scene'; scene = options.scene;
     field = 'text'; text = options.text;
     field = 'images'; images = options.images; if (images === undefined) images = false;
     field = 'surface'; surface = options.surface;
