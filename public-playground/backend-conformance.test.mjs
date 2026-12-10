@@ -74,7 +74,37 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
     instances.forEach(instance => instance.dispose());
     return { pixels, events, focus, rejected, hiddenPixels };
   }, { steps: sequence.steps, unsupported: replacement.after });
+  results.capabilities = await page.evaluate(async cases => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene=window.game.scene.scenes[0], observed=[];
+    for (const [index,item] of cases.entries()) {
+      const doc=item.documentInvalid ? null : {version:1,name:'capability',viewport:{width:64,height:48},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:64,height:48},children:[]}};
+      for (const path of ['canvas','phaser-graphics','phaser-surface']) {
+        const surface=document.createElement('canvas'); surface.width=64; surface.height=48;
+        const unavailable=item.renderAvailable===false;
+        const context=unavailable ? {} : surface.getContext('2d');
+        const renderSurface=unavailable ? {width:64,height:48,getContext:()=>context} : surface;
+        const graphicsScene=unavailable ? {add:{graphics:()=>({destroy(){}})}} : scene;
+        const result=path==='canvas' ? createCanvasBackend(doc,{context,required:item.required})
+          : path==='phaser-graphics' ? createPhaserBackend(doc,{scene:graphicsScene,required:item.required})
+          : createPhaserBackend(doc,{scene,surface:renderSurface,textureKey:`cap-${index}`,required:item.required});
+        observed.push({id:item.id,path,ok:result.ok,diagnostic:result.diagnostic ?? null});
+        if (result.ok) result.instance.dispose();
+      }
+    }
+    return observed;
+  }, capabilities);
   assert.equal(results.capabilities?.length, capabilities.length * 3, 'browser must replay every runtime capability fixture on three paths');
+  for (const [index,item] of capabilities.entries()) for (let path=0;path<3;path++) {
+    const actual=results.capabilities[index*3+path];
+    assert.equal(actual.id,item.id); assert.equal(actual.ok,item.expected==='ok',`${actual.path}: ${item.id}`);
+    if (!actual.ok) {
+      assert.equal(actual.diagnostic.code,item.expected,`${actual.path}: ${item.id}`);
+      assert.equal(actual.diagnostic.severity,item.severity); assert.equal(actual.diagnostic.field,item.field);
+      if ('cause' in item) assert.equal(actual.diagnostic.cause,item.cause);
+    }
+  }
   const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
   assert.deepEqual(results.events, [expected, expected]);
   const focusIndex = sequence.steps.findIndex(step => step.action === 'focus');
