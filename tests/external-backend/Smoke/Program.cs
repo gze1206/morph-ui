@@ -17,3 +17,24 @@ instance.Dispose();
 instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }
 Console.WriteLine("External C# backend and F#/C# consumers passed.");
+
+// GH-46 AC-17: replay the same language-neutral capability cases as the memory backend.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        var requiredJson = testCase.GetProperty("required");
+        BackendCapability[] required = null;
+        if (requiredJson.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            var list = new System.Collections.Generic.List<BackendCapability>();
+            foreach (var value in requiredJson.EnumerateArray()) list.Add(new BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()));
+            required = list.ToArray();
+        }
+        var expected = testCase.GetProperty("expected").GetString();
+        var ok = backend.TryCreate(doc, required, out var candidate, out var result);
+        candidate?.Dispose();
+        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "capability")))
+            throw new InvalidOperationException($"{testCase.GetProperty("id").GetString()}: expected {expected}, got {(ok ? "ok" : result.Code)}");
+    }
+}

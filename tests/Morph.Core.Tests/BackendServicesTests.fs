@@ -614,3 +614,24 @@ let ``GH-46 AC-17 capability requirements have a versioned value type`` () =
     let requirement = typeof<IBackend>.GetMethod("TryCreate").GetParameters().[1].ParameterType
     Assert.Equal(contract.MakeArrayType(), requirement)
 
+
+[<Fact>]
+let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
+    let path = IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(path))
+    let document = Morph.Core.UI.document "fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = MemoryBackend()
+    for testCase in fixture.RootElement.EnumerateArray() do
+        let id = testCase.GetProperty("id").GetString()
+        let requiredJson = testCase.GetProperty("required")
+        let required =
+            if requiredJson.ValueKind = System.Text.Json.JsonValueKind.Null then null
+            else [| for value in requiredJson.EnumerateArray() -> BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()) |]
+        let expected = testCase.GetProperty("expected").GetString()
+        match backend.TryCreate(document, required) with
+        | Ok instance ->
+            (instance :> IDisposable).Dispose()
+            Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
+        | Error diagnostic ->
+            Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
+            Assert.Equal("capability", diagnostic.Field)

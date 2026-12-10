@@ -24,4 +24,5 @@
     <ProjectReference Include="..\..\src\Morph.Core\Morph.Core.fsproj" />
   </ItemGroup>
 
+  <ItemGroup><None Include="../fixtures/backend-capabilities.json" Link="backend-capabilities.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

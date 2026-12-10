@@ -1,0 +1,8 @@
+[
+  {"id":"empty","required":[],"expected":"ok"},
+  {"id":"null-list","required":null,"expected":"invalid-capabilities"},
+  {"id":"render-v1","required":[{"name":"morph.render","version":1}],"expected":"ok"},
+  {"id":"future-version","required":[{"name":"morph.render","version":2}],"expected":"unsupported-capability-version"},
+  {"id":"unknown-standard","required":[{"name":"morph.future","version":1}],"expected":"unsupported-capability"},
+  {"id":"unknown-extension","required":[{"name":"ext.example.sparkle","version":1}],"expected":"unsupported-capability"}
+]
