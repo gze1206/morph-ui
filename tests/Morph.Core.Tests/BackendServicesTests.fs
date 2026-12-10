@@ -1034,3 +1034,10 @@ let ``GH-46 AC-4 input failures reach negotiated diagnostic sink`` () =
     Assert.Equal("unsupported-key", diagnostic.Code)
     Assert.Single(seen) |> ignore
     Assert.Equal(diagnostic.Code, seen[0].Code)
+
+[<Fact>]
+let ``GH-46 AC-4 input kind has a named public enum`` () =
+    let kind = typeof<BackendInput>.GetProperty("Kind").PropertyType
+    Assert.True(kind.IsEnum, "Input kinds must have named values.")
+    Assert.Contains("Pointer", Enum.GetNames(kind))
+    Assert.Contains("KeyDown", Enum.GetNames(kind))
