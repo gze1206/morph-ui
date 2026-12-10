@@ -198,8 +198,9 @@ test('GH-46 AC-16 resource lookup never inspects host resource properties', () =
   const instance = create('canvas', document(), { images: true, diagnosticSink: diagnostic => seen.push(diagnostic) }).instance;
   const slot = instance.resourcesFor('portrait');
   const resource = { get kind() { throw new Error('host resource inspected'); } };
-  assert.equal(slot.complete(slot.begin('portrait'), { kind: 'success', lease: { resource, release() {} } }).kind, 'applied');
-  assert.equal(slot.current, resource);
+  const borrowed = { resource, release() {} };
+  assert.equal(slot.complete(slot.begin('portrait'), { kind: 'success', lease: borrowed }).kind, 'applied');
+  assert.equal(slot.current, borrowed);
   assert.deepEqual(seen, []);
   instance.dispose();
 });

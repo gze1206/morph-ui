@@ -264,7 +264,7 @@ test('GH-46 AC-10 Phaser surface owns image leases and guards resource callbacks
   const scene = { textures: { exists: () => false, addCanvas: () => ({ refresh() {} }), remove() {} }, make: { image: () => image }, add: { existing() {} } };
   const source = document();
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 1, y: 2, width: 20, height: 20 }, style: { image: 'sprite', imageSlice: [1, 1, 1, 1] }, children: [] }];
-  const created = createPhaserBackend(source, { scene, surface, textureKey: 'image', images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const created = createPhaserBackend(source, { scene, surface, textureKey: 'image', images: true, required: [{ name: 'morph.resource', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   assert.equal(instance.render().diagnostic.code, 'resource-pending');
@@ -361,10 +361,10 @@ test('GH-46 AC-17 Phaser surface requires image drawing before allocating textur
   delete context.drawImage;
   const surface = { width: 100, height: 80, getContext: () => context };
   const scene = { textures: { exists() { created++; }, addCanvas() { created++; }, remove() {} }, make: { image() {} }, add: { existing() {} } };
-  const result = createPhaserBackend(document(), { scene, surface, textureKey: 'image', images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const result = createPhaserBackend(document(), { scene, surface, textureKey: 'image', images: true, required: [{ name: 'morph.resource', version: 1 }] });
   assert.equal(result.ok, false);
-  assert.equal(result.diagnostic.code, 'unsupported-capability');
-  assert.equal(result.diagnostic.cause, 'ext.morph.image');
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(result.diagnostic.field, 'context');
   assert.equal(created, 0);
 });
 

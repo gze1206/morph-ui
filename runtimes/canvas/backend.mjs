@@ -98,9 +98,8 @@ function createCanvasBackendCore(document, options, sink, required) {
   try {
     if (required === null) return failure('invalid-capabilities', 'capability', 'Required capabilities are null.');
     if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
-    const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate']);
+    const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate', 'morph.resource']);
     if (textOptions) supported.add('morph.text');
-    if (images) supported.add('ext.morph.image');
     for (const capability of required) {
       const name = capability?.name;
       if (!isValidCapabilityName(name)) return failure('invalid-capability-name', 'capability', 'Invalid capability name.');
@@ -115,7 +114,7 @@ function createCanvasBackendCore(document, options, sink, required) {
     if (['save', 'restore', 'clearRect', 'beginPath', 'rect', 'clip', 'fillRect'].some(name => typeof context[name] !== 'function')) {
       return failure('unsupported-capability', 'capability', 'morph.render');
     }
-    if (images && typeof context.drawImage !== 'function') return failure('unsupported-capability', 'capability', 'ext.morph.image');
+    if (images && typeof context.drawImage !== 'function') return failure('invalid-host', 'context', 'Image drawing requires drawImage.');
   } catch (error) { return failure('invalid-host', 'context', errorCause(error)); }
   let active = candidate.document;
   let disposed = false;
@@ -142,12 +141,17 @@ function createCanvasBackendCore(document, options, sink, required) {
     } finally { busy = false; }
   };
   const clearResources = disposeSlots => {
-    const errors = [];
+    const errors = [], causes = [];
+    let callbackFailed = false;
     for (const { slot } of resourceSlots.values()) {
       try {
         const result = disposeSlots ? slot.dispose() : slot.reset();
-        if (result?.kind === 'rejected') errors.push(result.diagnostic.cause);
-      } catch (error) { errors.push(errorCause(error)); }
+        if (result?.kind === 'rejected') { errors.push(result.diagnostic.cause); causes.push(...(result.cleanupCauses ?? [new Error(result.diagnostic.cause)])); }
+      } catch (error) { callbackFailed = true; errors.push(errorCause(error)); causes.push(error); }
+    }
+    if (callbackFailed) {
+      if (causes.length === 1) throw causes[0];
+      throw new AggregateError(causes, 'Resource cleanup failed.');
     }
     return errors.length ? failure('resource-release-failed', 'resource', errors.join('; ')) : null;
   };
@@ -294,17 +298,30 @@ function createCanvasBackendCore(document, options, sink, required) {
       if (typeof id !== 'string' || !id) throw new TypeError('A resource slot ID is required.');
       if (!resourceSlots.has(id)) {
         let currentCompletion = false;
-        const slot = createResourceSlot(sink, id, current => { currentCompletion = current; });
+        const slot = createResourceSlot(sink, id, current => { currentCompletion = current; }, action => resourceCall(true, action));
+        const tickets = new WeakSet();
+        const remember = result => {
+          if (result?.kind === 'retry') tickets.add(result.ticket);
+          if (result?.diagnostic) Object.freeze(result.diagnostic);
+          return result == null ? result : Object.freeze(result);
+        };
+        const complete = (ticket, result, strict = false) => {
+          currentCompletion = false;
+          return remember(resourceCall(true, () => {
+            if ((typeof ticket !== 'object' && typeof ticket !== 'function') || ticket === null || !tickets.has(ticket)) throw new TypeError('Ticket belongs to another slot or is invalid.');
+            return slot.complete(ticket, result, strict);
+          }, () => currentCompletion));
+        };
         const facade = {
-          get current() { return resourceCall(false, () => slot.current); },
+          get current() { return resourceCall(false, () => slot.currentLease); },
           get currentId() { return resourceCall(false, () => slot.currentId); },
           get currentRequestId() { return resourceCall(false, () => slot.currentRequestId); },
-          begin(resourceId, options) { return resourceCall(false, () => slot.begin(resourceId, options)); },
-          complete(ticket, result) {
-            currentCompletion = false;
-            return resourceCall(true, () => slot.complete(ticket, result), () => currentCompletion);
-          },
-          cancel() { return resourceCall(false, () => slot.cancel(), true); },
+          begin(resourceId, options) { return resourceCall(false, () => { const normalized = typeof options === 'string' ? { fallbackId: options } : options; const ticket = slot.begin(resourceId, normalized); tickets.add(ticket); return ticket; }); },
+          complete,
+          completeSuccess(ticket, lease) { return complete(ticket, { kind: 'success', lease }, true); },
+          completeFailure(ticket, cause) { return complete(ticket, { kind: 'failure', cause }, true); },
+          completeCancelled(ticket) { return complete(ticket, { kind: 'cancelled' }, true); },
+          cancel() { return remember(resourceCall(false, () => slot.cancel(), true)); },
         };
         resourceSlots.set(id, { slot, facade });
       }
@@ -356,12 +373,12 @@ function createCanvasBackendCore(document, options, sink, required) {
             const imageId = imageFor(item.node);
             if (!item.visible || !imageId) continue;
             const entry = resourceSlots.get(item.node.id);
-            if (!entry || entry.slot.currentRequestId !== imageId || entry.slot.current === null) {
+            const image = entry && entry.slot.currentRequestId === imageId ? entry.slot.current : null;
+            if (image === null) {
               const result = failure('resource-pending', 'image', imageId, item.node.id);
               result.diagnostic.severity = 'warning';
               throw new RenderFailure(result);
             }
-            const image = entry.slot.current;
             const slice = item.node.style?.imageSlice;
             let width, height;
             if (slice || item.node.style?.imageTint) {

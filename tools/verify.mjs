@@ -62,7 +62,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backe
 run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
 run('Canvas backend prototype', process.execPath, ['--test', 'runtimes/canvas/backend.test.mjs', 'runtimes/canvas/diagnostics.test.mjs', 'runtimes/canvas/text-contract.test.mjs']);
-run('Canvas resource ownership', process.execPath, ['--test', 'runtimes/canvas/resources.test.mjs']);
+run('Canvas resource ownership', process.execPath, ['--test', 'runtimes/canvas/resources.test.mjs', 'runtimes/canvas/resource-contract.test.mjs']);
 run('Phaser backend prototype', process.execPath, ['--test', 'runtimes/phaser/backend.test.mjs']);
 if (hasSdk) run('Cross-target UIL', process.execPath, ['--test', 'tests/gh-42-output.test.mjs']);
 else record('Cross-target UIL', 'SKIP', sdkRequired);

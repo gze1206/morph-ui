@@ -565,7 +565,7 @@ test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'main' }, bind: { image: 'artId' }, children: [] }];
   const draws = [];
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
-  const created = createCanvasBackend(source, { context, images: true, diagnosticSink() {}, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const created = createCanvasBackend(source, { context, images: true, diagnosticSink() {}, required: [{ name: 'morph.resource', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   const slot = instance.resourcesFor('art');
@@ -614,7 +614,7 @@ test('GH-46 AC-10 Canvas draws nine-slice source and destination regions', () =>
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'frame', imageSlice: [1, 1, 1, 1] }, children: [] }];
   const draws = [];
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
-  const result = createCanvasBackend(source, { context, images: true, diagnosticSink() {}, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const result = createCanvasBackend(source, { context, images: true, diagnosticSink() {}, required: [{ name: 'morph.resource', version: 1 }] });
   assert.equal(result.ok, true);
   const instance = result.instance;
   const image = { width: 4, height: 4 };
@@ -735,19 +735,19 @@ test('GH-46 AC-17 validates version shape and does not expose arbitrary values',
   }
 });
 
-test('GH-46 AC-17 text and image extension requirements follow configured services', () => {
-  for (const name of ['morph.text', 'ext.morph.image']) {
+test('GH-46 AC-17 text and resource requirements follow configured services', () => {
+  for (const name of ['morph.text']) {
     const result = createCanvasBackend(document(), { context: testContext(), required: [{ name, version: 1 }] });
     assert.equal(result.diagnostic.code, 'unsupported-capability');
     assert.equal(result.diagnostic.cause, name);
   }
   const host = { status: () => 'ready', measure: () => ({ width: 0, height: 0 }), draw() {} };
-  const created = createCanvasBackend(document(), { context: testContext(), images: true, text: { host, fontId: 'test' }, required: [{ name: 'morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
+  const created = createCanvasBackend(document(), { context: testContext(), images: true, text: { host, fontId: 'test' }, required: [{ name: 'morph.text', version: 1 }, { name: 'morph.resource', version: 1 }] });
   assert.equal(created.ok, true);
   created.instance.dispose();
-  const incompatible = createCanvasBackend(document(), { context: testContext(), images: true, required: [{ name: 'ext.morph.image', version: 2 }] });
+  const incompatible = createCanvasBackend(document(), { context: testContext(), images: true, required: [{ name: 'morph.resource', version: 2 }] });
   assert.equal(incompatible.diagnostic.code, 'unsupported-capability-version');
-  assert.equal(incompatible.diagnostic.cause, 'ext.morph.image@2');
+  assert.equal(incompatible.diagnostic.cause, 'morph.resource@2');
   assert.equal(createCanvasBackend(document(), { context: null, required: [] }).diagnostic.code, 'invalid-host');
   assert.equal(createCanvasBackend(document(), { context: testContext(), required: ['render'] }).diagnostic.code, 'invalid-capability-name');
 });
@@ -774,13 +774,13 @@ test('GH-46 AC-17 context accessors cannot alter required capability evaluation'
   assert.equal(result.diagnostic.cause, 'morph.future');
 });
 
-test('GH-46 AC-17 image capability needs a drawing operation', () => {
+test('GH-46 AC-17 configured image drawing needs a drawing operation', () => {
   const context = testContext();
   delete context.drawImage;
-  const result = createCanvasBackend(document(), { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const result = createCanvasBackend(document(), { context, images: true, required: [{ name: 'morph.resource', version: 1 }] });
   assert.equal(result.ok, false);
-  assert.equal(result.diagnostic.code, 'unsupported-capability');
-  assert.equal(result.diagnostic.cause, 'ext.morph.image');
+  assert.equal(result.diagnostic.code, 'invalid-host');
+  assert.equal(result.diagnostic.field, 'context');
 });
 
 test('GH-46 AC-17 preserves first-error order when later getters throw', () => {

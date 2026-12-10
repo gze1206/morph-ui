@@ -162,7 +162,7 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
     const doc = { version: 1, name: 'image', viewport: { width: 100, height: 80 }, root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [
       { id: 'art', kind: 'icon', icon: 'fallback', layout: { x: 10, y: 10, width: 30, height: 20 }, style: { image: 'sprite', imageSlice: [1, 1, 1, 1], imageTint: '#8080ffff' }, children: [] },
     ] } };
-    const created = createPhaserBackend(doc, { scene, surface, textureKey: 'image-test', images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+    const created = createPhaserBackend(doc, { scene, surface, textureKey: 'image-test', images: true, required: [{ name: 'morph.resource', version: 1 }] });
     if (!created.ok) return { creation: created };
     const instance = created.instance;
     const pending = instance.render();

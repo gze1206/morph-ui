@@ -47,12 +47,12 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
       measure(policy, value) { const c = surface.getContext('2d'); c.font = `${policy.fontSize}px sans-serif`; return { width: c.measureText(value).width, height: policy.fontSize }; },
       draw(policy, value, size, box, ctx, style) { log.push({ value, box: { ...box } }); ctx.font = `${policy.fontSize}px sans-serif`; ctx.textBaseline = 'top'; ctx.fillStyle = style.color; ctx.fillText(value, box.x, box.y, policy.wrapWidth); },
     }, fontId: 'sans-serif' });
-    const canvas = createCanvasBackend(doc, { context: document.querySelector('#canvas').getContext('2d'), images: true, diagnosticSink() {}, text: text(logs[0]), required: [{ name: 'ext.morph.image', version: 1 }, { name: 'morph.text', version: 1 }] });
+    const canvas = createCanvasBackend(doc, { context: document.querySelector('#canvas').getContext('2d'), images: true, diagnosticSink() {}, text: text(logs[0]), required: [{ name: 'morph.resource', version: 1 }, { name: 'morph.text', version: 1 }] });
     if (!canvas.ok) throw new Error(JSON.stringify(canvas.diagnostic));
     window.canvasInstance = canvas.instance;
     window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 1280, height: 720, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
       try {
-        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'inventory-fixture', images: true, diagnosticSink() {}, text: text(logs[1]), required: [{ name: 'ext.morph.image', version: 1 }, { name: 'morph.text', version: 1 }] });
+        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'inventory-fixture', images: true, diagnosticSink() {}, text: text(logs[1]), required: [{ name: 'morph.resource', version: 1 }, { name: 'morph.text', version: 1 }] });
         if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
         window.phaserInstance = result.instance; window.ready = true;
       } catch (error) { try { window.failure = String(error?.stack ?? error); } catch { window.failure = 'Unprintable error'; } }
@@ -60,6 +60,61 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   }, inventory);
   await page.waitForFunction(() => window.ready || window.failure, null, { timeout: 15000 });
   assert.equal(await page.evaluate(() => window.failure), undefined);
+  // GH-46 AC-6: replay shared ownership cases through public resource slots in Chromium.
+  const resourceFixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-resource-lifecycle.json', import.meta.url), 'utf8'));
+  const resourceChecks = await page.evaluate(async scenarios => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene = window.game.scene.scenes[0];
+    const doc = () => ({version:1,name:'resource',viewport:{width:10,height:10},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:10,height:10},children:[]}});
+    const checks = [];
+    for (const kind of ['canvas','phaser']) for (const scenario of scenarios) {
+      const surface=document.createElement('canvas'); surface.width=10; surface.height=10;
+      const opts={required:[{name:'morph.resource',version:1}]};
+      const made=kind === 'canvas' ? createCanvasBackend(doc(),{...opts,context:surface.getContext('2d')}) : createPhaserBackend(doc(),{...opts,scene,surface,textureKey:`contract-${scenario.id}`});
+      if (!made.ok) throw new Error(JSON.stringify(made.diagnostic));
+      const instance=made.instance, slot=instance.resourcesFor('slot'), tickets=new Map(), leases=new Map(), notifications=new Map(), steps=[];
+      for (const step of scenario.steps) {
+        if (step.lease && !leases.has(step.lease)) leases.set(step.lease,{releases:0,release(){this.releases++;}});
+        if (step.op === 'begin') { const ticket=slot.begin(step.resource); tickets.set(step.ticket,ticket); notifications.set(step.ticket,0); ticket.onCancel(()=>notifications.set(step.ticket,notifications.get(step.ticket)+1)); }
+        if (step.op === 'replace' && !instance.replace(doc()).ok) throw new Error('replacement failed');
+        if (step.op === 'dispose') instance.dispose();
+        let result;
+        if (step.op === 'success') result=slot.completeSuccess(tickets.get(step.ticket),leases.get(step.lease));
+        if (step.op === 'failure') result=slot.completeFailure(tickets.get(step.ticket),step.cause);
+        if (step.op === 'cancel') result=slot.cancel();
+        if (step.expected) steps.push({kind:result.kind,expected:step.expected,code:result.diagnostic?.code,expectedCode:step.code});
+        if (step.releases !== undefined) steps.push({releases:leases.get(step.lease).releases,expectedReleases:step.releases});
+        if (['replace','dispose','cancel'].includes(step.op)) steps.push({cancelled:tickets.get(step.ticket).signal.aborted,notifications:notifications.get(step.ticket)});
+      }
+      instance.dispose(); checks.push({kind,scenario:scenario.id,steps});
+    }
+    for (const kind of ['canvas','phaser']) {
+      const surface=document.createElement('canvas'); surface.width=10; surface.height=10;
+      const opts={required:[{name:'morph.resource',version:1}]};
+      const made=kind === 'canvas' ? createCanvasBackend(doc(),{...opts,context:surface.getContext('2d')}) : createPhaserBackend(doc(),{...opts,scene,surface,textureKey:'fallback-contract'});
+      const instance=made.instance, slot=instance.resourcesFor('slot'), other=instance.resourcesFor('other'), ticket=slot.begin('primary','fallback');
+      let foreign=false; try { other.completeSuccess(ticket,{release(){}}); } catch (error) { foreign=error instanceof TypeError && /ticket/i.test(error.message); }
+      const fallback=slot.completeFailure(ticket,'missing');
+      const active={release(){throw new Error('release failure');}};
+      slot.completeSuccess(slot.begin('active'),active);
+      const pending=slot.begin('pending'); let callbacks=0;
+      pending.onCancel(()=>{callbacks++; throw new Error('cancel failure');});
+      let aggregate=false;
+      try { instance.replace(doc()); } catch (error) { aggregate=error instanceof AggregateError && error.errors.some(item=>item?.message==='cancel failure') && error.errors.some(item=>item?.message==='release failure'); }
+      checks.push({kind,scenario:'fallback',foreign,code:fallback.diagnostic?.code,aggregate,callbacks,aborted:pending.signal.aborted}); instance.dispose();
+    }
+    return checks;
+  }, resourceFixture);
+  for (const check of resourceChecks) {
+    if (check.scenario === 'fallback') { assert.equal(check.foreign,true); assert.equal(check.code,'diagnostic-required'); assert.equal(check.aggregate,true); assert.equal(check.callbacks,1); assert.equal(check.aborted,true); continue; }
+    for (const step of check.steps) {
+      if (step.expected) assert.equal(step.kind.toLowerCase(),step.expected.toLowerCase(),`${check.kind}: ${check.scenario}`);
+      if (step.expectedCode) assert.equal(step.code,step.expectedCode);
+      if (step.expectedReleases !== undefined) assert.equal(step.releases,step.expectedReleases);
+      if (step.cancelled !== undefined) { assert.equal(step.cancelled,true); assert.equal(step.notifications,1); }
+    }
+  }
   const observed = await page.evaluate(async ({ inventory, inventorySteps, replacement, replacementSteps }) => {
     const instances = [window.canvasInstance, window.phaserInstance];
     const imageFiles = { '../games/assets/ui/panel-frame-small.png': '/assets/frame.png', '../games/assets/items/sword.png': '/assets/sword.png', 'ui/button.png': '/assets/button.png', 'ui/health-bar.png': '/assets/health.png' };
