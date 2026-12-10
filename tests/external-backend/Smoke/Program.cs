@@ -40,6 +40,17 @@ foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
         throw new InvalidOperationException("Resource negotiation failed: " + resourceError?.Code);
     using (resourceInstance) if (resourceInstance is not IBackendResources) throw new InvalidOperationException("Negotiated resource interface is absent.");
 }
+// GH-46 AC-6, AC-7: an absent host failure cause still produces an actionable diagnostic.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+{
+    if (!candidate.TryCreate(doc, new[] { BackendCapabilities.Resource }, out var resourceInstance, out var resourceError)) throw new InvalidOperationException(resourceError?.Code);
+    using (resourceInstance)
+    {
+        var slot = ((IBackendResources)resourceInstance).ResourcesFor("missing");
+        var result = slot.CompleteFailure(slot.Begin("missing-id", null), null);
+        if (result.Outcome != BackendResourceOutcome.Rejected || result.Diagnostic?.Code != "resource-failed" || string.IsNullOrEmpty(result.Diagnostic.Cause)) throw new InvalidOperationException("Resource failure cause was lost.");
+    }
+}
 // GH-46 AC-5: a null host failure cause still requires an observed fallback.
 foreach (var candidate in new IBackendWithDiagnostics[] { new InMemoryBackend(), diagnosticBackend })
 {
