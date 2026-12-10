@@ -431,7 +431,7 @@ public static class BackendConformance
                 Require(lateSuccess.Outcome == BackendResourceOutcome.Ignored && lateLease.Releases == 1 && lateSink.Seen.Count == 0, "Late resource success after disposal differs.");
             }
         }
-        if (profile.Resource) VerifyResourceCallbacks(profile);
+        if (profile.Resource) { VerifyResourceCallbacks(profile); VerifySameSlotCleanupFailures(profile); }
         if (profile.Diagnostics)
         {
             var diagnosticBackend = (IBackendWithDiagnostics)profile.Backend;
@@ -599,6 +599,36 @@ public static class BackendConformance
             try { instance.GetState("closed"); } catch (ObjectDisposedException) { closed = true; }
             var late = new Lease();
             Require(failed && closed && cancelBlocked && releaseBlocked && pending.Cancellation.IsCancellationRequested && lease.Releases == 1 && pendingSlot.CompleteSuccess(pending, late).Outcome == BackendResourceOutcome.Ignored && late.Releases == 1, "Resource disposal callback failure differs.");
+            instance.Dispose();
+        }
+    }
+    private static void VerifySameSlotCleanupFailures(BackendProfile profile)
+    {
+        foreach (var dispose in new[] { false, true })
+        {
+            var instance = Create(profile, new[] { BackendCapabilities.Resource });
+            var slot = ((IBackendResources)instance).ResourcesFor("same-slot");
+            var releaseBlocked = false;
+            var lease = new Lease { Throw = true, Callback = () => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { releaseBlocked = true; } } };
+            Require(slot.CompleteSuccess(slot.Begin("active", null), lease).Outcome == BackendResourceOutcome.Applied, "Same-slot cleanup setup failed.");
+            var pending = slot.Begin("pending", null);
+            var cancelBlocked = false;
+            using var registration = pending.Cancellation.Register(() => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { cancelBlocked = true; } throw new InvalidOperationException("cancel callback failed"); });
+            var before = new RenderSink(); instance.SubmitFrame(before);
+            var nextDocument = profile.CreateDocument(); nextDocument.root.id += "-next";
+            var failed = false;
+            try { if (dispose) instance.Dispose(); else instance.TryReplace(nextDocument, out _); }
+            catch (AggregateException error)
+            {
+                var causes = error.Flatten().InnerExceptions;
+                failed = causes.Any(e => e.Message.Contains("cancel callback failed")) && causes.Any(e => e.Message.Contains("lease callback failed"));
+            }
+            Require(failed && cancelBlocked && releaseBlocked && pending.Cancellation.IsCancellationRequested && lease.Releases == 1, "Same-slot cleanup lost a callback failure.");
+            if (!dispose)
+            {
+                var after = new RenderSink(); instance.SubmitFrame(after);
+                Require(before.Commands.Length > 0 && after.Commands.Length > 0 && before.Commands[0].NodeId == after.Commands[0].NodeId, "Failed cleanup committed the replacement.");
+            }
             instance.Dispose();
         }
     }
