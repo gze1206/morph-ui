@@ -88,5 +88,11 @@
       }
     ],
     "expected": "invalid-capability-version"
+  },
+  {
+    "id": "missing-base-render",
+    "renderAvailable": false,
+    "required": [],
+    "expected": "unsupported-capability"
   }
 ]

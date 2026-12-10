@@ -32,7 +32,14 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             required = list.ToArray();
         }
         var expected = testCase.GetProperty("expected").GetString();
-        var ok = backend.TryCreate(doc, required, out var candidate, out var result);
+        var selectedBackend = backend;
+        if (testCase.TryGetProperty("renderAvailable", out var renderProperty))
+        {
+            var constructor = typeof(ExternalBackend.Backend).GetConstructor(new[] { typeof(bool) });
+            if (constructor == null) throw new InvalidOperationException("External backend must support testing missing base render.");
+            selectedBackend = (IBackend)constructor.Invoke(new object[] { renderProperty.GetBoolean() });
+        }
+        var ok = selectedBackend.TryCreate(doc, required, out var candidate, out var result);
         candidate?.Dispose();
         if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "capability")))
             throw new InvalidOperationException($"{testCase.GetProperty("id").GetString()}: expected {expected}, got {(ok ? "ok" : result.Code)}");

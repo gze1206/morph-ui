@@ -628,7 +628,14 @@ let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
             if requiredJson.ValueKind = System.Text.Json.JsonValueKind.Null then null
             else [| for value in requiredJson.EnumerateArray() -> BackendCapability(value.GetProperty("name").GetString(), value.GetProperty("version").GetInt32()) |]
         let expected = testCase.GetProperty("expected").GetString()
-        match backend.TryCreate(document, required) with
+        let mutable renderProperty = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let instanceBackend =
+            if testCase.TryGetProperty("renderAvailable", &renderProperty) then
+                let constructor = typeof<MemoryBackend>.GetConstructor([| typeof<bool option> |])
+                Assert.True(not (isNull constructor), "Memory backend must support testing missing base render.")
+                constructor.Invoke([| box (Some (renderProperty.GetBoolean())) |]) :?> MemoryBackend
+            else backend
+        match instanceBackend.TryCreate(document, required) with
         | Ok instance ->
             (instance :> IDisposable).Dispose()
             Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
