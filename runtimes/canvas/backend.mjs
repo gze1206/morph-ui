@@ -17,13 +17,13 @@ function validate(document, textEnabled, imagesEnabled) {
     validateUil(document);
     function unsupported(node) {
       if (!Array.isArray(node.children)) return failure('invalid-document', 'children', 'Children must be an array.', node.id);
-      const field = node.kind === 'icon' ? 'icon'
+      const field = node.kind === 'icon' && !textEnabled && !node.style?.image ? 'icon'
         : !imagesEnabled && node.style?.image != null ? 'style.image'
         : !imagesEnabled && node.style?.imageSlice != null ? 'style.imageSlice'
         : node.style?.imageTint != null ? 'style.imageTint'
         : !imagesEnabled && node.bind?.image != null ? 'bind.image'
-        : !textEnabled && ['label', 'button'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
-        : !textEnabled && ['label', 'button'].includes(node.kind) && node.text ? 'text'
+        : !textEnabled && ['label', 'button', 'icon'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
+        : !textEnabled && ['label', 'button', 'icon'].includes(node.kind) && node.text ? 'text'
         : node.events && (node.kind !== 'button' || Object.keys(node.events).some(key => key !== 'click')) ? 'events'
         : null;
       if (field) return failure('unsupported-feature', field, 'Canvas prototype does not support this field.', node.id);
@@ -127,7 +127,7 @@ export function createCanvasBackend(document, { context, required = [], text, im
     if (status === 'failed') return false;
     textError('font-status-failed', node, 'Unknown font status.');
   };
-  const textFor = node => node.bind?.text == null ? node.text : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
+  const textFor = node => node.bind?.text == null ? (node.text ?? (node.kind === 'icon' && !node.style?.image ? node.icon : null)) : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
   const imageFor = node => {
     const bound = node.bind?.image == null ? undefined : state.get(node.bind.image);
     return typeof bound === 'string' && bound.length ? bound : node.style?.image;
@@ -241,7 +241,7 @@ export function createCanvasBackend(document, { context, required = [], text, im
         if (textOptions) {
           context.save();
           try { for (const item of frame()) {
-            if (item.node.kind !== 'label' && item.node.kind !== 'button') continue;
+            if (item.node.kind !== 'label' && item.node.kind !== 'button' && item.node.kind !== 'icon') continue;
             const textValue = textFor(item.node);
             if (!item.visible || !textValue) continue;
             let fontId = textOptions.fontId;
