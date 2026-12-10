@@ -358,13 +358,14 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         new BackendProfile(new ExternalBackend.InputBackend(false, true), () => ConformanceDocument(true, false), false, true, false, false),
         new BackendProfile(new ExternalBackend.InputBackend(true, false), () => ConformanceDocument(true, false), true, false, false, false),
         new BackendProfile(new ExtendedBackend(), () => ConformanceDocument(false, false), false, false, false, false, AdditionalCapabilities: new[] { new BackendCapability("ext.example.sparkle", 1) }),
+        new BackendProfile(new DefaultStateBackend(), () => ConformanceDocument(false, false), false, false, false, false),
     };
-    var expectedCapabilities = new[] { 24, 24, 24, 24, 24, 23 };
-    var expectedInput = new[] { 16, 0, 16, 1, 2, 0 };
-    var expectedDiagnostics = new[] { 3, 3, 0, 0, 0, 0 };
-    var expectedRender = new[] { 17, 17, 0, 0, 0, 0 };
-    var expectedRenderAccepted = new[] { 17, 1, 0, 0, 0, 0 };
-    var expectedRenderRejected = new[] { 0, 16, 0, 0, 0, 0 };
+    var expectedCapabilities = new[] { 24, 24, 24, 24, 24, 23, 24 };
+    var expectedInput = new[] { 16, 0, 16, 1, 2, 0, 0 };
+    var expectedDiagnostics = new[] { 3, 3, 0, 0, 0, 0, 0 };
+    var expectedRender = new[] { 17, 17, 0, 0, 0, 0, 0 };
+    var expectedRenderAccepted = new[] { 17, 1, 0, 0, 0, 0, 0 };
+    var expectedRenderRejected = new[] { 0, 16, 0, 0, 0, 0, 0 };
     for (var i = 0; i < profiles.Length; i++)
     {
         var report = BackendConformance.Run(profiles[i], directory);
@@ -569,6 +570,28 @@ sealed class BadReentrantBackend : IBackendWithDiagnostics
         public Instance(IBackendInstance value) { inner = value; }
         public void SetState(string key, string value) { if (!Reporting) inner.SetState(key, value); }
         public string GetState(string key) => inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
+    }
+}
+
+// The public contract does not prescribe a value for an unset state key.
+sealed class DefaultStateBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Instance(candidate);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public Instance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key) ?? "unset";
         public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
         public void Dispose() => inner.Dispose();
