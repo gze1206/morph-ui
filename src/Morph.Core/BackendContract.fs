@@ -99,3 +99,12 @@ type IBackendInstance =
 /// Implemented by independent backend packages.
 type IBackend =
     abstract TryCreate: Document * BackendCapability array * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool
+
+/// Receives ordered diagnostics synchronously; hosts own and retain the sink.
+type IBackendDiagnosticSink =
+    abstract Emit: BackendDiagnostic -> unit
+
+/// Optional creation path for hosts that observe backend diagnostics.
+type IBackendWithDiagnostics =
+    inherit IBackend
+    abstract TryCreateWithDiagnostics: Document * BackendCapability array * IBackendDiagnosticSink * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool
