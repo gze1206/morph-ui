@@ -407,6 +407,9 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     try { BackendConformance.Run(new BackendProfile(new TextDefectBackend(TextDefect.DisposedAfterReplace), () => ConformanceDocument(false, false), false, false, true, false, Text: true), directory); }
     catch (ObjectDisposedException) { disposedReplacementRejected = true; }
     if (!disposedReplacementRejected) throw new InvalidOperationException("Disposed replacement was accepted.");
+    // GH-46 AC-6: equivalent facades for a slot need not be the same object.
+    try { BackendConformance.Run(new BackendProfile(new ResourceFacadeBackend(), () => ConformanceDocument(false, false), false, false, false, false, Resource: true), directory); }
+    catch (Exception error) { throw new InvalidOperationException("Equivalent resource facades rejected: " + error.Message, error); }
     // Review probes: valid multi-version and negotiated-only implementations must pass.
     var reviewFailures = new System.Collections.Generic.List<string>();
     try
@@ -939,6 +942,40 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
             var result = inner.CompleteFailure(ticket, cause);
             return defect == ResourceDefect.SinklessRetry && result.Diagnostic?.Code == "diagnostic-required" ? BackendResourceCompletion.Retry(ticket) : result;
         }
+        public BackendResourceCompletion CompleteCancelled(IBackendResourceTicket ticket) => inner.CompleteCancelled(ticket);
+    }
+}
+
+sealed class ResourceFacadeBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate);
+        return ok;
+    }
+    private sealed class Wrapped : IBackendInstance, IBackendResources
+    {
+        private readonly IBackendInstance inner;
+        public Wrapped(IBackendInstance inner) { this.inner = inner; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
+        public void Dispose() => inner.Dispose();
+        public IBackendResourceSlot ResourcesFor(string id) => new Slot(((IBackendResources)inner).ResourcesFor(id));
+    }
+    private sealed class Slot : IBackendResourceSlot
+    {
+        private readonly IBackendResourceSlot inner;
+        public Slot(IBackendResourceSlot inner) { this.inner = inner; }
+        public IDisposable Current => inner.Current;
+        public string CurrentId => inner.CurrentId;
+        public IBackendResourceTicket Begin(string id, string fallbackId) => inner.Begin(id, fallbackId);
+        public BackendResourceCompletion Cancel() => inner.Cancel();
+        public BackendResourceCompletion CompleteSuccess(IBackendResourceTicket ticket, IDisposable lease) => inner.CompleteSuccess(ticket, lease);
+        public BackendResourceCompletion CompleteFailure(IBackendResourceTicket ticket, string cause) => inner.CompleteFailure(ticket, cause);
         public BackendResourceCompletion CompleteCancelled(IBackendResourceTicket ticket) => inner.CompleteCancelled(ticket);
     }
 }
