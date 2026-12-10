@@ -191,6 +191,42 @@ type internal UiEvent = { Id: string; Event: string }
 
 type internal InputResult = Handled of UiEvent option | Unsupported of ServiceDiagnostic
 
+module internal InputDispatch =
+    let step (frame: FrameNode array) (focus: string) (item: BackendInput) =
+        let empty = Unchecked.defaultof<BackendEvent>
+        let noError = Unchecked.defaultof<BackendDiagnostic>
+        if item.Kind = 1 then
+            if not (Double.IsFinite(item.X)) || not (Double.IsFinite(item.Y)) then
+                struct (focus, false, empty, BackendDiagnostic("invalid-input", "error", null, "pointer", "Pointer coordinates must be finite."))
+            else
+                let mutable i = frame.Length - 1
+                let mutable found = false
+                let mutable value = empty
+                while i >= 0 && not found do
+                    let node = frame[i]
+                    if node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty node.Click)
+                       && item.X >= node.X && item.X < node.X + node.Width && item.Y >= node.Y && item.Y < node.Y + node.Height
+                       && item.X >= node.ClipX && item.X < node.ClipX + node.ClipWidth && item.Y >= node.ClipY && item.Y < node.ClipY + node.ClipHeight then
+                        found <- true
+                        value <- BackendEvent(node.Id, node.Click)
+                    i <- i - 1
+                struct ((if found then value.Id else null), found, value, noError)
+        elif item.Kind = 2 then
+            if item.Key <> "Enter" && item.Key <> " " then
+                struct (focus, false, empty, BackendDiagnostic("unsupported-key", "error", null, "key", if isNull item.Key then "<null>" else item.Key))
+            else
+                let mutable i = 0
+                let mutable found = false
+                let mutable value = empty
+                while i < frame.Length && not found do
+                    let node = frame[i]
+                    if node.Id = focus && node.Kind = "button" && node.Visible && not (String.IsNullOrEmpty node.Click) then
+                        found <- true
+                        value <- BackendEvent(node.Id, node.Click)
+                    i <- i + 1
+                struct (focus, found, value, noError)
+        else struct (focus, false, empty, BackendDiagnostic("unsupported-input", "error", null, "input", "Unknown input kind."))
+
 // Internal prototypes: public contracts are reviewed after browser prototypes.
 [<Struct>]
 type internal StateKey =
@@ -382,11 +418,37 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         member _.FocusedId =
             check ()
             focusedId
-        member _.TryDispatch(_inputs, _events, count, diagnostic) =
+        member _.TryDispatch(inputs, events, count, diagnostic) =
             check ()
             count <- 0
-            diagnostic <- BackendDiagnostic("unsupported-input", "error", null, "input", "Input dispatch is not available.")
-            false
+            diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+            let frame = Frame.build active indices values
+            let mutable nextFocus = focusedId
+            let mutable i = 0
+            while i < inputs.Length && obj.ReferenceEquals(diagnostic, null) do
+                let struct (focus, emitted, _, failure) = InputDispatch.step frame nextFocus inputs[i]
+                if not (obj.ReferenceEquals(failure, null)) then diagnostic <- failure
+                else
+                    nextFocus <- focus
+                    if emitted then count <- count + 1
+                i <- i + 1
+            if not (obj.ReferenceEquals(diagnostic, null)) then
+                count <- 0
+                false
+            elif events.Length < count then
+                diagnostic <- BackendDiagnostic("buffer-too-small", "error", null, "events", "Output buffer cannot hold all events.")
+                false
+            else
+                let mutable cursor = 0
+                let mutable replayFocus = focusedId
+                for index = 0 to inputs.Length - 1 do
+                    let struct (focus, emitted, value, _) = InputDispatch.step frame replayFocus inputs[index]
+                    replayFocus <- focus
+                    if emitted then
+                        events[cursor] <- value
+                        cursor <- cursor + 1
+                focusedId <- nextFocus
+                true
     interface IDisposable with
         member _.Dispose() =
             if Thread.CurrentThread.ManagedThreadId <> ownerThread then invalidOp "Instance must be used on its creating thread."
