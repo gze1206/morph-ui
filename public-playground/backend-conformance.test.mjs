@@ -106,7 +106,45 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
       if ('cause' in item) assert.equal(actual.diagnostic.cause,item.cause);
     }
   }
+  const documents = await Promise.all(documentCases.map(async item => ({...item, document:item.document ?? JSON.parse(await readFile(new URL(`../tests/fixtures/${item.path}`,import.meta.url),'utf8'))})));
+  results.documents = await page.evaluate(async cases => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const scene=window.game.scene.scenes[0], observed=[];
+    const base={version:1,name:'sentinel',viewport:{width:64,height:48},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:64,height:48},children:[]}};
+    const host={status:()=> 'ready',measure:()=>({width:1,height:1}),draw(){}};
+    const canvas=document.createElement('canvas'); canvas.width=1920; canvas.height=1080;
+    for (const [index,item] of cases.entries()) for (const path of ['canvas','phaser-surface']) {
+      const options={images:true,text:{host,fontId:'test'},required:[{name:'morph.text',version:1},{name:'morph.resource',version:1}]};
+      const create=doc=>path==='canvas' ? createCanvasBackend(doc,{...options,context:canvas.getContext('2d')}) : createPhaserBackend(doc,{...options,scene,surface:canvas,textureKey:`uil-${index}`});
+      const creation=create(item.document);
+      const creationResult={ok:creation.ok,diagnostic:creation.diagnostic ?? null};
+      if (creation.ok) creation.instance.dispose();
+      const previous=create(base); if (!previous.ok) throw new Error(JSON.stringify(previous.diagnostic));
+      previous.instance.setState('probe','kept');
+      const replacement=previous.instance.replace(item.document);
+      observed.push({id:item.id,path,creation:creationResult,replacement,active:previous.instance.document.name,state:previous.instance.getState('probe')});
+      previous.instance.dispose();
+    }
+    return observed;
+  }, documents);
   assert.equal(results.documents?.length, documentCases.length * 2, 'both browser paths must classify every UIL case');
+  for (const [index,item] of documents.entries()) for (let path=0;path<2;path++) {
+    const actual=results.documents[index*2+path];
+    const special={
+      behavior:{code:'unsupported-feature',field:'events',nodeId:'example/panel-click',cause:'Canvas prototype does not support this field.'},
+      'missing-children':{code:'invalid-document',field:'children',nodeId:'root',cause:'Children must be an array.'},
+      'fractional-slice':{code:'invalid-document',field:'style.imageSlice',nodeId:'root',cause:'Image slice must contain nonnegative integers.'},
+      'slice-over-int32':{code:'invalid-document',field:'style.imageSlice',nodeId:'root',cause:'Image slice must contain nonnegative integers.'},
+    };
+    const expected=special[item.id] ?? (item.diagnostics.threejs ? {code:'invalid-document',field:'document',nodeId:null,cause:item.diagnostics.threejs} : null);
+    assert.equal(actual.id,item.id); assert.equal(actual.creation.ok,expected===null,`${actual.path}: ${item.id} creation`);
+    assert.equal(actual.replacement.ok,expected===null,`${actual.path}: ${item.id} replacement`);
+    if (expected) for (const diagnostic of [actual.creation.diagnostic,actual.replacement.diagnostic]) {
+      assert.deepEqual(diagnostic,{...expected,severity:'error'},`${actual.path}: ${item.id}`);
+    }
+    assert.equal(actual.active,expected ? 'sentinel' : item.document.name); assert.equal(actual.state,'kept');
+  }
   const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
   assert.deepEqual(results.events, [expected, expected]);
   const focusIndex = sequence.steps.findIndex(step => step.action === 'focus');
