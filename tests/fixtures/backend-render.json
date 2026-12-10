@@ -1,0 +1,60 @@
+[
+  {
+    "id": "unstyled",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "ok",
+    "fillAlpha": 1.0,
+    "sourceAlpha": 0.5,
+    "resultAlpha": 0.5
+  },
+  {
+    "id": "opaque-rgb",
+    "background": "#112233",
+    "image": "sprite.png",
+    "tint": "#abcdef",
+    "slice": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "color": "#ffeedd",
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": 1.0,
+    "sourceAlpha": 0.5,
+    "resultAlpha": 0.5
+  },
+  {
+    "id": "transparent-tint",
+    "background": "#11223380",
+    "image": "sprite.png",
+    "tint": "#ffffff40",
+    "slice": [
+      4,
+      3,
+      2,
+      1
+    ],
+    "color": "#01020300",
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": 0.5019607843137255,
+    "sourceAlpha": 0.5,
+    "resultAlpha": 0.12549019607843137
+  },
+  {
+    "id": "zero-alpha",
+    "background": "#00000000",
+    "image": "sprite.png",
+    "tint": "#ffffff00",
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": 0.0,
+    "sourceAlpha": 1.0,
+    "resultAlpha": 0.0
+  }
+]

@@ -8,6 +8,7 @@ var doc = new Document {
     root = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 50 }, children = FSharpList<Node>.Empty }
 };
 IBackend backend = new ExternalBackend.Backend();
+if (!CSharpConsumer.Consumer.ObserveRenderValues() || !FSharpConsumer.Consumer.observeRenderValues()) throw new InvalidOperationException("Render value consumers failed.");
 // GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
@@ -20,6 +21,36 @@ instance.Dispose();
 instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }
 Console.WriteLine("External C# backend and F#/C# consumers passed.");
+
+// GH-46 AC-3: replay the render fixture against the independent limited backend.
+using (var renderFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-render.json"))))
+{
+    foreach (var testCase in renderFixture.RootElement.EnumerateArray())
+    {
+        string background = testCase.GetProperty("background").GetString(), image = testCase.GetProperty("image").GetString(), tint = testCase.GetProperty("tint").GetString(), color = testCase.GetProperty("color").GetString();
+        var sliceValue = testCase.GetProperty("slice");
+        double[] slice = null;
+        if (sliceValue.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            slice = new double[sliceValue.GetArrayLength()]; int n = 0;
+            foreach (var item in sliceValue.EnumerateArray()) slice[n++] = item.GetDouble();
+        }
+        var style = background == null && image == null && tint == null && color == null && slice == null ? null : new Style { background = background, image = image, imageTint = tint, color = color, imageSlice = slice };
+        var node = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = FSharpList<Node>.Empty, style = style };
+        var renderDocument = new Document { version = 1, name = "render", viewport = new Viewport { width = 100, height = 80 }, root = node };
+        bool ok = backend.TryCreate(renderDocument, Array.Empty<BackendCapability>(), out var renderInstance, out var result);
+        string expected = testCase.GetProperty("expectedExternal").GetString();
+        if (ok != (expected == "ok") || (!ok && (renderInstance != null || result.Code != expected || result.Severity != "error" || result.Field != "root"))) throw new InvalidOperationException("Render fixture rejection differs: " + testCase.GetProperty("id").GetString());
+        if (ok)
+        {
+            using (renderInstance)
+            {
+                var sink = new RenderObserver(); renderInstance.SubmitFrame(sink);
+                if (sink.Commands.Length != 1 || sink.Commands[0].Kind != "panel" || sink.Commands[0].Bounds.Width != 100 || sink.Commands[0].Clip.Height != 80 || !sink.Commands[0].Visible || sink.Commands[0].Background != background || sink.Commands[0].Image.Source != image || sink.Commands[0].Image.Tint != tint || sink.Commands[0].Image.Slice.HasValue || sink.Commands[0].Text.Color != color) throw new InvalidOperationException("Render fixture command differs.");
+            }
+        }
+    }
+}
 
 // GH-46 AC-17: replay the same language-neutral capability cases as the memory backend.
 using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json"))))
@@ -250,6 +281,12 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 }
 
 static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();
+
+sealed class RenderObserver : IBackendRenderSink
+{
+    public BackendRenderCommand[] Commands = Array.Empty<BackendRenderCommand>();
+    public void Submit(ReadOnlySpan<BackendRenderCommand> commands) { Commands = commands.ToArray(); }
+}
 
 sealed class DiagnosticObserver : IBackendDiagnosticSink
 {

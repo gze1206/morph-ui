@@ -905,17 +905,27 @@ let ``GH-46 AC-3 shared phase two fixtures match recorded absolute geometry and 
             let sink = Morph.Core.Backend.MemoryRenderSink()
             instance.SubmitFrame(sink :> Morph.Core.Backend.IRenderSink)
             let commands = sink.Snapshot()
+            let mutable semantic = Array.empty<Morph.Core.Backend.BackendRenderCommand>
+            let semanticSink = { new Morph.Core.Backend.IBackendRenderSink with member _.Submit(batch) = semantic <- batch.ToArray() }
+            instance.SubmitFrame(semanticSink)
+            Assert.Equal<string>(commands |> Array.map (fun item -> item.Id), semantic |> Array.map (fun item -> item.NodeId))
             for expected in nodes.EnumerateArray() do
                 let id = expected.GetProperty("id").GetString()
                 let actual = commands |> Array.find (fun command -> command.Id = id)
+                let semanticCommand = semantic |> Array.find (fun command -> command.NodeId = id)
                 let bounds = expected.GetProperty("absolute")
+                Assert.Equal((bounds[0].GetDouble(), bounds[1].GetDouble(), bounds[2].GetDouble(), bounds[3].GetDouble()), (semanticCommand.Bounds.X, semanticCommand.Bounds.Y, semanticCommand.Bounds.Width, semanticCommand.Bounds.Height))
                 Assert.Equal((bounds[0].GetDouble(), bounds[1].GetDouble(), bounds[2].GetDouble(), bounds[3].GetDouble()), (actual.X, actual.Y, actual.Width, actual.Height))
                 let mutable style = Unchecked.defaultof<JsonElement>
                 if expected.TryGetProperty("style", &style) then
                     let mutable image = Unchecked.defaultof<JsonElement>
-                    if style.TryGetProperty("image", &image) then Assert.Equal(image.GetString(), actual.Image)
+                    if style.TryGetProperty("image", &image) then
+                        Assert.Equal(image.GetString(), actual.Image)
+                        Assert.Equal(image.GetString(), semanticCommand.Image.Source)
                     let mutable background = Unchecked.defaultof<JsonElement>
-                    if style.TryGetProperty("background", &background) then Assert.Equal(background.GetString(), actual.Background)
+                    if style.TryGetProperty("background", &background) then
+                        Assert.Equal(background.GetString(), actual.Background)
+                        Assert.Equal(background.GetString(), semanticCommand.Background)
                     let mutable slice = Unchecked.defaultof<JsonElement>
                     if style.TryGetProperty("imageSlice", &slice) then
                         let values = slice.EnumerateArray() |> Seq.map (fun value -> value.GetDouble()) |> Seq.toArray

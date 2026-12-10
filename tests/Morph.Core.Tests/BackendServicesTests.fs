@@ -1184,3 +1184,58 @@ let ``GH-46 AC-3 memory submits semantic render values with alpha and slice`` ()
     Assert.Equal("#80ffffff", command.Image.Tint)
     Assert.True(command.Image.Slice.HasValue)
     Assert.Equal(4., command.Image.Slice.Value.Bottom)
+
+[<Fact>]
+let ``GH-46 AC-3 memory replays render and alpha fixture`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-render.json")))
+    let alpha (value: string) =
+        if isNull value || value.Length = 7 then 1.
+        else float (Convert.ToInt32(value.Substring(7, 2), 16)) / 255.
+    for testCase in fixture.RootElement.EnumerateArray() do
+        let getString (name: string) = testCase.GetProperty(name).GetString()
+        let background, image, tint, color = getString "background", getString "image", getString "tint", getString "color"
+        let sliceJson = testCase.GetProperty("slice")
+        let slice = if sliceJson.ValueKind = System.Text.Json.JsonValueKind.Null then null else sliceJson.EnumerateArray() |> Seq.map (fun x -> x.GetDouble()) |> Seq.toArray
+        let root = Morph.Core.UI.panel 100. 80. []
+        let style = { root.style with background = background; image = image; imageTint = tint; imageSlice = slice; color = color }
+        let document = Morph.Core.UI.document "fixture" 100. 80. { root with style = style }
+        use instance = MemoryBackend().Create(document)
+        let mutable commands = Array.empty<BackendRenderCommand>
+        let sink = { new IBackendRenderSink with member _.Submit(batch) = commands <- batch.ToArray() }
+        instance.SubmitFrame(sink)
+        Assert.Single(commands) |> ignore
+        let command = commands[0]
+        Assert.Equal("panel", command.Kind)
+        Assert.Equal(100., command.Bounds.Width)
+        Assert.Equal(80., command.Clip.Height)
+        Assert.True(command.Visible)
+        Assert.Equal(background, command.Background)
+        Assert.Equal(image, command.Image.Source)
+        Assert.Equal(tint, command.Image.Tint)
+        Assert.Equal(color, command.Text.Color)
+        Assert.Equal(not (isNull slice), command.Image.Slice.HasValue)
+        if not (isNull slice) then
+            let borders = command.Image.Slice.Value
+            Assert.Equal<float>(slice, [|borders.Left; borders.Top; borders.Right; borders.Bottom|])
+        Assert.Equal(testCase.GetProperty("fillAlpha").GetDouble(), alpha command.Background, 10)
+        Assert.Equal(testCase.GetProperty("resultAlpha").GetDouble(), testCase.GetProperty("sourceAlpha").GetDouble() * alpha command.Image.Tint, 10)
+
+[<Fact>]
+let ``GH-46 AC-3 semantic frames retain order clip visibility and sink lifetime`` () =
+    let child = Morph.Core.UI.panel 20. 20. [] |> Morph.Core.UI.named "child" |> Morph.Core.UI.position 90. 70. |> Morph.Core.UI.clip |> Morph.Core.UI.bindVisible "show"
+    let document = Morph.Core.UI.document "clip" 100. 80. (Morph.Core.UI.panel 100. 80. [child])
+    use instance = MemoryBackend().Create(document)
+    instance.SetState("show", "false")
+    let mutable commands = Array.empty<BackendRenderCommand>
+    let mutable rejected = false
+    let sink =
+        { new IBackendRenderSink with
+            member _.Submit(batch) =
+                commands <- batch.ToArray()
+                try instance.SetState("show", "true") with :? InvalidOperationException -> rejected <- true }
+    instance.SubmitFrame(sink)
+    Assert.True(rejected)
+    Assert.Equal<string>([| document.root.id; document.root.children.Head.id |], commands |> Array.map (fun command -> command.NodeId))
+    Assert.False(commands[1].Visible)
+    Assert.Equal((90., 70., 10., 10.), (commands[1].Clip.X, commands[1].Clip.Y, commands[1].Clip.Width, commands[1].Clip.Height))
+    Assert.Equal("false", instance.GetState("show"))
