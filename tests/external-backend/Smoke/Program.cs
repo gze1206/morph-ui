@@ -427,7 +427,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     var blocked = new BlockingThreadBackend();
     try
     {
-        BackendConformance.Run(new BackendProfile(blocked, () => ConformanceDocument(false, false), false, false, false, false), directory);
+        BackendConformance.Run(new BackendProfile(blocked, () => ConformanceDocument(false, false), false, false, false, false, WrongThreadTimeout: TimeSpan.FromMilliseconds(100)), directory);
         reviewFailures.Add("blocked thread accepted");
     }
     catch (InvalidOperationException error)
@@ -676,7 +676,6 @@ sealed class BlockingThreadBackend : IBackend
     private readonly IBackend inner = new ExternalBackend.Backend();
     public readonly System.Threading.ManualResetEventSlim Release = new(false);
     public readonly System.Threading.ManualResetEventSlim Exited = new(false);
-    public int Active;
     public bool ConcurrentDispose;
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
@@ -689,18 +688,19 @@ sealed class BlockingThreadBackend : IBackend
         private readonly IBackendInstance inner;
         private readonly int owner = Environment.CurrentManagedThreadId;
         private readonly BlockingThreadBackend backend;
+        private int active;
         public Instance(IBackendInstance value, BlockingThreadBackend backend) { inner = value; this.backend = backend; }
         public void SetState(string key, string value) => inner.SetState(key, value);
         public string GetState(string key)
         {
             if (Environment.CurrentManagedThreadId == owner) return inner.GetState(key);
-            System.Threading.Interlocked.Increment(ref backend.Active);
+            System.Threading.Interlocked.Increment(ref active);
             try { backend.Release.Wait(); return inner.GetState(key); }
-            finally { System.Threading.Interlocked.Decrement(ref backend.Active); backend.Exited.Set(); }
+            finally { System.Threading.Interlocked.Decrement(ref active); backend.Exited.Set(); }
         }
         public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
-        public void Dispose() { if (System.Threading.Volatile.Read(ref backend.Active) != 0) backend.ConcurrentDispose = true; inner.Dispose(); }
+        public void Dispose() { if (System.Threading.Volatile.Read(ref active) != 0) backend.ConcurrentDispose = true; inner.Dispose(); }
     }
 }
 

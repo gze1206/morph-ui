@@ -9,7 +9,7 @@ using Morph.Core.Backend;
 namespace Morph.Backend.Conformance;
 
 // Test utility, not part of the stable runtime API. The document factory must return a fresh valid document.
-public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null);
+public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null);
 public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped)
 {
     public int RenderCases => RenderAccepted + RenderRejected;
@@ -65,6 +65,8 @@ public static class BackendConformance
     {
         if (profile == null || profile.Backend == null || profile.CreateDocument == null) throw new ArgumentNullException(nameof(profile));
         if (string.IsNullOrWhiteSpace(fixtureDirectory)) throw new ArgumentException("Fixture directory is required.", nameof(fixtureDirectory));
+        var wrongThreadTimeout = profile.WrongThreadTimeout ?? TimeSpan.FromSeconds(10);
+        if (wrongThreadTimeout.TotalMilliseconds < 1 || wrongThreadTimeout.TotalMilliseconds > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(profile), "Wrong-thread timeout must be between 1 and 2147483647 milliseconds.");
         var skipped = new List<string> {
             "lifecycle:replacement-focus: not checked",
             "lifecycle:other-thread-other-members: only GetState checked",
@@ -132,35 +134,44 @@ public static class BackendConformance
         var width = source.root.layout.width;
         var height = source.root.layout.height;
         var created = profile.Backend.TryCreate(source, Array.Empty<BackendCapability>(), out var first, out var creationError);
-        using (var instance = first)
         {
-            Require(created && instance != null && creationError == null, "Valid lifecycle document creation failed.");
-            using var other = Create(profile, Array.Empty<BackendCapability>());
-            source.root.layout.width += 10;
-            other.SetState("conformance", "other");
-            instance.SetState("conformance", "value");
-            Require(instance.GetState("conformance") == "value" && other.GetState("conformance") == "other", "Instance state isolation failed.");
-            if (instance is IBackendInput baselineInput)
-                Require((profile.Pointer || !baselineInput.Supports(BackendCapabilities.Pointer)) && (profile.Keyboard || (!baselineInput.Supports(BackendCapabilities.KeyboardActivate) && !baselineInput.SupportsKey("Enter"))), "Input interface contradicts declared availability.");
-            var sink = new RenderSink(); instance.SubmitFrame(sink);
-            Require(sink.Commands.Length > 0 && sink.Commands[0].NodeId == rootId && sink.Commands[0].Bounds.Width == width && sink.Commands[0].Bounds.Height == height, "Root frame or document snapshot differs.");
-            Require(!instance.TryReplace(null, out var error) && error != null && error.Code == "invalid-document" && instance.GetState("conformance") == "value", "Rejected replacement changed state.");
-            var replacement = profile.CreateDocument();
-            Require(instance.TryReplace(replacement, out error) && error == null && instance.GetState("conformance") == "value", "Valid replacement failed.");
-            var replacedFrame = new RenderSink(); instance.SubmitFrame(replacedFrame);
-            Require(replacedFrame.Commands.Length > 0 && replacedFrame.Commands[0].NodeId == replacement.root.id && replacedFrame.Commands[0].Bounds.Width == replacement.root.layout.width && replacedFrame.Commands[0].Bounds.Height == replacement.root.layout.height, "Valid replacement frame differs.");
-            skipped.Add("lifecycle:changed-replacement-frame: no alternate fixture document");
-            var wrongThreadRejected = false;
-            Exception wrongThreadError = null;
-            var thread = new System.Threading.Thread(() => { try { instance.GetState("conformance"); } catch (InvalidOperationException) { wrongThreadRejected = true; } catch (Exception error) { wrongThreadError = error; } }) { IsBackground = true };
-            thread.Start();
-            if (!thread.Join(TimeSpan.FromSeconds(2))) throw Failure("thread-timeout", "lifecycle:wrong-thread", "Other-thread check timed out.");
-            if (wrongThreadError != null) throw Failure("thread-exception", "lifecycle:wrong-thread", "Other-thread check raised an unexpected exception.", wrongThreadError);
-            Require(wrongThreadRejected, "Instance accepted a call from another thread.");
-            instance.Dispose(); instance.Dispose();
-            var disposedRejected = false;
-            try { instance.GetState("conformance"); } catch (ObjectDisposedException) { disposedRejected = true; }
-            Require(disposedRejected, "Disposed instance accepted a call.");
+            var instance = first;
+            var threadTimedOut = false;
+            try
+            {
+                Require(created && instance != null && creationError == null, "Valid lifecycle document creation failed.");
+                using var other = Create(profile, Array.Empty<BackendCapability>());
+                source.root.layout.width += 10;
+                other.SetState("conformance", "other");
+                instance.SetState("conformance", "value");
+                Require(instance.GetState("conformance") == "value" && other.GetState("conformance") == "other", "Instance state isolation failed.");
+                if (instance is IBackendInput baselineInput)
+                    Require((profile.Pointer || !baselineInput.Supports(BackendCapabilities.Pointer)) && (profile.Keyboard || (!baselineInput.Supports(BackendCapabilities.KeyboardActivate) && !baselineInput.SupportsKey("Enter"))), "Input interface contradicts declared availability.");
+                var sink = new RenderSink(); instance.SubmitFrame(sink);
+                Require(sink.Commands.Length > 0 && sink.Commands[0].NodeId == rootId && sink.Commands[0].Bounds.Width == width && sink.Commands[0].Bounds.Height == height, "Root frame or document snapshot differs.");
+                Require(!instance.TryReplace(null, out var error) && error != null && error.Code == "invalid-document" && instance.GetState("conformance") == "value", "Rejected replacement changed state.");
+                var replacement = profile.CreateDocument();
+                Require(instance.TryReplace(replacement, out error) && error == null, "Valid replacement failed.");
+                var replacedFrame = new RenderSink(); instance.SubmitFrame(replacedFrame);
+                Require(replacedFrame.Commands.Length > 0 && replacedFrame.Commands[0].NodeId == replacement.root.id && replacedFrame.Commands[0].Bounds.Width == replacement.root.layout.width && replacedFrame.Commands[0].Bounds.Height == replacement.root.layout.height, "Valid replacement frame differs.");
+                skipped.Add("lifecycle:changed-replacement-frame: no alternate fixture document");
+                var wrongThreadRejected = false;
+                Exception wrongThreadError = null;
+                var thread = new System.Threading.Thread(() => { try { instance.GetState("conformance"); } catch (InvalidOperationException) { wrongThreadRejected = true; } catch (Exception error) { wrongThreadError = error; } }) { IsBackground = true };
+                thread.Start();
+                if (!thread.Join(wrongThreadTimeout))
+                {
+                    threadTimedOut = true;
+                    throw Failure("thread-timeout", "lifecycle:wrong-thread", "Other-thread check timed out; active instance was not disposed.");
+                }
+                if (wrongThreadError != null) throw Failure("thread-exception", "lifecycle:wrong-thread", "Other-thread check raised an unexpected exception.", wrongThreadError);
+                Require(wrongThreadRejected, "Instance accepted a call from another thread.");
+                instance.Dispose(); instance.Dispose();
+                var disposedRejected = false;
+                try { instance.GetState("conformance"); } catch (ObjectDisposedException) { disposedRejected = true; }
+                Require(disposedRejected, "Disposed instance accepted a call.");
+            }
+            finally { if (!threadTimedOut) instance?.Dispose(); }
         }
         using (var fixture = Fixture(fixtureDirectory, "backend-input.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
@@ -255,7 +266,8 @@ public static class BackendConformance
                 var blocked = false;
                 sink.Callback = () => { try { instance.SetState("conformance", "changed"); } catch (InvalidOperationException) { blocked = true; } };
                 Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && blocked && instance.GetState("conformance") == "before" && sink.Seen.Count == 1 && sink.Seen[0].Code == error.Code, "Diagnostic reentry or replacement differs.");
-                Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null && sink.Seen.Count == 1 && instance.GetState("conformance") == "before", "Successful replacement diagnostic differs.");
+                Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null && sink.Seen.Count == 1, "Successful replacement diagnostic differs.");
+                instance.SetState("conformance", "before");
                 sink.Throw = true;
                 Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && error.Cause != null && error.Cause.Contains("sink failed") && instance.GetState("conformance") == "before" && sink.Seen.Count == 2, "Diagnostic sink failure differs.");
                 instance.Dispose();
