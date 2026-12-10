@@ -42,3 +42,5 @@ node --test public-playground/phaser-backend.test.mjs
 `node --test public-playground/backend-inventory-conformance.test.mjs`는 실제 PNG와 브라우저 폰트를 사용해 Canvas 2D와 Phaser 표면 경로에서 공통 24칸 inventory 및 교체 사례를 재생한다. 이미지 바인딩 변경·HTTP 404 실패·명시적 폴백과 교체·종료 후 늦은 완료 및 단계별 리스 해제를 확인한다. 교체 fixture의 미지원 `hover`는 진단을 확인한 뒤 테스트 호스트가 선언을 제거하고 재시도한다. 없는 보조 이미지의 투명 폴백도 테스트 호스트가 명시적으로 제공한다. 픽셀은 알파를 곱한 채널 기준 오차 2 이내로 비교한다. 두 경로는 Canvas 코어를 공유하므로 텍스트 쌍 일치는 독립적인 구현 비교가 아니다. 다른 크기의 inventory, 나머지 공통 fixture 전체와 WebGL은 이 비교 범위 밖이다. 이 테스트는 `public-playground`의 `npm test`에 포함되어 Chromium CI에서 실행되며 `tools/verify.mjs`는 별도 브라우저 설치가 필요한 이 테스트를 실행하지 않는다.
 
 `node --test public-playground/phaser-webgl.test.mjs`는 Chromium SwiftShader에서 실제 Phaser WebGL 렌더러를 선택한다. 틴트·중첩·텍스트 호스트 출력은 Canvas 표면에서 합성하고 WebGL은 완성된 텍스처를 표시한다. 테스트는 표시 픽셀, 입력, 가시성 갱신, 이미지 리스 해제와 표시 객체·텍스처 등록 제거 및 WebGL 텍스처 해제를 확인한다. 텍스트 호스트는 테스트용 사각형을 그리므로 실제 글꼴 표시 검증이 아니다. 이 검증은 소프트웨어 렌더러에 한정되며 물리 GPU와 다른 브라우저의 적합성, 컨텍스트 손실 복구 및 성능은 확인하지 않는다.
+
+선택 `diagnosticSink`와 폰트·리소스 대체 경고는 [Canvas 진단 규칙](../canvas/README.md)을 따른다. 표면 경로는 Canvas 코어를 공유하며 진단 콜백의 같은 인스턴스 재진입을 거부한다.

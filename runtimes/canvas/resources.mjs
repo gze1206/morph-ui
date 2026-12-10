@@ -1,5 +1,5 @@
 // Experimental resource ownership prototype.
-export function createResourceSlot() {
+export function createResourceSlot(diagnosticSink = null, nodeId = null) {
   let disposed = false;
   let busy = false;
   let pending = null;
@@ -76,7 +76,7 @@ export function createResourceSlot() {
         if (handle && released.has(handle.lease)) return diagnostic('resource-invalid', 'The resource lease was already released.');
         const request = pending;
         let failureCause;
-        if (kind === 'failure' && request.fallbackId === undefined) {
+        if (kind === 'failure') {
           try { failureCause = String(result.cause); }
           catch (error) { return diagnostic('resource-invalid', cause(error)); }
         }
@@ -101,7 +101,13 @@ export function createResourceSlot() {
           request.controller.abort();
           return diagnostic('resource-cancelled', request.ticket.id, 'warning');
         }
-        if (request.fallbackId !== undefined) return { kind: 'retry', ticket: start(request.fallbackId, undefined, request.requestId) };
+        if (request.fallbackId !== undefined) {
+          const original = `Resource failure: ${failureCause}; fallback: ${request.fallbackId}`;
+          if (!diagnosticSink) return diagnostic('diagnostic-required', `${original}; diagnostic sink required.`);
+          try { diagnosticSink({ code: 'resource-fallback', severity: 'warning', nodeId, field: 'resource', cause: request.fallbackId }); }
+          catch (error) { return diagnostic('diagnostic-sink-failed', `${original}; diagnostic sink failed: ${cause(error)}`); }
+          return { kind: 'retry', ticket: start(request.fallbackId, undefined, request.requestId) };
+        }
         return diagnostic('resource-failed', failureCause);
       });
     },

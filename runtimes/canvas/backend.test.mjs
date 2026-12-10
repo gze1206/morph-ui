@@ -366,7 +366,7 @@ test('GH-46 AC-10 Canvas text reports readiness and preserves measured policy', 
     measure(policy, text) { measured.push([policy, text]); return { width: 24, height: 12 }; },
     draw(policy, text, size, box) { drawn.push([policy, text, size, box]); },
   };
-  const result = createCanvasBackend(source, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
+  const result = createCanvasBackend(source, { context, diagnosticSink() {}, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'main', fallbackFontId: 'fallback', scale: 2 } });
   assert.equal(result.ok, true);
   const instance = result.instance;
   assert.equal(instance.render().diagnostic.code, 'font-pending');
@@ -565,7 +565,7 @@ test('GH-46 AC-10 Canvas draws owned images only for the requested ID', () => {
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'main' }, bind: { image: 'artId' }, children: [] }];
   const draws = [];
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
-  const created = createCanvasBackend(source, { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const created = createCanvasBackend(source, { context, images: true, diagnosticSink() {}, required: [{ name: 'ext.morph.image', version: 1 }] });
   assert.equal(created.ok, true);
   const instance = created.instance;
   const slot = instance.resourcesFor('art');
@@ -614,7 +614,7 @@ test('GH-46 AC-10 Canvas draws nine-slice source and destination regions', () =>
   source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 5, y: 6, width: 40, height: 20 }, style: { image: 'frame', imageSlice: [1, 1, 1, 1] }, children: [] }];
   const draws = [];
   const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage(...args) { draws.push(args); } };
-  const result = createCanvasBackend(source, { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  const result = createCanvasBackend(source, { context, images: true, diagnosticSink() {}, required: [{ name: 'ext.morph.image', version: 1 }] });
   assert.equal(result.ok, true);
   const instance = result.instance;
   const image = { width: 4, height: 4 };

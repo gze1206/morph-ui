@@ -28,6 +28,6 @@ required: [
 ]
 ```
 
-JavaScript의 진단 sink·fallback 규칙과 나머지 공식 백엔드의 이식은 아직 남아 있다.
+Canvas·Phaser 시제품의 진단 sink와 fallback 규칙은 [Canvas 문서](../runtimes/canvas/README.md)에 정리한다. 나머지 공식 백엔드의 이식은 아직 남아 있다.
 
 동일 이름에 여러 버전을 요구하면 각 항목을 독립적인 필수 요구로 검사한다. 두 버전이 모두 지원되는 경우에는 모두 만족할 수 있으며, 현재 구현은 버전 1만 지원하므로 다른 버전이 포함되면 거부한다.

@@ -53,12 +53,30 @@ function snapshot(document, textEnabled, imagesEnabled) {
   return problem || { ok: true, document: copy };
 }
 
+function reportFailure(sink, result) {
+  if (!sink || result?.ok !== false) return result;
+  try { sink({ ...result.diagnostic }); }
+  catch (error) { return { ...result, diagnostic: { ...result.diagnostic, cause: `${result.diagnostic.cause}; diagnostic sink failed: ${errorCause(error)}` } }; }
+  return result;
+}
+
 export function createCanvasBackend(document, options = {}) {
+  let sink, required, requirementError;
+  try { required = captureRequirements(options?.required); }
+  catch (error) { requirementError = failure('invalid-host', 'required', errorCause(error)); }
+  try { sink = options?.diagnosticSink; }
+  catch (error) { return failure('invalid-host', 'diagnosticSink', errorCause(error)); }
+  if (sink != null && typeof sink !== 'function') return failure('invalid-host', 'diagnosticSink', 'Diagnostic sink must be a function.');
+  if (requirementError) return reportFailure(sink, requirementError);
+  const result = createCanvasBackendCore(document, options, sink, required);
+  return reportFailure(sink, result);
+}
+
+function createCanvasBackendCore(document, options, sink, required) {
   if (options == null) return failure('invalid-host', 'options', 'Options are required.');
-  let context, required, text, images, field = 'required';
+  let context, text, images, field = 'context';
   try {
-    required = captureRequirements(options.required);
-    field = 'context'; context = options.context;
+    context = options.context;
     field = 'text'; text = options.text;
     field = 'images'; images = options.images; if (images === undefined) images = false;
   } catch (error) { return failure('invalid-host', field, errorCause(error)); }
@@ -103,6 +121,7 @@ export function createCanvasBackend(document, options = {}) {
   let disposed = false;
   let busy = false;
   let focusedId = null;
+  let warnedFallback = false;
   const state = new Map();
   const resourceSlots = new Map();
   const check = () => {
@@ -113,7 +132,14 @@ export function createCanvasBackend(document, options = {}) {
     if (busy) throw new Error('Canvas instance does not support reentrant calls.');
     if (disposed && !allowDisposed) throw new Error('Canvas instance is disposed.');
     busy = true;
-    try { return action(); } finally { busy = false; }
+    try {
+      const result = action();
+      if (!disposed && result?.kind === 'rejected' && result.diagnostic.code !== 'diagnostic-sink-failed') {
+        const reported = reportFailure(sink, { ok: false, diagnostic: result.diagnostic });
+        return { ...result, diagnostic: reported.diagnostic };
+      }
+      return result;
+    } finally { busy = false; }
   };
   const clearResources = disposeSlots => {
     const errors = [];
@@ -138,7 +164,7 @@ export function createCanvasBackend(document, options = {}) {
     constructor(diagnostic) { this.diagnostic = diagnostic; }
   }
   const textError = (code, node, cause, severity = 'error') => {
-    const result = failure(code, code.startsWith('font-') ? 'font' : 'text', cause, node.id);
+    const result = failure(code, code.startsWith('font-') || code.startsWith('diagnostic-') ? 'font' : 'text', cause, node.id);
     result.diagnostic.severity = severity;
     throw new RenderFailure(result);
   };
@@ -200,7 +226,7 @@ export function createCanvasBackend(document, options = {}) {
       check();
       if (typeof id !== 'string' || !id) throw new TypeError('A resource slot ID is required.');
       if (!resourceSlots.has(id)) {
-        const slot = createResourceSlot();
+        const slot = createResourceSlot(sink, id);
         const facade = {
           get current() { return resourceCall(false, () => slot.current); },
           get currentId() { return resourceCall(false, () => slot.currentId); },
@@ -292,7 +318,16 @@ export function createCanvasBackend(document, options = {}) {
             if (!readiness(item.node, fontId)) {
               fontId = textOptions.fallbackFontId;
               if (!fontId || !readiness(item.node, fontId)) textError('font-failed', item.node, fontId || textOptions.fontId);
-            }
+              if (!warnedFallback) {
+                const cause = `Font failure: ${textOptions.fontId}; fallback: ${fontId}`;
+                if (!sink) textError('diagnostic-required', item.node, `${cause}; diagnostic sink required.`);
+                try {
+                  sink({ code: 'font-unavailable', severity: 'warning', nodeId: item.node.id, field: 'font', cause: textOptions.fontId });
+                  sink({ code: 'font-fallback', severity: 'warning', nodeId: item.node.id, field: 'font', cause: fontId });
+                } catch (error) { textError('diagnostic-sink-failed', item.node, `${cause}; diagnostic sink failed: ${errorCause(error)}`); }
+                warnedFallback = true;
+              }
+            } else warnedFallback = false;
             const policy = Object.freeze({ fontId, scale: textOptions.scale, wrapWidth: item.width, fontSize: item.node.style?.fontSize ?? 16 });
             let width, height;
             try {
@@ -314,8 +349,8 @@ export function createCanvasBackend(document, options = {}) {
         } finally { context.restore(); }
         return { ok: true };
       } catch (error) {
-        try { if (error instanceof RenderFailure) return error.diagnostic; } catch { /* Thrown proxies can reject prototype access. */ }
-        return failure('render-failed', 'context', errorCause(error));
+        try { if (error instanceof RenderFailure) return error.diagnostic.diagnostic.code === 'diagnostic-sink-failed' ? error.diagnostic : reportFailure(sink, error.diagnostic); } catch { /* Thrown proxies can reject prototype access. */ }
+        return reportFailure(sink, failure('render-failed', 'context', errorCause(error)));
       } finally { busy = false; }
     },
     clickAt(x, y) {
@@ -333,7 +368,11 @@ export function createCanvasBackend(document, options = {}) {
     },
     keyDown(key) {
       check();
-      if (key !== 'Enter' && key !== ' ') return failure('unsupported-key', 'key', String(key));
+      if (key !== 'Enter' && key !== ' ') {
+        busy = true;
+        try { return reportFailure(sink, failure('unsupported-key', 'key', String(key))); }
+        finally { busy = false; }
+      }
       const item = frame().find(entry => entry.visible && entry.node.id === focusedId && entry.node.kind === 'button' && entry.node.events?.click);
       return { ok: true, event: item ? { id: item.node.id, event: item.node.events.click } : null };
     },
@@ -342,11 +381,12 @@ export function createCanvasBackend(document, options = {}) {
       busy = true;
       try {
         const next = snapshot(candidate, textOptions !== null, images);
-        if (!next.ok) return next;
+        if (!next.ok) return reportFailure(sink, next);
         const cleanup = clearResources(false);
-        if (cleanup) return cleanup;
+        if (cleanup) return reportFailure(sink, cleanup);
         active = next.document;
         focusedId = null;
+        warnedFallback = false;
         return { ok: true };
       } finally { busy = false; }
     },

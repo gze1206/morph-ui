@@ -7,7 +7,7 @@ function lease(name) {
 }
 
 test('GH-46 AC-10 resource slot handles fallback and late completion ownership', () => {
-  const slot = createResourceSlot();
+  const slot = createResourceSlot(() => {});
   const primary = slot.begin('primary', { fallbackId: 'fallback' });
   assert.equal(primary.signal.aborted, false);
   const retry = slot.complete(primary, { kind: 'failure', cause: 'missing' });
