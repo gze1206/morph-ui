@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { launchTestBrowser } from './browser-test-support.mjs';
 
 test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources', async t => {
   const files = new Map([
@@ -24,9 +25,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
     try { res.writeHead(200, { 'content-type': file[0] }); res.end(await readFile(file[1])); } catch { res.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
-  t.after(() => browser.close());
+  const browser = await launchTestBrowser(t, server, () => chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined }));
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
