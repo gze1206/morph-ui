@@ -1,0 +1,73 @@
+namespace Morph.Core.Backend
+
+open System
+open Morph.Core
+
+/// Structured explanation of a backend failure.
+[<Sealed>]
+type BackendDiagnostic(code: string, severity: string, nodeId: string, field: string, cause: string) =
+    member _.Code = code
+    member _.Severity = severity
+    member _.NodeId = nodeId
+    member _.Field = field
+    member _.Cause = cause
+
+/// A user action emitted by a backend. A null Id means no event.
+[<Struct>]
+type BackendEvent =
+    val Id: string
+    val Event: string
+    new(id, eventName) = { Id = id; Event = eventName }
+
+/// A single backend rendering command, submitted in document order.
+[<Struct>]
+type BackendRenderCommand =
+    val NodeId: string
+    val Kind: string
+    val X: float
+    val Y: float
+    val Width: float
+    val Height: float
+    val ClipX: float
+    val ClipY: float
+    val ClipWidth: float
+    val ClipHeight: float
+    val Visible: bool
+    val Background: string
+    val Text: string
+    val Image: string
+    val ImageTint: string
+    val Icon: string
+    val Color: string
+    val FontSize: Nullable<float>
+    val TextAlign: string
+    val VerticalAlign: string
+    val HasImageSlice: bool
+    val SliceLeft: float
+    val SliceTop: float
+    val SliceRight: float
+    val SliceBottom: float
+    new(nodeId, kind, x, y, width, height, clipX, clipY, clipWidth, clipHeight, visible, background, text, image, imageTint, icon, color, fontSize, textAlign, verticalAlign, hasImageSlice, sliceLeft, sliceTop, sliceRight, sliceBottom) =
+        { NodeId = nodeId; Kind = kind; X = x; Y = y; Width = width; Height = height
+          ClipX = clipX; ClipY = clipY; ClipWidth = clipWidth; ClipHeight = clipHeight
+          Visible = visible; Background = background; Text = text; Image = image; ImageTint = imageTint; Icon = icon
+          Color = color; FontSize = fontSize; TextAlign = textAlign; VerticalAlign = verticalAlign; HasImageSlice = hasImageSlice
+          SliceLeft = sliceLeft; SliceTop = sliceTop; SliceRight = sliceRight; SliceBottom = sliceBottom }
+
+/// Receives a borrowed span; the implementation must copy commands it retains.
+type IBackendRenderSink =
+    abstract Submit: ReadOnlySpan<BackendRenderCommand> -> unit
+
+/// A single serialized runtime instance. The creator owns and disposes it.
+type IBackendInstance =
+    inherit IDisposable
+    abstract SetState: string * string -> unit
+    abstract GetState: string -> string
+    abstract SubmitFrame: IBackendRenderSink -> unit
+    abstract TryReplace: Document * outref<BackendDiagnostic> -> bool
+    abstract TryClickAt: float * float * outref<BackendEvent> * outref<BackendDiagnostic> -> bool
+    abstract TryKeyDown: string * outref<BackendEvent> * outref<BackendDiagnostic> -> bool
+
+/// Implemented by independent backend packages.
+type IBackend =
+    abstract TryCreate: Document * string array * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool
