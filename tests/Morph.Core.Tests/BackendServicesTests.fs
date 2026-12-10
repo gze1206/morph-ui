@@ -963,3 +963,24 @@ let ``GH-46 AC-4 memory instance exposes negotiated input`` () =
     let document = Morph.Core.UI.document "optional-input" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     use instance = MemoryBackend().Create(document)
     Assert.True((box instance :? IBackendInput), "Memory instance must implement optional input.")
+
+[<Fact>]
+let ``GH-46 AC-4 batch input preserves state when output buffer is too small`` () =
+    let document = Morph.Core.UI.document "batch" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    use instance = MemoryBackend().Create(document)
+    let input = box instance :?> IBackendInput
+    let actions = [| BackendInput.Pointer(1., 1.); BackendInput.KeyDown("Enter") |]
+    let shortBuffer = [| BackendEvent("sentinel", "unchanged") |]
+    let mutable count = 0
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.False(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(shortBuffer), &count, &diagnostic))
+    Assert.Equal("buffer-too-small", diagnostic.Code)
+    Assert.Equal(2, count)
+    Assert.Equal("sentinel", shortBuffer[0].Id)
+    Assert.Null(input.FocusedId)
+    let output = Array.zeroCreate<BackendEvent> count
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    Assert.Equal(2, count)
+    Assert.Equal<string>([| document.root.children.Head.id; document.root.children.Head.id |], output |> Array.map (fun item -> item.Id))
+    Assert.Equal<string>([| "activate"; "activate" |], output |> Array.map (fun item -> item.Event))
+    Assert.Equal(document.root.children.Head.id, input.FocusedId)
