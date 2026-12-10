@@ -27,6 +27,7 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
   await page.addScriptTag({ url: '/phaser.js' });
   const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/wrappers.json', import.meta.url), 'utf8'));
   const capabilities = JSON.parse(await readFile(new URL('../tests/fixtures/backend-capabilities.json', import.meta.url), 'utf8')).filter(item => item.scope === 'runtime');
+  const documentCases = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/cases.json', import.meta.url), 'utf8'));
   const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
   const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
   const sequence = replay.sequences.find(item => item.id === 'nested-wrappers');
@@ -105,6 +106,7 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
       if ('cause' in item) assert.equal(actual.diagnostic.cause,item.cause);
     }
   }
+  assert.equal(results.documents?.length, documentCases.length * 2, 'both browser paths must classify every UIL case');
   const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
   assert.deepEqual(results.events, [expected, expected]);
   const focusIndex = sequence.steps.findIndex(step => step.action === 'focus');
