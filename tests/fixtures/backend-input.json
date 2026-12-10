@@ -46,7 +46,20 @@
     "events": [],
     "focus": null,
     "field": "events",
-    "cause": "Output buffer"
+    "cause": "Output buffer",
+    "retry": {
+      "focus": "button",
+      "events": [
+        {
+          "id": "button",
+          "event": "activate"
+        },
+        {
+          "id": "button",
+          "event": "activate"
+        }
+      ]
+    }
   },
   {
     "id": "unsupported-key-atomic",
@@ -198,7 +211,16 @@
     "events": [],
     "focus": null,
     "field": "events",
-    "cause": "Output buffer"
+    "cause": "Output buffer",
+    "retry": {
+      "focus": "button",
+      "events": [
+        {
+          "id": "button",
+          "event": "activate"
+        }
+      ]
+    }
   },
   {
     "id": "extra-output-capacity",

@@ -10,7 +10,7 @@ using Morph.Core.Backend;
 namespace Morph.Backend.Conformance;
 
 // Test utility, not part of the stable runtime API. The document factory must return a fresh valid document.
-public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null, bool Text = false, bool Resource = false);
+public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null, bool Text = false, bool Resource = false, Func<IBackend> CreateWithoutRenderer = null);
 public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped, int ResourceCases)
 {
     public int RenderCases => RenderAccepted + RenderRejected;
@@ -99,7 +99,20 @@ public static class BackendConformance
         }
         return instance;
     }
+    private static void AttachCase(Exception error, string caseId)
+    {
+        if (!error.Data.Contains("case")) error.Data["case"] = caseId;
+    }
+    private static string CaseId(string scope, JsonElement item)
+    {
+        try { return scope + ":" + Id(item); } catch (Exception error) when (error is not OutOfMemoryException) { return scope + ":<unknown>"; }
+    }
     public static ConformanceReport Run(BackendProfile profile, string fixtureDirectory)
+    {
+        try { return RunCore(profile, fixtureDirectory); }
+        catch (Exception error) when (error is not OutOfMemoryException) { AttachCase(error, "profile-or-lifecycle"); throw; }
+    }
+    private static ConformanceReport RunCore(BackendProfile profile, string fixtureDirectory)
     {
         if (profile == null || profile.Backend == null || profile.CreateDocument == null) throw new ArgumentNullException(nameof(profile));
         if (string.IsNullOrWhiteSpace(fixtureDirectory)) throw new ArgumentException("Fixture directory is required.", nameof(fixtureDirectory));
@@ -121,6 +134,31 @@ public static class BackendConformance
             if (!additional.TryGetValue(declared.Name, out var versions)) { versions = new HashSet<int>(); additional.Add(declared.Name, versions); }
             if (!versions.Add(declared.Version)) throw new ArgumentException("Duplicate additional capability version.", nameof(profile));
         }
+        var firstDocument = profile.CreateDocument();
+        var secondDocument = profile.CreateDocument();
+        if (firstDocument == null || secondDocument == null || firstDocument.root == null || secondDocument.root == null || firstDocument.root.layout == null || secondDocument.root.layout == null || ReferenceEquals(firstDocument, secondDocument) || ReferenceEquals(firstDocument.root, secondDocument.root) || ReferenceEquals(firstDocument.root.layout, secondDocument.root.layout))
+            throw new ArgumentException("Document factory must return independent documents, roots and root layouts.", nameof(profile));
+        var renderPolicies = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (profile.RenderFixtures)
+        {
+            using var renderFixture = Fixture(fixtureDirectory, "backend-render.json");
+            foreach (var item in renderFixture.RootElement.EnumerateArray())
+            {
+                try
+                {
+                    var field = profile.UnsupportedRenderField?.Invoke(item);
+                    if (field != null && !ContainsRenderField(RenderDocument(item), field)) throw new ArgumentException("Unsupported render field is absent from fixture " + Id(item) + ": " + field, nameof(profile));
+                    if (!renderPolicies.TryAdd(Id(item), field)) throw new ArgumentException("Duplicate render fixture ID: " + Id(item), nameof(fixtureDirectory));
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { AttachCase(error, CaseId("render", item)); throw; }
+            }
+        }
+        IBackend withoutRenderer = null;
+        if (profile.CreateWithoutRenderer != null)
+        {
+            withoutRenderer = profile.CreateWithoutRenderer();
+            if (withoutRenderer == null) throw new ArgumentException("Missing-renderer factory returned null.", nameof(profile));
+        }
         foreach (var group in additional)
         {
             foreach (var version in group.Value)
@@ -140,10 +178,13 @@ public static class BackendConformance
         using (var fixture = Fixture(fixtureDirectory, "backend-capabilities.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
+            try
+            {
             var scope = item.GetProperty("scope").GetString();
             Require(scope == "runtime" || scope == "tool", "Unknown capability fixture scope: " + scope);
             if (scope == "tool") { skipped.Add("capability:" + Id(item) + ": tooltime"); continue; }
-            if (item.TryGetProperty("renderAvailable", out var available) && !available.GetBoolean()) { skipped.Add("capability:" + Id(item) + ": needs configurable missing renderer"); continue; }
+            var needsMissingRenderer = item.TryGetProperty("renderAvailable", out var available) && !available.GetBoolean();
+            if (needsMissingRenderer && withoutRenderer == null) { skipped.Add("capability:" + Id(item) + ": needs configurable missing renderer"); continue; }
             var document = item.TryGetProperty("documentInvalid", out _) ? null : profile.CreateDocument();
             var requirements = Requirements(item.GetProperty("required"));
             if (item.GetProperty("expected").GetString() == "unsupported-capability" && requirements != null)
@@ -152,7 +193,8 @@ public static class BackendConformance
                 foreach (var requirement in requirements) if (requirement.Name != null && additional.ContainsKey(requirement.Name)) collision = true;
                 if (collision) { skipped.Add("capability:" + Id(item) + ": fixture name is declared supported"); continue; }
             }
-            var ok = profile.Backend.TryCreate(document, requirements, out var instance, out var error);
+            var targetBackend = needsMissingRenderer ? withoutRenderer : profile.Backend;
+            var ok = targetBackend.TryCreate(document, requirements, out var instance, out var error);
             var expected = item.GetProperty("expected").GetString();
             try
             {
@@ -166,6 +208,8 @@ public static class BackendConformance
             }
             finally { instance?.Dispose(); }
             capability++;
+            }
+            catch (Exception caseError) when (caseError is not OutOfMemoryException) { AttachCase(caseError, CaseId("capability", item)); throw; }
         }
         var source = profile.CreateDocument();
         var rootId = source.root.id;
@@ -214,6 +258,8 @@ public static class BackendConformance
         using (var fixture = Fixture(fixtureDirectory, "backend-input.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
+            try
+            {
             if (!profile.Pointer && !profile.Keyboard) { skipped.Add("input:" + Id(item) + ": no input declared"); continue; }
             var fixturePointer = !item.TryGetProperty("pointerAvailable", out var pointer) || pointer.GetBoolean();
             var fixtureKeyboard = !item.TryGetProperty("keyboardAvailable", out var keyboard) || keyboard.GetBoolean();
@@ -254,11 +300,16 @@ public static class BackendConformance
             Require(service.FocusedId == (focus.ValueKind == JsonValueKind.Null ? null : focus.GetString()), "Input focus differs: " + Id(item));
             if (expected == "buffer-too-small")
             {
+                var retryExpectation = item.GetProperty("retry");
+                var retryEvents = retryExpectation.GetProperty("events");
+                var retryFocus = retryExpectation.GetProperty("focus");
                 var retry = new BackendEvent[count];
-                Require(service.TryDispatch(actions.ToArray(), retry, out var written, out var retryError) && retryError == null && written == count && service.FocusedId == "button", "Input retry failed: " + Id(item));
-                foreach (var value in retry) Require(value.Id == "button" && value.Event == "activate", "Input retry event differs: " + Id(item));
+                Require(retryEvents.GetArrayLength() == count && service.TryDispatch(actions.ToArray(), retry, out var written, out var retryError) && retryError == null && written == count && service.FocusedId == (retryFocus.ValueKind == JsonValueKind.Null ? null : retryFocus.GetString()), "Input retry failed: " + Id(item));
+                for (var i = 0; i < count; i++) Require(retry[i].Id == retryEvents[i].GetProperty("id").GetString() && retry[i].Event == retryEvents[i].GetProperty("event").GetString(), "Input retry event differs: " + Id(item));
             }
             input++;
+            }
+            catch (Exception caseError) when (caseError is not OutOfMemoryException) { AttachCase(caseError, CaseId("input", item)); throw; }
         }
         foreach (var capabilityDeclaration in new[] { (BackendCapabilities.Pointer, profile.Pointer), (BackendCapabilities.KeyboardActivate, profile.Keyboard) })
         {
@@ -300,6 +351,8 @@ public static class BackendConformance
         using (var fixture = Fixture(fixtureDirectory, "backend-diagnostics.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
+            try
+            {
             var operation = item.GetProperty("operation").GetString();
             if (operation == "font-fallback" && profile.Text && profile.Diagnostics)
             {
@@ -398,7 +451,7 @@ public static class BackendConformance
             Require(profile.Backend is IBackendWithDiagnostics, "Declared diagnostic interface is absent.");
             var mode = item.GetProperty("sink").GetString();
             var sink = mode == "none" ? null : new DiagnosticSink { Throw = mode == "throw" };
-            var document = profile.CreateDocument(); document.version = 99;
+            var document = profile.CreateDocument(); document.version = item.GetProperty("documentVersion").GetInt32();
             var ok = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(document, Array.Empty<BackendCapability>(), sink, out var instance, out var error);
             try
             {
@@ -406,12 +459,14 @@ public static class BackendConformance
                 if (sink != null && sink.Seen.Count > 0)
                 {
                     var observed = sink.Seen[0];
-                    Require(observed != null && observed.Code == "unsupported-version" && observed.Severity == "error" && observed.Field == "version" && observed.Cause == "99", "Observed diagnostic differs: " + Id(item));
+                    Require(observed != null && observed.Code == "unsupported-version" && observed.Severity == "error" && observed.Field == "version" && observed.Cause == item.GetProperty("observedCause").GetString(), "Observed diagnostic differs: " + Id(item));
                 }
             }
             finally { instance?.Dispose(); }
             diagnostics++;
             }
+            }
+            catch (Exception caseError) when (caseError is not OutOfMemoryException) { AttachCase(caseError, CaseId("diagnostics", item)); throw; }
         }
         if (profile.Resource && profile.Diagnostics)
         {
@@ -477,10 +532,11 @@ public static class BackendConformance
         using (var fixture = Fixture(fixtureDirectory, "backend-render.json"))
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
+            try
+            {
             if (!profile.RenderFixtures) { skipped.Add("render:" + Id(item) + ": fixture document unsupported"); continue; }
-            var rejectedField = profile.UnsupportedRenderField?.Invoke(item);
+            var rejectedField = renderPolicies[Id(item)];
             var document = RenderDocument(item);
-            if (rejectedField != null && !ContainsRenderField(document, rejectedField)) throw new ArgumentException("Unsupported render field is absent from fixture " + Id(item) + ": " + rejectedField, nameof(profile));
             var expected = rejectedField == null ? "ok" : "unsupported-feature";
             var ok = profile.Backend.TryCreate(document, Array.Empty<BackendCapability>(), out var instance, out var error);
             try
@@ -518,6 +574,8 @@ public static class BackendConformance
             }
             finally { instance?.Dispose(); }
             if (ok) renderAccepted++; else renderRejected++;
+            }
+            catch (Exception caseError) when (caseError is not OutOfMemoryException) { AttachCase(caseError, CaseId("render", item)); throw; }
         }
         return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly(), resourceCases);
     }
@@ -638,6 +696,8 @@ public static class BackendConformance
         var count = 0;
         foreach (var item in fixture.RootElement.EnumerateArray())
         {
+            try
+            {
             using var instance = Create(profile, new[] { BackendCapabilities.Resource });
             var slot = ((IBackendResources)instance).ResourcesFor("fixture");
             var tickets = new Dictionary<string, IBackendResourceTicket>(StringComparer.Ordinal);
@@ -685,6 +745,8 @@ public static class BackendConformance
                 }
             }
             count++;
+            }
+            catch (Exception caseError) when (caseError is not OutOfMemoryException) { AttachCase(caseError, CaseId("resource", item)); throw; }
         }
         return count;
     }
