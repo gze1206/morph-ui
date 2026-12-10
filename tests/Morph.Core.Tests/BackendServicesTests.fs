@@ -1164,3 +1164,23 @@ let ``GH-46 AC-12 render command exposes immutable semantic values and named fac
         Assert.Empty(item.GetConstructors())
         for field in item.GetFields() do Assert.True(field.IsInitOnly, field.Name + " must be immutable.")
         for property in item.GetProperties() do Assert.False(property.CanWrite, property.Name + " must be immutable.")
+
+[<Fact>]
+let ``GH-46 AC-3 memory submits semantic render values with alpha and slice`` () =
+    let root = Morph.Core.UI.panel 100. 80. [] |> Morph.Core.UI.background "#10203080" |> Morph.Core.UI.image "art.png" |> Morph.Core.UI.tint "#80ffffff" |> Morph.Core.UI.slice (1., 2., 3., 4.)
+    let document = Morph.Core.UI.document "render" 100. 80. root
+    use instance = MemoryBackend().Create(document)
+    let mutable observed = Array.empty<BackendRenderCommand>
+    let sink = { new IBackendRenderSink with member _.Submit(commands) = observed <- commands.ToArray() }
+    let submit = typeof<MemoryInstance>.GetMethod("SubmitFrame", [| typeof<IBackendRenderSink> |])
+    Assert.NotNull(submit)
+    submit.Invoke(instance, [| box sink |]) |> ignore
+    Assert.Single(observed) |> ignore
+    let command = observed[0]
+    Assert.Equal(100., command.Bounds.Width)
+    Assert.Equal(80., command.Clip.Height)
+    Assert.Equal("#10203080", command.Background)
+    Assert.Equal("art.png", command.Image.Source)
+    Assert.Equal("#80ffffff", command.Image.Tint)
+    Assert.True(command.Image.Slice.HasValue)
+    Assert.Equal(4., command.Image.Slice.Value.Bottom)
