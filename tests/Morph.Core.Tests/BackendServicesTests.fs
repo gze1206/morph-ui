@@ -791,13 +791,13 @@ let ``GH-46 AC-16 sink failure stops font and resource fallback`` () =
     host.SetFontStatus("fallback", FontReady)
     let text = instance.CreateTextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback")
     match text.Prepare("hello") with
-    | Error error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Equal("font", error.Field)
+    | Error error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Equal("font", error.Field); Assert.Contains("missing", error.Cause); Assert.Contains("fallback", error.Cause)
     | Ok _ -> failwith "A failed sink must stop fallback."
     Assert.Empty(host.Measurements)
     let resource = instance.Resources
     let ticket = resource.Begin("primary", fallbackId = "fallback")
     match resource.Complete(ticket, ResourceFailure "missing") with
-    | ResourceRejected error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Equal("resource", error.Field)
+    | ResourceRejected error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Equal("resource", error.Field); Assert.Contains("missing", error.Cause); Assert.Contains("fallback", error.Cause)
     | _ -> failwith "A failed sink must stop resource fallback."
     Assert.Null(resource.CurrentId)
     Assert.Equal(2, calls)
