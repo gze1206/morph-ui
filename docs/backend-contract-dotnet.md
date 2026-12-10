@@ -2,7 +2,7 @@
 
 이 문서는 [GH-46](spec/GH-46-backend-contract.md) AC-11의 공개 계약 후보와 외부 소비 검증을 설명한다. 실제 패키지 ID, 공개 API 기준선과 배포는 #47 및 [ADR 0003](decisions/0003-stable-backend-api.md)의 검토 대상이다. 테스트가 만드는 임시 패키지 버전(`0.0.0-ac11-*`)은 배포 버전이 아니다.
 
-진단 채널, 입력, capability와 렌더 명령의 방향은 [ADR 0004](decisions/0004-backend-api-shape.md)에 채택됐다. 현재 구현 및 후속 범위는 [공개 API 결정 검토](GH-46-public-api-review.md)와 [capability 협상](gh-46-capabilities.md)을 따른다.
+진단 채널, 입력, capability와 렌더 명령의 방향은 [ADR 0004](decisions/0004-backend-api-shape.md)에 채택됐다. 현재 구현 및 후속 범위는 [공개 API 결정 검토](GH-46-public-api-review.md)와 [capability 협상](gh-46-capabilities.md)을 따른다. 최초 안정 기준선의 관찰과 미결 항목은 [기준선 준비 문서](gh-46-api-baseline-preparation.md)에 기록한다.
 
 `Morph.Core.Backend.IBackend`는 UIL 문서와 필수 capability를 받아 인스턴스 또는 구조화 진단을 반환한다. `IBackendInstance`는 상태, 렌더 명령 제출, 문서 교체와 종료를 제공한다. 포인터·키 입력은 별도 선택 인터페이스 `IBackendInput`으로 제공한다. 성공 시 `TryCreate`는 인스턴스를 반환하고 진단은 비어 있다. 실패 시 인스턴스는 비어 있고 진단은 코드·심각도·원인과 가능한 노드 ID·필드를 담는다. `TryReplace` 실패는 기존 문서와 상태를 보존한다. 미지원 필수 입력 capability는 생성 시 구조화 진단으로 거부한다.
 
