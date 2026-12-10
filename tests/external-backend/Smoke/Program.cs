@@ -365,6 +365,65 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} resource={report.ResourceCases} skipped={report.Skipped.Count}");
         foreach (var skip in report.Skipped) Console.WriteLine("  skipped " + skip);
     }
+    // GH-46 AC-11: profile validation and fixture values must drive checks before host calls.
+    var hardeningFailures = new System.Collections.Generic.List<string>();
+    {
+        var probe = new CountingBackend();
+        var shared = ConformanceDocument(false, false);
+        try { BackendConformance.Run(new BackendProfile(probe, () => shared, false, false, false, false), directory); }
+        catch (ArgumentException) { }
+        catch (Exception error) { hardeningFailures.Add("shared document wrong error: " + error.Message); }
+        if (probe.Calls != 0) hardeningFailures.Add("shared document reached backend");
+    }
+    {
+        var probe = new CountingBackend();
+        var shared = ConformanceDocument(false, false);
+        Document Factory() { var value = ConformanceDocument(false, false); value.root.layout = shared.root.layout; return value; }
+        try { BackendConformance.Run(new BackendProfile(probe, Factory, false, false, false, false), directory); }
+        catch (ArgumentException) { }
+        catch (Exception error) { hardeningFailures.Add("shared layout wrong error: " + error.Message); }
+        if (probe.Calls != 0) hardeningFailures.Add("shared layout reached backend");
+    }
+    {
+        var probe = new CountingBackend();
+        try { BackendConformance.Run(new BackendProfile(probe, () => ConformanceDocument(false, false), false, false, false, true, _ => "style.background"), directory); }
+        catch (ArgumentException) { }
+        catch (Exception error) { hardeningFailures.Add("render policy wrong error: " + error.Message); }
+        if (probe.Calls != 0) hardeningFailures.Add("render policy reached backend");
+    }
+    {
+        var probe = new CountingBackend { Throw = true };
+        try { BackendConformance.Run(new BackendProfile(probe, () => ConformanceDocument(false, false), false, false, false, false), directory); hardeningFailures.Add("backend exception absent"); }
+        catch (InvalidOperationException error) { if (!Equals(error.Data["case"], "capability:empty") || error.Message != "host failure") hardeningFailures.Add("backend exception case missing"); }
+    }
+    if (typeof(BackendProfile).GetProperty("CreateWithoutRenderer") == null) hardeningFailures.Add("missing renderer factory absent");
+    var temporary = System.IO.Directory.CreateTempSubdirectory("morph-conformance-");
+    var files = new[] { "backend-capabilities.json", "backend-input.json", "backend-diagnostics.json", "backend-render.json", "backend-text-width.json", "backend-resource-lifecycle.json" };
+    try
+    {
+        foreach (var name in files) System.IO.File.Copy(System.IO.Path.Combine(directory, name), System.IO.Path.Combine(temporary.FullName, name));
+        var inputPath = System.IO.Path.Combine(temporary.FullName, "backend-input.json");
+        var inputJson = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(inputPath)).AsArray();
+        foreach (var item in inputJson) if ((string)item["id"] == "buffer-small") item["retry"]["events"][0]["event"] = "fixture-different";
+        System.IO.File.WriteAllText(inputPath, inputJson.ToJsonString());
+        var rejected = false;
+        try { BackendConformance.Run(new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false), temporary.FullName); }
+        catch (InvalidOperationException error) when (error.Message.Contains("Input retry event differs: buffer-small")) { rejected = true; }
+        if (!rejected) hardeningFailures.Add("retry expectation ignored");
+        System.IO.File.Copy(System.IO.Path.Combine(directory, "backend-input.json"), inputPath, true);
+        var diagnosticPath = System.IO.Path.Combine(temporary.FullName, "backend-diagnostics.json");
+        var diagnosticJson = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(diagnosticPath)).AsArray();
+        foreach (var item in diagnosticJson) if ((string)item["operation"] == "create") { item["documentVersion"] = 98; item["observedCause"] = "98"; if ((string)item["sink"] != "throw") item["cause"] = "98"; }
+        System.IO.File.WriteAllText(diagnosticPath, diagnosticJson.ToJsonString());
+        try { BackendConformance.Run(new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, false), temporary.FullName); }
+        catch (Exception error) { hardeningFailures.Add("fixture document version ignored: " + error.Message); }
+    }
+    finally
+    {
+        foreach (var name in files) { var path = System.IO.Path.Combine(temporary.FullName, name); if (System.IO.File.Exists(path)) System.IO.File.Delete(path); }
+        temporary.Delete();
+    }
+    if (hardeningFailures.Count != 0) throw new InvalidOperationException("Conformance hardening probes: " + string.Join("; ", hardeningFailures));
     // A broken implementation and an inaccurate input declaration must not pass the suite.
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
@@ -1012,5 +1071,17 @@ sealed class ResourceFacadeBackend : IBackend
         public BackendResourceCompletion CompleteSuccess(IBackendResourceTicket ticket, IDisposable lease) => inner.CompleteSuccess(ticket, lease);
         public BackendResourceCompletion CompleteFailure(IBackendResourceTicket ticket, string cause) => inner.CompleteFailure(ticket, cause);
         public BackendResourceCompletion CompleteCancelled(IBackendResourceTicket ticket) => inner.CompleteCancelled(ticket);
+    }
+}
+
+sealed class CountingBackend : IBackend
+{
+    public int Calls;
+    public bool Throw;
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        Calls++; instance = null; diagnostic = null;
+        if (Throw) throw new InvalidOperationException("host failure");
+        return false;
     }
 }

@@ -6,7 +6,9 @@
     "field": "version",
     "cause": "99",
     "emitted": 0,
-    "operation": "create"
+    "operation": "create",
+    "documentVersion": 99,
+    "observedCause": "99"
   },
   {
     "id": "observed",
@@ -15,7 +17,9 @@
     "field": "version",
     "cause": "99",
     "emitted": 1,
-    "operation": "create"
+    "operation": "create",
+    "documentVersion": 99,
+    "observedCause": "99"
   },
   {
     "id": "sink-throws",
@@ -24,7 +28,9 @@
     "field": "version",
     "cause": "sink failed",
     "emitted": 1,
-    "operation": "create"
+    "operation": "create",
+    "documentVersion": 99,
+    "observedCause": "99"
   },
   {
     "id": "font-observed",
