@@ -66,4 +66,41 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
   assert.equal(observed.wrapWidth, 40);
   assert.ok(observed.inside > 0);
   assert.equal(observed.outside, 0);
+
+  // GH-46 AC-5: replay the same width bounds as the .NET conformance host.
+  const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/backend-text-width.json', import.meta.url), 'utf8'));
+  const widths = await page.evaluate(async fixture => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    return fixture.cases.map(item => {
+      const canvas = document.createElement('canvas'); canvas.width = 100; canvas.height = 80;
+      const context = canvas.getContext('2d');
+      let measured, drawn, size;
+      const host = {
+        status() { return 'ready'; },
+        measure(policy, text) { measured = policy; return { width: Math.min(text.length * policy.scale, policy.wrapWidth), height: 10 }; },
+        draw(policy, text, measuredSize, box, ctx) { drawn = policy; size = measuredSize; ctx.fillStyle = '#ff0000'; ctx.fillRect(box.x, box.y, measuredSize.width, 10); },
+      };
+      const doc = { version: 1, name: 'width', viewport: { width: 100, height: 80 }, root: {
+        id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [
+          { id: 'text', kind: 'label', text: fixture.text, layout: { x: 5, y: 5, width: item.wrapWidth, height: 20 }, children: [] },
+        ],
+      } };
+      const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'test', scale: fixture.scale } });
+      if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
+      const rendered = created.instance.render();
+      if (!rendered.ok) throw new Error(JSON.stringify(rendered.diagnostic));
+      const pixels = context.getImageData(0, 0, 100, 80).data;
+      let visible = 0;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) visible++;
+      created.instance.dispose();
+      return { id: item.id, measuredWidth: measured.wrapWidth, drawnWidth: drawn.wrapWidth, size: size.width, visible };
+    });
+  }, fixture);
+  for (const [index, item] of fixture.cases.entries()) {
+    assert.equal(widths[index].id, item.id);
+    assert.equal(widths[index].measuredWidth, item.wrapWidth);
+    assert.equal(widths[index].drawnWidth, item.wrapWidth);
+    assert.equal(widths[index].size, item.expectedWidth);
+    assert.equal(widths[index].visible > 0, item.expectedWidth > 0);
+  }
 });

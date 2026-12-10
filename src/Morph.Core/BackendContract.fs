@@ -214,7 +214,7 @@ type BackendFontStatus =
     | Ready = 1
     | Failed = 2
 
-/// Immutable font, scale and line-wrap policy.
+/// Immutable font, scale and maximum text width. Zero denotes a zero-width limit.
 [<Struct; IsReadOnly>]
 type BackendTextPolicy =
     val FontId: string

@@ -809,17 +809,18 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
     private readonly TextDefect defect;
+    private readonly System.Collections.Generic.HashSet<IBackendPreparedText> issued = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
     public TextDefectBackend(TextDefect defect) { this.defect = defect; }
     public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
-        instance = candidate == null ? null : new Wrapped(candidate, defect);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, issued);
         return ok;
     }
     public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var candidate, out diagnostic);
-        instance = candidate == null ? null : new Wrapped(candidate, defect);
+        instance = candidate == null ? null : new Wrapped(candidate, defect, issued);
         return ok;
     }
     private sealed class Wrapped : IBackendInstance, IBackendText
@@ -827,7 +828,8 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
         private readonly IBackendInstance inner;
         private readonly TextDefect defect;
         private bool textCreated;
-        public Wrapped(IBackendInstance inner, TextDefect defect) { this.inner = inner; this.defect = defect; }
+        private readonly System.Collections.Generic.HashSet<IBackendPreparedText> issued;
+        public Wrapped(IBackendInstance inner, TextDefect defect, System.Collections.Generic.HashSet<IBackendPreparedText> issued) { this.inner = inner; this.defect = defect; this.issued = issued; }
         public void SetState(string key, string value) => inner.SetState(key, value);
         public string GetState(string key) => inner.GetState(key);
         public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
@@ -837,7 +839,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
         {
             textCreated = true;
             var actual = defect == TextDefect.Policy || (defect == TextDefect.FallbackPolicy && fallback != null) ? BackendTextPolicy.Create(policy.FontId, 1, 0) : policy;
-            return new Session(((IBackendText)inner).CreateTextSession(host, actual, fallback), host, actual, defect);
+            return new Session(((IBackendText)inner).CreateTextSession(host, actual, fallback), host, actual, defect, issued);
         }
     }
     private sealed class Session : IBackendTextSession
@@ -846,10 +848,13 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
         private readonly IBackendTextHost host;
         private readonly BackendTextPolicy policy;
         private readonly TextDefect defect;
-        public Session(IBackendTextSession inner, IBackendTextHost host, BackendTextPolicy policy, TextDefect defect) { this.inner = inner; this.host = host; this.policy = policy; this.defect = defect; }
+        private readonly System.Collections.Generic.HashSet<IBackendPreparedText> issued;
+        private readonly System.Collections.Generic.HashSet<IBackendPreparedText> own = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        public Session(IBackendTextSession inner, IBackendTextHost host, BackendTextPolicy policy, TextDefect defect, System.Collections.Generic.HashSet<IBackendPreparedText> issued) { this.inner = inner; this.host = host; this.policy = policy; this.defect = defect; this.issued = issued; }
         public bool TryPrepare(string text, out IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
         {
             var ok = inner.TryPrepare(text, out prepared, out diagnostic);
+            if (ok) { issued.Add(prepared); own.Add(prepared); }
             if (!ok && defect == TextDefect.Sinkless && diagnostic.Code == "diagnostic-required") { host.Measure(policy, text); prepared = new BogusTextToken(); diagnostic = null; return true; }
             if (!ok && defect == TextDefect.WrongDiagnostic && diagnostic.Code == "font-pending") diagnostic = new BackendDiagnostic("font-failed", "error", null, "font", "wrong");
             return ok;
@@ -858,7 +863,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
         {
             try { return inner.TryDraw(prepared, out diagnostic); }
             catch (ArgumentException) when (defect == TextDefect.Forged) { diagnostic = null; return true; }
-            catch (ArgumentException) when (defect == TextDefect.Foreign && prepared != null && prepared.GetType().Name == "Token") { diagnostic = null; return true; }
+            catch (ArgumentException) when (defect == TextDefect.Foreign && prepared != null && issued.Contains(prepared) && !own.Contains(prepared)) { diagnostic = null; return true; }
             catch (InvalidOperationException error) when (defect == TextDefect.Stale && error is not ObjectDisposedException) { diagnostic = null; return true; }
         }
     }

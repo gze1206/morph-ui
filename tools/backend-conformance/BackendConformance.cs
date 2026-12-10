@@ -72,7 +72,7 @@ public static class BackendConformance
             return id == primary ? (PrimaryOverride ?? (PrimaryReady ? BackendFontStatus.Ready : BackendFontStatus.Failed)) : id == fallback ? FallbackStatus : BackendFontStatus.Pending;
         }
         public BackendTextSize Measure(BackendTextPolicy policy, string text)
-        { Measured++; if (ThrowAt == "measure") throw new InvalidOperationException("measure failed"); MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = InvalidMetrics ? new BackendTextSize(double.NaN, 1) : new BackendTextSize(text.Length * policy.Scale, policy.WrapWidth); return MeasuredSize; }
+        { Measured++; if (ThrowAt == "measure") throw new InvalidOperationException("measure failed"); MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = InvalidMetrics ? new BackendTextSize(double.NaN, 1) : new BackendTextSize(Math.Min(text.Length * policy.Scale, policy.WrapWidth), policy.WrapWidth); return MeasuredSize; }
         public void Draw(BackendTextPolicy policy, string text, BackendTextSize size)
         { Drawn++; if (ThrowAt == "draw") throw new InvalidOperationException("draw failed"); DrawnPolicy = policy; DrawnText = text; DrawnSize = size; }
     }
@@ -311,7 +311,7 @@ public static class BackendConformance
                         Require(rejected, "Foreign text token was accepted: " + Id(item));
                         Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null, "Text document replacement failed: " + Id(item));
                         rejected = false;
-                        try { session.TryDraw(prepared, out _); } catch (InvalidOperationException) { rejected = true; }
+                        try { session.TryDraw(prepared, out _); } catch (InvalidOperationException staleError) when (staleError is not ObjectDisposedException) { rejected = true; }
                         Require(rejected, "Stale text token was accepted: " + Id(item));
                     }
                 }
@@ -480,10 +480,10 @@ public static class BackendConformance
         }
         Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null, "Text replacement failed.");
         var stalePrepareRejected = false;
-        try { session.TryPrepare("stale", out _, out _); } catch (InvalidOperationException) { stalePrepareRejected = true; }
+        try { session.TryPrepare("stale", out _, out _); } catch (InvalidOperationException staleError) when (staleError is not ObjectDisposedException) { stalePrepareRejected = true; }
         Require(stalePrepareRejected, "Stale text preparation was accepted.");
         var staleDrawRejected = false;
-        try { session.TryDraw(prepared, out _); } catch (InvalidOperationException) { staleDrawRejected = true; }
+        try { session.TryDraw(prepared, out _); } catch (InvalidOperationException staleError) when (staleError is not ObjectDisposedException) { staleDrawRejected = true; }
         Require(staleDrawRejected, "Stale text token was accepted.");
     }
     private static bool ContainsRenderField(Document document, string field)
