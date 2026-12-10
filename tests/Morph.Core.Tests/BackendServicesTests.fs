@@ -272,7 +272,7 @@ let ``GH-46 AC-7 disabled diagnostic sink does not allocate`` () =
 [<Fact>]
 let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` () =
     let doc = Morph.Core.UI.document "artifact" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    let env = { Target = "memory" }
+    let env = { Target = "memory"; Required = [||] }
     let emitter = MemoryArtifactEmitter() :> IArtifactEmitter
     let first = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
     let second = Tooling.emit emitter doc env |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
@@ -292,7 +292,7 @@ let ``GH-46 AC-8 deterministic in-memory artifacts and collisions are atomic`` (
 [<Fact>]
 let ``GH-46 AC-8 artifact file and descendant paths conflict regardless of case`` () =
     let doc = Morph.Core.UI.document "artifact-conflict" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    let env = { Target = "memory" }
+    let env = { Target = "memory"; Required = [||] }
     let collision =
         { new IArtifactEmitter with
             member _.Emit(_, _) = Ok [| { Path = "Dir/file.txt"; Bytes = [| 1uy |] }; { Path = "dir"; Bytes = [| 2uy |] } |] }
@@ -321,7 +321,7 @@ let ``GH-46 AC-5 invalid host text metrics are diagnosed before drawing`` () =
 [<Fact>]
 let ``GH-46 AC-8 invalid paths failures and artifact order are explicit`` () =
     let doc = Morph.Core.UI.document "tool-errors" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    let env = { Target = "memory" }
+    let env = { Target = "memory"; Required = [||] }
     for path in [ "../outside"; "/absolute"; "a\\b"; "C:/absolute"; "a//b" ] do
         let emitter = { new IArtifactEmitter with member _.Emit(_, _) = Ok [| { Path = path; Bytes = [||] } |] }
         match Tooling.emit emitter doc env with
@@ -650,6 +650,6 @@ let ``GH-46 AC-2 memory backend keeps its parameterless constructor`` () =
 
 [<Fact>]
 let ``GH-46 AC-17 tooltime has independent capability requirements`` () =
-    let requirement = typeof<ToolEnvironment>.GetProperty("Required")
+    let requirement = typeof<ToolEnvironment>.GetProperty("Required", Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic)
     Assert.True(not (isNull requirement), "Tooltime must accept capability requirements independently of runtime rendering.")
     Assert.Equal(typeof<BackendCapability array>, requirement.PropertyType)

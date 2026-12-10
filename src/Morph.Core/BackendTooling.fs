@@ -4,7 +4,7 @@ open System
 open Morph.Core
 
 [<Struct>]
-type internal ToolEnvironment = { Target: string }
+type internal ToolEnvironment = { Target: string; Required: BackendCapability array }
 [<Struct>]
 type internal Artifact = { Path: string; Bytes: byte array }
 
