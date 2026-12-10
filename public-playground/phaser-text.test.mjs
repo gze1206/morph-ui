@@ -114,11 +114,11 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
       const token = session.tryPrepare(fixture.text).token;
       const sessionDraw = session.tryDraw(token).ok;
       let foreignRejected = false;
-      try { session.tryDraw({}); } catch { foreignRejected = true; }
+      try { session.tryDraw({}); } catch (error) { foreignRejected = error instanceof TypeError && /token/i.test(error.message); }
       const fallback = created.instance.createTextSession(sessionHost, { fontId: 'bad', scale: 1, wrapWidth: 10 }, 'test').tryPrepare('x');
       const replaced = created.instance.replace(doc).ok;
       let staleRejected = false;
-      try { session.tryDraw(token); } catch { staleRejected = true; }
+      try { session.tryDraw(token); } catch (error) { staleRejected = error instanceof Error && /previous|generation/i.test(error.message); }
       created.instance.dispose();
       return { id: item.id, measuredWidth: measured.wrapWidth, drawnWidth: drawn.wrapWidth, size: size.width, visible, sessionWidth, sessionDraw, foreignRejected, fallback: fallback.diagnostic?.code, replaced, staleRejected };
     });

@@ -18,7 +18,7 @@
 
 ## 선택 텍스트 세션
 
-`morph.text@1`을 요구한 인스턴스에서 `createTextSession(host, { fontId, scale, wrapWidth }, fallbackFontId)`를 호출한다. 호스트는 `status(id)`, `measure(policy, text)`, `draw(policy, text, size)`를 제공하며 호출자가 소유한다. `tryPrepare(text)`는 성공 시 불투명 `token`을, 실패 시 구조화 진단을 반환한다. `tryDraw(token)`은 준비 때 선택한 정책과 크기를 사용한다. 토큰은 발급한 세션에서만 유효하며 성공 교체 또는 종료 뒤 세션을 사용할 수 없다. 무효 교체는 세션을 보존한다. 폴백에 필요한 경고는 sink에 순서대로 전달하며 sink가 없거나 실패하면 측정하지 않는다. 호스트와 sink 콜백에서 같은 인스턴스에 재진입할 수 없다. 이 세션은 프레임 그리기 호스트와 별도로 제공되며 빌린 호스트를 해제하지 않는다.
+`morph.text@1`을 요구한 인스턴스에서 `createTextSession(host, { fontId, scale, wrapWidth }, fallbackFontId)`를 호출한다. 요구하지 않은 인스턴스에서도 현재 세션을 만들 수 있으나 이 동작은 계약이 보장하지 않는다. 호스트는 `status(id)`, `measure(policy, text)`, `draw(policy, text, size)`를 제공하며 호출자가 소유한다. `tryPrepare(text)`는 성공 시 불투명 `token`을, 실패 시 구조화 진단을 반환한다. `tryDraw(token)`은 준비 때 선택한 정책과 크기를 사용한다. 토큰은 발급한 세션에서만 유효하며 성공 교체 또는 종료 뒤 세션을 사용할 수 없다. 무효 교체는 세션을 보존한다. 폴백에 필요한 경고는 sink에 순서대로 전달하며 sink가 없거나 실패하면 측정하지 않는다. 호스트와 sink 콜백에서 같은 인스턴스에 재진입할 수 없다. 이 세션은 프레임 그리기 호스트와 별도로 제공되며 빌린 호스트를 해제하지 않는다.
 
 ## 호스트 연결
 
