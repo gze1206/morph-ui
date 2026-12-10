@@ -718,3 +718,12 @@ let ``GH-46 AC-16 resource fallback without diagnostic sink is rejected`` () =
     | ResourceRejected diagnostic -> Assert.Equal("diagnostic-required", diagnostic.Code); Assert.Equal("resource", diagnostic.Field)
     | _ -> failwith "Resource fallback must not start without an observable warning."
     Assert.Null(resources.CurrentId)
+
+[<Fact>]
+let ``GH-46 AC-16 public diagnostic sink is an optional backend interface`` () =
+    let assembly = typeof<IBackend>.Assembly
+    let sink = assembly.GetType("Morph.Core.Backend.IBackendDiagnosticSink")
+    let capability = assembly.GetType("Morph.Core.Backend.IBackendWithDiagnostics")
+    Assert.True(not (isNull sink), "The public diagnostic sink is missing.")
+    Assert.True(not (isNull capability), "The optional diagnostic backend interface is missing.")
+    Assert.False(capability.IsAssignableFrom(typeof<IBackend>), "The base backend must not require the optional interface.")
