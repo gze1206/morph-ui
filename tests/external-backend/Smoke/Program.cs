@@ -39,7 +39,7 @@ foreach (var candidate in new IBackendWithDiagnostics[] { new InMemoryBackend(),
     {
         var host = new NullCauseTextHost();
         var session = ((IBackendText)textInstance).CreateTextSession(host, BackendTextPolicy.Create("primary", 1, 20), "fallback");
-        if (!session.TryPrepare("hello", out var prepared, out textError) || prepared == null || host.Measured != 1 || observer.Codes.Count != 2 || observer.Codes[0] != "font-unavailable" || observer.Codes[1] != "font-fallback") throw new InvalidOperationException("Null cause omitted fallback warnings.");
+        if (!session.TryPrepare("hello", out var prepared, out textError) || prepared == null || host.Measured != 1 || observer.Codes.Count != 2 || observer.Codes[0] != "font-unavailable" || observer.Codes[1] != "font-fallback" || string.IsNullOrEmpty(observer.Causes[0])) throw new InvalidOperationException("Null cause omitted fallback warnings or their cause.");
     }
 }
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
@@ -466,9 +466,10 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     public BackendDiagnostic Last;
     public readonly System.Collections.Generic.List<string> Codes = new System.Collections.Generic.List<string>();
     public readonly System.Collections.Generic.List<string> Severities = new System.Collections.Generic.List<string>();
+    public readonly System.Collections.Generic.List<string> Causes = new System.Collections.Generic.List<string>();
     public Action OnEmit;
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
-    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); Causes.Add(diagnostic.Cause); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }
 
 sealed class BrokenBackend : IBackend
