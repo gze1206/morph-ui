@@ -1304,3 +1304,28 @@ let ``GH-46 AC-1 AC-3 overflow geometry is rejected before frame submission`` ()
 let ``GH-46 AC-12 rectangle factory rejects nonfinite far edges`` () =
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(1e308, 0., 1e308, 1.) |> ignore)) |> ignore
     Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., 1e308, 1., 1e308) |> ignore)) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-11 memory backend implements the public runtime and diagnostics contracts`` () =
+    let adapterType = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.InMemoryBackend")
+    Assert.True(not (isNull adapterType), "A public InMemoryBackend adapter is required.")
+    Assert.True(adapterType.IsPublic, "The adapter must be available to package consumers.")
+    Assert.True(typeof<IBackendWithDiagnostics>.IsAssignableFrom(adapterType))
+    let backend = Activator.CreateInstance(adapterType) :?> IBackendWithDiagnostics
+    let document = Morph.Core.UI.document "public-memory" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    let observed = Collections.Generic.List<BackendDiagnostic>()
+    let sink = { new IBackendDiagnosticSink with member _.Emit(value) = observed.Add(value) }
+    Assert.True(backend.TryCreateWithDiagnostics(document, [| BackendCapabilities.Render |], sink, &instance, &diagnostic))
+    use instance = instance
+    Assert.True(instance :? IBackendInput)
+    instance.SetState("score", "7")
+    let mutable count = 0
+    let renderer = { new IBackendRenderSink with member _.Submit(commands) = count <- commands.Length }
+    instance.SubmitFrame(renderer)
+    Assert.Equal(1, count)
+    Assert.False(instance.TryReplace(Unchecked.defaultof<Morph.Core.Document>, &diagnostic))
+    Assert.Equal("invalid-document", diagnostic.Code)
+    Assert.Equal("invalid-document", observed[0].Code)
+    Assert.Equal("7", instance.GetState("score"))
