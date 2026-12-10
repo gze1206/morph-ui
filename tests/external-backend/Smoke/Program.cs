@@ -161,6 +161,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     var inputDoc = new Document { version = 1, name = "input-fixture", viewport = new Viewport { width = 100, height = 80 }, root = panel };
     if (CSharpConsumer.Consumer.ObserveInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("C# input consumer failed.");
     if (FSharpConsumer.Consumer.observeInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("F# input consumer failed.");
+    foreach (var missing in new[] { (BackendCapabilities.Pointer, false, true), (BackendCapabilities.KeyboardActivate, true, false) })
+    {
+        var limited = (IBackend)Activator.CreateInstance(inputBackendType, missing.Item2, missing.Item3);
+        if (limited.TryCreate(inputDoc, new[] { missing.Item1 }, out var rejected, out var error) || rejected != null || error.Code != "unsupported-capability" || error.Field != "capability" || error.Cause != missing.Item1.Name) throw new InvalidOperationException("Unavailable required input was not rejected.");
+    }
     using var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")));
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
@@ -184,7 +189,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             var ok = input.TryDispatch(actions, output, out var count, out var result);
             var expected = testCase.GetProperty("result").GetString();
             if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error" || result.Field != testCase.GetProperty("field").GetString() || !result.Cause.Contains(testCase.GetProperty("cause").GetString())))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
-            if (!ok && expected == "unsupported-key" && result.Cause != "Unsupported key.") throw new InvalidOperationException("Key input leaked into diagnostic cause.");
+            if (!ok && testCase.TryGetProperty("failureIndex", out var failureIndex) && !result.Cause.EndsWith($" (input[{failureIndex.GetInt32()}])")) throw new InvalidOperationException("Input failure index differs.");
+            if (!ok && expected == "unsupported-key" && result.Cause != $"Unsupported key. (input[{failureIndex.GetInt32()}])") throw new InvalidOperationException("Key input leaked into diagnostic cause.");
             var expectedFocus = testCase.GetProperty("focus").ValueKind == System.Text.Json.JsonValueKind.Null ? null : testCase.GetProperty("focus").GetString();
             if (input.FocusedId != expectedFocus) throw new InvalidOperationException("Input focus differs.");
             if (!ok) { foreach (var item in output) if (item.Id != "sentinel") throw new InvalidOperationException("Failed input changed the output buffer."); }

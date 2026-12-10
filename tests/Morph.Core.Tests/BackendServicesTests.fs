@@ -1025,7 +1025,10 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
             Assert.Equal("error", diagnostic.Severity)
             Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
             Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
-            if expected = "unsupported-key" then Assert.Equal("Unsupported key.", diagnostic.Cause)
+            let mutable index = Unchecked.defaultof<System.Text.Json.JsonElement>
+            if testCase.TryGetProperty("failureIndex", &index) then
+                Assert.EndsWith(sprintf " (input[%d])" (index.GetInt32()), diagnostic.Cause)
+            if expected = "unsupported-key" then Assert.Equal(sprintf "Unsupported key. (input[%d])" (index.GetInt32()), diagnostic.Cause)
             for item in output do Assert.Equal("sentinel", item.Id)
         else
             let expectedEvents = testCase.GetProperty("events").EnumerateArray() |> Seq.toArray
@@ -1132,3 +1135,18 @@ let ``GH-46 AC-4 input exposes kind and key queries`` () =
 let ``GH-46 AC-4 memory supports partial input capabilities`` () =
     let constructor = typeof<MemoryInstance>.GetConstructors() |> Array.tryFind (fun c -> c.GetParameters().Length = 4)
     Assert.True(constructor.IsSome, "Partial input capabilities must be configurable for conformance tests.")
+
+[<Fact>]
+let ``GH-46 AC-4 internal input honors unavailable capability and rejects invalid pointer`` () =
+    let document = Morph.Core.UI.document "input" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    use noKeyboard = new MemoryInstance(document, keyboardAvailable = false)
+    noKeyboard.ClickAt(1., 1.) |> ignore
+    match noKeyboard.KeyDown("Enter") with
+    | Unsupported error -> Assert.Equal("unsupported-capability", error.Code)
+    | _ -> failwith "Unavailable keyboard must be rejected."
+    use noPointer = new MemoryInstance(document, pointerAvailable = false)
+    Assert.ThrowsAny<Exception>(Action(fun () -> noPointer.ClickAt(1., 1.) |> ignore)) |> ignore
+    use available = new MemoryInstance(document)
+    available.ClickAt(1., 1.) |> ignore
+    Assert.ThrowsAny<Exception>(Action(fun () -> available.ClickAt(Double.NaN, 1.) |> ignore)) |> ignore
+    Assert.Equal(document.root.children.Head.id, available.FocusedId)

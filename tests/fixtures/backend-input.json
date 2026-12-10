@@ -67,7 +67,8 @@
     "events": [],
     "focus": null,
     "field": "key",
-    "cause": "Unsupported key."
+    "cause": "Unsupported key.",
+    "failureIndex": 1
   },
   {
     "id": "miss-without-focus",
@@ -97,7 +98,8 @@
     "events": [],
     "focus": null,
     "field": "input",
-    "cause": "Unknown input"
+    "cause": "Unknown input",
+    "failureIndex": 0
   },
   {
     "id": "focus-then-miss",
@@ -242,7 +244,8 @@
     "events": [],
     "focus": null,
     "field": "pointer",
-    "cause": "Pointer coordinates must be finite."
+    "cause": "Pointer coordinates must be finite.",
+    "failureIndex": 0
   },
   {
     "id": "infinite-coordinate",
@@ -259,7 +262,8 @@
     "events": [],
     "focus": null,
     "field": "pointer",
-    "cause": "Pointer coordinates must be finite."
+    "cause": "Pointer coordinates must be finite.",
+    "failureIndex": 0
   },
   {
     "id": "null-key",
@@ -275,7 +279,8 @@
     "events": [],
     "focus": null,
     "field": "key",
-    "cause": "Unsupported key."
+    "cause": "Unsupported key.",
+    "failureIndex": 0
   },
   {
     "id": "long-key",
@@ -291,7 +296,8 @@
     "events": [],
     "focus": null,
     "field": "key",
-    "cause": "Unsupported key."
+    "cause": "Unsupported key.",
+    "failureIndex": 0
   },
   {
     "id": "pointer-unavailable",
@@ -310,7 +316,8 @@
     "events": [],
     "focus": null,
     "field": "input",
-    "cause": "morph.pointer"
+    "cause": "morph.pointer",
+    "failureIndex": 0
   },
   {
     "id": "keyboard-unavailable",
@@ -328,7 +335,8 @@
     "events": [],
     "focus": null,
     "field": "input",
-    "cause": "morph.keyboard.activate"
+    "cause": "morph.keyboard.activate",
+    "failureIndex": 0
   },
   {
     "id": "partial-atomic-after-click",
@@ -351,6 +359,7 @@
     "events": [],
     "focus": null,
     "field": "input",
-    "cause": "morph.keyboard.activate"
+    "cause": "morph.keyboard.activate",
+    "failureIndex": 1
   }
 ]
