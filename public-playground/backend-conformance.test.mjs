@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+
+test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', async t => {
+  const files = new Map([
+    ['/phaser.js', new URL('./node_modules/phaser/dist/phaser.min.js', import.meta.url)],
+    ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
+    ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
+    ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
+  ]);
+  const server = createServer(async (req, res) => {
+    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<canvas id="canvas" width="64" height="48"></canvas><div id="game"></div>'); return; }
+    const file = files.get(req.url);
+    if (!file) { res.writeHead(404); res.end(); return; }
+    try { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(await readFile(file)); } catch { res.destroy(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await chromium.launch({ executablePath: process.env.MORPH_CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.addScriptTag({ url: '/phaser.js' });
+  const fixture = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/wrappers.json', import.meta.url), 'utf8'));
+  const replay = JSON.parse(await readFile(new URL('../tests/fixtures/phase2/replay.json', import.meta.url), 'utf8'));
+  const replacement = JSON.parse(await readFile(new URL('../tests/fixtures/uil-v1/replacement.json', import.meta.url), 'utf8'));
+  const sequence = replay.sequences.find(item => item.id === 'nested-wrappers');
+  assert.ok(sequence);
+  await page.evaluate(async doc => {
+    const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
+    const canvas = createCanvasBackend(doc, { context: document.querySelector('#canvas').getContext('2d') });
+    if (!canvas.ok) throw new Error(JSON.stringify(canvas.diagnostic));
+    window.canvasInstance = canvas.instance;
+    window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 64, height: 48, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
+      const phaser = createPhaserBackend(doc, { scene: this });
+      if (!phaser.ok) { window.failure = JSON.stringify(phaser.diagnostic); return; }
+      window.phaserInstance = phaser.instance;
+      window.ready = true;
+    } } });
+  }, fixture);
+  await page.waitForFunction(() => window.ready || window.failure);
+  assert.equal(await page.evaluate(() => window.failure), undefined);
+  const results = await page.evaluate(async ({ steps, unsupported }) => {
+    const instances = [window.canvasInstance, window.phaserInstance];
+    for (const instance of instances) { const result = instance.render(); if (!result.ok) throw new Error(JSON.stringify(result.diagnostic)); }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const points = [[8, 13], [16, 16], [34, 16], [40, 40]];
+    const pixels = [document.querySelector('#canvas'), window.game.canvas].map(canvas => {
+      const ctx = canvas.getContext('2d');
+      return points.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+    });
+    const events = [[], []], focus = [];
+    for (const step of steps) {
+      if (step.action === 'click') instances.forEach((instance, i) => events[i].push(instance.clickAt(...step.point)));
+      else if (step.action === 'state') instances.forEach(instance => Object.entries(step.patch).forEach(([key, value]) => instance.setState(key, String(value))));
+      else if (step.action === 'focus') instances.forEach(instance => focus.push(instance.keyDown('Enter').event));
+    }
+    const rejected = instances.map(instance => {
+      const result = instance.replace(unsupported);
+      return { result, document: instance.document.name, state: instance.getState('open') };
+    });
+    instances.forEach(instance => instance.dispose());
+    return { pixels, events, focus, rejected };
+  }, { steps: sequence.steps, unsupported: replacement.after });
+  const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
+  assert.deepEqual(results.events, [expected, expected]);
+  assert.deepEqual(results.focus, [expected[1], expected[1]]);
+  for (const rejected of results.rejected) {
+    assert.equal(rejected.result.ok, false);
+    assert.equal(rejected.result.diagnostic.code, 'unsupported-feature');
+    assert.equal(rejected.result.diagnostic.nodeId, 'caption');
+    assert.equal(rejected.result.diagnostic.field, 'bind.text');
+    assert.equal(rejected.document, fixture.name);
+    assert.equal(rejected.state, 'false');
+  }
+  assert.deepEqual(results.pixels[0][0], [255, 0, 0, 255]);
+  assert.deepEqual(results.pixels[0][1], [127, 0, 128, 255]);
+  assert.deepEqual(results.pixels[0][2], [0, 0, 0, 0]);
+  assert.deepEqual(results.pixels[0][3], [0, 0, 0, 0]);
+  for (let point = 0; point < results.pixels[0].length; point++) for (let channel = 0; channel < 4; channel++) {
+    assert.ok(Math.abs(results.pixels[0][point][channel] - results.pixels[1][point][channel]) <= 2, `pixel ${point}, channel ${channel}: ${results.pixels[0][point]} vs ${results.pixels[1][point]}`);
+  }
+});
