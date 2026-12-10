@@ -413,6 +413,9 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     try { BackendConformance.Run(new BackendProfile(new TextDefectBackend(TextDefect.DisposedAfterReplace), () => ConformanceDocument(false, false), false, false, true, false, Text: true), directory); }
     catch (ObjectDisposedException) { disposedReplacementRejected = true; }
     if (!disposedReplacementRejected) throw new InvalidOperationException("Disposed replacement was accepted.");
+    // GH-46 AC-6: one cancellation callback failure can propagate without an aggregate.
+    try { BackendConformance.Run(new BackendProfile(new ResourceDefectBackend(ResourceDefect.UnwrapCancellation), () => ConformanceDocument(false, false), false, false, true, false, Resource: true), directory); }
+    catch (Exception error) { throw new InvalidOperationException("Single cancellation exception rejected: " + error.Message, error); }
     // GH-46 AC-6: equivalent facades for a slot need not be the same object.
     try
     {
@@ -886,7 +889,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
 sealed class BogusTextToken : IBackendPreparedText { }
 
 // GH-46 AC-6, AC-11: intentionally broken adapters exercise resource conformance.
-enum ResourceDefect { DisposedRead, SinkAfterDispose, Reentrant, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease, ReplacementLeak, RetrySuccess, RetryFailure, SwallowCancellation, SwallowRelease }
+enum ResourceDefect { DisposedRead, SinkAfterDispose, Reentrant, LateLeak, ForeignTicket, WrongThread, SinklessRetry, DuplicateRelease, ReplacementLeak, RetrySuccess, RetryFailure, SwallowCancellation, SwallowRelease, UnwrapCancellation }
 sealed class ResourceDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -948,6 +951,8 @@ sealed class ResourceDefectBackend : IBackendWithDiagnostics
             IBackendResourceTicket ticket;
             try { ticket = inner.Begin(id, fallbackId); }
             catch (AggregateException) when (defect == ResourceDefect.SwallowCancellation) { ticket = inner.Begin(id, fallbackId); }
+            catch (AggregateException error) when (defect == ResourceDefect.UnwrapCancellation && error.Flatten().InnerExceptions.Count == 1)
+            { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw(); throw; }
             issued.Add(ticket); return ticket;
         }
         public BackendResourceCompletion Cancel() => inner.Cancel();
