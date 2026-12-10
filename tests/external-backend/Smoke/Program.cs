@@ -373,6 +373,11 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     // A broken implementation and an inaccurate input declaration must not pass the suite.
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Policy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Ready text behavior differs"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Forged), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Invalid text token was accepted"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Stale), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Stale text token was accepted"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.Sinkless), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text fallback differs: font-without-sink"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.WrongDiagnostic), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text pending diagnostic differs"),
         (new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false, Text: true), "Declared text capability unavailable"),
         (new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), false, false, true, true), "Input interface contradicts declared availability"),
         (new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, false, true), "Diagnostic interface declaration does not match"),
@@ -790,3 +795,62 @@ sealed class NullCauseTextHost : IBackendTextHost
     public BackendTextSize Measure(BackendTextPolicy policy, string text) { Measured++; return new BackendTextSize(text.Length, 1); }
     public void Draw(BackendTextPolicy policy, string text, BackendTextSize size) { }
 }
+
+// GH-46 AC-5, AC-11: independent mutants prove common text checks detect defects.
+enum TextDefect { Policy, Forged, Stale, Sinkless, WrongDiagnostic }
+sealed class TextDefectBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    private readonly TextDefect defect;
+    public TextDefectBackend(TextDefect defect) { this.defect = defect; }
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate, defect);
+        return ok;
+    }
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Wrapped(candidate, defect);
+        return ok;
+    }
+    private sealed class Wrapped : IBackendInstance, IBackendText
+    {
+        private readonly IBackendInstance inner;
+        private readonly TextDefect defect;
+        public Wrapped(IBackendInstance inner, TextDefect defect) { this.inner = inner; this.defect = defect; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) => inner.TryReplace(document, out diagnostic);
+        public void Dispose() => inner.Dispose();
+        public IBackendTextSession CreateTextSession(IBackendTextHost host, BackendTextPolicy policy, string fallback)
+        {
+            var actual = defect == TextDefect.Policy ? BackendTextPolicy.Create(policy.FontId, 1, 0) : policy;
+            return new Session(((IBackendText)inner).CreateTextSession(host, actual, fallback), host, actual, defect);
+        }
+    }
+    private sealed class Session : IBackendTextSession
+    {
+        private readonly IBackendTextSession inner;
+        private readonly IBackendTextHost host;
+        private readonly BackendTextPolicy policy;
+        private readonly TextDefect defect;
+        public Session(IBackendTextSession inner, IBackendTextHost host, BackendTextPolicy policy, TextDefect defect) { this.inner = inner; this.host = host; this.policy = policy; this.defect = defect; }
+        public bool TryPrepare(string text, out IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
+        {
+            var ok = inner.TryPrepare(text, out prepared, out diagnostic);
+            if (!ok && defect == TextDefect.Sinkless && diagnostic.Code == "diagnostic-required") { host.Measure(policy, text); prepared = new BogusTextToken(); diagnostic = null; return true; }
+            if (!ok && defect == TextDefect.WrongDiagnostic && diagnostic.Code == "font-pending") diagnostic = new BackendDiagnostic("font-failed", "error", null, "font", "wrong");
+            return ok;
+        }
+        public bool TryDraw(IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
+        {
+            try { return inner.TryDraw(prepared, out diagnostic); }
+            catch (ArgumentException) when (defect == TextDefect.Forged) { diagnostic = null; return true; }
+            catch (InvalidOperationException error) when (defect == TextDefect.Stale && error is not ObjectDisposedException) { diagnostic = null; return true; }
+        }
+    }
+}
+sealed class BogusTextToken : IBackendPreparedText { }
