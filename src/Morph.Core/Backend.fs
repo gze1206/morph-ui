@@ -465,6 +465,13 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             | Error error ->
                 diagnostic <- PublicDiagnostics.ofService error
                 false
+    interface IBackendText with
+        member this.CreateTextSession(host, policy, fallbackFontId) =
+            if obj.ReferenceEquals(host, null) then nullArg "host"
+            let internalPolicy = { FontId = policy.FontId; Scale = policy.Scale; WrapWidth = policy.WrapWidth }
+            let fallback = if isNull fallbackFontId then None else Some fallbackFontId
+            let session = this.CreateTextSession(PublicTextHost(host), internalPolicy, ?fallbackFontId = fallback)
+            PublicTextSession(session) :> IBackendTextSession
     interface IBackendInput with
         member _.Supports(capability) =
             check ()
@@ -552,7 +559,7 @@ type internal MemoryBackend(?renderAvailable: bool) =
                 elif capability.Version <= 0 then
                     failureCode <- "invalid-capability-version"
                     failureCause <- capability.Name + "@" + capability.Version.ToString(Globalization.CultureInfo.InvariantCulture)
-                elif capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
+                elif capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Text.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name then
                     failureCode <- "unsupported-capability"
                     failureCause <- if isNull capability.Name then "<null>" else capability.Name
                 elif capability.Version <> 1 then
