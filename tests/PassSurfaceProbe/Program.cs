@@ -8,6 +8,7 @@ var forbiddenTypes = new HashSet<string>(StringComparer.Ordinal) { typeof(Canary
 var forbiddenMembers = new HashSet<string>(StringComparer.Ordinal) { "RegisterCompilerPass" };
 void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 Require(SurfaceScanner.Find(typeof(ForbiddenRegistration), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("RegisterCompilerPass")), "Public compiler pass registration was not detected.");
+Require(SurfaceScanner.Find(typeof(ForbiddenProperty), forbiddenTypes, forbiddenMembers).Any(x => x.Contains("RegisterCompilerPass")), "Public compiler pass property was not detected.");
 Require(SurfaceScanner.Find(typeof(ForbiddenSignature), forbiddenTypes, forbiddenMembers).Any(x => x.Contains(nameof(CanarySemanticDocument))), "Nested public signature was not detected.");
 Require(SurfaceScanner.Find(typeof(SafeSurface), forbiddenTypes, forbiddenMembers).Count == 0, "Private members were incorrectly treated as public.");
 var productionTypes = new HashSet<string>(StringComparer.Ordinal) { "Morph.Core.SemanticIr", "Morph.Core.SemanticIr+SemanticDocument", "Morph.Core.SemanticIr+SemanticNode" };
@@ -18,6 +19,7 @@ Console.WriteLine("Public signature canaries passed");
 
 public sealed class CanarySemanticDocument { }
 public sealed class ForbiddenRegistration { public void RegisterCompilerPass(object value) { } }
+public sealed class ForbiddenProperty { public object RegisterCompilerPass { get; set; } = new(); }
 public sealed class ForbiddenSignature { public Dictionary<string, CanarySemanticDocument[]> Describe() => new(); }
 public sealed class SafeSurface { private CanarySemanticDocument Hidden() => new(); private void RegisterCompilerPass(object value) { } public string Name => "safe"; }
 
