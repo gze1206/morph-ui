@@ -813,3 +813,32 @@ let ``GH-46 AC-16 one font fallback delivers multiple ordered warnings`` () =
     session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
     Assert.Equal<string>([| "font-unavailable"; "font-fallback" |], seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
     Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
+
+[<Fact>]
+let ``GH-46 AC-16 second warning failure stops before measuring`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let seen = Collections.Generic.List<string>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item.Code); if item.Code = "font-fallback" then failwith "second failed" }
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
+    match session.Prepare("hello") with
+    | Error error -> Assert.Equal("diagnostic-sink-failed", error.Code); Assert.Contains("second failed", error.Cause)
+    | Ok _ -> failwith "A failed second warning must stop the operation."
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback" |], seen)
+    Assert.Empty(host.Measurements)
+
+[<Fact>]
+let ``GH-46 AC-16 resource completion rejects cross-thread callback`` () =
+    let mutable calls = 0
+    let sink = { new IDiagnosticSink with member _.Emit(_) = calls <- calls + 1 }
+    use resources = new ResourceSession(CallbackGate(), diagnosticSink = sink)
+    let ticket = resources.Begin("primary", fallbackId = "fallback")
+    let rejected = Threading.Tasks.Task.Run(fun () ->
+        try resources.Complete(ticket, ResourceFailure "missing") |> ignore; false
+        with :? InvalidOperationException -> true).Result
+    Assert.True(rejected)
+    Assert.Equal(0, calls)
+    match resources.Complete(ticket, ResourceFailure "missing") with
+    | ResourceRetry _ -> Assert.Equal(1, calls)
+    | _ -> failwith "Owner thread must still process the completion."

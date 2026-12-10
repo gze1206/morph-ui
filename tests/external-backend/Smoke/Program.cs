@@ -12,6 +12,7 @@ IBackend backend = new ExternalBackend.Backend();
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
 if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOperationException("F# consumer failed.");
+if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
 if (backend.TryCreate(doc, new[] { BackendCapabilities.Pointer }, out _, out var diagnostic) || diagnostic.Field != "capability") throw new InvalidOperationException("Required capability was not rejected.");
 if (!backend.TryCreate(doc, new[] { BackendCapabilities.Render }, out var instance, out diagnostic)) throw new InvalidOperationException("Creation failed.");
 if (instance.TryClickAt(1, 1, out _, out diagnostic) || diagnostic.Field != "pointer") throw new InvalidOperationException("Unsupported input was not diagnosed.");
@@ -67,11 +68,33 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     }
 }
 
+// GH-46 AC-16: callback reentry is rejected and replacement failures preserve state.
+{
+    var observer = new DiagnosticObserver(false);
+    if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var observedInstance, out var result)) throw new InvalidOperationException("Diagnostic creation failed.");
+    observedInstance.SetState("score", "old");
+    var blocked = false;
+    observer.OnEmit = () => { try { observedInstance.GetState("score"); } catch (InvalidOperationException) { blocked = true; } };
+    if (observedInstance.TryReplace(null, out result) || result.Code != "invalid-document" || !blocked || observer.Count != 1 || observedInstance.GetState("score") != "old")
+        throw new InvalidOperationException("Replacement diagnostic reentry was not handled.");
+    observedInstance.Dispose();
+    if (observer.Count != 1) throw new InvalidOperationException("Sink was called after disposal.");
+}
+{
+    var observer = new DiagnosticObserver(true);
+    if (!diagnosticBackend.TryCreateWithDiagnostics(doc, Array.Empty<BackendCapability>(), observer, out var observedInstance, out var result)) throw new InvalidOperationException("Diagnostic creation failed.");
+    observedInstance.SetState("score", "old");
+    if (observedInstance.TryReplace(null, out result) || result.Code != "invalid-document" || !result.Cause.Contains("sink failed") || observedInstance.GetState("score") != "old" || observer.Count != 1)
+        throw new InvalidOperationException("Sink failure lost the replacement diagnostic or changed state.");
+    observedInstance.Dispose();
+}
+
 sealed class DiagnosticObserver : IBackendDiagnosticSink
 {
     private readonly bool shouldThrow;
     public int Count;
     public BackendDiagnostic Last;
+    public Action OnEmit;
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
-    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }
