@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../../tools/backend-conformance/Morph.Backend.Conformance.csproj" />
     <ProjectReference Include="../CSharpConsumer/CSharpConsumer.csproj" />
     <ProjectReference Include="../FSharpConsumer/FSharpConsumer.fsproj" />
   </ItemGroup>

@@ -1,0 +1,388 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using Microsoft.FSharp.Collections;
+using Morph.Core;
+using Morph.Core.Backend;
+
+namespace Morph.Backend.Conformance;
+
+// Test utility, not part of the stable runtime API. The document factory must return a fresh valid document.
+public sealed record BackendProfile(IBackend Backend, Func<Document> CreateDocument, bool Pointer, bool Keyboard, bool Diagnostics, bool RenderFixtures, Func<JsonElement, string> UnsupportedRenderField = null, IReadOnlyList<BackendCapability> AdditionalCapabilities = null, TimeSpan? WrongThreadTimeout = null);
+public sealed record ConformanceReport(int CapabilityCases, int AdditionalCapabilityCases, int InputCases, int DiagnosticCases, int RenderAccepted, int RenderRejected, IReadOnlyList<string> Skipped)
+{
+    public int RenderCases => RenderAccepted + RenderRejected;
+}
+
+public static class BackendConformance
+{
+    private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static InvalidOperationException Failure(string code, string caseId, string message, Exception inner = null)
+    {
+        var error = new InvalidOperationException(message, inner);
+        error.Data["code"] = code;
+        error.Data["case"] = caseId;
+        return error;
+    }
+    private static JsonDocument Fixture(string directory, string file) => JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, file)));
+    private static string Id(JsonElement value) => value.GetProperty("id").GetString();
+    private static double Coordinate(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return value.GetDouble();
+        return value.GetString() switch { "NaN" => double.NaN, "Infinity" => double.PositiveInfinity, _ => throw new InvalidDataException("Unknown input coordinate.") };
+    }
+    private static BackendCapability[] Requirements(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Null) return null;
+        var result = new List<BackendCapability>();
+        foreach (var item in value.EnumerateArray()) result.Add(new BackendCapability(item.GetProperty("name").GetString(), item.GetProperty("version").GetInt32()));
+        return result.ToArray();
+    }
+    private sealed class RenderSink : IBackendRenderSink
+    {
+        public BackendRenderCommand[] Commands = Array.Empty<BackendRenderCommand>();
+        public void Submit(ReadOnlySpan<BackendRenderCommand> commands) => Commands = commands.ToArray();
+    }
+    private sealed class DiagnosticSink : IBackendDiagnosticSink
+    {
+        public readonly List<BackendDiagnostic> Seen = new();
+        public bool Throw;
+        public Action Callback;
+        public void Emit(BackendDiagnostic diagnostic) { Seen.Add(diagnostic); Callback?.Invoke(); if (Throw) throw new InvalidOperationException("sink failed"); }
+    }
+    private static IBackendInstance Create(BackendProfile profile, BackendCapability[] required)
+    {
+        var ok = profile.Backend.TryCreate(profile.CreateDocument(), required, out var instance, out var error);
+        if (!ok || instance == null || error != null)
+        {
+            instance?.Dispose();
+            throw new InvalidOperationException("Valid document creation failed: " + error?.Code);
+        }
+        return instance;
+    }
+    public static ConformanceReport Run(BackendProfile profile, string fixtureDirectory)
+    {
+        if (profile == null || profile.Backend == null || profile.CreateDocument == null) throw new ArgumentNullException(nameof(profile));
+        if (string.IsNullOrWhiteSpace(fixtureDirectory)) throw new ArgumentException("Fixture directory is required.", nameof(fixtureDirectory));
+        var wrongThreadTimeout = profile.WrongThreadTimeout ?? TimeSpan.FromSeconds(10);
+        if (wrongThreadTimeout.TotalMilliseconds < 1 || wrongThreadTimeout.TotalMilliseconds > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(profile), "Wrong-thread timeout must be between 1 and 2147483647 milliseconds.");
+        var skipped = new List<string> {
+            "lifecycle:replacement-focus: not checked",
+            "lifecycle:other-thread-other-members: only GetState checked",
+            "lifecycle:disposed-other-members: only GetState and diagnostic TryReplace checked"
+        };
+        if (!profile.RenderFixtures && profile.UnsupportedRenderField != null) throw new ArgumentException("Render policy requires enabled render fixtures.", nameof(profile));
+        Require(profile.Diagnostics == (profile.Backend is IBackendWithDiagnostics), "Diagnostic interface declaration does not match the backend.");
+        var additional = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        var additionalCases = 0;
+        if (profile.AdditionalCapabilities != null)
+        foreach (var declared in profile.AdditionalCapabilities)
+        {
+            if (!BackendCapabilities.IsValidName(declared.Name) || !declared.Name.StartsWith("ext.", StringComparison.Ordinal) || declared.Version <= 0) throw new ArgumentException("Additional capabilities require a valid ext owner name and positive version.", nameof(profile));
+            if (!additional.TryGetValue(declared.Name, out var versions)) { versions = new HashSet<int>(); additional.Add(declared.Name, versions); }
+            if (!versions.Add(declared.Version)) throw new ArgumentException("Duplicate additional capability version.", nameof(profile));
+        }
+        foreach (var group in additional)
+        {
+            foreach (var version in group.Value)
+            {
+                using var accepted = Create(profile, new[] { new BackendCapability(group.Key, version) });
+                additionalCases++;
+            }
+            var alternate = 1;
+            while (group.Value.Contains(alternate) && alternate < int.MaxValue) alternate++;
+            if (group.Value.Contains(alternate)) { skipped.Add("capability:" + group.Key + ": no unlisted positive version"); continue; }
+            var ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { new BackendCapability(group.Key, alternate) }, out var instance, out var error);
+            try { Require(!ok && instance == null && error != null && error.Code == "unsupported-capability-version" && error.Field == "capability" && error.Severity == "error", "Additional capability version rejection differs: " + group.Key); }
+            finally { instance?.Dispose(); }
+            additionalCases++;
+        }
+        int capability = 0, input = 0, diagnostics = 0, renderAccepted = 0, renderRejected = 0;
+        using (var fixture = Fixture(fixtureDirectory, "backend-capabilities.json"))
+        foreach (var item in fixture.RootElement.EnumerateArray())
+        {
+            var scope = item.GetProperty("scope").GetString();
+            Require(scope == "runtime" || scope == "tool", "Unknown capability fixture scope: " + scope);
+            if (scope == "tool") { skipped.Add("capability:" + Id(item) + ": tooltime"); continue; }
+            if (item.TryGetProperty("renderAvailable", out var available) && !available.GetBoolean()) { skipped.Add("capability:" + Id(item) + ": needs configurable missing renderer"); continue; }
+            var document = item.TryGetProperty("documentInvalid", out _) ? null : profile.CreateDocument();
+            var requirements = Requirements(item.GetProperty("required"));
+            if (item.GetProperty("expected").GetString() == "unsupported-capability" && requirements != null)
+            {
+                var collision = false;
+                foreach (var requirement in requirements) if (requirement.Name != null && additional.ContainsKey(requirement.Name)) collision = true;
+                if (collision) { skipped.Add("capability:" + Id(item) + ": fixture name is declared supported"); continue; }
+            }
+            var ok = profile.Backend.TryCreate(document, requirements, out var instance, out var error);
+            var expected = item.GetProperty("expected").GetString();
+            try
+            {
+                Require(ok == (expected == "ok"), "Capability outcome differs: " + Id(item));
+                if (ok) Require(instance != null && error == null, "Capability success result differs: " + Id(item));
+                else
+                {
+                    Require(instance == null && error != null && error.Code == expected && error.Field == item.GetProperty("field").GetString() && error.Severity == item.GetProperty("severity").GetString() && !string.IsNullOrEmpty(error.Cause), "Capability diagnostic differs: " + Id(item));
+                    if (item.TryGetProperty("cause", out var cause)) Require(error.Cause == cause.GetString(), "Capability cause differs: " + Id(item));
+                }
+            }
+            finally { instance?.Dispose(); }
+            capability++;
+        }
+        var source = profile.CreateDocument();
+        var rootId = source.root.id;
+        var width = source.root.layout.width;
+        var height = source.root.layout.height;
+        var created = profile.Backend.TryCreate(source, Array.Empty<BackendCapability>(), out var first, out var creationError);
+        {
+            var instance = first;
+            var threadTimedOut = false;
+            try
+            {
+                Require(created && instance != null && creationError == null, "Valid lifecycle document creation failed.");
+                using var other = Create(profile, Array.Empty<BackendCapability>());
+                source.root.layout.width += 10;
+                other.SetState("conformance", "other");
+                instance.SetState("conformance", "value");
+                Require(instance.GetState("conformance") == "value" && other.GetState("conformance") == "other", "Instance state isolation failed.");
+                if (instance is IBackendInput baselineInput)
+                    Require((profile.Pointer || !baselineInput.Supports(BackendCapabilities.Pointer)) && (profile.Keyboard || (!baselineInput.Supports(BackendCapabilities.KeyboardActivate) && !baselineInput.SupportsKey("Enter"))), "Input interface contradicts declared availability.");
+                var sink = new RenderSink(); instance.SubmitFrame(sink);
+                Require(sink.Commands.Length > 0 && sink.Commands[0].NodeId == rootId && sink.Commands[0].Bounds.Width == width && sink.Commands[0].Bounds.Height == height, "Root frame or document snapshot differs.");
+                Require(!instance.TryReplace(null, out var error) && error != null && error.Code == "invalid-document" && instance.GetState("conformance") == "value", "Rejected replacement changed state.");
+                var replacement = profile.CreateDocument();
+                Require(instance.TryReplace(replacement, out error) && error == null, "Valid replacement failed.");
+                var replacedFrame = new RenderSink(); instance.SubmitFrame(replacedFrame);
+                Require(replacedFrame.Commands.Length > 0 && replacedFrame.Commands[0].NodeId == replacement.root.id && replacedFrame.Commands[0].Bounds.Width == replacement.root.layout.width && replacedFrame.Commands[0].Bounds.Height == replacement.root.layout.height, "Valid replacement frame differs.");
+                skipped.Add("lifecycle:changed-replacement-frame: no alternate fixture document");
+                var wrongThreadRejected = false;
+                Exception wrongThreadError = null;
+                var thread = new System.Threading.Thread(() => { try { instance.GetState("conformance"); } catch (InvalidOperationException) { wrongThreadRejected = true; } catch (Exception error) { wrongThreadError = error; } }) { IsBackground = true };
+                thread.Start();
+                if (!thread.Join(wrongThreadTimeout))
+                {
+                    threadTimedOut = true;
+                    throw Failure("thread-timeout", "lifecycle:wrong-thread", "Other-thread check timed out; active instance was not disposed.");
+                }
+                if (wrongThreadError != null) throw Failure("thread-exception", "lifecycle:wrong-thread", "Other-thread check raised an unexpected exception.", wrongThreadError);
+                Require(wrongThreadRejected, "Instance accepted a call from another thread.");
+                instance.Dispose(); instance.Dispose();
+                var disposedRejected = false;
+                try { instance.GetState("conformance"); } catch (ObjectDisposedException) { disposedRejected = true; }
+                Require(disposedRejected, "Disposed instance accepted a call.");
+            }
+            finally { if (!threadTimedOut) instance?.Dispose(); }
+        }
+        using (var fixture = Fixture(fixtureDirectory, "backend-input.json"))
+        foreach (var item in fixture.RootElement.EnumerateArray())
+        {
+            if (!profile.Pointer && !profile.Keyboard) { skipped.Add("input:" + Id(item) + ": no input declared"); continue; }
+            var fixturePointer = !item.TryGetProperty("pointerAvailable", out var pointer) || pointer.GetBoolean();
+            var fixtureKeyboard = !item.TryGetProperty("keyboardAvailable", out var keyboard) || keyboard.GetBoolean();
+            if (fixturePointer != profile.Pointer || fixtureKeyboard != profile.Keyboard) { skipped.Add("input:" + Id(item) + ": requires different availability"); continue; }
+            var requested = new List<BackendCapability>();
+            if (profile.Pointer) requested.Add(BackendCapabilities.Pointer);
+            if (profile.Keyboard) requested.Add(BackendCapabilities.KeyboardActivate);
+            using var instance = Create(profile, requested.ToArray());
+            Require(instance is IBackendInput, "Declared input interface is absent.");
+            var service = (IBackendInput)instance;
+            Require(service.Supports(BackendCapabilities.Pointer) == profile.Pointer && service.Supports(BackendCapabilities.KeyboardActivate) == profile.Keyboard && service.SupportsKey("Enter") == profile.Keyboard && !service.SupportsKey("Escape") && !service.SupportsKey(null) && !service.Supports(default), "Input support query differs.");
+            var actions = new List<BackendInput>();
+            foreach (var action in item.GetProperty("actions").EnumerateArray())
+            {
+                var kind = action.GetProperty("kind").GetString();
+                actions.Add(kind switch { "pointer" => BackendInput.PointerClick(Coordinate(action.GetProperty("x")), Coordinate(action.GetProperty("y"))), "key" => BackendInput.KeyDown(action.GetProperty("key").GetString()), "unknown" => default, _ => throw new InvalidDataException("Unknown input fixture kind: " + kind) });
+            }
+            var buffer = new BackendEvent[item.GetProperty("capacity").GetInt32()];
+            for (int i = 0; i < buffer.Length; i++) buffer[i] = new BackendEvent("sentinel", "unchanged");
+            var ok = service.TryDispatch(actions.ToArray(), buffer, out var count, out var error);
+            var expected = item.GetProperty("result").GetString();
+            Require(ok == (expected == "ok") && count == item.GetProperty("count").GetInt32(), "Input outcome differs: " + Id(item));
+            if (!ok)
+            {
+                Require(error != null && error.Code == expected && error.Severity == "error" && error.Field == item.GetProperty("field").GetString() && error.Cause != null && error.Cause.Contains(item.GetProperty("cause").GetString()), "Input diagnostic differs: " + Id(item));
+                if (item.TryGetProperty("failureIndex", out var failureIndex)) Require(error.Cause.EndsWith($" (input[{failureIndex.GetInt32()}])", StringComparison.Ordinal), "Input index differs: " + Id(item));
+                foreach (var value in buffer) Require(value.Id == "sentinel" && value.Event == "unchanged", "Failed input changed output: " + Id(item));
+            }
+            else
+            {
+                Require(error == null, "Successful input returned a diagnostic: " + Id(item));
+                var expectedEvents = item.GetProperty("events");
+                Require(expectedEvents.GetArrayLength() == count, "Input event count differs: " + Id(item));
+                for (int i = 0; i < count; i++) Require(buffer[i].Id == expectedEvents[i].GetProperty("id").GetString() && buffer[i].Event == expectedEvents[i].GetProperty("event").GetString(), "Input event differs: " + Id(item));
+                for (int i = count; i < buffer.Length; i++) Require(buffer[i].Id == "sentinel" && buffer[i].Event == "unchanged", "Unused output changed: " + Id(item));
+            }
+            var focus = item.GetProperty("focus");
+            Require(service.FocusedId == (focus.ValueKind == JsonValueKind.Null ? null : focus.GetString()), "Input focus differs: " + Id(item));
+            if (expected == "buffer-too-small")
+            {
+                var retry = new BackendEvent[count];
+                Require(service.TryDispatch(actions.ToArray(), retry, out var written, out var retryError) && retryError == null && written == count && service.FocusedId == "button", "Input retry failed: " + Id(item));
+                foreach (var value in retry) Require(value.Id == "button" && value.Event == "activate", "Input retry event differs: " + Id(item));
+            }
+            input++;
+        }
+        foreach (var capabilityDeclaration in new[] { (BackendCapabilities.Pointer, profile.Pointer), (BackendCapabilities.KeyboardActivate, profile.Keyboard) })
+        {
+            var ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { capabilityDeclaration.Item1 }, out var instance, out var error);
+            try
+            {
+                if (capabilityDeclaration.Item2) Require(ok && instance != null && error == null && instance is IBackendInput, "Declared input capability unavailable: " + capabilityDeclaration.Item1.Name);
+                else Require(!ok && instance == null && error != null && error.Code == "unsupported-capability", "Undeclared input was accepted: " + capabilityDeclaration.Item1.Name);
+            }
+            finally { instance?.Dispose(); }
+        }
+        using (var fixture = Fixture(fixtureDirectory, "backend-diagnostics.json"))
+        foreach (var item in fixture.RootElement.EnumerateArray())
+        {
+            if (item.GetProperty("operation").GetString() != "create") { skipped.Add("diagnostics:" + Id(item) + ": optional text/resource contract pending"); continue; }
+            if (!profile.Diagnostics) { skipped.Add("diagnostics:" + Id(item) + ": not declared"); continue; }
+            Require(profile.Backend is IBackendWithDiagnostics, "Declared diagnostic interface is absent.");
+            var mode = item.GetProperty("sink").GetString();
+            var sink = mode == "none" ? null : new DiagnosticSink { Throw = mode == "throw" };
+            var document = profile.CreateDocument(); document.version = 99;
+            var ok = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(document, Array.Empty<BackendCapability>(), sink, out var instance, out var error);
+            try
+            {
+                Require(!ok && instance == null && error != null && error.Code == item.GetProperty("expectedCode").GetString() && error.Field == item.GetProperty("field").GetString() && error.Severity == "error" && error.Cause != null && error.Cause.Contains(item.GetProperty("cause").GetString()) && (sink?.Seen.Count ?? 0) == item.GetProperty("emitted").GetInt32(), "Diagnostic fixture differs: " + Id(item));
+                if (sink != null && sink.Seen.Count > 0)
+                {
+                    var observed = sink.Seen[0];
+                    Require(observed != null && observed.Code == "unsupported-version" && observed.Severity == "error" && observed.Field == "version" && observed.Cause == "99", "Observed diagnostic differs: " + Id(item));
+                }
+            }
+            finally { instance?.Dispose(); }
+            diagnostics++;
+        }
+        if (profile.Diagnostics)
+        {
+            var diagnosticBackend = (IBackendWithDiagnostics)profile.Backend;
+            var sink = new DiagnosticSink();
+            var ok = diagnosticBackend.TryCreateWithDiagnostics(profile.CreateDocument(), Array.Empty<BackendCapability>(), sink, out var instance, out var error);
+            using (instance)
+            {
+                Require(ok && instance != null && error == null && sink.Seen.Count == 0, "Diagnostic lifecycle creation failed.");
+                instance.SetState("conformance", "before");
+                var blocked = false;
+                sink.Callback = () => { try { instance.SetState("conformance", "changed"); } catch (InvalidOperationException) { blocked = true; } };
+                Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && blocked && instance.GetState("conformance") == "before" && sink.Seen.Count == 1 && sink.Seen[0].Code == error.Code, "Diagnostic reentry or replacement differs.");
+                Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null && sink.Seen.Count == 1, "Successful replacement diagnostic differs.");
+                instance.SetState("conformance", "before");
+                sink.Throw = true;
+                Require(!instance.TryReplace(null, out error) && error != null && error.Code == "invalid-document" && error.Cause != null && error.Cause.Contains("sink failed") && instance.GetState("conformance") == "before" && sink.Seen.Count == 2, "Diagnostic sink failure differs.");
+                instance.Dispose();
+                var rejected = false;
+                try { instance.TryReplace(null, out error); } catch (ObjectDisposedException) { rejected = true; }
+                Require(rejected && sink.Seen.Count == 2, "Disposed instance reported a diagnostic.");
+            }
+        }
+        if (profile.Diagnostics && (profile.Pointer || profile.Keyboard))
+        {
+            var diagSink = new DiagnosticSink();
+            var requested = new[] { profile.Pointer ? BackendCapabilities.Pointer : BackendCapabilities.KeyboardActivate };
+            var ok = ((IBackendWithDiagnostics)profile.Backend).TryCreateWithDiagnostics(profile.CreateDocument(), requested, diagSink, out var inputInstance, out var error);
+            using (inputInstance)
+            {
+                Require(ok && inputInstance is IBackendInput && error == null, "Diagnostic input creation failed.");
+                var service = (IBackendInput)inputInstance;
+                var action = profile.Pointer ? BackendInput.PointerClick(double.NaN, 0) : BackendInput.KeyDown("Escape");
+                var expectedCode = profile.Pointer ? "invalid-input" : "unsupported-key";
+                var expectedField = profile.Pointer ? "pointer" : "key";
+                var buffer = new[] { new BackendEvent("sentinel", "unchanged") };
+                Require(!service.TryDispatch(new[] { action }, buffer, out var count, out error) && count == 0 && error != null && error.Code == expectedCode && error.Field == expectedField && error.Severity == "error" && diagSink.Seen.Count == 1 && diagSink.Seen[0].Code == expectedCode && buffer[0].Id == "sentinel" && service.FocusedId == null, "Input diagnostic sink differs.");
+                diagSink.Throw = true;
+                Require(!service.TryDispatch(new[] { action }, buffer, out count, out error) && count == 0 && error != null && error.Code == expectedCode && error.Cause != null && error.Cause.Contains("sink failed") && diagSink.Seen.Count == 2 && buffer[0].Id == "sentinel" && service.FocusedId == null, "Input diagnostic sink failure differs.");
+            }
+            skipped.Add("diagnostics:input-buffer: not checked");
+        }
+        else skipped.Add("diagnostics:input: diagnostic sink or input unavailable");
+        using (var fixture = Fixture(fixtureDirectory, "backend-render.json"))
+        foreach (var item in fixture.RootElement.EnumerateArray())
+        {
+            if (!profile.RenderFixtures) { skipped.Add("render:" + Id(item) + ": fixture document unsupported"); continue; }
+            var rejectedField = profile.UnsupportedRenderField?.Invoke(item);
+            var document = RenderDocument(item);
+            if (rejectedField != null && !ContainsRenderField(document, rejectedField)) throw new ArgumentException("Unsupported render field is absent from fixture " + Id(item) + ": " + rejectedField, nameof(profile));
+            var expected = rejectedField == null ? "ok" : "unsupported-feature";
+            var ok = profile.Backend.TryCreate(document, Array.Empty<BackendCapability>(), out var instance, out var error);
+            try
+            {
+                Require(ok == (expected == "ok"), "Render outcome differs: " + Id(item));
+                if (!ok)
+                {
+                    Require(instance == null && error != null && error.Code == expected && error.Severity == "error" && error.Field == rejectedField && error.NodeId == "root" && !string.IsNullOrEmpty(error.Cause), "Render diagnostic differs: " + Id(item));
+                    using var current = Create(profile, Array.Empty<BackendCapability>());
+                    current.SetState("conformance", "before");
+                    var before = new RenderSink(); current.SubmitFrame(before);
+                    Require(!current.TryReplace(document, out var replacementError) && replacementError != null && replacementError.Code == expected && replacementError.Severity == "error" && replacementError.Field == rejectedField && replacementError.NodeId == "root" && !string.IsNullOrEmpty(replacementError.Cause) && current.GetState("conformance") == "before", "Rejected render replacement changed state: " + Id(item));
+                    var after = new RenderSink(); current.SubmitFrame(after);
+                    Require(before.Commands.Length == after.Commands.Length, "Rejected render replacement changed frame length: " + Id(item));
+                    for (var index = 0; index < before.Commands.Length; index++) Require(before.Commands[index].Equals(after.Commands[index]), "Rejected render replacement changed frame: " + Id(item));
+                }
+                else
+                {
+                    Require(instance != null && error == null, "Render creation result differs: " + Id(item));
+                    var sink = new RenderSink(); instance.SubmitFrame(sink);
+                    Require(sink.Commands.Length == 1, "Render command count differs: " + Id(item));
+                    var command = sink.Commands[0];
+                    Require(command.NodeId == "root" && command.Kind == "panel" && command.Bounds.X == 0 && command.Bounds.Y == 0 && command.Bounds.Width == 100 && command.Bounds.Height == 80 && command.Clip.X == 0 && command.Clip.Y == 0 && command.Clip.Width == 100 && command.Clip.Height == 80 && command.Visible && command.Background == item.GetProperty("background").GetString() && command.Image.Source == item.GetProperty("image").GetString() && command.Image.Tint == item.GetProperty("tint").GetString() && command.Text.Color == item.GetProperty("color").GetString(), "Render command differs: " + Id(item));
+                    var hasExtra = item.TryGetProperty("extra", out var extra);
+                    var text = hasExtra && extra.TryGetProperty("bind", out var binding) ? binding.GetString() : hasExtra && extra.TryGetProperty("text", out var literal) ? literal.GetString() : null;
+                    var icon = hasExtra && extra.TryGetProperty("icon", out var iconValue) ? iconValue.GetString() : null;
+                    var size = hasExtra && extra.TryGetProperty("fontSize", out var sizeValue) ? (double?)sizeValue.GetDouble() : null;
+                    var horizontal = hasExtra && extra.TryGetProperty("textAlign", out var horizontalValue) ? horizontalValue.GetString() : null;
+                    var vertical = hasExtra && extra.TryGetProperty("verticalAlign", out var verticalValue) ? verticalValue.GetString() : null;
+                    Require(command.Text.Text == text && command.Text.Icon == icon && command.Text.FontSize == size && command.Text.TextAlign == horizontal && command.Text.VerticalAlign == vertical, "Render text presentation differs: " + Id(item));
+                    var slice = item.GetProperty("slice");
+                    Require(command.Image.Slice.HasValue == (slice.ValueKind != JsonValueKind.Null), "Render slice presence differs: " + Id(item));
+                    if (command.Image.Slice.HasValue) { var actual = command.Image.Slice.Value; Require(actual.Left == slice[0].GetDouble() && actual.Top == slice[1].GetDouble() && actual.Right == slice[2].GetDouble() && actual.Bottom == slice[3].GetDouble(), "Render slice differs: " + Id(item)); }
+                }
+            }
+            finally { instance?.Dispose(); }
+            if (ok) renderAccepted++; else renderRejected++;
+        }
+        return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
+    }
+    private static bool ContainsRenderField(Document document, string field)
+    {
+        var node = document.root;
+        var style = node.style;
+        return field switch
+        {
+            "style" => style != null,
+            "style.background" => style?.background != null,
+            "style.image" => style?.image != null,
+            "style.imageTint" => style?.imageTint != null,
+            "style.imageSlice" => style?.imageSlice != null,
+            "style.color" => style?.color != null,
+            "style.clip" => style != null && style.clip,
+            "style.fontSize" => style != null && style.fontSize.HasValue,
+            "style.textAlign" => style?.textAlign != null,
+            "style.verticalAlign" => style?.verticalAlign != null,
+            "bind" => node.bind != null,
+            "events" => node.events != null,
+            "text" => node.text != null,
+            "icon" => node.icon != null,
+            _ => false,
+        };
+    }
+    private static Document RenderDocument(JsonElement item)
+    {
+        string background = item.GetProperty("background").GetString(), image = item.GetProperty("image").GetString(), tint = item.GetProperty("tint").GetString(), color = item.GetProperty("color").GetString();
+        var sliceValue = item.GetProperty("slice");
+        double[] slice = null;
+        if (sliceValue.ValueKind != JsonValueKind.Null) { var values = new List<double>(); foreach (var value in sliceValue.EnumerateArray()) values.Add(value.GetDouble()); slice = values.ToArray(); }
+        bool hasExtra = item.TryGetProperty("extra", out var extra);
+        bool clip = hasExtra && extra.TryGetProperty("clip", out var clipValue) && clipValue.GetBoolean();
+        double? size = hasExtra && extra.TryGetProperty("fontSize", out var sizeValue) ? sizeValue.GetDouble() : null;
+        string horizontal = hasExtra && extra.TryGetProperty("textAlign", out var h) ? h.GetString() : null;
+        string vertical = hasExtra && extra.TryGetProperty("verticalAlign", out var v) ? v.GetString() : null;
+        string binding = hasExtra && extra.TryGetProperty("bind", out var b) ? b.GetString() : null;
+        string action = hasExtra && extra.TryGetProperty("event", out var e) ? e.GetString() : null;
+        string text = hasExtra && extra.TryGetProperty("text", out var t) ? t.GetString() : null;
+        string icon = hasExtra && extra.TryGetProperty("icon", out var i) ? i.GetString() : null;
+        var style = background == null && image == null && tint == null && color == null && slice == null && !clip && !size.HasValue && horizontal == null && vertical == null ? null : new Style { background = background, image = image, imageTint = tint, color = color, imageSlice = slice, clip = clip, fontSize = size, textAlign = horizontal, verticalAlign = vertical };
+        var node = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = FSharpList<Node>.Empty, style = style, bind = binding == null ? null : new Binding { text = binding }, events = action == null ? null : new Events { click = action }, text = text, icon = icon };
+        return new Document { version = 1, name = "render", viewport = new Viewport { width = 100, height = 80 }, root = node };
+    }
+}

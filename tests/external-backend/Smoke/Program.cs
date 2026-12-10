@@ -2,6 +2,7 @@ using System;
 using Microsoft.FSharp.Collections;
 using Morph.Core;
 using Morph.Core.Backend;
+using Morph.Backend.Conformance;
 
 var doc = new Document {
     version = 1, name = "external", viewport = new Viewport { width = 100, height = 50 },
@@ -347,6 +348,113 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     }
 }
 
+// GH-46 AC-11: run one reusable suite against independent external implementations and memory.
+{
+    var directory = AppContext.BaseDirectory;
+    var profiles = new[] {
+        new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, true, true),
+        new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, item => item.GetProperty("expectedField").GetString()),
+        new BackendProfile(new ExternalBackend.InputBackend(), () => ConformanceDocument(true, false), true, true, false, false),
+        new BackendProfile(new ExternalBackend.InputBackend(false, true), () => ConformanceDocument(true, false), false, true, false, false),
+        new BackendProfile(new ExternalBackend.InputBackend(true, false), () => ConformanceDocument(true, false), true, false, false, false),
+        new BackendProfile(new ExtendedBackend(), () => ConformanceDocument(false, false), false, false, false, false, AdditionalCapabilities: new[] { new BackendCapability("ext.example.sparkle", 1) }),
+        new BackendProfile(new DefaultStateBackend(), () => ConformanceDocument(false, false), false, false, false, false),
+    };
+    var expectedCapabilities = new[] { 24, 24, 24, 24, 24, 23, 24 };
+    var expectedInput = new[] { 16, 0, 16, 1, 2, 0, 0 };
+    var expectedDiagnostics = new[] { 3, 3, 0, 0, 0, 0, 0 };
+    var expectedRender = new[] { 17, 17, 0, 0, 0, 0, 0 };
+    var expectedRenderAccepted = new[] { 17, 1, 0, 0, 0, 0, 0 };
+    var expectedRenderRejected = new[] { 0, 16, 0, 0, 0, 0, 0 };
+    for (var i = 0; i < profiles.Length; i++)
+    {
+        var report = BackendConformance.Run(profiles[i], directory);
+        if (report.CapabilityCases != expectedCapabilities[i] || report.AdditionalCapabilityCases != (i == 5 ? 2 : 0) || report.InputCases != expectedInput[i] || report.DiagnosticCases != expectedDiagnostics[i] || report.RenderCases != expectedRender[i] || report.RenderAccepted != expectedRenderAccepted[i] || report.RenderRejected != expectedRenderRejected[i] || report.Skipped.Count == 0) throw new InvalidOperationException("Generic conformance coverage differs.");
+        if (!System.Linq.Enumerable.Contains(report.Skipped, "capability:missing-base-render: needs configurable missing renderer") || !System.Linq.Enumerable.Contains(report.Skipped, "diagnostics:font-observed: optional text/resource contract pending")) throw new InvalidOperationException("Required scope omissions were not reported.");
+        if (i == 5 && !System.Linq.Enumerable.Contains(report.Skipped, "capability:unknown-extension: fixture name is declared supported")) throw new InvalidOperationException("Declared extension collision was not reported.");
+        Console.WriteLine($"Profile {i}: capability={report.CapabilityCases} additional={report.AdditionalCapabilityCases} input={report.InputCases} diagnostics={report.DiagnosticCases} render-accepted={report.RenderAccepted} render-rejected={report.RenderRejected} skipped={report.Skipped.Count}");
+        foreach (var skip in report.Skipped) Console.WriteLine("  skipped " + skip);
+    }
+    // A broken implementation and an inaccurate input declaration must not pass the suite.
+    foreach (var test in new[] {
+        (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
+        (new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), false, false, true, true), "Input interface contradicts declared availability"),
+        (new BackendProfile(new InMemoryBackend(), () => ConformanceDocument(true, true), true, true, false, true), "Diagnostic interface declaration does not match"),
+        (new BackendProfile(new BadRenderBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Root frame or document snapshot differs"),
+        (new BackendProfile(new BadInputBackend(), () => ConformanceDocument(true, false), true, true, false, false), "Input event differs: ordered-two"),
+        (new BackendProfile(new BadDiagnosticBackend(), () => ConformanceDocument(false, false), false, false, true, false), "Diagnostic fixture differs: observed"),
+        (new BackendProfile(new BadReentrantBackend(), () => ConformanceDocument(false, false), false, false, true, false), "Diagnostic reentry or replacement differs"),
+        (new BackendProfile(new BadReplacementBackend(), () => ConformanceDocument(false, false), false, false, false, true, item => item.GetProperty("expectedField").GetString()), "Rejected render replacement changed state: opaque-rgb"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.Thread), () => ConformanceDocument(false, false), false, false, false, false), "Instance accepted a call from another thread"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.Disposal), () => ConformanceDocument(false, false), false, false, false, false), "Disposed instance accepted a call"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.Snapshot), () => ConformanceDocument(false, false), false, false, false, false), "Root frame or document snapshot differs"),
+        (new BackendProfile(new LifetimeDefectBackend(LifetimeDefect.ValidReplacement), () => ConformanceDocument(false, false), false, false, false, false), "Valid replacement failed"),
+        (new BackendProfile(new BadInputDiagnosticBackend(), () => ConformanceDocument(true, true), true, true, true, false), "Input diagnostic sink differs"),
+    })
+    {
+        var rejected = false;
+        try { BackendConformance.Run(test.Item1, directory); }
+        catch (InvalidOperationException error) when (error.Message.Contains(test.Item2)) { rejected = true; }
+        if (!rejected) throw new InvalidOperationException("Generic conformance failed to detect the intended defect: " + test.Item2);
+    }
+    // Review probes: valid multi-version and negotiated-only implementations must pass.
+    var reviewFailures = new System.Collections.Generic.List<string>();
+    try
+    {
+        var versions = new[] { new BackendCapability("ext.example.sparkle", 1), new BackendCapability("ext.example.sparkle", 2) };
+        var report = BackendConformance.Run(new BackendProfile(new ExtendedBackend(true), () => ConformanceDocument(false, false), false, false, false, false, AdditionalCapabilities: versions), directory);
+        if (report.AdditionalCapabilityCases != 3) reviewFailures.Add("multi-version count");
+    }
+    catch (Exception error) { reviewFailures.Add("multi-version: " + error.Message); }
+    try { BackendConformance.Run(new BackendProfile(new NegotiatedInputBackend(), () => ConformanceDocument(true, false), true, true, false, false), directory); }
+    catch (Exception error) { reviewFailures.Add("negotiated-only: " + error.Message); }
+    try
+    {
+        BackendConformance.Run(new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false, AdditionalCapabilities: new[] { new BackendCapability("morph.future", 1) }), directory);
+        reviewFailures.Add("standard namespace accepted");
+    }
+    catch (ArgumentException) { }
+    catch (Exception error) { reviewFailures.Add("standard namespace wrong failure: " + error.Message); }
+    try
+    {
+        BackendConformance.Run(new BackendProfile(new ExternalBackend.Backend(), () => ConformanceDocument(false, false), false, false, true, true, _ => "style.background"), directory);
+        reviewFailures.Add("absent render field accepted");
+    }
+    catch (ArgumentException) { }
+    catch (Exception error) { reviewFailures.Add("render policy wrong failure: " + error.Message); }
+    try { BackendConformance.Run(new BackendProfile(new ResetStateBackend(), () => ConformanceDocument(false, false), false, false, true, false), directory); }
+    catch (Exception error) { reviewFailures.Add("valid state reset: " + error.Message); }
+    var blocked = new BlockingThreadBackend();
+    try
+    {
+        BackendConformance.Run(new BackendProfile(blocked, () => ConformanceDocument(false, false), false, false, false, false, WrongThreadTimeout: TimeSpan.FromMilliseconds(100)), directory);
+        reviewFailures.Add("blocked thread accepted");
+    }
+    catch (InvalidOperationException error)
+    {
+        if (!Equals(error.Data["code"], "thread-timeout") || !Equals(error.Data["case"], "lifecycle:wrong-thread")) reviewFailures.Add("thread timeout unstructured: " + error.Message);
+    }
+    finally
+    {
+        if (blocked.ConcurrentDispose) reviewFailures.Add("disposed while wrong-thread call active");
+        blocked.Release.Set();
+        if (!blocked.Exited.Wait(TimeSpan.FromSeconds(10))) reviewFailures.Add("blocked thread did not exit");
+    }
+    if (reviewFailures.Count != 0) throw new InvalidOperationException("Conformance review probes: " + string.Join("; ", reviewFailures));
+    Console.WriteLine("Generic conformance: memory, external render and external input passed.");
+}
+
+static Document ConformanceDocument(bool input, bool memory)
+{
+    var children = FSharpList<Node>.Empty;
+    if (input)
+    {
+        var button = new Node { id = "button", kind = "button", text = memory ? "" : null, layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
+        children = ListModule.OfSeq(new[] { button });
+    }
+    return new Document { version = 1, name = "conformance", viewport = new Viewport { width = 100, height = 80 }, root = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = children } };
+}
+
 static double Coordinate(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.String ? (value.GetString() == "NaN" ? double.NaN : double.PositiveInfinity) : value.GetDouble();
 
 sealed class RenderObserver : IBackendRenderSink
@@ -365,4 +473,315 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     public Action OnEmit;
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
     public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); Severities.Add(diagnostic.Severity); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+}
+
+sealed class BrokenBackend : IBackend
+{
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        instance = null; diagnostic = null; return true;
+    }
+}
+
+sealed class ExtendedBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    private readonly bool multi;
+    public ExtendedBackend(bool multi = false) { this.multi = multi; }
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        if (required == null) return inner.TryCreate(document, null, out instance, out diagnostic);
+        var filtered = new System.Collections.Generic.List<BackendCapability>();
+        foreach (var capability in required)
+        {
+            if (capability.Name == "ext.example.sparkle" && capability.Version > 0 && capability.Version != 1 && !(multi && capability.Version == 2))
+            {
+                instance = null;
+                diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return false;
+            }
+            if (capability.Name != "ext.example.sparkle" || (capability.Version != 1 && !(multi && capability.Version == 2))) filtered.Add(capability);
+        }
+        return inner.TryCreate(document, filtered.ToArray(), out instance, out diagnostic);
+    }
+}
+
+sealed class BadRenderBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new BadRenderInstance(candidate);
+        return ok;
+    }
+    private sealed class BadRenderInstance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public BadRenderInstance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => sink.Submit(ReadOnlySpan<BackendRenderCommand>.Empty);
+        public void Dispose() => inner.Dispose();
+    }
+}
+sealed class BadInputBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.InputBackend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new BadInputInstance(candidate);
+        return ok;
+    }
+    private sealed class BadInputInstance : IBackendInstance, IBackendInput
+    {
+        private readonly IBackendInstance inner;
+        private readonly IBackendInput input;
+        public BadInputInstance(IBackendInstance value) { inner = value; input = (IBackendInput)value; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
+        public bool Supports(BackendCapability value) => input.Supports(value);
+        public bool SupportsKey(string value) => input.SupportsKey(value);
+        public string FocusedId => input.FocusedId;
+        public bool TryDispatch(ReadOnlySpan<BackendInput> actions, Span<BackendEvent> events, out int count, out BackendDiagnostic error)
+        {
+            var ok = input.TryDispatch(actions, events, out count, out error);
+            if (ok && count > 0) events[0] = new BackendEvent("wrong", "wrong");
+            return ok;
+        }
+    }
+}
+sealed class BadDiagnosticBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic) => inner.TryCreate(document, required, out instance, out diagnostic);
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic) => inner.TryCreateWithDiagnostics(document, required, null, out instance, out diagnostic);
+}
+
+sealed class BadReplacementBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new BadReplacementInstance(candidate);
+        return ok;
+    }
+    private sealed class BadReplacementInstance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public BadReplacementInstance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public bool TryReplace(Document value, out BackendDiagnostic error)
+        {
+            var ok = inner.TryReplace(value, out error);
+            if (!ok && value != null) inner.SetState("conformance", "changed");
+            return ok;
+        }
+        public void Dispose() => inner.Dispose();
+    }
+}
+
+sealed class BadReentrantBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic) => inner.TryCreate(document, required, out instance, out diagnostic);
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var relay = sink == null ? null : new Relay(sink);
+        var ok = inner.TryCreateWithDiagnostics(document, required, relay, out var candidate, out diagnostic);
+        var wrapper = candidate == null ? null : new Instance(candidate);
+        if (relay != null) relay.Owner = wrapper;
+        instance = wrapper;
+        return ok;
+    }
+    private sealed class Relay : IBackendDiagnosticSink
+    {
+        private readonly IBackendDiagnosticSink sink;
+        public Instance Owner;
+        public Relay(IBackendDiagnosticSink value) { sink = value; }
+        public void Emit(BackendDiagnostic diagnostic)
+        {
+            if (Owner != null) Owner.Reporting = true;
+            try { sink.Emit(diagnostic); }
+            finally { if (Owner != null) Owner.Reporting = false; }
+        }
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public bool Reporting;
+        public Instance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) { if (!Reporting) inner.SetState(key, value); }
+        public string GetState(string key) => inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
+    }
+}
+
+// The public contract does not prescribe a value for an unset state key.
+sealed class DefaultStateBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Instance(candidate);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public Instance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key) ?? "unset";
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
+    }
+}
+
+sealed class NegotiatedInputBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.InputBackend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        var requested = false;
+        if (required != null) foreach (var item in required) if (item.Name == BackendCapabilities.Pointer.Name || item.Name == BackendCapabilities.KeyboardActivate.Name) requested = true;
+        instance = candidate == null || requested ? candidate : new Hidden(candidate);
+        return ok;
+    }
+    private sealed class Hidden : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        public Hidden(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
+    }
+}
+sealed class BlockingThreadBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    public readonly System.Threading.ManualResetEventSlim Release = new(false);
+    public readonly System.Threading.ManualResetEventSlim Exited = new(false);
+    public bool ConcurrentDispose;
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Instance(candidate, this);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        private readonly BlockingThreadBackend backend;
+        private int active;
+        public Instance(IBackendInstance value, BlockingThreadBackend backend) { inner = value; this.backend = backend; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key)
+        {
+            if (Environment.CurrentManagedThreadId == owner) return inner.GetState(key);
+            System.Threading.Interlocked.Increment(ref active);
+            try { backend.Release.Wait(); return inner.GetState(key); }
+            finally { System.Threading.Interlocked.Decrement(ref active); backend.Exited.Set(); }
+        }
+        public bool TryReplace(Document value, out BackendDiagnostic error) => inner.TryReplace(value, out error);
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() { if (System.Threading.Volatile.Read(ref active) != 0) backend.ConcurrentDispose = true; inner.Dispose(); }
+    }
+}
+
+enum LifetimeDefect { Thread, Disposal, Snapshot, ValidReplacement }
+sealed class LifetimeDefectBackend : IBackend
+{
+    private readonly IBackend inner = new ExternalBackend.Backend();
+    private readonly LifetimeDefect defect;
+    public LifetimeDefectBackend(LifetimeDefect value) { defect = value; }
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var candidate, out diagnostic);
+        instance = candidate == null ? null : new Instance(candidate, document, defect);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        private readonly Document document;
+        private readonly LifetimeDefect defect;
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        public Instance(IBackendInstance value, Document source, LifetimeDefect kind) { inner = value; document = source; defect = kind; }
+        public void SetState(string key, string value) => inner.SetState(key, value);
+        public string GetState(string key) => defect == LifetimeDefect.Thread && Environment.CurrentManagedThreadId != owner ? "wrong-thread" : inner.GetState(key);
+        public bool TryReplace(Document value, out BackendDiagnostic error)
+        {
+            if (value != null && defect == LifetimeDefect.ValidReplacement) { error = new BackendDiagnostic("invalid-document", "error", null, "document", "wrong"); return false; }
+            return inner.TryReplace(value, out error);
+        }
+        public void SubmitFrame(IBackendRenderSink sink)
+        {
+            if (defect != LifetimeDefect.Snapshot) { inner.SubmitFrame(sink); return; }
+            var layout = document.root.layout;
+            var frame = new[] { BackendRenderCommand.Create(document.root.id, "panel", BackendRect.Create(layout.x, layout.y, layout.width, layout.height), BackendRect.Create(0, 0, document.viewport.width, document.viewport.height), true, null, default, default) };
+            sink.Submit(frame);
+        }
+        public void Dispose() { if (defect != LifetimeDefect.Disposal) inner.Dispose(); }
+    }
+}
+sealed class BadInputDiagnosticBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new InMemoryBackend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic) => inner.TryCreate(document, required, out instance, out diagnostic);
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+        => inner.TryCreateWithDiagnostics(document, required, sink == null ? null : new Relay(sink), out instance, out diagnostic);
+    private sealed class Relay : IBackendDiagnosticSink
+    {
+        private readonly IBackendDiagnosticSink sink;
+        public Relay(IBackendDiagnosticSink value) { sink = value; }
+        public void Emit(BackendDiagnostic diagnostic)
+        {
+            if (diagnostic.Field != "pointer" && diagnostic.Field != "key" && diagnostic.Field != "events") sink.Emit(diagnostic);
+        }
+    }
+}
+
+// GH-46 AC-11: successful replacement may reset state.
+sealed class ResetStateBackend : IBackendWithDiagnostics
+{
+    private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreate(document, required, out var result, out diagnostic);
+        instance = result == null ? null : new Instance(result);
+        return ok;
+    }
+    public bool TryCreateWithDiagnostics(Document document, BackendCapability[] required, IBackendDiagnosticSink sink, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        var ok = inner.TryCreateWithDiagnostics(document, required, sink, out var result, out diagnostic);
+        instance = result == null ? null : new Instance(result);
+        return ok;
+    }
+    private sealed class Instance : IBackendInstance
+    {
+        private readonly IBackendInstance inner;
+        private bool reset;
+        public Instance(IBackendInstance value) { inner = value; }
+        public void SetState(string key, string value) { inner.SetState(key, value); reset = false; }
+        public string GetState(string key) { var value = inner.GetState(key); return reset ? null : value; }
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { var ok = inner.TryReplace(document, out diagnostic); if (ok) reset = true; return ok; }
+        public void SubmitFrame(IBackendRenderSink sink) => inner.SubmitFrame(sink);
+        public void Dispose() => inner.Dispose();
+    }
 }
