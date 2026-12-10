@@ -193,6 +193,26 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             }
         }
     }
+    // GH-46 AC-17: the input-capable example must also honor capability negotiation.
+    using var capabilityFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")));
+    foreach (var testCase in capabilityFixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("scope").GetString() != "runtime" || testCase.GetProperty("id").GetString() == "missing-base-render") continue;
+        var requirementsJson = testCase.GetProperty("required");
+        BackendCapability[] requirements = null;
+        if (requirementsJson.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            var items = new System.Collections.Generic.List<BackendCapability>();
+            foreach (var item in requirementsJson.EnumerateArray()) items.Add(new BackendCapability(item.GetProperty("name").GetString(), item.GetProperty("version").GetInt32()));
+            requirements = items.ToArray();
+        }
+        var candidateDoc = testCase.TryGetProperty("documentInvalid", out _) ? null : inputDoc;
+        var ok = inputBackend.TryCreate(candidateDoc, requirements, out var candidate, out var error);
+        candidate?.Dispose();
+        var expected = testCase.GetProperty("expected").GetString();
+        if (ok != (expected == "ok") || (!ok && (error.Code != expected || error.Field != testCase.GetProperty("field").GetString())))
+            throw new InvalidOperationException($"Input backend capability differs: {testCase.GetProperty("id").GetString()} ({error?.Code})");
+    }
 }
 
 sealed class DiagnosticObserver : IBackendDiagnosticSink
