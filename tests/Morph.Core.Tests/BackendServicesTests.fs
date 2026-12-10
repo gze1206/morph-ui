@@ -632,17 +632,21 @@ let ``GH-46 AC-17 shared capability fixture validates version negotiation`` () =
         let mutable renderProperty = Unchecked.defaultof<System.Text.Json.JsonElement>
         let instanceBackend =
             if testCase.TryGetProperty("renderAvailable", &renderProperty) then
-                let constructor = typeof<MemoryBackend>.GetConstructor([| typeof<bool option> |])
-                Assert.True(not (isNull constructor), "Memory backend must support testing missing base render.")
-                constructor.Invoke([| box (Some (renderProperty.GetBoolean())) |]) :?> MemoryBackend
+                MemoryBackend(renderAvailable = renderProperty.GetBoolean())
             else backend
-        match instanceBackend.TryCreate(document, required) with
+        let mutable invalidDocument = Unchecked.defaultof<System.Text.Json.JsonElement>
+        let inputDocument = if testCase.TryGetProperty("documentInvalid", &invalidDocument) then Unchecked.defaultof<Morph.Core.Document> else document
+        match instanceBackend.TryCreate(inputDocument, required) with
         | Ok instance ->
             (instance :> IDisposable).Dispose()
             Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
         | Error diagnostic ->
             Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
-            Assert.Equal("capability", diagnostic.Field)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Equal(testCase.GetProperty("severity").GetString(), diagnostic.Severity)
+            Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+            let mutable expectedCause = Unchecked.defaultof<System.Text.Json.JsonElement>
+            if testCase.TryGetProperty("cause", &expectedCause) then Assert.Equal(expectedCause.GetString(), diagnostic.Cause)
 
 [<Fact>]
 let ``GH-46 AC-2 memory backend keeps its parameterless constructor`` () =
@@ -674,4 +678,10 @@ let ``GH-46 AC-17 tooltime replays independent capability cases`` () =
         | Ok artifacts ->
             Assert.True((expected = "ok"), sprintf "%s: expected %s, got success" id expected)
             Assert.Single(artifacts) |> ignore
-        | Error diagnostic -> Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
+        | Error diagnostic ->
+            Assert.True((diagnostic.Code = expected), sprintf "%s: expected %s, got %s" id expected diagnostic.Code)
+            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+            Assert.Equal(testCase.GetProperty("severity").GetString(), diagnostic.Severity)
+            Assert.False(String.IsNullOrEmpty(diagnostic.Cause))
+            let mutable expectedCause = Unchecked.defaultof<System.Text.Json.JsonElement>
+            if testCase.TryGetProperty("cause", &expectedCause) then Assert.Equal(expectedCause.GetString(), diagnostic.Cause)

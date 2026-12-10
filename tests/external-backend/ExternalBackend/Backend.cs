@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Morph.Core;
 using Morph.Core.Backend;
+
+[assembly: InternalsVisibleTo("Smoke")]
 
 namespace ExternalBackend {
 // A deliberately limited independent backend for one unstyled panel.
@@ -9,7 +12,7 @@ public sealed class Backend : IBackend
 {
     private readonly bool renderAvailable;
     public Backend() : this(true) { }
-    public Backend(bool renderAvailable) { this.renderAvailable = renderAvailable; }
+    internal Backend(bool renderAvailable) { this.renderAvailable = renderAvailable; }
     internal static BackendDiagnostic Unsupported(string field) => new BackendDiagnostic("unsupported-feature", "error", null, field, "The example supports one unstyled panel.");
     internal static bool Validate(Document document, out BackendRenderCommand command, out BackendDiagnostic diagnostic)
     {

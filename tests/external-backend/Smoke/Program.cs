@@ -36,13 +36,12 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         var selectedBackend = backend;
         if (testCase.TryGetProperty("renderAvailable", out var renderProperty))
         {
-            var constructor = typeof(ExternalBackend.Backend).GetConstructor(new[] { typeof(bool) });
-            if (constructor == null) throw new InvalidOperationException("External backend must support testing missing base render.");
-            selectedBackend = (IBackend)constructor.Invoke(new object[] { renderProperty.GetBoolean() });
+            selectedBackend = new ExternalBackend.Backend(renderProperty.GetBoolean());
         }
-        var ok = selectedBackend.TryCreate(doc, required, out var candidate, out var result);
+        var inputDocument = testCase.TryGetProperty("documentInvalid", out _) ? null : doc;
+        var ok = selectedBackend.TryCreate(inputDocument, required, out var candidate, out var result);
         candidate?.Dispose();
-        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "capability")))
+        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != testCase.GetProperty("field").GetString() || result.Severity != testCase.GetProperty("severity").GetString() || string.IsNullOrEmpty(result.Cause) || (testCase.TryGetProperty("cause", out var expectedCause) && result.Cause != expectedCause.GetString()))))
             throw new InvalidOperationException($"{testCase.GetProperty("id").GetString()}: expected {expected}, got {(ok ? "ok" : result.Code)}");
     }
 }
