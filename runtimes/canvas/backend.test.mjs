@@ -71,6 +71,7 @@ test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the act
     [{ id: 'image', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'ui.png' }, children: [] }, 'style.image'],
     [{ id: 'caption', kind: 'label', text: 'hello', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'text'],
     [{ id: 'icon', kind: 'icon', icon: 'gold', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'icon'],
+    [{ id: 'tint', kind: 'panel', style: { imageTint: '#ffffff' }, layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }, 'style.imageTint'],
   ];
   for (const [child, field] of cases) {
     const candidate = document();
@@ -83,6 +84,66 @@ test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the act
     assert.equal(created.instance.document.name, 'canvas');
   }
   created.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas icon uses text fallback or its image', () => {
+  const calls = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage() { calls.push('image'); } };
+  const host = { status: () => 'ready', measure: (_, value) => { calls.push(`measure:${value}`); return { width: 1, height: 1 }; }, draw: (_, value) => calls.push(`text:${value}`) };
+  const source = document();
+  source.root.children = [{ id: 'icon', kind: 'icon', icon: 'gold', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const result = createCanvasBackend(source, { context, text: { host, fontId: 'main' }, images: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.instance.render().ok, true);
+  assert.deepEqual(calls, ['measure:gold', 'text:gold']);
+  const imaged = structuredClone(source);
+  imaged.root.children[0].style = { image: 'icon.png' };
+  assert.equal(result.instance.replace(imaged).ok, true);
+  const slot = result.instance.resourcesFor('icon');
+  slot.complete(slot.begin('icon.png'), { kind: 'success', lease: { resource: {}, release() {} } });
+  calls.length = 0;
+  assert.equal(result.instance.render().ok, true);
+  assert.deepEqual(calls, ['image']);
+  const bound = structuredClone(source);
+  bound.root.children[0].bind = { image: 'selected' };
+  assert.equal(result.instance.replace(bound).ok, true);
+  result.instance.setState('selected', 'bound.png');
+  slot.complete(slot.begin('bound.png'), { kind: 'success', lease: { resource: {}, release() {} } });
+  calls.length = 0;
+  assert.equal(result.instance.render().ok, true);
+  assert.deepEqual(calls, ['image']);
+  result.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas image icon does not require a text host', () => {
+  const source = document();
+  source.root.children = [{ id: 'icon', kind: 'icon', icon: 'gold', style: { image: 'gold.png' }, layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const created = createCanvasBackend(source, { context: {}, images: true });
+  assert.equal(created.ok, true);
+  created.instance.dispose();
+});
+
+test('GH-46 AC-10 Canvas reports tint pixel access failures before drawing', () => {
+  const old = globalThis.OffscreenCanvas;
+  let cleared = 0;
+  globalThis.OffscreenCanvas = class {
+    getContext() { return { drawImage() {}, getImageData() { throw null; } }; }
+  };
+  try {
+    const context = { clearRect() { cleared++; } };
+    const source = document();
+    source.root.children = [{ id: 'art', kind: 'panel', layout: { x: 0, y: 0, width: 10, height: 10 }, style: { image: 'a', imageTint: '#ff0000' }, children: [] }];
+    const instance = createCanvasBackend(source, { context, images: true }).instance;
+    const slot = instance.resourcesFor('art');
+    slot.complete(slot.begin('a'), { kind: 'success', lease: { resource: { width: 1, height: 1 }, release() {} } });
+    const result = instance.render();
+    assert.equal(result.diagnostic.code, 'image-tint-failed');
+    assert.equal(result.diagnostic.field, 'style.imageTint');
+    assert.equal(result.diagnostic.nodeId, 'art');
+    assert.equal(result.diagnostic.cause, 'null');
+    assert.equal(cleared, 0);
+    instance.dispose();
+  } finally { globalThis.OffscreenCanvas = old; }
 });
 
 test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {

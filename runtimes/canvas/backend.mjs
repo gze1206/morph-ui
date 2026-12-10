@@ -17,13 +17,13 @@ function validate(document, textEnabled, imagesEnabled) {
     validateUil(document);
     function unsupported(node) {
       if (!Array.isArray(node.children)) return failure('invalid-document', 'children', 'Children must be an array.', node.id);
-      const field = node.kind === 'icon' ? 'icon'
+      const field = node.kind === 'icon' && !textEnabled && !node.style?.image ? 'icon'
         : !imagesEnabled && node.style?.image != null ? 'style.image'
         : !imagesEnabled && node.style?.imageSlice != null ? 'style.imageSlice'
-        : node.style?.imageTint != null ? 'style.imageTint'
+        : !imagesEnabled && node.style?.imageTint != null ? 'style.imageTint'
         : !imagesEnabled && node.bind?.image != null ? 'bind.image'
-        : !textEnabled && ['label', 'button'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
-        : !textEnabled && ['label', 'button'].includes(node.kind) && node.text ? 'text'
+        : !textEnabled && ['label', 'button', 'icon'].includes(node.kind) && node.bind?.text != null ? 'bind.text'
+        : !textEnabled && ['label', 'button', 'icon'].includes(node.kind) && node.text ? 'text'
         : node.events && (node.kind !== 'button' || Object.keys(node.events).some(key => key !== 'click')) ? 'events'
         : null;
       if (field) return failure('unsupported-feature', field, 'Canvas prototype does not support this field.', node.id);
@@ -127,16 +127,31 @@ export function createCanvasBackend(document, { context, required = [], text, im
     if (status === 'failed') return false;
     textError('font-status-failed', node, 'Unknown font status.');
   };
-  const textFor = node => node.bind?.text == null ? node.text : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
   const imageFor = node => {
     const bound = node.bind?.image == null ? undefined : state.get(node.bind.image);
     return typeof bound === 'string' && bound.length ? bound : node.style?.image;
   };
+  const textFor = node => node.bind?.text == null ? (node.text ?? (node.kind === 'icon' && !imageFor(node) ? node.icon : null)) : node.bind.text.replace(/\{([^{}]+)\}/g, (_, key) => String(state.get(key) ?? ''));
   const sliceAxis = (size, source, start, end) => {
     const sourceScale = start + end > source ? source / (start + end) : 1;
     start *= sourceScale; end *= sourceScale;
     const targetScale = start + end > size ? size / (start + end) : 1;
     return { source: [0, start, source - end, source], target: [0, start * targetScale, size - end * targetScale, size] };
+  };
+  const tintImage = (source, width, height, tint) => {
+    const owner = context.canvas?.ownerDocument;
+    const scratch = owner ? owner.createElement('canvas') : new OffscreenCanvas(width, height);
+    scratch.width = width; scratch.height = height;
+    const target = scratch.getContext('2d');
+    if (!target) throw new Error('A temporary Canvas 2D context is required for image tint.');
+    target.drawImage(source, 0, 0, width, height);
+    const pixels = target.getImageData(0, 0, width, height);
+    const factors = [1, 3, 5, 7].map(offset => offset < tint.length ? parseInt(tint.slice(offset, offset + 2), 16) / 255 : 1);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      for (let channel = 0; channel < 4; channel++) pixels.data[i + channel] *= factors[channel];
+    }
+    target.putImageData(pixels, 0, 0);
+    return scratch;
   };
   const frame = () => {
     const nodes = [];
@@ -228,20 +243,25 @@ export function createCanvasBackend(document, { context, required = [], text, im
             const image = entry.slot.current;
             const slice = item.node.style?.imageSlice;
             let width, height;
-            if (slice) {
+            if (slice || item.node.style?.imageTint) {
               width = image.naturalWidth ?? image.videoWidth ?? image.width;
               height = image.naturalHeight ?? image.videoHeight ?? image.height;
               if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
                 throw new RenderFailure(failure('invalid-image-size', 'image', 'Image dimensions must be finite and positive.', item.node.id));
               }
             }
-            prepared.images.set(item.node.id, { source: image, slice, width, height });
+            let source = image;
+            if (item.node.style?.imageTint) {
+              try { source = tintImage(image, width, height, item.node.style.imageTint); }
+              catch (error) { throw new RenderFailure(failure('image-tint-failed', 'style.imageTint', errorCause(error), item.node.id)); }
+            }
+            prepared.images.set(item.node.id, { source, slice, width, height });
           }
         }
         if (textOptions) {
           context.save();
           try { for (const item of frame()) {
-            if (item.node.kind !== 'label' && item.node.kind !== 'button') continue;
+            if (item.node.kind !== 'label' && item.node.kind !== 'button' && item.node.kind !== 'icon') continue;
             const textValue = textFor(item.node);
             if (!item.visible || !textValue) continue;
             let fontId = textOptions.fontId;
