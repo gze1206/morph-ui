@@ -37,6 +37,7 @@ test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', 
     const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
     const { createPhaserBackend } = await import('/runtimes/phaser/backend.mjs');
     const results = []; let sequence = 0;
+    try {
     for (const backend of ['canvas','phaser']) for (const item of cases) {
       const create = (doc, canvas, options) => backend === 'canvas'
         ? createCanvasBackend(doc, { ...options, context: canvas.getContext('2d') })
@@ -112,6 +113,7 @@ test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', 
       results.push({ backend, id: item.id, fill: await run(false), image: item.image === null ? null : await run(true), composite: item.expectedCompositeRgba === null ? null : await run(true, true), text: await runText(), sliceCorners: await runSlicePattern() });
     }
     return results;
+    } finally { window.game.destroy(true); }
   }, fixture);
   assert.equal(observed.filter(item => item.backend === 'phaser').length, fixture.length, 'Phaser must replay every render fixture');
   assert.equal(observed.length, fixture.length * 2);
@@ -130,6 +132,5 @@ test('GH-46 AC-3 AC-10 shared render fixture reaches Canvas and Phaser pixels', 
       }
     }
   }
-  await page.evaluate(() => window.game.destroy(true));
   assert.deepEqual(pageErrors, []);
 });

@@ -11,7 +11,7 @@
 | `backend-text-width.json` | 3개 | 표면 3개 | 프레임 렌더와 선택 세션에서 0·제한·여유 폭과 표시 정책을 확인한다. 실제 글리프 계량의 엔진 간 일치는 주장하지 않는다. |
 | `backend-resource-lifecycle.json` | 2개 | 표면 2개 | 동기 취소 알림, 교체·종료 후 늦은 완료와 단일 해제를 확인한다. 실제 네트워크 로더가 아닌 테스트 리스를 사용한다. |
 | `uil-v1/cases.json` | 18개 | 표면 18개 | 생성과 교체의 성공 또는 진단, 실패 시 문서·상태 보존을 확인한다. 비버튼 이벤트, 자식 배열 누락, 소수 또는 Int32 초과 슬라이스는 기존 Three.js 검증기와 다르게 거부한다. |
-| `phase2/replay.json` | 24칸·100칸 inventory, HUD, 중첩, 교체 | Graphics 중첩, 표면 나머지 | 100칸은 실제 프레임 PNG, 404와 명시적 투명 폴백, 상태·두 클릭·픽셀·해제를 확인한다. 교체 fixture의 `hover`는 진단 후 테스트 호스트가 제거하며, 누락 이미지는 명시적 폴백을 제공한다. |
+| `phase2/replay.json` | 24칸·100칸 inventory, HUD, 중첩, 교체 | Graphics 중첩, 표면 나머지 | 100칸은 실제 프레임 PNG, 404와 명시적 투명 폴백, 상태·두 클릭·해제를 확인한다. 아이콘 좌표의 배경색 절대값과 빨간 대조 이미지의 출력 픽셀을 확인한다. 교체 fixture의 `hover`는 진단 후 테스트 호스트가 제거하며, 누락 이미지는 명시적 폴백을 제공한다. |
 
 `public-playground/backend-conformance.test.mjs`, `backend-inventory-conformance.test.mjs`, `backend-hud-conformance.test.mjs`, `canvas-render-fixture.test.mjs`, `canvas-text.test.mjs`, `phaser-text.test.mjs`가 이 표의 사례를 검사한다. 브라우저 검사는 `public-playground`의 `npm test`와 Chromium CI에서 실행한다. `tools/verify.mjs`는 브라우저 설치가 필요한 이 검사들을 실행하지 않는다.
 

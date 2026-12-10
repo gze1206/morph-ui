@@ -129,16 +129,23 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
       if (item.operation==='font-fallback') { options.text={host,fontId:item.primaryId}; options.required=[{name:'morph.text',version:1}]; }
       if (item.operation==='resource-fallback') options.required=[{name:'morph.resource',version:1}];
       const made=kind==='canvas' ? createCanvasBackend(documentValue,{...options,context:surface.getContext('2d')}) : createPhaserBackend(documentValue,{...options,scene,surface,textureKey:`diagnostic-${index}`});
-      let result=made;
+      let result=made, started=0, retry=null, releases=0;
       if (item.operation==='font-fallback') result=made.instance.createTextSession(host,{fontId:item.primaryId,scale:1,wrapWidth:10},item.fallbackId).tryPrepare(item.text);
       if (item.operation==='resource-fallback') {
         const slot=made.instance.resourcesFor('fixture'), ticket=slot.begin(item.primaryId,item.fallbackId);
         if (item.stale) slot.begin('new');
         result=slot.completeFailure(ticket,item.primaryCause);
+        if (result.kind==='retry') {
+          if (!result.ticket) throw new Error('Fallback ticket is missing.');
+          started++;
+          const fallbackId=result.ticket.id, aborted=result.ticket.signal.aborted;
+          const completion=slot.completeSuccess(result.ticket,{release(){releases++;}});
+          retry={id:fallbackId,aborted,completion:completion.kind,currentId:slot.currentId};
+        }
       }
       const code=result.ok===true ? 'ok' : ['retry','ignored'].includes(result.kind) ? result.kind : result.diagnostic?.code;
-      checks.push({scenario:'diagnostic',kind,id:item.id,code,diagnostic:result.diagnostic ?? null,emitted,measured,started:Number(result.kind==='retry')});
       if (made.ok) made.instance.dispose();
+      checks.push({scenario:'diagnostic',kind,id:item.id,code,diagnostic:result.diagnostic ?? null,emitted,measured,started,retry,releases});
     }
     return checks;
   }, {scenarios:resourceFixture,diagnostics:diagnosticFixture});
@@ -154,13 +161,21 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
           assert.equal(event.field,item.operation==='font-fallback' ? 'font' : 'resource');
           assert.equal(event.cause,event.code==='font-unavailable' ? item.primaryCause : item.fallbackId);
         }
-      } else assert.equal(check.emitted.length,item.emitted);
+      } else {
+        assert.equal(check.emitted.length,item.emitted);
+        for (const event of check.emitted) assert.deepEqual(event,{code:item.expectedCode,severity:'error',nodeId:null,field:item.field,cause:item.observedCause});
+      }
       if (item.measured !== undefined) assert.equal(check.measured,item.measured);
-      if (item.started !== undefined) assert.equal(check.started,item.started);
+      if (item.started !== undefined) {
+        assert.equal(check.started,item.started);
+        if (item.started) { assert.deepEqual(check.retry,{id:item.fallbackId,aborted:false,completion:'applied',currentId:item.fallbackId}); assert.equal(check.releases,1); }
+        else assert.equal(check.retry,null);
+      }
       if (check.diagnostic) {
         assert.equal(check.diagnostic.severity,'error');
         assert.equal(check.diagnostic.field,item.field ?? (item.operation==='font-fallback' ? 'font' : 'resource'));
         if (item.cause) assert.ok(check.diagnostic.cause.includes(item.cause));
+        if (item.observedCause) assert.ok(check.diagnostic.cause.includes(item.observedCause));
         if (['diagnostic-required','diagnostic-sink-failed'].includes(item.expectedCode)) {
           assert.ok(check.diagnostic.cause.includes(item.primaryCause)); assert.ok(check.diagnostic.cause.includes(item.fallbackId));
         }
@@ -218,12 +233,21 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
     const points=[[500,400],[415,292],[415,656],[100,100]];
     const pixels=[canvas,window.game.canvas,surface].map(target=>points.map(([x,y])=>[...target.getContext('2d').getImageData(x,y,1,1).data]));
     const events=steps.slice(1).map(step=>instances.map(instance=>instance.clickAt(...step.point)));
-    const transparentAlpha=surface.getContext('2d').getImageData(415,656,1,1).data[3];
+    const stateValues=instances.map(instance=>({sortLabel:instance.getState('sortLabel'),slotIcon0:instance.getState('slotIcon0')}));
+    for (let i=0;i<instances.length;i++) {
+      const red=document.createElement('canvas'); red.width=1; red.height=1;
+      const redContext=red.getContext('2d'); redContext.fillStyle='#ff0000'; redContext.fillRect(0,0,1,1);
+      const slot=instances[i].resourcesFor(iconId);
+      if (slot.completeSuccess(slot.begin(missing),{resource:red,release(){released[i]++;}}).kind!=='applied') throw new Error('Control lease failed.');
+    }
+    for (const instance of instances) { const result=instance.render(); if(!result.ok) throw new Error(JSON.stringify(result)); }
+    await new Promise(resolve=>window.game.events.once('postrender',resolve));
+    const controlPixels=[canvas,window.game.canvas].map(target=>[...target.getContext('2d').getImageData(415,292,1,1).data]);
     const labels=logs.map(log=>log.filter(value=>value===steps[0].expect.bindings[0].value));
     const slots=documentValue.root.children[0].children.find(node=>node.id.endsWith('/ngrid-viewport')).children.find(node=>node.id.endsWith('/nslots')).children.length;
     instances.forEach(instance=>instance.dispose());
     window.phaserInstance.display.setVisible(true);
-    return {events,pixels,labels,fallback,status:response.status,released,slots,transparentAlpha};
+    return {events,pixels,labels,fallback,status:response.status,released,slots,stateValues,controlPixels};
   }, {documentValue:inventory100,steps:inventory100Steps});
   assert.equal(observed100.slots,100);
   assert.equal(observed100.status,404);
@@ -231,10 +255,13 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
   assert.equal(inventory100Steps[0].expect.bindings.find(binding=>binding.field==='image').value,null);
   assert.ok(observed100.labels.every(labels=>labels.length>0));
   assert.deepEqual(observed100.labels[0],observed100.labels[1]);
-  assert.deepEqual(observed100.released,[2,2]);
+  assert.deepEqual(observed100.released,[3,3]);
+  assert.deepEqual(observed100.stateValues,[0,1].map(()=>({sortLabel:inventory100Steps[0].patch.sortLabel,slotIcon0:inventory100Steps[0].patch.slotIcon0})));
+  assert.deepEqual(observed100.controlPixels,[[255,0,0,255],[255,0,0,255]],'nontransparent control image reaches both outputs');
   assert.ok(observed100.pixels[0][0][3]>0);
+  assert.deepEqual(observed100.pixels[0][1],[32,41,52,255], 'transparent fallback exposes the slot background');
+  assert.deepEqual(observed100.pixels[1][1],[32,41,52,255], 'Phaser displays the slot background under transparent fallback');
   for (let i=0;i<observed100.pixels[0].length;i++) for (let channel=0;channel<4;channel++) assert.ok(Math.abs(observed100.pixels[0][i][channel]-observed100.pixels[1][i][channel])<=2,`inventory-100 pixel ${i}, channel ${channel}`);
-  assert.equal(observed100.transparentAlpha,observed100.pixels[0][2][3]);
   const observed = await page.evaluate(async ({ inventory, inventorySteps, replacement, replacementSteps }) => {
     const instances = [window.canvasInstance, window.phaserInstance];
     const imageFiles = { '../games/assets/ui/panel-frame-small.png': '/assets/frame.png', '../games/assets/items/sword.png': '/assets/sword.png', 'ui/button.png': '/assets/button.png', 'ui/health-bar.png': '/assets/health.png' };
