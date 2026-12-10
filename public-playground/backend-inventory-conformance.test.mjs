@@ -10,6 +10,7 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
     ['/runtimes/phaser/backend.mjs', ['text/javascript', new URL('../runtimes/phaser/backend.mjs', import.meta.url)]],
     ['/runtimes/canvas/backend.mjs', ['text/javascript', new URL('../runtimes/canvas/backend.mjs', import.meta.url)]],
     ['/runtimes/canvas/resources.mjs', ['text/javascript', new URL('../runtimes/canvas/resources.mjs', import.meta.url)]],
+    ['/runtimes/canvas/capabilities.mjs', ['text/javascript', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)]],
     ['/runtimes/threejs/uil-loader.js', ['text/javascript', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)]],
     ['/assets/frame.png', ['image/png', new URL('../games/assets/ui/panel-frame-small.png', import.meta.url)]],
     ['/assets/sword.png', ['image/png', new URL('../games/assets/items/sword.png', import.meta.url)]],
@@ -47,12 +48,12 @@ test('GH-46 AC-10 Canvas and Phaser replay inventory and replacement resources',
       measure(policy, value) { const c = surface.getContext('2d'); c.font = `${policy.fontSize}px sans-serif`; return { width: c.measureText(value).width, height: policy.fontSize }; },
       draw(policy, value, size, box, ctx, style) { log.push({ value, box: { ...box } }); ctx.font = `${policy.fontSize}px sans-serif`; ctx.textBaseline = 'top'; ctx.fillStyle = style.color; ctx.fillText(value, box.x, box.y, policy.wrapWidth); },
     }, fontId: 'sans-serif' });
-    const canvas = createCanvasBackend(doc, { context: document.querySelector('#canvas').getContext('2d'), images: true, text: text(logs[0]), required: ['image', 'text'] });
+    const canvas = createCanvasBackend(doc, { context: document.querySelector('#canvas').getContext('2d'), images: true, text: text(logs[0]), required: [{ name: 'ext.morph.image', version: 1 }, { name: 'ext.morph.text', version: 1 }] });
     if (!canvas.ok) throw new Error(JSON.stringify(canvas.diagnostic));
     window.canvasInstance = canvas.instance;
     window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 1280, height: 720, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
       try {
-        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'inventory-fixture', images: true, text: text(logs[1]), required: ['image', 'text'] });
+        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'inventory-fixture', images: true, text: text(logs[1]), required: [{ name: 'ext.morph.image', version: 1 }, { name: 'ext.morph.text', version: 1 }] });
         if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
         window.phaserInstance = result.instance; window.ready = true;
       } catch (error) { try { window.failure = String(error?.stack ?? error); } catch { window.failure = 'Unprintable error'; } }

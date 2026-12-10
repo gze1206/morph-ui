@@ -10,6 +10,7 @@ test('GH-46 AC-10 Phaser scene renders clipped pixels and dispatches pointer inp
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -36,7 +37,7 @@ test('GH-46 AC-10 Phaser scene renders clipped pixels and dispatches pointer inp
     window.game = new Phaser.Game({
       type: Phaser.CANVAS, width: 120, height: 100, transparent: true, parent: 'game', audio: { noAudio: true },
       scene: { create() {
-        const result = createPhaserBackend(doc, { scene: this, required: ['render', 'pointer'] });
+        const result = createPhaserBackend(doc, { scene: this, required: [{ name: 'morph.render', version: 1 }, { name: 'morph.pointer', version: 1 }] });
         if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
         const instance = result.instance;
         const rendered = instance.render();

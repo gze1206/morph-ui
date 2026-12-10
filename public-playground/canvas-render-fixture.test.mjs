@@ -9,6 +9,7 @@ test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
   const files = new Map([
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -61,7 +62,7 @@ test('GH-46 AC-3 shared render fixture reaches Canvas pixels', async t => {
           { id: 'label', kind: 'label', text: 'x', layout: { x: 0, y: 0, width: 10, height: 10 }, style, children: [] },
         ] } };
         const host = { status: () => 'ready', measure: () => ({ width: 10, height: 10 }), draw: (_policy, _text, _size, box, ctx, renderStyle) => { ctx.fillStyle = renderStyle.color; ctx.fillRect(box.x, box.y, box.width, box.height); } };
-        const created = createCanvasBackend(doc, { context, required: ['text'], text: { host, fontId: 'example' } });
+        const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'example' } });
         if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
         const rendered = created.instance.render();
         if (!rendered.ok) throw new Error(JSON.stringify(rendered.diagnostic));

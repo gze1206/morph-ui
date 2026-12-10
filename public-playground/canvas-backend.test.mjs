@@ -8,6 +8,7 @@ test('GH-46 AC-10 Canvas clips pixels and handles browser pointer coordinates', 
   const files = new Map([
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -32,7 +33,7 @@ test('GH-46 AC-10 Canvas clips pixels and handles browser pointer coordinates', 
         { id: 'button', kind: 'button', text: '', layout: { x: 20, y: 20, width: 30, height: 20 }, style: { background: '#0000ff' }, events: { click: 'open' }, children: [] },
       ],
     } };
-    const result = createCanvasBackend(doc, { context, required: ['render', 'pointer'] });
+    const result = createCanvasBackend(doc, { context, required: [{ name: 'morph.render', version: 1 }, { name: 'morph.pointer', version: 1 }] });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));
     const instance = result.instance;
     const rendered = instance.render();

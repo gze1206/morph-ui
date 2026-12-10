@@ -10,6 +10,7 @@ test('GH-46 AC-10 Canvas and Phaser replay the shared HUD with text and images',
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -41,12 +42,12 @@ test('GH-46 AC-10 Canvas and Phaser replay the shared HUD with text and images',
     const canvas = document.querySelector('#canvas');
     const surface = document.createElement('canvas'); surface.width = 1920; surface.height = 1080;
     window.drawn = [[], []];
-    const canvasResult = createCanvasBackend(doc, { context: canvas.getContext('2d'), images: true, text: { host: textHost(canvas.getContext('2d'), window.drawn[0]), fontId: 'sans-serif' }, required: ['image', 'text'] });
+    const canvasResult = createCanvasBackend(doc, { context: canvas.getContext('2d'), images: true, text: { host: textHost(canvas.getContext('2d'), window.drawn[0]), fontId: 'sans-serif' }, required: [{ name: 'ext.morph.image', version: 1 }, { name: 'ext.morph.text', version: 1 }] });
     if (!canvasResult.ok) throw new Error(JSON.stringify(canvasResult.diagnostic));
     window.canvasInstance = canvasResult.instance;
     window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 1920, height: 1080, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
       try {
-        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'hud-fixture', images: true, text: { host: textHost(surface.getContext('2d'), window.drawn[1]), fontId: 'sans-serif' }, required: ['image', 'text'] });
+        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'hud-fixture', images: true, text: { host: textHost(surface.getContext('2d'), window.drawn[1]), fontId: 'sans-serif' }, required: [{ name: 'ext.morph.image', version: 1 }, { name: 'ext.morph.text', version: 1 }] });
         if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
         window.phaserInstance = result.instance;
         window.ready = true;

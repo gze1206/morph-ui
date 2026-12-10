@@ -8,6 +8,7 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
   const files = new Map([
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -48,7 +49,7 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
         ctx.fillText(text, box.x, box.y, policy.wrapWidth);
       },
     };
-    const created = createCanvasBackend(doc, { context, required: ['text'], text: { host, fontId: 'sans-serif' } });
+    const created = createCanvasBackend(doc, { context, required: [{ name: 'ext.morph.text', version: 1 }], text: { host, fontId: 'sans-serif' } });
     if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
     const result = created.instance.render();
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));

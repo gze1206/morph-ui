@@ -1,5 +1,6 @@
 import { validateUil } from '../threejs/uil-loader.js';
 import { createResourceSlot } from './resources.mjs';
+import { captureRequirements, isValidCapabilityName } from './capabilities.mjs';
 
 // Experimental internal prototype. This is not a stable public API.
 const failure = (code, field, cause, nodeId = null) => ({
@@ -7,7 +8,6 @@ const failure = (code, field, cause, nodeId = null) => ({
   diagnostic: { code, severity: 'error', nodeId, field, cause },
 });
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
-const valueCause = value => { try { return String(value); } catch { return 'Unprintable capability value.'; } };
 
 function validate(document, textEnabled, imagesEnabled) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
@@ -55,10 +55,10 @@ function snapshot(document, textEnabled, imagesEnabled) {
 
 export function createCanvasBackend(document, options = {}) {
   if (options == null) return failure('invalid-host', 'options', 'Options are required.');
-  let context, required, text, images, field = 'context';
+  let context, required, text, images, field = 'required';
   try {
-    context = options.context;
-    field = 'required'; required = options.required; if (required === undefined) required = [];
+    required = captureRequirements(options.required);
+    field = 'context'; context = options.context;
     field = 'text'; text = options.text;
     field = 'images'; images = options.images; if (images === undefined) images = false;
   } catch (error) { return failure('invalid-host', field, errorCause(error)); }
@@ -77,16 +77,28 @@ export function createCanvasBackend(document, options = {}) {
   const candidate = snapshot(document, textOptions !== null, images);
   if (!candidate.ok) return candidate;
   if (!context || typeof context !== 'object') return failure('invalid-host', 'context', 'A Canvas context is required.');
-  try { if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.'); }
-  catch (error) { return failure('invalid-capabilities', 'capability', errorCause(error)); }
-  const supported = new Set(['render', 'pointer', 'keyboard.activate']);
-  if (textOptions) supported.add('text');
-  if (images) supported.add('image');
   try {
+    if (required === null) return failure('invalid-capabilities', 'capability', 'Required capabilities are null.');
+    if (!Array.isArray(required)) return failure('invalid-capabilities', 'capability', 'Required capabilities must be an array.');
+    const supported = new Set(['morph.render', 'morph.pointer', 'morph.keyboard.activate']);
+    if (textOptions) supported.add('ext.morph.text');
+    if (images) supported.add('ext.morph.image');
     for (const capability of required) {
-      if (!supported.has(capability)) return failure('unsupported-capability', 'capability', valueCause(capability));
+      const name = capability?.name;
+      if (!isValidCapabilityName(name)) return failure('invalid-capability-name', 'capability', 'Invalid capability name.');
+      const version = capability?.version;
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < -2147483648 || version > 2147483647) return failure('invalid-capability-version', 'capability', 'Invalid capability version.');
+      if (version <= 0) return failure('invalid-capability-version', 'capability', `${name}@${version}`);
+      if (!supported.has(name)) return failure('unsupported-capability', 'capability', name);
+      if (version !== 1) return failure('unsupported-capability-version', 'capability', `${name}@${version}`);
     }
   } catch (error) { return failure('invalid-capabilities', 'capability', errorCause(error)); }
+  try {
+    if (['save', 'restore', 'clearRect', 'beginPath', 'rect', 'clip', 'fillRect'].some(name => typeof context[name] !== 'function')) {
+      return failure('unsupported-capability', 'capability', 'morph.render');
+    }
+    if (images && typeof context.drawImage !== 'function') return failure('unsupported-capability', 'capability', 'ext.morph.image');
+  } catch (error) { return failure('invalid-host', 'context', errorCause(error)); }
   let active = candidate.document;
   let disposed = false;
   let busy = false;

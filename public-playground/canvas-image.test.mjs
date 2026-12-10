@@ -8,6 +8,7 @@ test('GH-46 AC-10 Canvas renders a borrowed image and releases its owned lease',
   const files = new Map([
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -32,7 +33,7 @@ test('GH-46 AC-10 Canvas renders a borrowed image and releases its owned lease',
         { id: 'art', kind: 'panel', layout: { x: 10, y: 10, width: 30, height: 20 }, style: { image: 'green' }, children: [] },
       ],
     } };
-    const result = createCanvasBackend(doc, { context, images: true, required: ['image'] });
+    const result = createCanvasBackend(doc, { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostic));
     const instance = result.instance;
     const pending = instance.render();

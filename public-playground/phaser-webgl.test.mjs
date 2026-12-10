@@ -10,6 +10,7 @@ test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t 
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -44,7 +45,7 @@ test('GH-46 AC-10 Phaser WebGL surface renders and releases resources', async t 
     window.releases = 0;
     window.game = new Phaser.Game({ type: Phaser.WEBGL, width: 100, height: 80, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
       try {
-        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'webgl-test', text: { host, fontId: 'test' }, images: true, required: ['text', 'image'] });
+        const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'webgl-test', text: { host, fontId: 'test' }, images: true, required: [{ name: 'ext.morph.text', version: 1 }, { name: 'ext.morph.image', version: 1 }] });
         if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
         window.instance = result.instance;
         const source = document.createElement('canvas'); source.width = 2; source.height = 2;

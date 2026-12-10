@@ -10,6 +10,7 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
     ['/runtimes/phaser/backend.mjs', new URL('../runtimes/phaser/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
+    ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
     ['/runtimes/threejs/uil-loader.js', new URL('../runtimes/threejs/uil-loader.js', import.meta.url)],
   ]);
   const server = createServer(async (req, res) => {
@@ -44,7 +45,7 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
       ],
     } };
     window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 100, height: 80, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
-      const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'morph-text-test', text: { host, fontId: 'sans-serif' }, required: ['text'] });
+      const result = createPhaserBackend(doc, { scene: this, surface, textureKey: 'morph-text-test', text: { host, fontId: 'sans-serif' }, required: [{ name: 'ext.morph.text', version: 1 }] });
       if (!result.ok) { window.failure = JSON.stringify(result.diagnostic); return; }
       window.instance = result.instance;
       const rendered = result.instance.render();
@@ -103,7 +104,7 @@ test('GH-46 AC-10 Phaser surface displays text in document order', async t => {
     const doc = { version: 1, name: 'image', viewport: { width: 100, height: 80 }, root: { id: 'root', kind: 'panel', layout: { x: 0, y: 0, width: 100, height: 80 }, children: [
       { id: 'art', kind: 'icon', icon: 'fallback', layout: { x: 10, y: 10, width: 30, height: 20 }, style: { image: 'sprite', imageSlice: [1, 1, 1, 1], imageTint: '#8080ffff' }, children: [] },
     ] } };
-    const created = createPhaserBackend(doc, { scene, surface, textureKey: 'image-test', images: true, required: ['image'] });
+    const created = createPhaserBackend(doc, { scene, surface, textureKey: 'image-test', images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
     if (!created.ok) return { creation: created };
     const instance = created.instance;
     const pending = instance.render();

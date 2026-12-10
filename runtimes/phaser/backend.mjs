@@ -1,4 +1,5 @@
 import { createCanvasBackend } from '../canvas/backend.mjs';
+import { captureRequirements } from '../canvas/capabilities.mjs';
 
 const errorCause = error => { try { return String(error?.message ?? error); } catch { return 'Unprintable thrown value.'; } };
 const failure = (code, field, cause) => ({ ok: false, diagnostic: { code, severity: 'error', nodeId: null, field, cause } });
@@ -115,10 +116,10 @@ function createSurfaceBackend(document, { scene, required, text, images, surface
 // Experimental entry point; the host owns the Phaser scene.
 export function createPhaserBackend(document, options = {}) {
   if (options == null) return failure('invalid-host', 'options', 'Options are required.');
-  let scene, required, text, images, surface, textureKey, field = 'scene';
+  let scene, required, text, images, surface, textureKey, field = 'required';
   try {
-    scene = options.scene;
-    field = 'required'; required = options.required; if (required === undefined) required = [];
+    required = captureRequirements(options.required);
+    field = 'scene'; scene = options.scene;
     field = 'text'; text = options.text;
     field = 'images'; images = options.images; if (images === undefined) images = false;
     field = 'surface'; surface = options.surface;
@@ -158,17 +159,19 @@ export function createPhaserBackend(document, options = {}) {
   const result = createCanvasBackend(document, { context, required });
   if (!result.ok) return result;
   const core = result.instance;
+  let missingRender = false;
   try {
     if (!scene || typeof scene.add?.graphics !== 'function') throw new Error('A Phaser scene is required.');
     graphics = scene.add.graphics();
-    if (!graphics || ['destroy', 'clear', 'fillStyle', 'fillRect'].some(name => typeof graphics[name] !== 'function')) {
-      throw new Error('The scene must create disposable graphics with drawing methods.');
-    }
+    missingRender = !graphics || ['clear', 'fillStyle', 'fillRect'].some(name => typeof graphics[name] !== 'function');
+    if (missingRender) throw new Error('The scene must create graphics with drawing methods.');
+    if (typeof graphics.destroy !== 'function') throw new Error('The scene must create disposable graphics.');
   } catch (error) {
     core.dispose();
     let cause = errorCause(error);
     try { if (typeof graphics?.destroy === 'function') graphics.destroy(); }
-    catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; }
+    catch (cleanup) { cause += `; cleanup failed: ${errorCause(cleanup)}`; missingRender = false; }
+    if (missingRender) return failure('unsupported-capability', 'capability', 'morph.render');
     return { ok: false, diagnostic: { code: 'invalid-host', severity: 'error', nodeId: null, field: 'scene', cause } };
   }
   let disposed = false, busy = false;
