@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFrameworks>net11.0;netstandard2.1</TargetFrameworks></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../ExternalBackend/ExternalBackend.csproj" /></ItemGroup>
+</Project>
