@@ -40,7 +40,19 @@ using (var renderFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.Re
         var renderDocument = new Document { version = 1, name = "render", viewport = new Viewport { width = 100, height = 80 }, root = node };
         bool ok = backend.TryCreate(renderDocument, Array.Empty<BackendCapability>(), out var renderInstance, out var result);
         string expected = testCase.GetProperty("expectedExternal").GetString();
-        if (ok != (expected == "ok") || (!ok && (renderInstance != null || result.Code != expected || result.Severity != "error" || result.Field != "root"))) throw new InvalidOperationException("Render fixture rejection differs: " + testCase.GetProperty("id").GetString());
+        var expectedField = testCase.GetProperty("expectedField").GetString();
+        if (ok != (expected == "ok") || (!ok && (renderInstance != null || result.Code != expected || result.Severity != "error" || result.NodeId != "root" || result.Field != expectedField || result.Cause != "Unsupported render feature: " + expectedField + "."))) throw new InvalidOperationException("Render fixture rejection differs: " + testCase.GetProperty("id").GetString());
+        if (!ok)
+        {
+            if (!backend.TryCreate(doc, Array.Empty<BackendCapability>(), out var oldInstance, out var oldError)) throw new InvalidOperationException(oldError.Code);
+            using (oldInstance)
+            {
+                oldInstance.SetState("score", "before");
+                if (oldInstance.TryReplace(renderDocument, out var replaceError) || replaceError.Code != expected || replaceError.NodeId != "root" || replaceError.Field != expectedField || replaceError.Cause != "Unsupported render feature: " + expectedField + "." || oldInstance.GetState("score") != "before") throw new InvalidOperationException("Rejected replacement lost its diagnostic or state.");
+                var oldSink = new RenderObserver(); oldInstance.SubmitFrame(oldSink);
+                if (oldSink.Commands.Length != 1 || oldSink.Commands[0].Bounds.Height != 50) throw new InvalidOperationException("Rejected replacement changed the frame.");
+            }
+        }
         if (ok)
         {
             using (renderInstance)

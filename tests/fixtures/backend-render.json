@@ -7,9 +7,21 @@
     "slice": null,
     "color": null,
     "expectedExternal": "ok",
-    "fillAlpha": 1.0,
-    "sourceAlpha": 0.5,
-    "resultAlpha": 0.5
+    "fillAlpha": null,
+    "expectedField": null,
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
   },
   {
     "id": "opaque-rgb",
@@ -25,8 +37,25 @@
     "color": "#ffeedd",
     "expectedExternal": "unsupported-feature",
     "fillAlpha": 1.0,
-    "sourceAlpha": 0.5,
-    "resultAlpha": 0.5
+    "expectedField": "style.background",
+    "expectedFillRgba": [
+      17,
+      34,
+      51,
+      255
+    ],
+    "expectedImageRgba": [
+      134,
+      80,
+      49,
+      128
+    ],
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
   },
   {
     "id": "transparent-tint",
@@ -42,8 +71,25 @@
     "color": "#01020300",
     "expectedExternal": "unsupported-feature",
     "fillAlpha": 0.5019607843137255,
-    "sourceAlpha": 0.5,
-    "resultAlpha": 0.12549019607843137
+    "expectedField": "style.background",
+    "expectedFillRgba": [
+      17,
+      34,
+      51,
+      128
+    ],
+    "expectedImageRgba": [
+      200,
+      100,
+      52,
+      32
+    ],
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
   },
   {
     "id": "zero-alpha",
@@ -54,7 +100,130 @@
     "color": null,
     "expectedExternal": "unsupported-feature",
     "fillAlpha": 0.0,
-    "sourceAlpha": 1.0,
-    "resultAlpha": 0.0
+    "expectedField": "style.background",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
+  },
+  {
+    "id": "image-only",
+    "background": null,
+    "image": "sprite.png",
+    "tint": null,
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.image",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": [
+      200,
+      100,
+      52,
+      128
+    ],
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
+  },
+  {
+    "id": "tint-only",
+    "background": null,
+    "image": null,
+    "tint": "#ffffff80",
+    "slice": null,
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.imageTint",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
+  },
+  {
+    "id": "slice-only",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "color": null,
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.imageSlice",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
+  },
+  {
+    "id": "color-only",
+    "background": null,
+    "image": null,
+    "tint": null,
+    "slice": null,
+    "color": "#11223380",
+    "expectedExternal": "unsupported-feature",
+    "fillAlpha": null,
+    "expectedField": "style.color",
+    "expectedFillRgba": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "expectedImageRgba": null,
+    "sourceRgba": [
+      200,
+      100,
+      52,
+      128
+    ]
   }
 ]

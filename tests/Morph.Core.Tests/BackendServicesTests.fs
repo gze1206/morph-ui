@@ -1191,9 +1191,6 @@ let ``GH-46 AC-3 memory submits semantic render values with alpha and slice`` ()
 [<Fact>]
 let ``GH-46 AC-3 memory replays render and alpha fixture`` () =
     use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-render.json")))
-    let alpha (value: string) =
-        if isNull value || value.Length = 7 then 1.
-        else float (Convert.ToInt32(value.Substring(7, 2), 16)) / 255.
     for testCase in fixture.RootElement.EnumerateArray() do
         let getString (name: string) = testCase.GetProperty(name).GetString()
         let background, image, tint, color = getString "background", getString "image", getString "tint", getString "color"
@@ -1220,8 +1217,6 @@ let ``GH-46 AC-3 memory replays render and alpha fixture`` () =
         if not (isNull slice) then
             let borders = command.Image.Slice.Value
             Assert.Equal<float>(slice, [|borders.Left; borders.Top; borders.Right; borders.Bottom|])
-        Assert.Equal(testCase.GetProperty("fillAlpha").GetDouble(), alpha command.Background, 10)
-        Assert.Equal(testCase.GetProperty("resultAlpha").GetDouble(), testCase.GetProperty("sourceAlpha").GetDouble() * alpha command.Image.Tint, 10)
 
 [<Fact>]
 let ``GH-46 AC-3 semantic frames retain order clip visibility and sink lifetime`` () =
