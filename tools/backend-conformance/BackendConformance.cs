@@ -526,6 +526,9 @@ public static class BackendConformance
             var disposedRejected = false;
             try { slot.Begin("invalid", null); } catch (ObjectDisposedException) { disposedRejected = true; }
             Require(disposedRejected, "Disposed slot accepted a request.");
+            disposedRejected = false;
+            try { _ = slot.Current; } catch (ObjectDisposedException) { disposedRejected = true; }
+            Require(disposedRejected, "Disposed slot allowed current access.");
         }
         finally { if (!threadTimedOut) instance?.Dispose(); }
         var version = new BackendCapability(BackendCapabilities.Resource.Name, 2);
