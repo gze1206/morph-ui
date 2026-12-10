@@ -834,9 +834,12 @@ let ``GH-46 AC-16 resource completion rejects cross-thread callback`` () =
     let sink = { new IDiagnosticSink with member _.Emit(_) = calls <- calls + 1 }
     use resources = new ResourceSession(CallbackGate(), diagnosticSink = sink)
     let ticket = resources.Begin("primary", fallbackId = "fallback")
-    let rejected = Threading.Tasks.Task.Run(fun () ->
-        try resources.Complete(ticket, ResourceFailure "missing") |> ignore; false
-        with :? InvalidOperationException -> true).Result
+    let mutable rejected = false
+    let worker = Threading.Thread(Threading.ThreadStart(fun () ->
+        try resources.Complete(ticket, ResourceFailure "missing") |> ignore
+        with :? InvalidOperationException -> rejected <- true))
+    worker.Start()
+    worker.Join()
     Assert.True(rejected)
     Assert.Equal(0, calls)
     match resources.Complete(ticket, ResourceFailure "missing") with
