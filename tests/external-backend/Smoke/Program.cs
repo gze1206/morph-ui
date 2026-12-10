@@ -30,6 +30,8 @@ foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
         throw new InvalidOperationException("Text negotiation failed: " + textError?.Code);
     using (textInstance) if (textInstance is not IBackendText) throw new InvalidOperationException("Negotiated text interface is absent.");
 }
+// GH-46 AC-11: resource service examples exist in both package consumers.
+if (typeof(CSharpConsumer.Consumer).GetMethod("ObserveResource") == null || typeof(FSharpConsumer.Consumer).GetMethod("observeResource") == null) throw new InvalidOperationException("Resource consumer example is absent.");
 // GH-46 AC-6, AC-11: both independent and in-memory resource services negotiate publicly.
 foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
 {
