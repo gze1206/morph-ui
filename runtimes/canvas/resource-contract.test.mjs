@@ -179,3 +179,41 @@ test('GH-46 AC-6 image lease resource is captured once per frame', () => {
   assert.equal(reads,1); assert.equal(drawn,image);
   created.instance.dispose();
 });
+
+for (const kind of ['canvas','phaser']) {
+  test(`GH-46 AC-6 ${kind} legacy completion rejects foreign tickets before ownership transfer`, () => {
+    const instance=create(kind).instance, left=instance.resourcesFor('left'), right=instance.resourcesFor('right');
+    const ticket=left.begin('left'), incoming=lease();
+    assert.throws(()=>right.complete(ticket,{kind:'success',lease:incoming}),/ticket/i);
+    assert.throws(()=>right.complete({}, {kind:'success',lease:incoming}),/ticket/i);
+    assert.equal(incoming.releases,0); assert.equal(left.completeSuccess(ticket,incoming).kind,'applied');
+    instance.dispose(); assert.equal(incoming.releases,1);
+  });
+  test(`GH-46 AC-6 ${kind} callback cannot unsubscribe itself during cancellation`, () => {
+    const instance=create(kind).instance, slot=instance.resourcesFor('slot'), ticket=slot.begin('pending');
+    let unsubscribe; unsubscribe=ticket.onCancel(()=>unsubscribe());
+    assert.throws(()=>slot.cancel(),/reentrant/i); assert.equal(ticket.signal.aborted,true);
+    assert.equal(slot.cancel().kind,'ignored'); instance.dispose();
+  });
+  test(`GH-46 AC-6 ${kind} missing image resource is invalid instead of pending`, () => {
+    const source=doc(); source.root.style={image:'image'};
+    const opts={images:true,required:[{name:'morph.resource',version:1}]};
+    let created;
+    if (kind==='canvas') created=createCanvasBackend(source,{...opts,context:context()});
+    else {
+      const image={setOrigin(){},setCrop(){},setVisible(){},destroy(){}};
+      const scene={textures:{exists:()=>false,addCanvas:()=>({refresh(){}}),remove(){}},make:{image:()=>image},add:{existing(){}}};
+      created=createPhaserBackend(source,{...opts,scene,surface:{width:100,height:80,getContext:context},textureKey:'missing'});
+    }
+    assert.equal(created.ok,true);
+    const slot=created.instance.resourcesFor('root'), pending=created.instance.render();
+    assert.equal(pending.diagnostic.code,'resource-pending');
+    const incoming={release(){}};
+    assert.equal(slot.completeSuccess(slot.begin('image'),incoming).kind,'applied');
+    const result=created.instance.render();
+    assert.equal(result.diagnostic.code,'resource-invalid');
+    assert.equal(result.diagnostic.field,'image'); assert.equal(result.diagnostic.nodeId,'root');
+    assert.match(result.diagnostic.cause,/resource/i);
+    created.instance.dispose();
+  });
+}
