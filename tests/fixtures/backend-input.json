@@ -197,5 +197,34 @@
     "focus": null,
     "field": "events",
     "cause": "Output buffer"
+  },
+  {
+    "id": "extra-output-capacity",
+    "actions": [
+      {
+        "kind": "pointer",
+        "x": 1,
+        "y": 1
+      }
+    ],
+    "capacity": 2,
+    "result": "ok",
+    "count": 1,
+    "events": [
+      {
+        "id": "button",
+        "event": "activate"
+      }
+    ],
+    "focus": "button"
+  },
+  {
+    "id": "empty-batch",
+    "actions": [],
+    "capacity": 2,
+    "result": "ok",
+    "count": 0,
+    "events": [],
+    "focus": null
   }
 ]

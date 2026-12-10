@@ -110,8 +110,13 @@ type BackendInput =
     static member Pointer(x, y) = BackendInput(BackendInputKind.Pointer, x, y, null)
     static member KeyDown(key) = BackendInput(BackendInputKind.KeyDown, 0., 0., key)
 
-/// Optional input capability. Buffers are caller-owned and borrowed for the call.
+/// Optional input capability, negotiated at creation. Input and output buffers are
+/// caller-owned and must not be modified or retained by another party during the call.
+/// On success count is the number of ordered events written. On buffer-too-small,
+/// count is the required capacity; no events or focus changes are committed.
+/// Other failures set count to zero and likewise leave the buffer and focus unchanged.
 type IBackendInput =
+    /// The focused node ID, or null when nothing is focused.
     abstract FocusedId: string with get
     abstract TryDispatch: ReadOnlySpan<BackendInput> * Span<BackendEvent> * outref<int> * outref<BackendDiagnostic> -> bool
 

@@ -1014,6 +1014,8 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
             for item in output do Assert.Equal("sentinel", item.Id)
         else
             let expectedEvents = testCase.GetProperty("events").EnumerateArray() |> Seq.toArray
+            Assert.Equal(count, expectedEvents.Length)
+            for i in count..output.Length-1 do Assert.Equal("sentinel", output[i].Id)
             for i in 0..count-1 do
                 Assert.Equal(expectedEvents[i].GetProperty("id").GetString(), output[i].Id)
                 Assert.Equal(expectedEvents[i].GetProperty("event").GetString(), output[i].Event)
@@ -1073,3 +1075,34 @@ let ``GH-46 AC-4 input sink failure preserves focus and event buffer`` () =
     Assert.Equal(previousFocus, input.FocusedId)
     Assert.Equal("sentinel", output[0].Id)
     Assert.Equal(0, count)
+
+[<Fact>]
+let ``GH-46 AC-4 input focus survives rejected replacement and ends on disposal`` () =
+    let document = Morph.Core.UI.document "input-lifetime" 100. 80. (Morph.Core.UI.panel 100. 80. [Morph.Core.UI.button 50. 30. "Go" "activate"])
+    use instance = MemoryBackend().Create(document)
+    let input = box instance :?> IBackendInput
+    let actions = [| BackendInput.Pointer(1., 1.) |]
+    let output = Array.zeroCreate<BackendEvent> 1
+    let mutable count = 0
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    let focus = input.FocusedId
+    match instance.TryReplace({ document with version = 99 }) with Error _ -> () | Ok () -> failwith "Invalid replacement succeeded."
+    Assert.Equal(focus, input.FocusedId)
+    match instance.TryReplace(document) with Ok () -> () | Error error -> failwith error.Code
+    Assert.Null(input.FocusedId)
+    Assert.True(input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic))
+    let mutable wrongThreadRejected = false
+    let worker = Threading.Thread(Threading.ThreadStart(fun () ->
+        try input.FocusedId |> ignore
+        with :? InvalidOperationException -> wrongThreadRejected <- true))
+    worker.Start(); worker.Join()
+    Assert.True(wrongThreadRejected)
+    (instance :> IDisposable).Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> input.FocusedId |> ignore) |> ignore
+    let untouched = [| BackendEvent("sentinel", "unchanged") |]
+    Assert.Throws<ObjectDisposedException>(fun () ->
+        let mutable written = -1
+        let mutable error = Unchecked.defaultof<BackendDiagnostic>
+        input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(untouched), &written, &error) |> ignore) |> ignore
+    Assert.Equal("sentinel", untouched[0].Id)

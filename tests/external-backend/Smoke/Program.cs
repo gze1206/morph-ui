@@ -186,6 +186,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             else
             {
                 var expectedEvents = testCase.GetProperty("events");
+                if (expectedEvents.GetArrayLength() != count) throw new InvalidOperationException("Input event count differs.");
+                for (int i = count; i < output.Length; i++) if (output[i].Id != "sentinel") throw new InvalidOperationException("Unused input buffer changed.");
                 for (int i = 0; i < count; i++) if (output[i].Id != expectedEvents[i].GetProperty("id").GetString() || output[i].Event != expectedEvents[i].GetProperty("event").GetString()) throw new InvalidOperationException("Input events differ.");
             }
             if (expected == "buffer-too-small")
@@ -196,6 +198,23 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             }
         }
     }
+    // GH-46 AC-4: lifecycle checks for the optional input interface.
+    if (!inputBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var lifetimeInstance, out var lifetimeError)) throw new InvalidOperationException(lifetimeError.Code);
+    var lifetimeInput = (IBackendInput)lifetimeInstance;
+    var lifetimeEvents = new BackendEvent[1];
+    if (!lifetimeInput.TryDispatch(new[] { BackendInput.Pointer(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus setup failed.");
+    if (lifetimeInstance.TryReplace(null, out lifetimeError) || lifetimeInput.FocusedId != "button") throw new InvalidOperationException("Rejected replacement changed focus.");
+    if (!lifetimeInstance.TryReplace(inputDoc, out lifetimeError) || lifetimeInput.FocusedId != null) throw new InvalidOperationException("Successful replacement did not clear focus.");
+    if (!lifetimeInput.TryDispatch(new[] { BackendInput.Pointer(1, 1) }, lifetimeEvents, out _, out lifetimeError)) throw new InvalidOperationException("Input focus reset failed.");
+    var wrongThreadRejected = false;
+    var worker = new System.Threading.Thread(() => { try { _ = lifetimeInput.FocusedId; } catch (InvalidOperationException) { wrongThreadRejected = true; } });
+    worker.Start(); worker.Join();
+    if (!wrongThreadRejected) throw new InvalidOperationException("Input accepted another thread.");
+    lifetimeInstance.Dispose();
+    try { _ = lifetimeInput.FocusedId; throw new InvalidOperationException("Disposed input remained available."); } catch (ObjectDisposedException) { }
+    var untouched = new[] { new BackendEvent("sentinel", "unchanged") };
+    try { lifetimeInput.TryDispatch(new[] { BackendInput.Pointer(1, 1) }, untouched, out _, out _); throw new InvalidOperationException("Disposed input accepted a batch."); } catch (ObjectDisposedException) { }
+    if (untouched[0].Id != "sentinel") throw new InvalidOperationException("Disposed input changed the buffer.");
     // GH-46 AC-17: the input-capable example must also honor capability negotiation.
     using var capabilityFixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-capabilities.json")));
     foreach (var testCase in capabilityFixture.RootElement.EnumerateArray())
