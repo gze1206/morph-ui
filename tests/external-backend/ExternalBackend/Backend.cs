@@ -39,11 +39,11 @@ public sealed class Backend : IBackend
         return true;
     }
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
-    public bool TryCreate(Document document, string[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
     {
         instance = null;
         if (required == null) { diagnostic = Unsupported("capability"); return false; }
-        foreach (var capability in required) if (capability != "render") { diagnostic = Unsupported("capability"); return false; }
+        foreach (var capability in required) if (capability.Name != BackendCapabilities.Render.Name || capability.Version != BackendCapabilities.Render.Version) { diagnostic = Unsupported("capability"); return false; }
         if (!Validate(document, out var command, out diagnostic)) return false;
         instance = new Instance(command);
         return true;

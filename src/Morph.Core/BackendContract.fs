@@ -1,6 +1,7 @@
 namespace Morph.Core.Backend
 
 open System
+open System.Runtime.CompilerServices
 open Morph.Core
 
 /// Structured explanation of a backend failure.
@@ -11,6 +12,20 @@ type BackendDiagnostic(code: string, severity: string, nodeId: string, field: st
     member _.NodeId = nodeId
     member _.Field = field
     member _.Cause = cause
+
+/// A capability name and its independently versioned contract.
+[<Struct; IsReadOnly>]
+type BackendCapability =
+    val Name: string
+    val Version: int
+    new(name, version) = { Name = name; Version = version }
+
+/// Standard capability requirements supported by the backend contract.
+[<AbstractClass; Sealed>]
+type BackendCapabilities private () =
+    static member Render = BackendCapability("morph.render", 1)
+    static member Pointer = BackendCapability("morph.pointer", 1)
+    static member KeyboardActivate = BackendCapability("morph.keyboard.activate", 1)
 
 /// A user action emitted by a backend. A null Id means no event.
 [<Struct>]
@@ -70,4 +85,4 @@ type IBackendInstance =
 
 /// Implemented by independent backend packages.
 type IBackend =
-    abstract TryCreate: Document * string array * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool
+    abstract TryCreate: Document * BackendCapability array * outref<IBackendInstance> * outref<BackendDiagnostic> -> bool

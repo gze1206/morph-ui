@@ -388,7 +388,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             resetResources true
 
 type internal MemoryBackend() =
-    member _.TryCreate(document: Document, required: string array, ?diagnosticSink: IDiagnosticSink) =
+    member _.TryCreate(document: Document, required: BackendCapability array, ?diagnosticSink: IDiagnosticSink) =
         let sink = defaultArg diagnosticSink null
         let fail (diagnostic: ServiceDiagnostic) : Result<MemoryInstance, ServiceDiagnostic> =
             try
@@ -410,8 +410,8 @@ type internal MemoryBackend() =
             let mutable i = 0
             while i < required.Length && isNull missing do
                 let capability = required[i]
-                if capability <> "render" && capability <> "pointer" && capability <> "keyboard.activate" then
-                    missing <- if isNull capability then "<null>" else capability
+                if (capability.Name <> BackendCapabilities.Render.Name && capability.Name <> BackendCapabilities.Pointer.Name && capability.Name <> BackendCapabilities.KeyboardActivate.Name) || capability.Version <> 1 then
+                    missing <- if isNull capability.Name then "<null>" else capability.Name
                 i <- i + 1
             if not (isNull missing) then error "unsupported-capability" "capability" missing
             else Ok (new MemoryInstance(document, ?diagnosticSink = diagnosticSink))

@@ -244,13 +244,13 @@ let ``GH-46 AC-7 unsupported version and required capability return structured e
         Assert.Equal("version", diagnostic.Field)
         Assert.Equal("99", diagnostic.Cause)
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Unknown version must fail."
-    match backend.TryCreate(doc, [| "render"; "unsupported-feature" |]) with
+    match backend.TryCreate(doc, [| BackendCapabilities.Render; BackendCapability("unsupported-feature", 1) |]) with
     | Error diagnostic ->
         Assert.Equal("unsupported-capability", diagnostic.Code)
         Assert.Equal("capability", diagnostic.Field)
         Assert.Equal("unsupported-feature", diagnostic.Cause)
     | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Missing required capability must fail."
-    match backend.TryCreate(doc, [| "render"; "pointer" |]) with
+    match backend.TryCreate(doc, [| BackendCapabilities.Render; BackendCapabilities.Pointer |]) with
     | Ok instance -> (instance :> IDisposable).Dispose()
     | Error error -> failwith error.Code
 
