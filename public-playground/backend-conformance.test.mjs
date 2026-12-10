@@ -37,10 +37,12 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
     if (!canvas.ok) throw new Error(JSON.stringify(canvas.diagnostic));
     window.canvasInstance = canvas.instance;
     window.game = new Phaser.Game({ type: Phaser.CANVAS, width: 64, height: 48, transparent: true, parent: 'game', audio: { noAudio: true }, scene: { create() {
-      const phaser = createPhaserBackend(doc, { scene: this });
-      if (!phaser.ok) { window.failure = JSON.stringify(phaser.diagnostic); return; }
-      window.phaserInstance = phaser.instance;
-      window.ready = true;
+      try {
+        const phaser = createPhaserBackend(doc, { scene: this });
+        if (!phaser.ok) { window.failure = JSON.stringify(phaser.diagnostic); return; }
+        window.phaserInstance = phaser.instance;
+        window.ready = true;
+      } catch (error) { try { window.failure = String(error?.stack ?? error); } catch { window.failure = 'Unprintable error'; } }
     } } });
   }, fixture);
   await page.waitForFunction(() => window.ready || window.failure);
@@ -49,11 +51,12 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
     const instances = [window.canvasInstance, window.phaserInstance];
     for (const instance of instances) { const result = instance.render(); if (!result.ok) throw new Error(JSON.stringify(result.diagnostic)); }
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const points = [[8, 13], [16, 16], [34, 16], [40, 40]];
-    const pixels = [document.querySelector('#canvas'), window.game.canvas].map(canvas => {
+    const points = [[8, 13], [16, 16], [34, 16], [40, 40], [32, 16]];
+    const sample = () => [document.querySelector('#canvas'), window.game.canvas].map(canvas => {
       const ctx = canvas.getContext('2d');
       return points.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
     });
+    const pixels = sample();
     const events = [[], []], focus = [];
     for (const step of steps) {
       if (step.action === 'click') instances.forEach((instance, i) => events[i].push(instance.clickAt(...step.point)));
@@ -64,12 +67,18 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
       const result = instance.replace(unsupported);
       return { result, document: instance.document.name, state: instance.getState('open') };
     });
+    for (const instance of instances) { const result = instance.render(); if (!result.ok) throw new Error(JSON.stringify(result.diagnostic)); }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const hiddenPixels = sample();
     instances.forEach(instance => instance.dispose());
-    return { pixels, events, focus, rejected };
+    return { pixels, events, focus, rejected, hiddenPixels };
   }, { steps: sequence.steps, unsupported: replacement.after });
   const expected = sequence.steps.filter(step => step.action === 'click').map(step => step.expect.events[0] ?? null);
   assert.deepEqual(results.events, [expected, expected]);
-  assert.deepEqual(results.focus, [expected[1], expected[1]]);
+  const focusIndex = sequence.steps.findIndex(step => step.action === 'focus');
+  const focusClick = sequence.steps.slice(0, focusIndex).filter(step => step.action === 'click').at(-1);
+  const expectedFocus = focusClick?.expect.events[0] ?? null;
+  assert.deepEqual(results.focus, [expectedFocus, expectedFocus]);
   for (const rejected of results.rejected) {
     assert.equal(rejected.result.ok, false);
     assert.equal(rejected.result.diagnostic.code, 'unsupported-feature');
@@ -82,6 +91,8 @@ test('GH-46 AC-10 Canvas and Phaser replay shared nested fixture in a browser', 
   assert.deepEqual(results.pixels[0][1], [127, 0, 128, 255]);
   assert.deepEqual(results.pixels[0][2], [0, 0, 0, 0]);
   assert.deepEqual(results.pixels[0][3], [0, 0, 0, 0]);
+  assert.deepEqual(results.pixels[0][4], [0, 0, 255, 128]);
+  for (const pixels of results.hiddenPixels) for (const pixel of pixels) assert.deepEqual(pixel, [0, 0, 0, 0]);
   for (let point = 0; point < results.pixels[0].length; point++) for (let channel = 0; channel < 4; channel++) {
     assert.ok(Math.abs(results.pixels[0][point][channel] - results.pixels[1][point][channel]) <= 2, `pixel ${point}, channel ${channel}: ${results.pixels[0][point]} vs ${results.pixels[1][point]}`);
   }
