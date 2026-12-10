@@ -12,6 +12,28 @@ function host() {
   return { graphics, scene: { add: { graphics: () => graphics } } };
 }
 
+test('GH-46 AC-10 Phaser diagnoses an unprintable capability', () => {
+  const result = createPhaserBackend(document(), { scene: host().scene, required: [Object.create(null)] });
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.cause, 'Unprintable capability value.');
+});
+
+test('GH-46 AC-10 Phaser diagnoses throwing options and graphics disposal', () => {
+  const invalid = createPhaserBackend(document(), { get scene() { throw null; } });
+  assert.equal(invalid.diagnostic.code, 'invalid-host');
+  assert.equal(invalid.diagnostic.field, 'scene');
+  assert.equal(invalid.diagnostic.cause, 'null');
+  let destroyed = 0, blocked = false, instance;
+  const graphics = { clear() {}, fillStyle() {}, fillRect() {}, destroy() { destroyed++; try { instance.dispose(); } catch (error) { blocked = /reentrant/i.test(error.message); } throw null; } };
+  instance = createPhaserBackend(document(), { scene: { add: { graphics: () => graphics } } }).instance;
+  const result = instance.dispose();
+  assert.equal(result.diagnostic.code, 'resource-release-failed');
+  assert.equal(result.diagnostic.cause, 'null');
+  assert.equal(blocked, true);
+  assert.equal(instance.dispose(), undefined);
+  assert.equal(destroyed, 1);
+});
+
 test('GH-46 AC-10 Phaser lifecycle owns graphics and preserves invalid replacement state', () => {
   const { scene, graphics } = host();
   assert.equal(createPhaserBackend({ ...document(), version: 99 }, { scene }).diagnostic.code, 'unsupported-version');
