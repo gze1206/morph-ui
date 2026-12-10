@@ -1162,7 +1162,10 @@ let ``GH-46 AC-12 render command exposes immutable semantic values and named fac
         Assert.True(item.IsValueType, name + " must be a value type.")
         Assert.NotNull(item.GetMethod("Create"))
         Assert.Empty(item.GetConstructors())
-        for field in item.GetFields() do Assert.True(field.IsInitOnly, field.Name + " must be immutable.")
+        let fields = item.GetFields(Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic)
+        Assert.NotEmpty(fields)
+        Assert.True(item.IsDefined(typeof<System.Runtime.CompilerServices.IsReadOnlyAttribute>, false), name + " must be a readonly value type.")
+        for field in fields do Assert.False(field.IsPublic, field.Name + " must not be publicly writable.")
         for property in item.GetProperties() do Assert.False(property.CanWrite, property.Name + " must be immutable.")
 
 [<Fact>]
@@ -1239,3 +1242,14 @@ let ``GH-46 AC-3 semantic frames retain order clip visibility and sink lifetime`
     Assert.False(commands[1].Visible)
     Assert.Equal((90., 70., 10., 10.), (commands[1].Clip.X, commands[1].Clip.Y, commands[1].Clip.Width, commands[1].Clip.Height))
     Assert.Equal("false", instance.GetState("show"))
+
+[<Fact>]
+let ``GH-46 AC-12 render factories reject invalid values`` () =
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(Double.NaN, 0., 1., 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRect.Create(0., 0., -1., 1.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendImageSlice.Create(0., 0.5, 0., 0.) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderImage.Create(null, "red", Nullable()) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderText.Create(null, null, null, Nullable(-1.), null, null) |> ignore)) |> ignore
+    Assert.Throws<ArgumentException>(Action(fun () -> BackendRenderCommand.Create(null, "panel", BackendRect.Create(0., 0., 1., 1.), BackendRect.Create(0., 0., 1., 1.), true, null, Unchecked.defaultof<BackendRenderImage>, Unchecked.defaultof<BackendRenderText>) |> ignore)) |> ignore
+    let empty = Unchecked.defaultof<BackendRenderCommand>
+    Assert.Null(empty.NodeId)
