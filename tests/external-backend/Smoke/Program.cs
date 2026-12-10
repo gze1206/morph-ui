@@ -20,6 +20,13 @@ foreach (var memory in new[] { CSharpConsumer.Consumer.CreateMemoryBackend(), FS
 if (!CSharpConsumer.Consumer.ObserveRenderValues() || !FSharpConsumer.Consumer.observeRenderValues()) throw new InvalidOperationException("Render value consumers failed.");
 // GH-46 AC-16: diagnostic observation is negotiated, not required by IBackend.
 if (backend is not IBackendWithDiagnostics diagnosticBackend) throw new InvalidOperationException("External backend must expose optional diagnostic observation.");
+// GH-46 AC-5, AC-11: independently implemented text capability is publicly negotiable.
+foreach (var candidate in new IBackend[] { new InMemoryBackend(), backend })
+{
+    if (!candidate.TryCreate(doc, new[] { BackendCapabilities.Text }, out var textInstance, out var textError))
+        throw new InvalidOperationException("Text negotiation failed: " + textError?.Code);
+    using (textInstance) if (textInstance is not IBackendText) throw new InvalidOperationException("Negotiated text interface is absent.");
+}
 if (CSharpConsumer.Consumer.Observe(backend, doc) != "7") throw new InvalidOperationException("C# consumer failed.");
 if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOperationException("F# consumer failed.");
 if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
