@@ -1,0 +1,26 @@
+[
+  {
+    "id": "replacement-and-late-success",
+    "steps": [
+      { "op": "begin", "ticket": "initial", "resource": "portrait" },
+      { "op": "success", "ticket": "initial", "lease": "shown", "expected": "Applied", "releases": 0 },
+      { "op": "begin", "ticket": "pending", "resource": "replacement" },
+      { "op": "replace", "ticket": "pending", "lease": "shown", "releases": 1 },
+      { "op": "success", "ticket": "pending", "lease": "late", "expected": "Ignored", "releases": 1 },
+      { "op": "success", "ticket": "pending", "lease": "late", "expected": "Ignored", "releases": 1 },
+      { "op": "failure", "ticket": "pending", "cause": "stale", "expected": "Ignored" }
+    ]
+  },
+  {
+    "id": "cancel-and-dispose",
+    "steps": [
+      { "op": "begin", "ticket": "cancelled", "resource": "old" },
+      { "op": "cancel", "ticket": "cancelled", "expected": "Rejected", "code": "resource-cancelled" },
+      { "op": "success", "ticket": "cancelled", "lease": "cancelled-late", "expected": "Ignored", "releases": 1 },
+      { "op": "begin", "ticket": "disposed", "resource": "next" },
+      { "op": "dispose", "ticket": "disposed" },
+      { "op": "success", "ticket": "disposed", "lease": "disposed-late", "expected": "Ignored", "releases": 1 },
+      { "op": "failure", "ticket": "disposed", "cause": "stale", "expected": "Ignored" }
+    ]
+  }
+]

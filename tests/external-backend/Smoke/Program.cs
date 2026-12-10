@@ -342,6 +342,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     for (var i = 0; i < profiles.Length; i++)
     {
         var report = BackendConformance.Run(profiles[i], directory);
+        if (i < 2 && (typeof(ConformanceReport).GetProperty("ResourceCases")?.GetValue(report) is not int resourceCases || resourceCases != 2)) throw new InvalidOperationException("Resource lifecycle fixture is not reported.");
         if (report.CapabilityCases != expectedCapabilities[i] || report.AdditionalCapabilityCases != (i == 5 ? 2 : 0) || report.InputCases != expectedInput[i] || report.DiagnosticCases != expectedDiagnostics[i] || report.RenderCases != expectedRender[i] || report.RenderAccepted != expectedRenderAccepted[i] || report.RenderRejected != expectedRenderRejected[i] || report.Skipped.Count == 0) throw new InvalidOperationException("Generic conformance coverage differs.");
         if (!System.Linq.Enumerable.Contains(report.Skipped, "capability:missing-base-render: needs configurable missing renderer")) throw new InvalidOperationException("Required scope omissions were not reported.");
         if (i < 2 && System.Linq.Enumerable.Any(report.Skipped, value => value.StartsWith("diagnostics:font-", StringComparison.Ordinal))) throw new InvalidOperationException("Public text fixture was skipped.");
