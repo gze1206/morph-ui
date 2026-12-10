@@ -1145,8 +1145,10 @@ let ``GH-46 AC-4 internal input honors unavailable capability and rejects invali
     | Unsupported error -> Assert.Equal("unsupported-capability", error.Code)
     | _ -> failwith "Unavailable keyboard must be rejected."
     use noPointer = new MemoryInstance(document, pointerAvailable = false)
-    Assert.ThrowsAny<Exception>(Action(fun () -> noPointer.ClickAt(1., 1.) |> ignore)) |> ignore
+    let pointerError = Assert.Throws<InputFailureException>(Action(fun () -> noPointer.ClickAt(1., 1.) |> ignore))
+    Assert.Equal("unsupported-capability", pointerError.Diagnostic.Code)
     use available = new MemoryInstance(document)
     available.ClickAt(1., 1.) |> ignore
-    Assert.ThrowsAny<Exception>(Action(fun () -> available.ClickAt(Double.NaN, 1.) |> ignore)) |> ignore
+    let coordinateError = Assert.Throws<InputFailureException>(Action(fun () -> available.ClickAt(Double.NaN, 1.) |> ignore))
+    Assert.Equal("invalid-input", coordinateError.Diagnostic.Code)
     Assert.Equal(document.root.children.Head.id, available.FocusedId)

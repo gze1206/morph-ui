@@ -189,7 +189,8 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
             var ok = input.TryDispatch(actions, output, out var count, out var result);
             var expected = testCase.GetProperty("result").GetString();
             if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error" || result.Field != testCase.GetProperty("field").GetString() || !result.Cause.Contains(testCase.GetProperty("cause").GetString())))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
-            if (!ok && testCase.TryGetProperty("failureIndex", out var failureIndex) && !result.Cause.EndsWith($" (input[{failureIndex.GetInt32()}])")) throw new InvalidOperationException("Input failure index differs.");
+            var hasFailureIndex = testCase.TryGetProperty("failureIndex", out var failureIndex);
+            if (!ok && hasFailureIndex && !result.Cause.EndsWith($" (input[{failureIndex.GetInt32()}])")) throw new InvalidOperationException("Input failure index differs.");
             if (!ok && expected == "unsupported-key" && result.Cause != $"Unsupported key. (input[{failureIndex.GetInt32()}])") throw new InvalidOperationException("Key input leaked into diagnostic cause.");
             var expectedFocus = testCase.GetProperty("focus").ValueKind == System.Text.Json.JsonValueKind.Null ? null : testCase.GetProperty("focus").GetString();
             if (input.FocusedId != expectedFocus) throw new InvalidOperationException("Input focus differs.");

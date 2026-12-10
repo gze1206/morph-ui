@@ -89,7 +89,7 @@ public sealed class InputBackend : IBackend
             for (int i = 0; i < inputs.Length; i++)
             {
                 bool emitted = Step(inputs[i], ref nextFocus, out _, out diagnostic);
-                if (diagnostic != null) { count = 0; return false; }
+                if (diagnostic != null) { diagnostic = new BackendDiagnostic(diagnostic.Code, diagnostic.Severity, diagnostic.NodeId, diagnostic.Field, diagnostic.Cause + " (input[" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + "])"); count = 0; return false; }
                 if (emitted) count++;
             }
             if (events.Length < count) { diagnostic = Error("buffer-too-small", "events", "Output buffer cannot hold all events."); return false; }

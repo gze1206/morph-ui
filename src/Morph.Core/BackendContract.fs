@@ -116,11 +116,11 @@ type BackendInput =
 /// count is the required capacity; no events or focus changes are committed.
 /// Other failures set count to zero and likewise leave the buffer and focus unchanged.
 type IBackendInput =
-    /// The focused node ID, or null when nothing is focused.
     /// Reports whether this instance supports an input capability at the specified version.
     abstract Supports: BackendCapability -> bool
     /// Reports whether the given key is accepted for keyboard activation.
     abstract SupportsKey: string -> bool
+    /// The focused node ID, or null when nothing is focused.
     abstract FocusedId: string with get
     abstract TryDispatch: ReadOnlySpan<BackendInput> * Span<BackendEvent> * outref<int> * outref<BackendDiagnostic> -> bool
 
