@@ -1542,3 +1542,16 @@ let ``GH-46 AC-5 public text capability is negotiated and exposes optional servi
     Assert.True(ok, if isNull (box diagnostic) then "text capability rejected" else diagnostic.Code)
     use owned = instance
     Assert.IsAssignableFrom<IBackendText>(instance) |> ignore
+
+[<Fact>]
+let ``GH-46 AC-6 public resource capability is negotiated and exposes optional service`` () =
+    let document = Morph.Core.UI.document "resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let backend = InMemoryBackend() :> IBackend
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    let ok = backend.TryCreate(document, [| BackendCapability("morph.resource", 1) |], &instance, &diagnostic)
+    Assert.True(ok, if isNull (box diagnostic) then "resource capability rejected" else diagnostic.Code)
+    use owned = instance
+    let contract = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.IBackendResources")
+    Assert.NotNull(contract)
+    Assert.True(contract.IsInstanceOfType(instance), "Negotiated resource service is absent.")
