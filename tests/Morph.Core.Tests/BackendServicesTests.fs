@@ -1307,11 +1307,10 @@ let ``GH-46 AC-12 rectangle factory rejects nonfinite far edges`` () =
 
 [<Fact>]
 let ``GH-46 AC-11 memory backend implements the public runtime and diagnostics contracts`` () =
-    let adapterType = typeof<IBackend>.Assembly.GetType("Morph.Core.Backend.InMemoryBackend")
-    Assert.True(not (isNull adapterType), "A public InMemoryBackend adapter is required.")
+    let adapterType = typeof<InMemoryBackend>
     Assert.True(adapterType.IsPublic, "The adapter must be available to package consumers.")
     Assert.True(typeof<IBackendWithDiagnostics>.IsAssignableFrom(adapterType))
-    let backend = Activator.CreateInstance(adapterType) :?> IBackendWithDiagnostics
+    let backend = InMemoryBackend() :> IBackendWithDiagnostics
     let document = Morph.Core.UI.document "public-memory" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     let mutable instance = Unchecked.defaultof<IBackendInstance>
     let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
@@ -1329,3 +1328,71 @@ let ``GH-46 AC-11 memory backend implements the public runtime and diagnostics c
     Assert.Equal("invalid-document", diagnostic.Code)
     Assert.Equal("invalid-document", observed[0].Code)
     Assert.Equal("7", instance.GetState("score"))
+
+[<Fact>]
+let ``GH-46 AC-11 public memory backend reports creation failure and isolates instances`` () =
+    let backend = InMemoryBackend() :> IBackendWithDiagnostics
+    let document = Morph.Core.UI.document "memory-public" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let observed = Collections.Generic.List<BackendDiagnostic>()
+    let sink = { new IBackendDiagnosticSink with member _.Emit(value) = observed.Add(value); failwith "sink failed" }
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.False(backend.TryCreateWithDiagnostics({ document with version = 99 }, [||], sink, &instance, &diagnostic))
+    Assert.True(isNull (box instance))
+    Assert.Equal("unsupported-version", diagnostic.Code)
+    Assert.Equal("version", diagnostic.Field)
+    Assert.Contains("99", diagnostic.Cause)
+    Assert.Contains("sink failed", diagnostic.Cause)
+    Assert.Single(observed) |> ignore
+    let plain = backend :> IBackend
+    let mutable left = Unchecked.defaultof<IBackendInstance>
+    let mutable right = Unchecked.defaultof<IBackendInstance>
+    Assert.True(plain.TryCreate(document, [||], &left, &diagnostic))
+    Assert.True(isNull (box diagnostic))
+    Assert.True(plain.TryCreate(document, [| BackendCapabilities.Pointer; BackendCapabilities.KeyboardActivate |], &right, &diagnostic))
+    left.SetState("score", "left")
+    right.SetState("score", "right")
+    Assert.Equal("left", left.GetState("score"))
+    Assert.Equal("right", right.GetState("score"))
+    left.Dispose()
+    Assert.Throws<ObjectDisposedException>(fun () -> left.GetState("score") |> ignore) |> ignore
+    Assert.Equal("right", right.GetState("score"))
+    right.Dispose()
+
+[<Fact>]
+let ``GH-46 AC-11 public memory adapter rejects callback reentry`` () =
+    let backend = InMemoryBackend() :> IBackendWithDiagnostics
+    let document = Morph.Core.UI.document "memory-guard" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    let mutable blocked = false
+    let sink =
+        { new IBackendDiagnosticSink with
+            member _.Emit(_) =
+                try instance.SetState("score", "changed")
+                with :? InvalidOperationException -> blocked <- true }
+    Assert.True(backend.TryCreateWithDiagnostics(document, [||], sink, &instance, &diagnostic))
+    use instance = instance
+    instance.SetState("score", "old")
+    Assert.False(instance.TryReplace(Unchecked.defaultof<Morph.Core.Document>, &diagnostic))
+    Assert.True(blocked)
+    Assert.Equal("old", instance.GetState("score"))
+
+[<Fact>]
+let ``GH-46 AC-11 public memory adapter returns capability failures without an instance`` () =
+    let backend = InMemoryBackend() :> IBackend
+    let document = Morph.Core.UI.document "memory-capabilities" 100. 80. (Morph.Core.UI.panel 100. 80. [])
+    let mutable instance = Unchecked.defaultof<IBackendInstance>
+    let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
+    Assert.False(backend.TryCreate(document, null, &instance, &diagnostic))
+    Assert.True(isNull (box instance))
+    Assert.Equal("invalid-capabilities", diagnostic.Code)
+    Assert.Equal("capability", diagnostic.Field)
+    Assert.False(backend.TryCreate(document, [| BackendCapability("ext.example.missing", 1) |], &instance, &diagnostic))
+    Assert.True(isNull (box instance))
+    Assert.Equal("unsupported-capability", diagnostic.Code)
+    Assert.Equal("ext.example.missing", diagnostic.Cause)
+    Assert.False(backend.TryCreate(document, [| BackendCapability(BackendCapabilities.Pointer.Name, 2) |], &instance, &diagnostic))
+    Assert.True(isNull (box instance))
+    Assert.Equal("unsupported-capability-version", diagnostic.Code)
+    Assert.Equal("morph.pointer@2", diagnostic.Cause)

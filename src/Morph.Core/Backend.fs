@@ -447,6 +447,18 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
             Ok ()
     member this.Replace(document: Document) =
         match this.TryReplace(document) with Ok () -> true | Error _ -> false
+    interface IBackendInstance with
+        member this.SetState(key, value) = this.SetState(key, value)
+        member this.GetState(key) = this.GetState(key)
+        member this.SubmitFrame(sink) = this.SubmitFrame(sink)
+        member this.TryReplace(document, diagnostic) =
+            match this.TryReplace(document) with
+            | Ok () ->
+                diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+                true
+            | Error error ->
+                diagnostic <- BackendDiagnostic(error.Code, error.Severity, error.NodeId, error.Field, error.Cause)
+                false
     interface IBackendInput with
         member _.Supports(capability) =
             check ()
@@ -545,3 +557,38 @@ type internal MemoryBackend(?renderAvailable: bool) =
         match this.TryCreate(document, Array.empty) with
         | Ok instance -> instance
         | Error diagnostic -> invalidArg "document" diagnostic.Code
+
+/// Reference backend for testing the public runtime contract.
+/// Its API is a candidate pending the first stable package baseline.
+[<Sealed>]
+type InMemoryBackend() =
+    let backend = MemoryBackend()
+    let create document required (sink: IBackendDiagnosticSink) =
+        let bridge =
+            if obj.ReferenceEquals(sink, null) then None
+            else Some { new IDiagnosticSink with
+                            member _.Emit(value) =
+                                sink.Emit(BackendDiagnostic(value.Code, value.Severity, value.NodeId, value.Field, value.Cause)) }
+        backend.TryCreate(document, required, ?diagnosticSink = bridge)
+    interface IBackend with
+        member _.TryCreate(document, required, instance, diagnostic) =
+            match create document required null with
+            | Ok memory ->
+                instance <- memory :> IBackendInstance
+                diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+                true
+            | Error error ->
+                instance <- Unchecked.defaultof<IBackendInstance>
+                diagnostic <- BackendDiagnostic(error.Code, error.Severity, error.NodeId, error.Field, error.Cause)
+                false
+    interface IBackendWithDiagnostics with
+        member _.TryCreateWithDiagnostics(document, required, sink, instance, diagnostic) =
+            match create document required sink with
+            | Ok memory ->
+                instance <- memory :> IBackendInstance
+                diagnostic <- Unchecked.defaultof<BackendDiagnostic>
+                true
+            | Error error ->
+                instance <- Unchecked.defaultof<IBackendInstance>
+                diagnostic <- BackendDiagnostic(error.Code, error.Severity, error.NodeId, error.Field, error.Cause)
+                false

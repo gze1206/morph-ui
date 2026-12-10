@@ -5,6 +5,8 @@ using Morph.Core.Backend;
 namespace CSharpConsumer {
 public static class Consumer
 {
+    // GH-46 AC-11: instantiate the reference adapter from a package consumer.
+    public static IBackend CreateMemoryBackend() => new InMemoryBackend();
     private sealed class Sink : IBackendRenderSink
     {
         public int Count;
