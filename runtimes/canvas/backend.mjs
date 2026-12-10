@@ -128,13 +128,13 @@ function createCanvasBackendCore(document, options, sink, required) {
     if (busy) throw new Error('Canvas instance does not support reentrant calls.');
     if (disposed) throw new Error('Canvas instance is disposed.');
   };
-  const resourceCall = (allowDisposed, action) => {
+  const resourceCall = (allowDisposed, action, reportResult = false) => {
     if (busy) throw new Error('Canvas instance does not support reentrant calls.');
     if (disposed && !allowDisposed) throw new Error('Canvas instance is disposed.');
     busy = true;
     try {
       const result = action();
-      if (!disposed && result?.kind === 'rejected' && result.diagnostic.code !== 'diagnostic-sink-failed') {
+      if (reportResult && !disposed && result?.kind === 'rejected' && result.diagnostic.code !== 'diagnostic-sink-failed') {
         const reported = reportFailure(sink, { ok: false, diagnostic: result.diagnostic });
         return { ...result, diagnostic: reported.diagnostic };
       }
@@ -232,8 +232,8 @@ function createCanvasBackendCore(document, options, sink, required) {
           get currentId() { return resourceCall(false, () => slot.currentId); },
           get currentRequestId() { return resourceCall(false, () => slot.currentRequestId); },
           begin(resourceId, options) { return resourceCall(false, () => slot.begin(resourceId, options)); },
-          complete(ticket, result) { return resourceCall(true, () => slot.complete(ticket, result)); },
-          cancel() { return resourceCall(false, () => slot.cancel()); },
+          complete(ticket, result) { return resourceCall(true, () => slot.complete(ticket, result), true); },
+          cancel() { return resourceCall(false, () => slot.cancel(), true); },
         };
         resourceSlots.set(id, { slot, facade });
       }
