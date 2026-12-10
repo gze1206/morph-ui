@@ -1,7 +1,7 @@
 ---
 issue: GH-51
 title: 성능 기준선과 병목 기반 최적화
-status: approved
+status: in-progress
 decisions: []
 ---
 
