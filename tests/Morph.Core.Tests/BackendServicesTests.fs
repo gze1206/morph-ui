@@ -771,14 +771,14 @@ let ``GH-46 AC-16 fallback warnings are ordered and reject callback reentry`` ()
     let resource = instance.Resources
     let ticket = resource.Begin("primary", fallbackId = "fallback")
     let retry = match resource.Complete(ticket, ResourceFailure "missing") with ResourceRetry value -> value | _ -> failwith "Expected observed fallback."
-    Assert.Equal<string>([| "font-fallback"; "resource-fallback" |], seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback"; "resource-fallback" |], seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
     Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
-    Assert.Equal(2, blocked)
+    Assert.Equal(3, blocked)
     (instance :> IDisposable).Dispose()
     let late = new TestLease()
     Assert.Equal(ResourceIgnored, resource.Complete(retry, ResourceSuccess late))
     Assert.Equal(1, late.Releases)
-    Assert.Equal(2, seen.Count)
+    Assert.Equal(3, seen.Count)
 
 [<Fact>]
 let ``GH-46 AC-16 sink failure stops font and resource fallback`` () =

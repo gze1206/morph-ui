@@ -84,7 +84,9 @@ type internal TextSession(host: ITextHost, policy: TextPolicy, ?fallbackFontId: 
                 | Some sink ->
                     try
                         guard.Enter()
-                        try sink.Emit({ Code = "font-fallback"; Severity = "warning"; NodeId = null; Field = "font"; Cause = fallback })
+                        try
+                            sink.Emit({ Code = "font-unavailable"; Severity = "warning"; NodeId = null; Field = "font"; Cause = error.Cause })
+                            sink.Emit({ Code = "font-fallback"; Severity = "warning"; NodeId = null; Field = "font"; Cause = fallback })
                         finally guard.Exit()
                         Ok selected
                     with
