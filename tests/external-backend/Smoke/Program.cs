@@ -218,6 +218,20 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     var button = new Node { id = "button", kind = "button", layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
     var panel = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = ListModule.OfSeq(new[] { button }) };
     var inputDoc = new Document { version = 1, name = "input-fixture", viewport = new Viewport { width = 100, height = 80 }, root = panel };
+    foreach (bool horizontal in new[] { true, false })
+    {
+        var geometry = new Layout { x = horizontal ? 1e308 : 0, y = horizontal ? 0 : 1e308, width = horizontal ? 1e308 : 1, height = horizontal ? 1 : 1e308 };
+        var invalidButton = new Node { id = "button", kind = "button", layout = geometry, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
+        var invalidPanel = new Node { id = "root", kind = "panel", layout = new Layout { width = 100, height = 80 }, children = ListModule.OfSeq(new[] { invalidButton }) };
+        var invalidInputDoc = new Document { version = 1, name = "overflow", viewport = new Viewport { width = 100, height = 80 }, root = invalidPanel };
+        if (inputBackend.TryCreate(invalidInputDoc, Array.Empty<BackendCapability>(), out var invalid, out var inputError) || invalid != null || inputError.Code != "invalid-document") throw new InvalidOperationException("Overflowing input geometry was accepted.");
+        if (!inputBackend.TryCreate(inputDoc, Array.Empty<BackendCapability>(), out var stableInput, out inputError)) throw new InvalidOperationException(inputError.Code);
+        using (stableInput)
+        {
+            stableInput.SetState("score", "before");
+            if (stableInput.TryReplace(invalidInputDoc, out inputError) || inputError.Code != "invalid-document" || stableInput.GetState("score") != "before") throw new InvalidOperationException("Overflowing input replacement changed state.");
+        }
+    }
     if (CSharpConsumer.Consumer.ObserveInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("C# input consumer failed.");
     if (FSharpConsumer.Consumer.observeInput(inputBackend, inputDoc) != "activate,activate") throw new InvalidOperationException("F# input consumer failed.");
     foreach (var missing in new[] { (BackendCapabilities.Pointer, false, true), (BackendCapabilities.KeyboardActivate, true, false) })

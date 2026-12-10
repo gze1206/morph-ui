@@ -81,6 +81,8 @@ type BackendRect =
         RenderValueValidation.finite "y" y
         RenderValueValidation.nonnegative "width" width
         RenderValueValidation.nonnegative "height" height
+        RenderValueValidation.finite "width" (x + width)
+        RenderValueValidation.finite "height" (y + height)
         BackendRect(x, y, width, height)
 
 /// Source image border widths in left, top, right, bottom order.

@@ -34,6 +34,8 @@ public sealed class Backend : IBackendWithDiagnostics
             return false;
         }
         var node = document.root;
+        if (!Finite(node.layout.x + node.layout.width)) { diagnostic = new BackendDiagnostic("invalid-document", "error", node.id, "layout.width", "Right edge must be finite."); return false; }
+        if (!Finite(node.layout.y + node.layout.height)) { diagnostic = new BackendDiagnostic("invalid-document", "error", node.id, "layout.height", "Bottom edge must be finite."); return false; }
         string unsupported = null;
         if (node.kind != "panel") unsupported = "kind";
         else if (node.children == null || !node.children.IsEmpty) unsupported = "children";

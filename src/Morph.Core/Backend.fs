@@ -36,7 +36,7 @@ module internal Validation =
         elif document.root.kind <> "panel" then issue document.root.id "kind" "Root must be a panel."
         else
             let ids = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
-            let rec node (item: Node) =
+            let rec node parentX parentY (item: Node) =
                 if not (present item) then issue null "node" "Node is null."
                 elif not (present item.layout) then issue item.id "layout" "Layout is required."
                 elif not (present item.children) then issue item.id "children" "Children are required."
@@ -49,11 +49,18 @@ module internal Validation =
                 elif not (finite item.layout.y) then issue item.id "layout.y" "Coordinate must be finite."
                 elif not (finite item.layout.width) || item.layout.width < 0. then issue item.id "layout.width" "Width must be finite and nonnegative."
                 elif not (finite item.layout.height) || item.layout.height < 0. then issue item.id "layout.height" "Height must be finite and nonnegative."
+                elif not (finite (parentX + item.layout.x)) then issue item.id "layout.x" "Absolute coordinate must be finite."
+                elif not (finite (parentY + item.layout.y)) then issue item.id "layout.y" "Absolute coordinate must be finite."
+                elif not (finite (parentX + item.layout.x + item.layout.width)) then issue item.id "layout.width" "Right edge must be finite."
+                elif not (finite (parentY + item.layout.y + item.layout.height)) then issue item.id "layout.height" "Bottom edge must be finite."
                 else
                     match styleIssue item.id item.style with
                     | Some error -> Some error
-                    | None -> item.children |> List.tryPick node
-            node document.root
+                    | None ->
+                        let x = parentX + item.layout.x
+                        let y = parentY + item.layout.y
+                        item.children |> List.tryPick (node x y)
+            node 0. 0. document.root
     let valid document = diagnose document |> Option.isNone
 // UIL records are mutable from C#; instance snapshots must not alias caller data.
 module internal Snapshot =
