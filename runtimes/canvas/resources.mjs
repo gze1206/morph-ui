@@ -37,7 +37,7 @@ export function createResourceSlot(diagnosticSink = null, nodeId = null) {
     return ticket;
   }
   const diagnostic = (code, cause, severity = 'error') => ({
-    kind: 'rejected', diagnostic: { code, severity, nodeId: null, field: 'resource', cause },
+    kind: 'rejected', diagnostic: { code, severity, nodeId, field: 'resource', cause },
   });
   function cleanup() {
     const errors = [];
