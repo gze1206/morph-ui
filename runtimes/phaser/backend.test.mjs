@@ -353,3 +353,16 @@ test('GH-46 AC-17 Phaser rejects requirements before creating graphics or textur
   assert.equal(surfaceResult.diagnostic.code, 'unsupported-capability-version');
   assert.equal(calls, 0);
 });
+
+test('GH-46 AC-17 Phaser surface requires image drawing before allocating textures', () => {
+  let created = 0;
+  const context = testContext();
+  delete context.drawImage;
+  const surface = { width: 100, height: 80, getContext: () => context };
+  const scene = { textures: { exists() { created++; }, addCanvas() { created++; }, remove() {} }, make: { image() {} }, add: { existing() {} } };
+  const result = createPhaserBackend(document(), { scene, surface, textureKey: 'image', images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.cause, 'ext.morph.image');
+  assert.equal(created, 0);
+});

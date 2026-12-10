@@ -773,3 +773,12 @@ test('GH-46 AC-17 context accessors cannot alter required capability evaluation'
   assert.equal(result.diagnostic.code, 'unsupported-capability');
   assert.equal(result.diagnostic.cause, 'morph.future');
 });
+
+test('GH-46 AC-17 image capability needs a drawing operation', () => {
+  const context = testContext();
+  delete context.drawImage;
+  const result = createCanvasBackend(document(), { context, images: true, required: [{ name: 'ext.morph.image', version: 1 }] });
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.cause, 'ext.morph.image');
+});
