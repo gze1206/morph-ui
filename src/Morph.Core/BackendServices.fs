@@ -141,7 +141,7 @@ type internal ResourceResult = ResourceSuccess of IDisposable | ResourceFailure 
 
 type internal ResourceCompletion = ResourceApplied | ResourceRetry of ResourceTicket | ResourceRejected of ServiceDiagnostic | ResourceIgnored
 
-type internal ResourceSession(gate: CallbackGate) =
+type internal ResourceSession(gate: CallbackGate, ?diagnosticSink: IDiagnosticSink) =
     let ownerThread = Threading.Thread.CurrentThread.ManagedThreadId
     let owner = obj()
     let mutable revision = 0L
@@ -245,7 +245,19 @@ type internal ResourceSession(gate: CallbackGate) =
                 ResourceApplied
             | ResourceFailure cause ->
                 match fallback with
-                | Some id -> ResourceRetry (start id None)
+                | Some id ->
+                    match diagnosticSink with
+                    | None -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource fallback requires a diagnostic sink." }
+                    | Some sink when obj.ReferenceEquals(sink, null) -> ResourceRejected { Code = "diagnostic-required"; Severity = "error"; NodeId = null; Field = "resource"; Cause = "Resource fallback requires a diagnostic sink." }
+                    | Some sink ->
+                        try
+                            gate.Enter()
+                            try sink.Emit({ Code = "resource-fallback"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = id })
+                            finally gate.Exit()
+                            ResourceRetry (start id None)
+                        with
+                        | :? OutOfMemoryException -> reraise ()
+                        | error -> ResourceRejected { Code = "diagnostic-sink-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = error.Message }
                 | None -> ResourceRejected { Code = "resource-failed"; Severity = "error"; NodeId = null; Field = "resource"; Cause = cause }
             | ResourceCancelled ->
                 ResourceRejected { Code = "resource-cancelled"; Severity = "warning"; NodeId = null; Field = "resource"; Cause = ticket.Id }

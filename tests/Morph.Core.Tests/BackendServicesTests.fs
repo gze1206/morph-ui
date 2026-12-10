@@ -90,7 +90,8 @@ type internal TestLease() =
 [<Fact>]
 let ``GH-46 AC-6 fallback cancellation and late owned results release correctly`` () =
     let doc = Morph.Core.UI.document "resource" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    use instance = MemoryBackend().Create(doc)
+    let sink = { new IDiagnosticSink with member _.Emit(_) = () }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
     let resources = instance.Resources
     let primary = resources.Begin("primary", fallbackId = "fallback")
     Assert.Equal("primary", primary.Id)
@@ -388,7 +389,8 @@ let ``GH-46 AC-6 producer cancellation signals token and idle cancellation is a 
 [<Fact>]
 let ``GH-46 AC-6 active fallback remains available until replacement`` () =
     let doc = Morph.Core.UI.document "resource-view" 100. 80. (Morph.Core.UI.panel 100. 80. [])
-    use instance = MemoryBackend().Create(doc)
+    let sink = { new IDiagnosticSink with member _.Emit(_) = () }
+    use instance = MemoryBackend().TryCreate(doc, [||], diagnosticSink = sink) |> Result.defaultWith (fun diagnostic -> failwith diagnostic.Code)
     let resources = instance.Resources
     let primary = resources.Begin("primary", fallbackId = "fallback")
     let retry = match resources.Complete(primary, ResourceFailure "missing") with ResourceRetry ticket -> ticket | _ -> failwith "Expected fallback."

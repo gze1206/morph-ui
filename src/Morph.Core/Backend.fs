@@ -226,7 +226,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
     let mutable values: string array = Array.empty
     let gate = CallbackGate()
     let lifetime = InstanceLifetime(gate)
-    let resources = new ResourceSession(gate)
+    let resources = new ResourceSession(gate, ?diagnosticSink = diagnosticSink)
     let resourceSlots = System.Collections.Generic.Dictionary<string, ResourceSession>(StringComparer.Ordinal)
     let mutable generation = 0L
     let mutable focusedId: string = null
@@ -258,7 +258,7 @@ type internal MemoryInstance(initial: Document, ?diagnosticSink: IDiagnosticSink
         if String.IsNullOrEmpty(slot) then invalidArg "slot" "Resource slot is required."
         let mutable resource = Unchecked.defaultof<ResourceSession>
         if not (resourceSlots.TryGetValue(slot, &resource)) then
-            resource <- new ResourceSession(gate)
+            resource <- new ResourceSession(gate, ?diagnosticSink = diagnosticSink)
             resourceSlots.Add(slot, resource)
         resource
     member _.Resources =
