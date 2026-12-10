@@ -1004,7 +1004,7 @@ let ``GH-46 AC-4 memory replays optional input fixture`` () =
         let mutable diagnostic = Unchecked.defaultof<BackendDiagnostic>
         let ok = input.TryDispatch(ReadOnlySpan<BackendInput>(actions), Span<BackendEvent>(output), &count, &diagnostic)
         let expected = testCase.GetProperty("result").GetString()
-        Assert.Equal(expected = "ok", ok)
+        Assert.Equal((expected = "ok"), ok)
         Assert.Equal(testCase.GetProperty("count").GetInt32(), count)
         if not ok then
             Assert.Equal(expected, diagnostic.Code)

@@ -155,6 +155,44 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     var inputBackendType = typeof(ExternalBackend.Backend).Assembly.GetType("ExternalBackend.InputBackend");
     if (inputBackendType == null) throw new InvalidOperationException("External input backend is missing.");
+    var inputBackend = (IBackend)Activator.CreateInstance(inputBackendType);
+    var button = new Node { id = "button", kind = "button", layout = new Layout { x = 0, y = 0, width = 50, height = 30 }, events = new Events { click = "activate" }, children = FSharpList<Node>.Empty };
+    var panel = new Node { id = "root", kind = "panel", layout = new Layout { x = 0, y = 0, width = 100, height = 80 }, children = ListModule.OfSeq(new[] { button }) };
+    var inputDoc = new Document { version = 1, name = "input-fixture", viewport = new Viewport { width = 100, height = 80 }, root = panel };
+    using var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-input.json")));
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        if (!inputBackend.TryCreate(inputDoc, new[] { BackendCapabilities.Pointer, BackendCapabilities.KeyboardActivate }, out var candidate, out var creationError)) throw new InvalidOperationException(creationError.Code);
+        using (candidate)
+        {
+            if (candidate is not IBackendInput input) throw new InvalidOperationException("Negotiated input is unavailable.");
+            var actionList = new System.Collections.Generic.List<BackendInput>();
+            foreach (var item in testCase.GetProperty("actions").EnumerateArray())
+            {
+                var kind = item.GetProperty("kind").GetString();
+                actionList.Add(kind == "pointer" ? BackendInput.Pointer(item.GetProperty("x").GetDouble(), item.GetProperty("y").GetDouble()) : kind == "key" ? BackendInput.KeyDown(item.GetProperty("key").GetString()) : default);
+            }
+            var actions = actionList.ToArray();
+            var output = new BackendEvent[testCase.GetProperty("capacity").GetInt32()];
+            for (int i = 0; i < output.Length; i++) output[i] = new BackendEvent("sentinel", "unchanged");
+            var ok = input.TryDispatch(actions, output, out var count, out var result);
+            var expected = testCase.GetProperty("result").GetString();
+            if (ok != (expected == "ok") || count != testCase.GetProperty("count").GetInt32() || (!ok && (result.Code != expected || result.Severity != "error"))) throw new InvalidOperationException($"Input outcome differs: {testCase.GetProperty("id").GetString()}");
+            var expectedFocus = testCase.GetProperty("focus").ValueKind == System.Text.Json.JsonValueKind.Null ? null : testCase.GetProperty("focus").GetString();
+            if (input.FocusedId != expectedFocus) throw new InvalidOperationException("Input focus differs.");
+            if (!ok) { foreach (var item in output) if (item.Id != "sentinel") throw new InvalidOperationException("Failed input changed the output buffer."); }
+            else
+            {
+                var expectedEvents = testCase.GetProperty("events");
+                for (int i = 0; i < count; i++) if (output[i].Id != expectedEvents[i].GetProperty("id").GetString() || output[i].Event != expectedEvents[i].GetProperty("event").GetString()) throw new InvalidOperationException("Input events differ.");
+            }
+            if (expected == "buffer-too-small")
+            {
+                var retry = new BackendEvent[count];
+                if (!input.TryDispatch(actions, retry, out var written, out result) || written != 2 || retry[0].Event != "activate" || retry[1].Event != "activate" || input.FocusedId != "button") throw new InvalidOperationException("Input retry failed.");
+            }
+        }
+    }
 }
 
 sealed class DiagnosticObserver : IBackendDiagnosticSink

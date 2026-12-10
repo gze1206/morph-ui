@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using Morph.Core;
+using Morph.Core.Backend;
+
+namespace ExternalBackend {
+// Narrow independent sample: one panel with one unstyled clickable button.
+public sealed class InputBackend : IBackend
+{
+    public bool TryCreate(Document document, BackendCapability[] required, out IBackendInstance instance, out BackendDiagnostic diagnostic)
+    {
+        instance = null;
+        diagnostic = null;
+        if (!InputInstance.TryRead(document, out var geometry)) { diagnostic = Error("invalid-document", "document", "Expected one panel and one button."); return false; }
+        if (required == null) { diagnostic = Error("invalid-capabilities", "capability", "Required capabilities are null."); return false; }
+        foreach (var capability in required)
+        {
+            if ((capability.Name != BackendCapabilities.Render.Name && capability.Name != BackendCapabilities.Pointer.Name && capability.Name != BackendCapabilities.KeyboardActivate.Name) || capability.Version != 1)
+            { diagnostic = Error("unsupported-capability", "capability", capability.Name ?? "<null>"); return false; }
+        }
+        instance = new InputInstance(geometry);
+        return true;
+    }
+    private static BackendDiagnostic Error(string code, string field, string cause) => new BackendDiagnostic(code, "error", null, field, cause);
+    private readonly struct Geometry
+    {
+        public readonly string PanelId, ButtonId, Action;
+        public readonly double X, Y, Width, Height, ViewWidth, ViewHeight;
+        public Geometry(string panelId, string buttonId, string action, double x, double y, double width, double height, double viewWidth, double viewHeight)
+        { PanelId = panelId; ButtonId = buttonId; Action = action; X = x; Y = y; Width = width; Height = height; ViewWidth = viewWidth; ViewHeight = viewHeight; }
+    }
+    private sealed class InputInstance : IBackendInstance, IBackendInput
+    {
+        private Geometry geometry;
+        private readonly Dictionary<string, string> state = new Dictionary<string, string>();
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        private bool busy, disposed;
+        private string focus;
+        internal InputInstance(Geometry geometry) { this.geometry = geometry; }
+        internal static bool TryRead(Document document, out Geometry geometry)
+        {
+            geometry = default;
+            if (document == null || document.version != 1 || document.name == null || document.viewport == null || document.root == null || document.root.layout == null || document.root.children == null || document.root.children.IsEmpty || !document.root.children.Tail.IsEmpty) return false;
+            var panel = document.root;
+            var button = panel.children.Head;
+            if (panel.kind != "panel" || button == null || button.kind != "button" || button.layout == null || button.events == null || string.IsNullOrEmpty(button.events.click) || string.IsNullOrEmpty(panel.id) || string.IsNullOrEmpty(button.id) || button.children == null || !button.children.IsEmpty) return false;
+            double x = panel.layout.x + button.layout.x, y = panel.layout.y + button.layout.y;
+            if (!Finite(x) || !Finite(y) || !Finite(button.layout.width) || !Finite(button.layout.height) || !Finite(document.viewport.width) || !Finite(document.viewport.height) || button.layout.width < 0 || button.layout.height < 0 || document.viewport.width <= 0 || document.viewport.height <= 0) return false;
+            geometry = new Geometry(panel.id, button.id, button.events.click, x, y, button.layout.width, button.layout.height, document.viewport.width, document.viewport.height);
+            return true;
+        }
+        private static bool Finite(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
+        private void Check() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) throw new ObjectDisposedException("InputInstance"); }
+        public string FocusedId { get { Check(); return focus; } }
+        private bool Step(BackendInput input, ref string nextFocus, out BackendEvent value, out BackendDiagnostic error)
+        {
+            value = default; error = null;
+            if (input.Kind == 1)
+            {
+                if (!Finite(input.X) || !Finite(input.Y)) { error = Error("invalid-input", "pointer", "Pointer coordinates must be finite."); return false; }
+                bool hit = input.X >= geometry.X && input.X < geometry.X + geometry.Width && input.Y >= geometry.Y && input.Y < geometry.Y + geometry.Height && input.X >= 0 && input.X < geometry.ViewWidth && input.Y >= 0 && input.Y < geometry.ViewHeight;
+                nextFocus = hit ? geometry.ButtonId : null;
+                if (hit) value = new BackendEvent(geometry.ButtonId, geometry.Action);
+                return hit;
+            }
+            if (input.Kind == 2)
+            {
+                if (input.Key != "Enter" && input.Key != " ") { error = Error("unsupported-key", "key", input.Key ?? "<null>"); return false; }
+                if (nextFocus == geometry.ButtonId) { value = new BackendEvent(geometry.ButtonId, geometry.Action); return true; }
+                return false;
+            }
+            error = Error("unsupported-input", "input", "Unknown input kind."); return false;
+        }
+        public bool TryDispatch(ReadOnlySpan<BackendInput> inputs, Span<BackendEvent> events, out int count, out BackendDiagnostic diagnostic)
+        {
+            Check(); count = 0; diagnostic = null; var nextFocus = focus;
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                bool emitted = Step(inputs[i], ref nextFocus, out _, out diagnostic);
+                if (diagnostic != null) { count = 0; return false; }
+                if (emitted) count++;
+            }
+            if (events.Length < count) { diagnostic = Error("buffer-too-small", "events", "Output buffer cannot hold all events."); return false; }
+            var replayFocus = focus; var cursor = 0;
+            for (int i = 0; i < inputs.Length; i++) if (Step(inputs[i], ref replayFocus, out var value, out _)) events[cursor++] = value;
+            focus = nextFocus;
+            return true;
+        }
+        public void SetState(string key, string value) { Check(); state[key] = value; }
+        public string GetState(string key) { Check(); return state.TryGetValue(key, out var value) ? value : null; }
+        public void SubmitFrame(IBackendRenderSink sink)
+        {
+            Check(); if (sink == null) throw new ArgumentNullException(nameof(sink));
+            var frame = new[] {
+                new BackendRenderCommand(geometry.PanelId, "panel", 0, 0, geometry.ViewWidth, geometry.ViewHeight, 0, 0, geometry.ViewWidth, geometry.ViewHeight, true, null, null, null, null, null, null, null, null, null, false, 0, 0, 0, 0),
+                new BackendRenderCommand(geometry.ButtonId, "button", geometry.X, geometry.Y, geometry.Width, geometry.Height, 0, 0, geometry.ViewWidth, geometry.ViewHeight, true, null, null, null, null, null, null, null, null, null, false, 0, 0, 0, 0)
+            };
+            busy = true; try { sink.Submit(frame); } finally { busy = false; }
+        }
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic)
+        {
+            Check();
+            if (!TryRead(document, out var candidate)) { diagnostic = Error("invalid-document", "document", "Expected one panel and one button."); return false; }
+            geometry = candidate; focus = null; diagnostic = null; return true;
+        }
+        public void Dispose() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) return; disposed = true; focus = null; state.Clear(); }
+    }
+}
+}
