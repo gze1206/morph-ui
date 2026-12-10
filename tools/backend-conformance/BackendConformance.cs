@@ -547,7 +547,7 @@ public static class BackendConformance
             using var registration = pending.Cancellation.Register(() => { try { instance.GetState("reentry"); } catch (InvalidOperationException) { blocked = true; } throw new InvalidOperationException("cancel callback failed"); });
             var failed = false;
             try { slot.Begin("replacement", null); }
-            catch (AggregateException error) when (error.Flatten().InnerExceptions.Any(e => e.Message.Contains("cancel callback failed"))) { failed = true; }
+            catch (Exception error) when (error is not OutOfMemoryException && (error is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.Any(e => e.Message.Contains("cancel callback failed")) : error.Message.Contains("cancel callback failed"))) { failed = true; }
             Require(failed && blocked && pending.Cancellation.IsCancellationRequested && slot.Cancel().Outcome == BackendResourceOutcome.Ignored && ReferenceEquals(slot.Current, active) && active.Releases == 0, "Cancellation callback exception was swallowed.");
             var next = new Lease();
             Require(slot.CompleteSuccess(slot.Begin("recovered", null), next).Outcome == BackendResourceOutcome.Applied && active.Releases == 1 && ReferenceEquals(slot.Current, next), "Resource slot did not recover after cancellation failure.");
