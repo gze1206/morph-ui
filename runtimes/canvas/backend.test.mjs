@@ -85,6 +85,27 @@ test('GH-46 AC-10 Canvas rejects unsupported semantics without replacing the act
   created.instance.dispose();
 });
 
+test('GH-46 AC-10 Canvas icon uses text fallback or its image', () => {
+  const calls = [];
+  const context = { save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, drawImage() { calls.push('image'); } };
+  const host = { status: () => 'ready', measure: (_, value) => { calls.push(`measure:${value}`); return { width: 1, height: 1 }; }, draw: (_, value) => calls.push(`text:${value}`) };
+  const source = document();
+  source.root.children = [{ id: 'icon', kind: 'icon', icon: 'gold', layout: { x: 0, y: 0, width: 10, height: 10 }, children: [] }];
+  const result = createCanvasBackend(source, { context, text: { host, fontId: 'main' }, images: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.instance.render().ok, true);
+  assert.deepEqual(calls, ['measure:gold', 'text:gold']);
+  const imaged = structuredClone(source);
+  imaged.root.children[0].style = { image: 'icon.png' };
+  assert.equal(result.instance.replace(imaged).ok, true);
+  const slot = result.instance.resourcesFor('icon');
+  slot.complete(slot.begin('icon.png'), { kind: 'success', lease: { resource: {}, release() {} } });
+  calls.length = 0;
+  assert.equal(result.instance.render().ok, true);
+  assert.deepEqual(calls, ['image']);
+  result.instance.dispose();
+});
+
 test('GH-46 AC-10 Canvas shared fixture preserves clipped input and focus', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url)));
   const created = createCanvasBackend(fixture, { context: {}, required: ['pointer', 'keyboard.activate'] });
