@@ -15,7 +15,7 @@ if (FSharpConsumer.Consumer.observe(backend, doc) != "11") throw new InvalidOper
 if (FSharpConsumer.Consumer.observeDiagnostics(backend, doc) != "invalid-document") throw new InvalidOperationException("F# diagnostic consumer failed.");
 if (backend.TryCreate(doc, new[] { BackendCapabilities.Pointer }, out _, out var diagnostic) || diagnostic.Field != "capability") throw new InvalidOperationException("Required capability was not rejected.");
 if (!backend.TryCreate(doc, new[] { BackendCapabilities.Render }, out var instance, out diagnostic)) throw new InvalidOperationException("Creation failed.");
-if (instance.TryClickAt(1, 1, out _, out diagnostic) || diagnostic.Field != "pointer") throw new InvalidOperationException("Unsupported input was not diagnosed.");
+if (instance is IBackendInput) throw new InvalidOperationException("Render-only backend unexpectedly exposes input.");
 instance.Dispose();
 instance.Dispose();
 try { instance.GetState("score"); throw new InvalidOperationException("Disposed instance accepted a call."); } catch (ObjectDisposedException) { }

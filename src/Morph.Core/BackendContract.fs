@@ -93,8 +93,22 @@ type IBackendInstance =
     abstract GetState: string -> string
     abstract SubmitFrame: IBackendRenderSink -> unit
     abstract TryReplace: Document * outref<BackendDiagnostic> -> bool
-    abstract TryClickAt: float * float * outref<BackendEvent> * outref<BackendDiagnostic> -> bool
-    abstract TryKeyDown: string * outref<BackendEvent> * outref<BackendDiagnostic> -> bool
+
+/// An input item in document coordinates, or a keyboard key.
+[<Struct; IsReadOnly>]
+type BackendInput =
+    val Kind: int
+    val X: float
+    val Y: float
+    val Key: string
+    private new(kind, x, y, key) = { Kind = kind; X = x; Y = y; Key = key }
+    static member Pointer(x, y) = BackendInput(1, x, y, null)
+    static member KeyDown(key) = BackendInput(2, 0., 0., key)
+
+/// Optional input capability. Buffers are caller-owned and borrowed for the call.
+type IBackendInput =
+    abstract FocusedId: string with get
+    abstract TryDispatch: ReadOnlySpan<BackendInput> * Span<BackendEvent> * outref<int> * outref<BackendDiagnostic> -> bool
 
 /// Implemented by independent backend packages.
 type IBackend =
