@@ -801,3 +801,15 @@ let ``GH-46 AC-16 sink failure stops font and resource fallback`` () =
     | _ -> failwith "A failed sink must stop resource fallback."
     Assert.Null(resource.CurrentId)
     Assert.Equal(2, calls)
+
+[<Fact>]
+let ``GH-46 AC-16 one font fallback delivers multiple ordered warnings`` () =
+    let host = TextHost()
+    host.SetFontStatus("primary", FontFailed "missing")
+    host.SetFontStatus("fallback", FontReady)
+    let seen = Collections.Generic.List<ServiceDiagnostic>()
+    let sink = { new IDiagnosticSink with member _.Emit(item) = seen.Add(item) }
+    let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", diagnosticSink = sink)
+    session.Prepare("hello") |> Result.defaultWith (fun error -> failwith error.Code) |> ignore
+    Assert.Equal<string>([| "font-unavailable"; "font-fallback" |], seen |> Seq.map (fun item -> item.Code) |> Seq.toArray)
+    Assert.All(seen, fun item -> Assert.Equal("warning", item.Severity))
