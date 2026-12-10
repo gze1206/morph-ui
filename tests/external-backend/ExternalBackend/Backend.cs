@@ -79,7 +79,7 @@ public sealed class Backend : IBackendWithDiagnostics
         {
             if (!BackendCapabilities.IsValidName(capability.Name)) { diagnostic = new BackendDiagnostic("invalid-capability-name", "error", null, "capability", "Invalid capability name."); return false; }
             if (capability.Version <= 0) { diagnostic = new BackendDiagnostic("invalid-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
-            if (capability.Name != BackendCapabilities.Render.Name) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", capability.Name ?? "<null>"); return false; }
+            if (capability.Name != BackendCapabilities.Render.Name && capability.Name != BackendCapabilities.Text.Name) { diagnostic = new BackendDiagnostic("unsupported-capability", "error", null, "capability", capability.Name ?? "<null>"); return false; }
             if (capability.Version != BackendCapabilities.Render.Version) { diagnostic = new BackendDiagnostic("unsupported-capability-version", "error", null, "capability", capability.Name + "@" + capability.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)); return false; }
         }
         instance = new Instance(command);
@@ -100,13 +100,14 @@ public sealed class Backend : IBackendWithDiagnostics
         }
         return false;
     }
-    private sealed class Instance : IBackendInstance
+    private sealed class Instance : IBackendInstance, IBackendText
     {
         private readonly Dictionary<string, string> state = new Dictionary<string, string>();
         private BackendRenderCommand command;
         private bool disposed;
         private readonly int owner = Environment.CurrentManagedThreadId;
         private bool busy;
+        private int generation;
         private IBackendDiagnosticSink diagnosticSink;
         internal void SetDiagnosticSink(IBackendDiagnosticSink sink) { diagnosticSink = sink; }
         private BackendDiagnostic Report(BackendDiagnostic diagnostic)
@@ -177,13 +178,97 @@ public sealed class Backend : IBackendWithDiagnostics
             }
             finally { busy = false; }
         }
+        public IBackendTextSession CreateTextSession(IBackendTextHost host, BackendTextPolicy policy, string fallbackFontId)
+        {
+            Check();
+            if (host == null) throw new ArgumentNullException(nameof(host));
+            BackendTextPolicy.Create(policy.FontId, policy.Scale, policy.WrapWidth);
+            if (fallbackFontId != null && fallbackFontId.Length == 0) throw new ArgumentException("Fallback font ID must not be empty.", nameof(fallbackFontId));
+            return new TextSession(this, host, policy, fallbackFontId, generation);
+        }
+        private sealed class TextSession : IBackendTextSession
+        {
+            private readonly Instance owner;
+            private readonly IBackendTextHost host;
+            private readonly BackendTextPolicy policy;
+            private readonly string fallback;
+            private readonly int generation;
+            public TextSession(Instance owner, IBackendTextHost host, BackendTextPolicy policy, string fallback, int generation)
+            { this.owner = owner; this.host = host; this.policy = policy; this.fallback = fallback; this.generation = generation; }
+            private void Check() { owner.Check(); if (owner.generation != generation) throw new InvalidOperationException("Text session belongs to a previous document."); }
+            private bool Ready(string id, out BackendDiagnostic error)
+            {
+                error = null;
+                try
+                {
+                    owner.busy = true;
+                    BackendFontStatus status;
+                    string cause;
+                    try { status = host.FontStatus(id, out cause); } finally { owner.busy = false; }
+                    if (status == BackendFontStatus.Ready) return true;
+                    if (status == BackendFontStatus.Pending) error = new BackendDiagnostic("font-pending", "warning", null, "font", id);
+                    else if (status == BackendFontStatus.Failed) error = new BackendDiagnostic("font-failed", "error", null, "font", cause);
+                    else error = new BackendDiagnostic("font-status-failed", "error", null, "font", "Unknown font status.");
+                    return false;
+                }
+                catch (Exception exception) when (!(exception is OutOfMemoryException))
+                { error = new BackendDiagnostic("font-status-failed", "error", null, "font", exception.Message); return false; }
+            }
+            public bool TryPrepare(string text, out IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
+            {
+                Check();
+                if (text == null) throw new ArgumentNullException(nameof(text));
+                prepared = null;
+                var selected = policy;
+                var ready = Ready(policy.FontId, out diagnostic);
+                string primaryCause = null;
+                if (!ready && diagnostic.Code == "font-failed" && fallback != null)
+                {
+                    primaryCause = diagnostic.Cause;
+                    if (!Ready(fallback, out diagnostic)) return false;
+                    selected = BackendTextPolicy.Create(fallback, policy.Scale, policy.WrapWidth);
+                }
+                else if (!ready) return false;
+                BackendTextSize size = default;
+                if (primaryCause != null)
+                {
+                    if (!owner.TryPrepareFontFallback(primaryCause, fallback, () => size = host.Measure(selected, text), out diagnostic)) return false;
+                }
+                else
+                {
+                    try { owner.busy = true; try { size = host.Measure(selected, text); } finally { owner.busy = false; } }
+                    catch (Exception error) when (!(error is OutOfMemoryException)) { diagnostic = new BackendDiagnostic("text-measure-failed", "error", null, "text", error.Message); return false; }
+                }
+                if (!double.IsFinite(size.Width) || size.Width < 0 || !double.IsFinite(size.Height) || size.Height < 0)
+                { diagnostic = new BackendDiagnostic("invalid-text-metrics", "error", null, "text", "Measured dimensions must be finite and nonnegative."); return false; }
+                prepared = new Token(this, selected, text, size);
+                diagnostic = null;
+                return true;
+            }
+            public bool TryDraw(IBackendPreparedText prepared, out BackendDiagnostic diagnostic)
+            {
+                Check();
+                if (prepared is not Token token || !ReferenceEquals(token.Owner, this)) throw new ArgumentException("Text belongs to another session.", nameof(prepared));
+                if (!Ready(token.Policy.FontId, out diagnostic)) return false;
+                try { owner.busy = true; try { host.Draw(token.Policy, token.Text, token.Size); } finally { owner.busy = false; } diagnostic = null; return true; }
+                catch (Exception error) when (!(error is OutOfMemoryException)) { diagnostic = new BackendDiagnostic("text-draw-failed", "error", null, "text", error.Message); return false; }
+            }
+            private sealed class Token : IBackendPreparedText
+            {
+                public readonly TextSession Owner;
+                public readonly BackendTextPolicy Policy;
+                public readonly string Text;
+                public readonly BackendTextSize Size;
+                public Token(TextSession owner, BackendTextPolicy policy, string text, BackendTextSize size) { Owner = owner; Policy = policy; Text = text; Size = size; }
+            }
+        }
         internal Instance(BackendRenderCommand command) { this.command = command; }
         private void Check() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) throw new ObjectDisposedException("Instance"); }
         public void SetState(string key, string value) { Check(); state[key] = value; }
         public string GetState(string key) { Check(); return state.TryGetValue(key, out var value) ? value : null; }
         public void SubmitFrame(IBackendRenderSink sink) { Check(); busy = true; try { sink.Submit(new[] { command }); } finally { busy = false; } }
-        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { Check(); if (!Validate(document, out var next, out diagnostic)) { diagnostic = Report(diagnostic); return false; } command = next; return true; }
-        public void Dispose() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) return; disposed = true; state.Clear(); }
+        public bool TryReplace(Document document, out BackendDiagnostic diagnostic) { Check(); if (!Validate(document, out var next, out diagnostic)) { diagnostic = Report(diagnostic); return false; } command = next; generation++; return true; }
+        public void Dispose() { if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong thread."); if (busy) throw new InvalidOperationException("Reentrant call."); if (disposed) return; disposed = true; generation++; state.Clear(); }
     }
 }
 }
