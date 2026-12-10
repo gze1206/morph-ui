@@ -191,6 +191,14 @@ test('GH-46 AC-10 Canvas rejects invalid capability values', () => {
   }
 });
 
+test('GH-46 AC-10 Canvas diagnoses an unprintable capability', () => {
+  const value = Object.create(null);
+  const result = createCanvasBackend(document(), { context: {}, required: [value] });
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.field, 'capability');
+  assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
+});
+
 test('GH-46 AC-10 Canvas requires children arrays and preserves valid state on rejection', () => {
   const { instance } = createCanvasBackend(document(), { context: {} });
   instance.setState('gold', '7');

@@ -12,6 +12,12 @@ function host() {
   return { graphics, scene: { add: { graphics: () => graphics } } };
 }
 
+test('GH-46 AC-10 Phaser diagnoses an unprintable capability', () => {
+  const result = createPhaserBackend(document(), { scene: host().scene, required: [Object.create(null)] });
+  assert.equal(result.diagnostic.code, 'unsupported-capability');
+  assert.equal(result.diagnostic.cause, 'Unprintable thrown value.');
+});
+
 test('GH-46 AC-10 Phaser lifecycle owns graphics and preserves invalid replacement state', () => {
   const { scene, graphics } = host();
   assert.equal(createPhaserBackend({ ...document(), version: 99 }, { scene }).diagnostic.code, 'unsupported-version');
