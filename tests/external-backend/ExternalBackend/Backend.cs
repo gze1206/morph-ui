@@ -40,9 +40,9 @@ public sealed class Backend : IBackendWithDiagnostics
             return false;
         }
         var layout = node.layout;
-        command = new BackendRenderCommand(node.id, node.kind, layout.x, layout.y, layout.width, layout.height,
-            0, 0, document.viewport.width, document.viewport.height, true, null, null, null, null, null,
-            null, null, null, null, false, 0, 0, 0, 0);
+        command = BackendRenderCommand.Create(node.id, node.kind,
+            BackendRect.Create(layout.x, layout.y, layout.width, layout.height),
+            BackendRect.Create(0, 0, document.viewport.width, document.viewport.height), true, null, default, default);
         return true;
     }
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

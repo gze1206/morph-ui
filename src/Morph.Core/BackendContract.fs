@@ -47,40 +47,65 @@ type BackendEvent =
     val Event: string
     new(id, eventName) = { Id = id; Event = eventName }
 
-/// A single backend rendering command, submitted in document order.
-[<Struct>]
-type BackendRenderCommand =
-    val NodeId: string
-    val Kind: string
+/// Bounds in document coordinates or an intersected clip rectangle.
+[<Struct; IsReadOnly>]
+type BackendRect =
     val X: float
     val Y: float
     val Width: float
     val Height: float
-    val ClipX: float
-    val ClipY: float
-    val ClipWidth: float
-    val ClipHeight: float
-    val Visible: bool
-    val Background: string
+    private new(x, y, width, height) = { X = x; Y = y; Width = width; Height = height }
+    static member Create(x, y, width, height) = BackendRect(x, y, width, height)
+
+/// Source image border widths in left, top, right, bottom order.
+[<Struct; IsReadOnly>]
+type BackendImageSlice =
+    val Left: float
+    val Top: float
+    val Right: float
+    val Bottom: float
+    private new(left, top, right, bottom) = { Left = left; Top = top; Right = right; Bottom = bottom }
+    static member Create(left, top, right, bottom) = BackendImageSlice(left, top, right, bottom)
+
+/// Optional image source, tint and slice. Null strings mean absent values.
+[<Struct; IsReadOnly>]
+type BackendRenderImage =
+    val Source: string
+    val Tint: string
+    val Slice: Nullable<BackendImageSlice>
+    private new(source, tint, slice) = { Source = source; Tint = tint; Slice = slice }
+    static member Create(source, tint, slice: Nullable<BackendImageSlice>) = BackendRenderImage(source, tint, slice)
+
+/// Text and icon presentation; null fields mean unspecified values.
+[<Struct; IsReadOnly>]
+type BackendRenderText =
     val Text: string
-    val Image: string
-    val ImageTint: string
     val Icon: string
     val Color: string
     val FontSize: Nullable<float>
     val TextAlign: string
     val VerticalAlign: string
-    val HasImageSlice: bool
-    val SliceLeft: float
-    val SliceTop: float
-    val SliceRight: float
-    val SliceBottom: float
-    new(nodeId, kind, x, y, width, height, clipX, clipY, clipWidth, clipHeight, visible, background, text, image, imageTint, icon, color, fontSize, textAlign, verticalAlign, hasImageSlice, sliceLeft, sliceTop, sliceRight, sliceBottom) =
-        { NodeId = nodeId; Kind = kind; X = x; Y = y; Width = width; Height = height
-          ClipX = clipX; ClipY = clipY; ClipWidth = clipWidth; ClipHeight = clipHeight
-          Visible = visible; Background = background; Text = text; Image = image; ImageTint = imageTint; Icon = icon
-          Color = color; FontSize = fontSize; TextAlign = textAlign; VerticalAlign = verticalAlign; HasImageSlice = hasImageSlice
-          SliceLeft = sliceLeft; SliceTop = sliceTop; SliceRight = sliceRight; SliceBottom = sliceBottom }
+    private new(text, icon, color, fontSize, textAlign, verticalAlign) =
+        { Text = text; Icon = icon; Color = color; FontSize = fontSize; TextAlign = textAlign; VerticalAlign = verticalAlign }
+    static member Create(text, icon, color, fontSize: Nullable<float>, textAlign, verticalAlign) =
+        BackendRenderText(text, icon, color, fontSize, textAlign, verticalAlign)
+
+/// A single backend rendering command, submitted in document order.
+[<Struct; IsReadOnly>]
+type BackendRenderCommand =
+    val NodeId: string
+    val Kind: string
+    val Bounds: BackendRect
+    val Clip: BackendRect
+    val Visible: bool
+    val Background: string
+    val Image: BackendRenderImage
+    val Text: BackendRenderText
+    private new(nodeId, kind, bounds, clip, visible, background, image, text) =
+        { NodeId = nodeId; Kind = kind; Bounds = bounds; Clip = clip; Visible = visible
+          Background = background; Image = image; Text = text }
+    static member Create(nodeId, kind, bounds: BackendRect, clip: BackendRect, visible, background, image: BackendRenderImage, text: BackendRenderText) =
+        BackendRenderCommand(nodeId, kind, bounds, clip, visible, background, image, text)
 
 /// Receives a borrowed span; the implementation must copy commands it retains.
 type IBackendRenderSink =

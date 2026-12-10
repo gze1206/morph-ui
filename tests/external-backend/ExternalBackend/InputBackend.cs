@@ -104,8 +104,8 @@ public sealed class InputBackend : IBackend
         {
             Check(); if (sink == null) throw new ArgumentNullException(nameof(sink));
             var frame = new[] {
-                new BackendRenderCommand(geometry.PanelId, "panel", 0, 0, geometry.ViewWidth, geometry.ViewHeight, 0, 0, geometry.ViewWidth, geometry.ViewHeight, true, null, null, null, null, null, null, null, null, null, false, 0, 0, 0, 0),
-                new BackendRenderCommand(geometry.ButtonId, "button", geometry.X, geometry.Y, geometry.Width, geometry.Height, 0, 0, geometry.ViewWidth, geometry.ViewHeight, true, null, null, null, null, null, null, null, null, null, false, 0, 0, 0, 0)
+                BackendRenderCommand.Create(geometry.PanelId, "panel", BackendRect.Create(0, 0, geometry.ViewWidth, geometry.ViewHeight), BackendRect.Create(0, 0, geometry.ViewWidth, geometry.ViewHeight), true, null, default, default),
+                BackendRenderCommand.Create(geometry.ButtonId, "button", BackendRect.Create(geometry.X, geometry.Y, geometry.Width, geometry.Height), BackendRect.Create(0, 0, geometry.ViewWidth, geometry.ViewHeight), true, null, default, default)
             };
             busy = true; try { sink.Submit(frame); } finally { busy = false; }
         }
