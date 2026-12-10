@@ -56,6 +56,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
 {
     foreach (var testCase in fixture.RootElement.EnumerateArray())
     {
+        if (testCase.GetProperty("operation").GetString() != "create") continue;
         var mode = testCase.GetProperty("sink").GetString();
         var observer = mode == "none" ? null : new DiagnosticObserver(mode == "throw");
         var invalid = new Document { version = 99, name = doc.name, viewport = doc.viewport, root = doc.root };
@@ -65,6 +66,31 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
         if (ok || result.Code != testCase.GetProperty("expectedCode").GetString() || result.Field != testCase.GetProperty("field").GetString() || result.Severity != "error" || !result.Cause.Contains(testCase.GetProperty("cause").GetString()) || calls != testCase.GetProperty("emitted").GetInt32())
             throw new InvalidOperationException($"Diagnostic fixture failed: {testCase.GetProperty("id").GetString()} ({result?.Code})");
         if (calls > 0 && observer.Last.Code != "unsupported-version") throw new InvalidOperationException("Unexpected observed diagnostic.");
+    }
+}
+
+// GH-46 AC-16: replay observable fallback outcomes in the independent backend.
+using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json"))))
+{
+    foreach (var testCase in fixture.RootElement.EnumerateArray())
+    {
+        if (testCase.GetProperty("operation").GetString() != "font-fallback") continue;
+        var method = typeof(ExternalBackend.Backend).GetMethod("TryPrepareFontFallback", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (method == null) throw new InvalidOperationException("External backend must implement observable font fallback.");
+        var mode = testCase.GetProperty("sink").GetString();
+        var observer = mode == "none" ? null : new DiagnosticObserver(false);
+        if (observer != null) observer.OnEmit = () => { if ((mode == "throw-first" && observer.Count == 1) || (mode == "throw-second" && observer.Count == 2)) throw new InvalidOperationException("sink failed"); };
+        var measured = 0;
+        var invokeArgs = new object[] { "missing", "fallback", observer, (Action)(() => measured++), null };
+        var ok = (bool)method.Invoke(backend, invokeArgs);
+        var result = (BackendDiagnostic)invokeArgs[4];
+        var expected = testCase.GetProperty("expectedCode").GetString();
+        if (ok != (expected == "ok") || (!ok && (result.Code != expected || result.Field != "font" || result.Severity != "error" || !result.Cause.Contains("missing") || !result.Cause.Contains("fallback"))) || measured != testCase.GetProperty("measured").GetInt32())
+            throw new InvalidOperationException($"Font fixture failed: {testCase.GetProperty("id").GetString()}");
+        var expectedCodes = new System.Collections.Generic.List<string>();
+        foreach (var code in testCase.GetProperty("emittedCodes").EnumerateArray()) expectedCodes.Add(code.GetString());
+        var actualCodes = observer?.Codes ?? new System.Collections.Generic.List<string>();
+        if (!System.Linq.Enumerable.SequenceEqual(expectedCodes, actualCodes)) throw new InvalidOperationException("Font diagnostic order differs.");
     }
 }
 
@@ -94,7 +120,8 @@ sealed class DiagnosticObserver : IBackendDiagnosticSink
     private readonly bool shouldThrow;
     public int Count;
     public BackendDiagnostic Last;
+    public readonly System.Collections.Generic.List<string> Codes = new System.Collections.Generic.List<string>();
     public Action OnEmit;
     public DiagnosticObserver(bool shouldThrow) { this.shouldThrow = shouldThrow; }
-    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
+    public void Emit(BackendDiagnostic diagnostic) { Count++; Last = diagnostic; Codes.Add(diagnostic.Code); OnEmit?.Invoke(); if (shouldThrow) throw new InvalidOperationException("sink failed"); }
 }

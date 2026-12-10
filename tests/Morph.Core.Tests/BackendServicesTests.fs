@@ -733,22 +733,22 @@ let ``GH-46 AC-16 diagnostic fixture reports failed creation`` () =
     use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
     let doc = Morph.Core.UI.document "diagnostic-fixture" 100. 80. (Morph.Core.UI.panel 100. 80. [])
     for testCase in fixture.RootElement.EnumerateArray() do
-        let mutable calls = 0
-        let mutable observed = None
-        let mode = testCase.GetProperty("sink").GetString()
-        let sink =
-            if mode = "none" then None
-            else Some { new IDiagnosticSink with member _.Emit(item) = calls <- calls + 1; observed <- Some item; if mode = "throw" then failwith "sink failed" }
-        match MemoryBackend().TryCreate({ doc with version = 99 }, [||], ?diagnosticSink = sink) with
-        | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Invalid version must fail."
-        | Error diagnostic ->
-            Assert.Equal(testCase.GetProperty("expectedCode").GetString(), diagnostic.Code)
-            Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
-            Assert.Equal("error", diagnostic.Severity)
-            Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
-            Assert.Equal(testCase.GetProperty("emitted").GetInt32(), calls)
-            if calls > 0 then Assert.Equal("unsupported-version", observed.Value.Code)
-
+        if testCase.GetProperty("operation").GetString() = "create" then
+            let mutable calls = 0
+            let mutable observed = None
+            let mode = testCase.GetProperty("sink").GetString()
+            let sink =
+                if mode = "none" then None
+                else Some { new IDiagnosticSink with member _.Emit(item) = calls <- calls + 1; observed <- Some item; if mode = "throw" then failwith "sink failed" }
+            match MemoryBackend().TryCreate({ doc with version = 99 }, [||], ?diagnosticSink = sink) with
+            | Ok instance -> (instance :> IDisposable).Dispose(); failwith "Invalid version must fail."
+            | Error diagnostic ->
+                Assert.Equal(testCase.GetProperty("expectedCode").GetString(), diagnostic.Code)
+                Assert.Equal(testCase.GetProperty("field").GetString(), diagnostic.Field)
+                Assert.Equal("error", diagnostic.Severity)
+                Assert.Contains(testCase.GetProperty("cause").GetString(), diagnostic.Cause)
+                Assert.Equal(testCase.GetProperty("emitted").GetInt32(), calls)
+                if calls > 0 then Assert.Equal("unsupported-version", observed.Value.Code)
 [<Fact>]
 let ``GH-46 AC-16 fallback warnings are ordered and reject callback reentry`` () =
     let doc = Morph.Core.UI.document "warning-order" 100. 80. (Morph.Core.UI.panel 100. 80. [])
@@ -845,3 +845,31 @@ let ``GH-46 AC-16 resource completion rejects cross-thread callback`` () =
     match resources.Complete(ticket, ResourceFailure "missing") with
     | ResourceRetry _ -> Assert.Equal(1, calls)
     | _ -> failwith "Owner thread must still process the completion."
+
+[<Fact>]
+let ``GH-46 AC-16 diagnostic fixture replays observable font fallback`` () =
+    use fixture = System.Text.Json.JsonDocument.Parse(IO.File.ReadAllText(IO.Path.Combine(AppContext.BaseDirectory, "backend-diagnostics.json")))
+    for testCase in fixture.RootElement.EnumerateArray() do
+      if testCase.GetProperty("operation").GetString() = "font-fallback" then
+        let host = TextHost()
+        host.SetFontStatus("primary", FontFailed "missing")
+        host.SetFontStatus("fallback", FontReady)
+        let seen = Collections.Generic.List<string>()
+        let mode = testCase.GetProperty("sink").GetString()
+        let sink =
+            if mode = "none" then None
+            else Some { new IDiagnosticSink with member _.Emit(item) =
+                            seen.Add(item.Code)
+                            if (mode = "throw-first" && seen.Count = 1) || (mode = "throw-second" && seen.Count = 2) then failwith "sink failed" }
+        let session = TextSession(host, { FontId = "primary"; Scale = 1.; WrapWidth = 40. }, fallbackFontId = "fallback", ?diagnosticSink = sink)
+        let expected = testCase.GetProperty("expectedCode").GetString()
+        match session.Prepare("hello") with
+        | Ok _ -> Assert.Equal("ok", expected)
+        | Error diagnostic ->
+            Assert.Equal(expected, diagnostic.Code)
+            Assert.Equal("font", diagnostic.Field)
+            Assert.Equal("error", diagnostic.Severity)
+            Assert.Contains("missing", diagnostic.Cause)
+            Assert.Contains("fallback", diagnostic.Cause)
+        Assert.Equal<string>(testCase.GetProperty("emittedCodes").EnumerateArray() |> Seq.map (fun v -> v.GetString()) |> Seq.toArray, seen)
+        Assert.Equal(testCase.GetProperty("measured").GetInt32(), host.Measurements.Count)

@@ -5,7 +5,8 @@
     "expectedCode": "unsupported-version",
     "field": "version",
     "cause": "99",
-    "emitted": 0
+    "emitted": 0,
+    "operation": "create"
   },
   {
     "id": "observed",
@@ -13,7 +14,8 @@
     "expectedCode": "unsupported-version",
     "field": "version",
     "cause": "99",
-    "emitted": 1
+    "emitted": 1,
+    "operation": "create"
   },
   {
     "id": "sink-throws",
@@ -21,6 +23,47 @@
     "expectedCode": "unsupported-version",
     "field": "version",
     "cause": "sink failed",
-    "emitted": 1
+    "emitted": 1,
+    "operation": "create"
+  },
+  {
+    "id": "font-observed",
+    "operation": "font-fallback",
+    "sink": "observe",
+    "expectedCode": "ok",
+    "emittedCodes": [
+      "font-unavailable",
+      "font-fallback"
+    ],
+    "measured": 1
+  },
+  {
+    "id": "font-without-sink",
+    "operation": "font-fallback",
+    "sink": "none",
+    "expectedCode": "diagnostic-required",
+    "emittedCodes": [],
+    "measured": 0
+  },
+  {
+    "id": "font-first-warning-fails",
+    "operation": "font-fallback",
+    "sink": "throw-first",
+    "expectedCode": "diagnostic-sink-failed",
+    "emittedCodes": [
+      "font-unavailable"
+    ],
+    "measured": 0
+  },
+  {
+    "id": "font-second-warning-fails",
+    "operation": "font-fallback",
+    "sink": "throw-second",
+    "expectedCode": "diagnostic-sink-failed",
+    "emittedCodes": [
+      "font-unavailable",
+      "font-fallback"
+    ],
+    "measured": 0
   }
 ]
