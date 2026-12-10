@@ -374,6 +374,7 @@ using (var fixture = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllT
     foreach (var test in new[] {
         (new BackendProfile(new BrokenBackend(), () => ConformanceDocument(false, false), false, false, false, false), "Capability success result differs: empty"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Policy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Ready text behavior differs"),
+        (new BackendProfile(new TextDefectBackend(TextDefect.FallbackPolicy), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text measure and draw differ: font-observed"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Forged), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Invalid text token was accepted"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Stale), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Stale text token was accepted"),
         (new BackendProfile(new TextDefectBackend(TextDefect.Sinkless), () => ConformanceDocument(false, false), false, false, true, false, Text: true), "Text fallback differs: font-without-sink"),
@@ -797,7 +798,7 @@ sealed class NullCauseTextHost : IBackendTextHost
 }
 
 // GH-46 AC-5, AC-11: independent mutants prove common text checks detect defects.
-enum TextDefect { Policy, Forged, Stale, Sinkless, WrongDiagnostic }
+enum TextDefect { Policy, FallbackPolicy, Forged, Stale, Sinkless, WrongDiagnostic }
 sealed class TextDefectBackend : IBackendWithDiagnostics
 {
     private readonly IBackendWithDiagnostics inner = new ExternalBackend.Backend();
@@ -827,7 +828,7 @@ sealed class TextDefectBackend : IBackendWithDiagnostics
         public void Dispose() => inner.Dispose();
         public IBackendTextSession CreateTextSession(IBackendTextHost host, BackendTextPolicy policy, string fallback)
         {
-            var actual = defect == TextDefect.Policy ? BackendTextPolicy.Create(policy.FontId, 1, 0) : policy;
+            var actual = defect == TextDefect.Policy || (defect == TextDefect.FallbackPolicy && fallback != null) ? BackendTextPolicy.Create(policy.FontId, 1, 0) : policy;
             return new Session(((IBackendText)inner).CreateTextSession(host, actual, fallback), host, actual, defect);
         }
     }

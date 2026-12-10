@@ -57,19 +57,24 @@ public static class BackendConformance
         private readonly string primary, cause, fallback;
         public int Measured, Drawn;
         public bool PrimaryReady;
+        public BackendFontStatus? PrimaryOverride;
+        public BackendFontStatus FallbackStatus = BackendFontStatus.Ready;
+        public string ThrowAt;
+        public bool InvalidMetrics;
         public BackendTextPolicy MeasuredPolicy, DrawnPolicy;
         public string MeasuredText, DrawnText;
         public BackendTextSize MeasuredSize, DrawnSize;
         public TextHost(string primary, string cause, string fallback) { this.primary = primary; this.cause = cause; this.fallback = fallback; }
         public BackendFontStatus FontStatus(string id, out string reason)
         {
-            reason = id == primary ? cause : null;
-            return id == primary ? (PrimaryReady ? BackendFontStatus.Ready : BackendFontStatus.Failed) : id == fallback ? BackendFontStatus.Ready : BackendFontStatus.Pending;
+            if (ThrowAt == "status") throw new InvalidOperationException("status failed");
+            reason = id == primary ? cause : "fallback-missing";
+            return id == primary ? (PrimaryOverride ?? (PrimaryReady ? BackendFontStatus.Ready : BackendFontStatus.Failed)) : id == fallback ? FallbackStatus : BackendFontStatus.Pending;
         }
         public BackendTextSize Measure(BackendTextPolicy policy, string text)
-        { Measured++; MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = new BackendTextSize(text.Length * policy.Scale, policy.WrapWidth); return MeasuredSize; }
+        { Measured++; if (ThrowAt == "measure") throw new InvalidOperationException("measure failed"); MeasuredPolicy = policy; MeasuredText = text; MeasuredSize = InvalidMetrics ? new BackendTextSize(double.NaN, 1) : new BackendTextSize(text.Length * policy.Scale, policy.WrapWidth); return MeasuredSize; }
         public void Draw(BackendTextPolicy policy, string text, BackendTextSize size)
-        { Drawn++; DrawnPolicy = policy; DrawnText = text; DrawnSize = size; }
+        { Drawn++; if (ThrowAt == "draw") throw new InvalidOperationException("draw failed"); DrawnPolicy = policy; DrawnText = text; DrawnSize = size; }
     }
     private static IBackendInstance Create(BackendProfile profile, BackendCapability[] required)
     {
@@ -260,12 +265,13 @@ public static class BackendConformance
                 Require(ok && textInstance is IBackendText && textError == null, "Declared text capability unavailable.");
                 var host = new TextHost("primary", "missing", "fallback") { PrimaryReady = true };
                 var session = ((IBackendText)textInstance).CreateTextSession(host, BackendTextPolicy.Create("primary", 1.5, 40), null);
-                Require(session.TryPrepare("ready", out var prepared, out textError) && textError == null && prepared != null && session.TryDraw(prepared, out textError) && textError == null && host.Measured == 1 && host.Drawn == 1 && host.MeasuredPolicy.FontId == "primary" && host.DrawnPolicy.FontId == "primary" && host.MeasuredText == host.DrawnText && host.MeasuredSize.Width == host.DrawnSize.Width && host.MeasuredSize.Height == host.DrawnSize.Height, "Ready text behavior differs.");
+                Require(session.TryPrepare("ready", out var prepared, out textError) && textError == null && prepared != null && session.TryDraw(prepared, out textError) && textError == null && host.Measured == 1 && host.Drawn == 1 && host.MeasuredPolicy.FontId == "primary" && host.MeasuredPolicy.Scale == 1.5 && host.MeasuredPolicy.WrapWidth == 40 && host.DrawnPolicy.FontId == "primary" && host.DrawnPolicy.Scale == 1.5 && host.DrawnPolicy.WrapWidth == 40 && host.MeasuredText == "ready" && host.MeasuredText == host.DrawnText && host.MeasuredSize.Width == host.DrawnSize.Width && host.MeasuredSize.Height == host.DrawnSize.Height, "Ready text behavior differs.");
                 textInstance.Dispose();
                 var disposed = false;
                 try { session.TryDraw(prepared, out _); } catch (ObjectDisposedException) { disposed = true; }
                 Require(disposed, "Disposed text session accepted a token.");
             }
+            VerifyTextFailures(profile);
             var unsupportedVersion = new BackendCapability(BackendCapabilities.Text.Name, 2);
             ok = profile.Backend.TryCreate(profile.CreateDocument(), new[] { unsupportedVersion }, out textInstance, out textError);
             try { Require(!ok && textInstance == null && textError != null && textError.Code == "unsupported-capability-version" && textError.Field == "capability", "Text capability version rejection differs."); }
@@ -298,7 +304,7 @@ public static class BackendConformance
                     }
                     if (ok)
                     {
-                        Require(session.TryDraw(prepared, out error) && error == null && host.Drawn == 1 && host.MeasuredPolicy.FontId == item.GetProperty("fallbackId").GetString() && host.DrawnPolicy.FontId == host.MeasuredPolicy.FontId && host.DrawnPolicy.Scale == host.MeasuredPolicy.Scale && host.DrawnPolicy.WrapWidth == host.MeasuredPolicy.WrapWidth && host.DrawnText == host.MeasuredText && host.DrawnSize.Width == host.MeasuredSize.Width && host.DrawnSize.Height == host.MeasuredSize.Height, "Text measure and draw differ: " + Id(item));
+                        Require(session.TryDraw(prepared, out error) && error == null && host.Drawn == 1 && host.MeasuredPolicy.FontId == item.GetProperty("fallbackId").GetString() && host.MeasuredPolicy.Scale == 1.5 && host.MeasuredPolicy.WrapWidth == 40 && host.MeasuredText == item.GetProperty("text").GetString() && host.DrawnPolicy.FontId == host.MeasuredPolicy.FontId && host.DrawnPolicy.Scale == host.MeasuredPolicy.Scale && host.DrawnPolicy.WrapWidth == host.MeasuredPolicy.WrapWidth && host.DrawnText == host.MeasuredText && host.DrawnSize.Width == host.MeasuredSize.Width && host.DrawnSize.Height == host.MeasuredSize.Height, "Text measure and draw differ: " + Id(item));
                         var other = ((IBackendText)instance).CreateTextSession(host, BackendTextPolicy.Create(item.GetProperty("primaryId").GetString(), 1.5, 40), item.GetProperty("fallbackId").GetString());
                         var rejected = false;
                         try { other.TryDraw(prepared, out _); } catch (ArgumentException) { rejected = true; }
@@ -421,6 +427,52 @@ public static class BackendConformance
             if (ok) renderAccepted++; else renderRejected++;
         }
         return new ConformanceReport(capability, additionalCases, input, diagnostics, renderAccepted, renderRejected, skipped.AsReadOnly());
+    }
+    private sealed class ForgedTextToken : IBackendPreparedText { }
+    private static void VerifyTextFailures(BackendProfile profile)
+    {
+        using var instance = Create(profile, new[] { BackendCapabilities.Text });
+        var service = (IBackendText)instance;
+        var policy = BackendTextPolicy.Create("primary", 1.5, 40);
+        var host = new TextHost("primary", "missing", "fallback") { PrimaryOverride = BackendFontStatus.Pending };
+        var session = service.CreateTextSession(host, policy, "fallback");
+        Require(!session.TryPrepare("pending", out var prepared, out var error) && prepared == null && error != null && error.Code == "font-pending" && error.Severity == "warning" && error.Field == "font" && error.Cause == "primary" && host.Measured == 0, "Text pending diagnostic differs.");
+        host.PrimaryOverride = BackendFontStatus.Failed;
+        var noFallback = service.CreateTextSession(host, policy, null);
+        Require(!noFallback.TryPrepare("failed", out prepared, out error) && prepared == null && error != null && error.Code == "font-failed" && error.Severity == "error" && error.Field == "font" && error.Cause == "missing" && host.Measured == 0, "Text failure diagnostic differs.");
+        host.FallbackStatus = BackendFontStatus.Failed;
+        Require(!session.TryPrepare("failed", out prepared, out error) && prepared == null && error != null && error.Code == "font-failed" && error.Field == "font" && error.Cause == "fallback-missing" && host.Measured == 0, "Fallback font failure differs.");
+        host.ThrowAt = "status";
+        Require(!session.TryPrepare("status", out prepared, out error) && prepared == null && error != null && error.Code == "font-status-failed" && error.Field == "font" && error.Cause != null && error.Cause.Contains("status failed") && host.Measured == 0, "Text status exception differs.");
+        host.ThrowAt = "measure"; host.PrimaryReady = true; host.PrimaryOverride = null;
+        Require(!session.TryPrepare("measure", out prepared, out error) && prepared == null && error != null && error.Code == "text-measure-failed" && error.Field == "text" && error.Cause != null && error.Cause.Contains("measure failed"), "Text measure exception differs.");
+        host.ThrowAt = null; host.InvalidMetrics = true;
+        Require(!session.TryPrepare("metrics", out prepared, out error) && prepared == null && error != null && error.Code == "invalid-text-metrics" && error.Field == "text", "Invalid text metrics were accepted.");
+        host.InvalidMetrics = false;
+        Require(session.TryPrepare("valid", out prepared, out error) && prepared != null && error == null, "Valid text preparation failed.");
+        host.ThrowAt = "draw";
+        Require(!session.TryDraw(prepared, out error) && error != null && error.Code == "text-draw-failed" && error.Field == "text" && error.Cause != null && error.Cause.Contains("draw failed"), "Text draw exception differs.");
+        host.ThrowAt = null;
+        foreach (var invalid in new IBackendPreparedText[] { null, new ForgedTextToken() })
+        {
+            var rejected = false;
+            try { session.TryDraw(invalid, out _); } catch (ArgumentException) { rejected = true; }
+            Require(rejected, "Invalid text token was accepted.");
+        }
+        using (var otherInstance = Create(profile, new[] { BackendCapabilities.Text }))
+        {
+            var otherSession = ((IBackendText)otherInstance).CreateTextSession(host, policy, null);
+            var rejected = false;
+            try { otherSession.TryDraw(prepared, out _); } catch (ArgumentException) { rejected = true; }
+            Require(rejected, "Cross-instance text token was accepted.");
+        }
+        Require(instance.TryReplace(profile.CreateDocument(), out error) && error == null, "Text replacement failed.");
+        var stalePrepareRejected = false;
+        try { session.TryPrepare("stale", out _, out _); } catch (InvalidOperationException) { stalePrepareRejected = true; }
+        Require(stalePrepareRejected, "Stale text preparation was accepted.");
+        var staleDrawRejected = false;
+        try { session.TryDraw(prepared, out _); } catch (InvalidOperationException) { staleDrawRejected = true; }
+        Require(staleDrawRejected, "Stale text token was accepted.");
     }
     private static bool ContainsRenderField(Document document, string field)
     {
