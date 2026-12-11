@@ -88,7 +88,7 @@ if (hasSdk) {
 run('Assets', process.execPath, ['--test', 'tools/assets/test.cjs']);
 run('Public DSL', process.execPath, ['--test', 'public-dsl/compiler.test.mjs']);
 run('Phase 2 fixture contracts', process.execPath, ['--test', 'tests/phase2-conformance.test.mjs']);
-run('Phase 2 benchmark evidence', process.execPath, ['--test', 'tests/phase2-benchmark.test.mjs', 'tests/gh-28-benchmark.test.mjs', 'tests/gh-28-public-build.test.mjs', 'tests/gh-51-registration.test.mjs', 'tests/gh-51-block-schedule.test.mjs', 'tests/gh-51-environment.test.mjs']);
+run('Phase 2 benchmark evidence', process.execPath, ['--test', 'tests/phase2-benchmark.test.mjs', 'tests/gh-28-benchmark.test.mjs', 'tests/gh-28-public-build.test.mjs', 'tests/gh-51-registration.test.mjs', 'tests/gh-51-block-schedule.test.mjs', 'tests/gh-51-environment.test.mjs', 'tests/gh-51-clean-source.test.mjs']);
 
 function verifyGodot() {
   if (args.includes('--skip-godot')) return record('Godot', 'SKIP', '--skip-godot was specified');
