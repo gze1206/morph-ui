@@ -68,6 +68,8 @@ if (hasSdk) run('Cross-target UIL', process.execPath, ['--test', 'tests/gh-42-ou
 else record('Cross-target UIL', 'SKIP', sdkRequired);
 if (hasSdk) run('Compiler probe', process.execPath, ['--test', 'tests/gh-51-compiler-probe.test.mjs'], 180000);
 else record('Compiler probe', 'SKIP', sdkRequired);
+if (hasSdk) run('GH-51 job runner', process.execPath, ['--test', 'tests/gh-51-job-runner.test.mjs'], 180000);
+else record('GH-51 job runner', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend', process.execPath, ['--test', 'tests/gh-46-cross-target.test.mjs']);
 else record('Cross-target backend', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend services', process.execPath, ['--test', 'tests/gh-46-services-cross-target.test.mjs']);

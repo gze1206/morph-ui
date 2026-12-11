@@ -37,3 +37,23 @@
 타임아웃이나 출력 상한에 도달하면 Windows에서 `taskkill /T /F`, POSIX에서 별도 프로세스 그룹 종료를 시도한다. 종료가 확인되지 않거나 프로세스가 실패하고 트리 상태를 확인할 수 없으면 뒤 군을 실행하지 않는다. 종료 상태와 확인 실패 사유는 프로세스 기록에 남긴다. 종료가 확인되지 않은 경우 다음 블록을 실행하기 전에 잔존 프로세스를 별도로 확인한다. 예비 블록의 `blockValid`는 항상 false이므로 정식 목표에 산입하지 않는다. 정상 종료는 수집기가 브라우저를 닫은 뒤 종료한다는 계약에 의존한다.
 
 전달한 GitHub 링크와 시각의 진위, 계획과 실제 호스트 환경의 일치, 적합성, 워밍업, 유효 표본 목표와 반복 중단은 이 연결에서 확인하지 않는다. 정식 실행기, 계획 등록 원본 확인, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.
+
+## Windows Job 격리 실행
+
+[ADR 0005](../../decisions/0005-benchmark-process-isolation.md)에 따라 `tools/gh51-job-runner`는 명령 하나를 전용 Windows Job에서 실행한다. `tools/gh51-job-process.mjs`의 `runGh51Isolated(gh51JobRunnerPath, {file, args}, {cwd, timeoutMs, maxBytes})`가 이 보조기를 호출한다. 보조기는 `dotnet build tools/gh51-job-runner -c Release`로 빌드하고 PATH의 `dotnet`으로 `Gh51JobRunner.dll`을 실행한다. 저장소 내부 측정 도구이며 공개 API가 아니다.
+
+보조기는 Job에 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`만 설정하고 breakaway를 허용하지 않는다. 자식은 `PROC_THREAD_ATTRIBUTE_JOB_LIST`로 생성 시점에 Job에 넣고, 생성 직후 `IsProcessInJob`으로 소속을 확인한다. 소속이 확인되지 않으면 자식을 종료하고 `isolation-failed`를 반환한다. 상속 핸들은 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`로 표준 입력(NUL)과 두 출력 파이프에 한정한다. 실행 중에는 Job의 프로세스 ID를 `processes` 사건으로 내보내고, 끝나면 `result` 한 줄을 낸다. 프로토콜 버전은 1이다.
+
+- 정상 종료: 루트가 끝난 뒤 최대 2초 동안 Job이 스스로 비기를 기다린다. 그 뒤에도 남은 프로세스는 `lingeringTerminated`로 세고 Job을 종료한다. 루트가 끝난 직후 콘솔 호스트가 잠깐 남는 경우가 있어 유예를 둔다.
+- 시간 상한(`timeout`), 출력 상한(`output-limit`, 스트림별 `maxBytes`에서 자름), 제어 파이프 닫힘(`controller-closed`)이면 Job 전체를 종료한다.
+- 모든 경우에 Job 회계 정보의 `ActiveProcesses`가 10초 안에 0이 되면 `treeCleanup: confirmed`, 아니면 `unverified`다.
+- 보조기 자체가 죽으면 마지막 Job 핸들이 닫혀 Windows가 Job의 프로세스를 종료한다. 이때 결과 줄이 없으므로 Node 래퍼는 `runner-failed`와 `treeCleanup: unverified`를 반환한다. Node 래퍼의 감시 상한은 `timeoutMs`에 30초를 더한 값이다.
+- 실행 파일을 찾지 못하면 `spawn-error`와 Win32 오류 코드를 반환한다.
+
+2026-12-11 설계 검증에서 확인한 사항은 다음과 같다.
+
+- Windows 11 Pro 10.0.26300에서 보조기 자신이 이미 상위 Job 안에 있었다(`runnerInJob: true`). 중첩 Job 생성과 자식 소속 지정은 성공했다. Windows 10 미만에서는 시작하지 않고 `isolation-unsupported`를 반환한다.
+- Edge 158 headless를 띄우는 Three.js 래퍼 수집기를 보조기로 실행했다. 정상 종료에서는 21개, 2.5초 타임아웃에서는 17개 프로세스가 Job에 들어갔고, 두 경우 모두 Job이 0으로 비었다. 실행 뒤 headless Edge는 남지 않았다. Chromium 샌드박스의 자체 Job과도 충돌하지 않았다.
+- 제어 프로세스를 강제 종료한 시험에서 실행 중이던 headless Edge 8개와 수집기가 모두 종료됐다.
+
+정책·백신에 의한 실행 차단, 다른 Windows 버전과 상위 Job 제한, 출력 상한 외의 자원 제한은 확인하지 않았다. 예비 실행기(`runGh51PilotTreeBlock`)는 기존처럼 `taskkill`과 보수적 중단을 유지한다. 정식 실행기 연결, 군별 보조기·dll 해시 기록, POSIX 프로세스 그룹 변경은 후속 작업이다. 이 보조기는 프로세스 정리만 맡으며 측정값의 타당성을 보장하지 않는다.
