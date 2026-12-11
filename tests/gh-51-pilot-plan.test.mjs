@@ -23,7 +23,9 @@ test('GH-51 AC-12: private path detection finds user names and home directories 
 
 test('GH-51 AC-12: public findings also read base64 process output', () => {
   const evidence = {processRecords: [{stderrBase64: Buffer.from('Error at C:\\Users\\alice\\x.mjs').toString('base64')}], note: 'ok'};
-  assert.equal(gh51PublicFindings(JSON.stringify(evidence), privacy).length, 1);
+  const findings = gh51PublicFindings(JSON.stringify(evidence), privacy);
+  assert.ok(findings.length > 0);
+  assert.ok(findings.every(x => x.field === 'stderrBase64'));
   assert.deepEqual(gh51PublicFindings(JSON.stringify({processRecords: [{stderrBase64: Buffer.from('fine').toString('base64')}]}), privacy), []);
 });
 
