@@ -6,7 +6,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
-import {runGh51PilotTreeBlock} from '../tools/gh51-pilot-process.mjs';
+import {gh51PilotIsolation, runGh51PilotTreeBlock, runGh51PilotJobBlock} from '../tools/gh51-pilot-process.mjs';
+import {gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
+import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
+
+const windows = process.platform === 'win32';
+if (windows) {
+  test.before(() => { buildGh51JobRunner(); });
+}
+const sha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 
 // GH-51 AC-14 AC-15 AC-16: registered metadata, process order and excluded pilot samples stay connected.
 test('pilot block runs registered groups in attempt order and preserves failures', async () => {
@@ -46,6 +54,15 @@ test('pilot block runs registered groups in attempt order and preserves failures
     assert.equal(evidence.processesComplete, false);
     assert.deepEqual(evidence.processRecords.map(x => x.status), ['ok', 'ok', 'exit-failed']);
     assert.notEqual(evidence.processRecords[2].exitCode, 0);
+    // ADR 0005: on Windows every group runs in its own job and the evidence names the helper that ran it.
+    if (windows) {
+      assert.equal(evidence.isolation.method, 'windows-job');
+      assert.equal(evidence.isolation.runnerSha256, await sha256(gh51JobRunnerPath));
+      assert.equal(evidence.isolation.wrapperSha256, await sha256(fileURLToPath(new URL('../tools/gh51-job-process.mjs', import.meta.url))));
+      assert.deepEqual(evidence.processRecords.map(x => [x.childInJob, x.treeCleanup]), Array(3).fill([true, 'confirmed']));
+    } else {
+      assert.equal(evidence.isolation.method, 'process-tree');
+    }
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-1', blockIndex: 1, cwd: root, output}), /exist/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start: {...start, timestamp: freeze.timestamp}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'invalid.jsonl')}), /before/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'formal-1', blockIndex: 0, cwd: root, output: join(root, 'formal.jsonl')}), /pilot plan/i);
@@ -114,4 +131,73 @@ test('GH-51 AC-15: unverified failure prevents later groups from starting', asyn
     {cwd: process.cwd(), timeoutMs: 10000, maxBytes: 1024});
   assert.deepEqual(records.map(x => x.status), ['exit-failed', 'not-run', 'not-run']);
   assert.equal(records[1].errorCode, 'prior-tree-unverified');
+});
+
+// ADR 0005: a timed-out group's job is drained before the next group starts, and a failure with confirmed cleanup does not stop the block.
+test('ADR 0005: job block drains a timed-out group and keeps running after a confirmed failure', {skip: !windows, timeout: 60000}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-job-block-'));
+  const pidFile = join(root, 'child.pid');
+  try {
+    const parent = `const {spawn}=require('node:child_process'); const fs=require('node:fs'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid)); setInterval(()=>{},1000);`;
+    const ok = {file: process.execPath, args: ['-e', 'process.stdout.write("ok")']};
+    const records = await runGh51PilotJobBlock(['a', 'b', 'c'], 0, {a: {file: process.execPath, args: ['-e', parent]}, b: {file: process.execPath, args: ['-e', 'process.exit(3)']}, c: ok},
+      {cwd: root, timeoutMs: 2500, maxBytes: 1024});
+    assert.deepEqual(records.map(x => x.group), ['a', 'b', 'c']);
+    assert.deepEqual(records.map(x => x.status), ['timeout', 'exit-failed', 'ok']);
+    assert.deepEqual(records.map(x => x.treeCleanup), ['confirmed', 'confirmed', 'confirmed']);
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    assert.equal(Buffer.from(records[2].stdoutBase64, 'base64').toString('utf8'), 'ok');
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// Review round 1 (nit): every command is checked before the first group starts, so a bad later command cannot leave a half-run block.
+test('ADR 0005: job block rejects an invalid later command before any group runs', {skip: !windows}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-job-validate-'));
+  const marker = join(root, 'ran.txt');
+  try {
+    const first = {file: process.execPath, args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`]};
+    await assert.rejects(runGh51PilotJobBlock(['a', 'b', 'c'], 0, {a: first, b: {file: 'node.exe', args: []}, c: first},
+      {cwd: root, timeoutMs: 5000, maxBytes: 1024}), /Invalid job command/);
+    await assert.rejects(readFile(marker), /ENOENT/);
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// Review round 1: the isolation record binds the whole helper as run, and a change during the block invalidates it.
+test('ADR 0005: isolation evidence covers the helper configuration and is rechecked after the block', {skip: !windows}, async () => {
+  const isolation = await gh51PilotIsolation();
+  const dir = join(gh51JobRunnerPath, '..');
+  assert.equal(isolation.runtimeConfigSha256, await sha256(join(dir, 'Gh51JobRunner.runtimeconfig.json')));
+  assert.equal(isolation.depsSha256, await sha256(join(dir, 'Gh51JobRunner.deps.json')));
+  const source = fileURLToPath(new URL('../tools/gh51-job-runner/', import.meta.url));
+  assert.deepEqual(isolation.sourceSha256, {'Program.cs': await sha256(join(source, 'Program.cs')), 'Gh51JobRunner.csproj': await sha256(join(source, 'Gh51JobRunner.csproj'))});
+  assert.match(isolation.dotnetHost.version, /^\d+\.\d+\.\d+/);
+  assert.match(isolation.dotnetHost.path, /dotnet(\.exe)?$/i);
+});
+
+test('ADR 0005: a helper that changes during the block leaves the block incomplete', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-isolation-after-'));
+  try {
+    const groups = ['pass-off', 'pass-on', 'manual-optimized'];
+    const fake = join(root, 'fake-playwright.mjs');
+    await writeFile(fake, `export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
+      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => ({engine: 'threejs', workload: 'wrappers', stage: 'display', group, metrics: {'frame-ms': 1}})})})};`);
+    const runner = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
+    const commands = Object.fromEntries(groups.map(group => [group, {file: process.execPath, args: [runner, 'unused', fake, '-', group]}]));
+    const bytes = Buffer.from(JSON.stringify({kind: 'pilot', target: {engine: 'threejs', workload: 'wrappers', stage: 'display'}, groups, commands,
+      cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
+    const planId = createHash('sha256').update(bytes).digest('hex');
+    const freeze = {planId, commit: 'a'.repeat(40), planUrl: `https://github.com/gze1206/morph-ui/blob/${'a'.repeat(40)}/docs/benchmarks/gh-51/pilot.json`,
+      recordUrl: 'https://github.com/gze1206/morph-ui/pull/123#issuecomment-456', timestamp: '2026-01-01T00:00:00Z'};
+    const real = await gh51PilotIsolation();
+    let calls = 0;
+    const isolationProbe = async () => ({...real, probe: ++calls});
+    const output = join(root, 'samples.jsonl');
+    const result = await runGh51PilotBlock({planBytes: bytes, freeze, start: {planId, timestamp: '2026-01-01T00:00:01Z'}, runId: 'pilot-1', blockIndex: 0,
+      cwd: root, output, isolationProbe});
+    const evidence = JSON.parse(await readFile(output + '.processes.json', 'utf8'));
+    assert.equal(evidence.isolation.probe, 1);
+    assert.equal(evidence.isolationAfter, 'changed');
+    assert.equal(result.processesComplete, false);
+  } finally { await rm(root, {recursive: true, force: true}); }
 });
