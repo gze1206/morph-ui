@@ -8,7 +8,7 @@ import * as benchmark from '../tools/phase2-benchmark.mjs';
 
 test('GH-51 AC-12: baseline source is the clean fixed commit', () => {
   const dir = mkdtempSync(join(tmpdir(), 'gh51-source-'));
-  const git = (...args) => execFileSync('git', args, {cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], {cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
   try {
     git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
     writeFileSync(join(dir, 'input.txt'), 'original');
@@ -26,5 +26,24 @@ test('GH-51 AC-12: baseline source is the clean fixed commit', () => {
     assert.throws(() => benchmark.verifyGh51CleanSource(dir, commit), /clean/i);
     git('add', 'untracked.txt'); git('commit', '-m', 'next');
     assert.throws(() => benchmark.verifyGh51CleanSource(dir, commit), /commit/i);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('GH-51 AC-12: hidden index flags cannot conceal modified input', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh51-flags-'));
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], {cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  try {
+    git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+    writeFileSync(join(dir, 'input.txt'), 'original');
+    git('add', '.'); git('commit', '-m', 'base');
+    const commit = git('rev-parse', 'HEAD');
+    for (const [set, clear] of [['--skip-worktree', '--no-skip-worktree'], ['--assume-unchanged', '--no-assume-unchanged']]) {
+      git('update-index', set, 'input.txt');
+      writeFileSync(join(dir, 'input.txt'), 'modified');
+      assert.throws(() => benchmark.verifyGh51CleanSource(dir, commit), /index flags/i);
+      writeFileSync(join(dir, 'input.txt'), 'original');
+      git('update-index', clear, 'input.txt');
+    }
+    assert.doesNotThrow(() => benchmark.verifyGh51CleanSource(dir, commit));
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
