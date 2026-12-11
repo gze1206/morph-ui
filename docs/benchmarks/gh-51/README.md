@@ -18,7 +18,7 @@
 - 댓글 ID, 작성자와 `authorAssociation`, 시각, 본문 해시
 - GitHub 응답 원문
 
-`verifyGh51RegistrationEvidence(planBytes, freeze, start, evidence)`는 증거에 든 응답 원문으로 인증을 다시 하고, 결과가 증거와 정확히 같을 때만 통과한다. 그래서 일부 필드만 맞춘 증거나 인증 뒤에 고친 증거는 거부된다.
+`verifyGh51RegistrationEvidence(planBytes, freeze, start, evidence)`는 증거에 든 응답 원문으로 인증을 다시 하고, 결과가 증거와 정확히 같을 때만 통과한다. 그래서 일부 필드만 맞춘 증거나 인증 뒤에 고친 증거는 거부된다. 이 재확인은 증거 안의 일관성만 본다. 응답 원문까지 지어낸 증거는 막지 못하므로, 증거의 `authenticated: true`는 등록 댓글을 GitHub에서 다시 조회해 확인한다.
 
 `gh` 인증과 네트워크가 필요하다. 확인하지 않는 것은 다음과 같다.
 
@@ -79,14 +79,25 @@
 - `source.commit`: 그 저장소의 HEAD이고 작업 트리가 깨끗하다(`verifyGh51CleanSource`, 미추적 파일 포함).
 - `inputs`: 저장소 기준 상대 경로와 SHA-256(`verifyGh51FileHashes`). 추적 파일은 깨끗한 소스 검사가 이미 커밋에 묶으므로, 이 목록은 측정에 쓰는 fixture·vendor 파일의 바이트를 계획과 증거에 함께 남기는 용도다.
 - `external`: 명령이 실행하는 저장소 밖 파일의 절대 경로와 SHA-256. 모든 군의 node 실행 파일, 브라우저 실행 파일, Playwright `index.mjs`를 덮어야 한다.
-- `environment`: `gh51EnvironmentGaps`의 환경 기록. 미관측 항목은 증거의 `fixed.environmentGaps`에 남는다. `os`(`<OS 종류> <릴리스> <아키텍처>`), `cpu`(첫 논리 CPU의 모델 이름), `runtime`(`node <버전>`), `browser`는 관측값이어야 한다. 앞의 셋은 실행 호스트에서 읽은 값(`gh51HostObservation`)과 같아야 한다.
+- `environment`: `gh51EnvironmentGaps`의 환경 기록. 미관측 항목은 증거의 `fixed.environmentGaps`에 남는다. `os`(`<OS 종류> <릴리스> <아키텍처>`), `cpu`(첫 논리 CPU의 모델 이름), `runtime`(`node <버전>`), `browser`는 관측값이어야 한다. 앞의 셋은 실행 호스트에서 읽은 값(`gh51HostObservation`)과 같아야 한다. `executionMode`는 아래 노드 환경 처리를 뜻하는 관측값 `gh51CollectorExecutionMode`여야 한다.
 
-각 군의 수집기는 자기 저장소의 `sourceCommit`·`sourceClean`과 브라우저 버전을 보고한다. 이 값이 고정 커밋·깨끗함·`environment.browser`와 다르면 그 군은 실패 표본이다. 군을 모두 실행한 뒤 소스·입력·외부 파일을 다시 확인해 `fixed.after`(`clean`/`dirty`, `unchanged`/`changed`)에 남기고, 하나라도 바뀌었으면 `processesComplete`를 `false`로 둔다. 증거의 `fixed.source.root`에는 저장소 루트의 절대 경로가 남는다. 출력 파일은 작업 트리 밖에 둔다. 작업 트리 안에 쓰면 다음 블록의 깨끗한 소스 확인이 실패한다. `run-gh51-pilot.mjs`는 `fixed` 절이 없는 계획을 거부한다. `runGh51PilotBlock`을 직접 호출할 때 `fixed` 절이 없으면 `fixed: {applied: false}`가 남는다(기본값 `requireFixed: false`). 확인하지 않는 것은 다음과 같다.
+각 군의 수집기는 자기 저장소의 `sourceCommit`·`sourceClean`과 브라우저 버전을 보고한다. 이 값이 고정 커밋·깨끗함·`environment.browser`와 다르면 그 군은 실패 표본이다. 군을 모두 실행한 뒤 소스·입력·외부 파일을 다시 확인해 `fixed.after`(`clean`/`dirty`, `unchanged`/`changed`)에 남기고, 하나라도 바뀌었으면 `processesComplete`를 `false`로 둔다. 증거의 `fixed.source.root`에는 저장소 루트의 절대 경로가 남는다. 출력 파일은 작업 트리 밖에 둔다. 작업 트리 안에 쓰면 다음 블록의 깨끗한 소스 확인이 실패한다. `run-gh51-pilot.mjs`는 `fixed` 절이 없는 계획을 거부한다. `runGh51PilotBlock`을 직접 호출할 때 `fixed` 절이 없으면 `fixed: {applied: false}`가 남는다(기본값 `requireFixed: false`).
+
+`NODE_OPTIONS`(`--import`, `--require`)나 `NODE_PATH`는 저장소 밖 코드를 모든 수집기에서 실행하게 할 수 있다. 그래서 블록은 다음과 같이 노드 환경을 다룬다(`gh51CollectorEnvironment`).
+
+- 실행기 환경에 `NODE_OPTIONS`나 `NODE_PATH`가 있으면 군을 시작하지 않는다. 이 변수는 실행기 자신에게도 이미 적용됐기 때문이다.
+- 군은 `NODE_`로 시작하는 변수를 모두 지운 환경으로 실행한다. Windows Job 경로와 프로세스 그룹 경로가 같다.
+- 증거의 `node`에 지운 변수 이름(`removed`)과 실행기의 노드 옵션(`execArgv`)을 남긴다. 수집기는 `spawn`으로 따로 시작하므로 실행기의 노드 옵션을 물려받지 않는다.
+- `run-gh51-pilot.mjs`는 노드 옵션이 있으면 시작하지 않는다. 함수를 직접 부를 때는 거부하지 않고 기록만 한다(시험 실행기가 자기 옵션을 넘기기 때문이다).
+
+`NODE_` 밖의 변수(`PATH`, 브라우저와 Playwright가 읽는 변수 등)는 그대로 물려준다.
+
+확인하지 않는 것은 다음과 같다.
 
 - 환경 기록의 나머지 값(GPU, 드라이버 등)이 실제와 같은지
 - 입력 목록이 측정에 쓰이는 파일을 빠짐없이 포함하는지
 - 빌드 산출물 크기(`gh51ArtifactSizes`): 예비 연결은 수집기 소스를 그대로 실행하며 번들을 만들지 않는다. 정식 실행 계획에서 다시 정한다.
-- 외부 파일이 불러오는 다른 파일(브라우저의 DLL, Playwright의 다른 모듈): 브라우저는 실행 파일 해시와 수집기가 보고하는 버전으로만 식별한다.
+- 외부 파일이 불러오는 다른 파일(브라우저의 DLL, Playwright의 다른 모듈): 브라우저는 실행 파일 해시와 수집기가 보고하는 버전으로만 식별한다. 정식 실행 계획에서는 Playwright 패키지 디렉터리 전체의 해시나 `package.json` 버전, 브라우저 설치 디렉터리의 버전 기록 가운데 무엇으로 묶을지 정한다.
 
 Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`)로 실행한다. 다음 군은 앞 군의 Job이 비었음을 확인한 뒤에 시작한다. 보조기가 배출을 확인하지 못한 경우(`unverified`)에만 뒤 군을 실행하지 않는다. 배출이 확인된 실패·타임아웃 뒤에는 남은 프로세스가 없으므로 블록을 계속한다. 첫 군을 시작하기 전에 모든 군의 명령을 보조기 규칙으로 검사한다. 증거 파일의 `isolation`에는 다음을 남긴다.
 
