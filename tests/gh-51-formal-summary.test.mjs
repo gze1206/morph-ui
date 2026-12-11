@@ -60,7 +60,9 @@ const minutes = (time, n) => new Date(Date.parse(time) + n * 60000).toISOString(
 
 // Writes a run with runGh51FormalRun itself, so the files are exactly what the runner leaves. No process starts: each
 // attempt's records come from `attempts[series][k]` ({frame per group, valid: false for a frame mismatch}). Every attempt
-// ends five minutes after the start.
+// ends five minutes after the start. The plan names this host's node and runner paths, and the registration evidence
+// carries the plan, so the runner's public check would refuse it here; the run is written without it and `publicCheck`
+// only sets run.json's record of the check, which is all the summary reads.
 async function writeRun(root, name, {bytes, freeze = freezeFor(bytes), runId, start, attempts, registered = true, ready = true, publicCheck = true, attemptLimit = Infinity}) {
   const outputDir = join(root, 'docs/benchmarks/gh-51', name);
   const begin = {planId: freeze.planId, timestamp: start};
@@ -73,9 +75,13 @@ async function writeRun(root, name, {bytes, freeze = freezeFor(bytes), runId, st
     return {group, status: 'ok', exitCode: 0, stdoutBase64: Buffer.from(JSON.stringify(data)).toString('base64'), stderrBase64: '', treeCleanup: 'confirmed'};
   });
   await runGh51FormalRun({planBytes: bytes, freeze, runId, cwd: root, outputDir, registration: registered ? await authenticate(bytes, freeze, begin) : null,
-    publicCheck, privacy: {home: 'Q:\\Users\\nobody-test', user: 'nobody-test'}, isolationProbe: async () => ({method: 'windows-job', runnerSha256: 'e'.repeat(64)}),
+    isolationProbe: async () => ({method: 'windows-job', runnerSha256: 'e'.repeat(64)}),
     blockRunner, fixedProbe: {check: async () => ({applied: true}), recheck: async () => ({source: 'clean', inputs: 'unchanged', external: 'unchanged'})},
     start: begin, now: () => minutes(start, 5), attemptLimit});
+  if (publicCheck) {
+    const runFile = join(outputDir, 'run.json');
+    await writeFile(runFile, JSON.stringify({...JSON.parse(await readFile(runFile, 'utf8')), publicCheck: {applied: true}}) + '\n');
+  }
   return {dir: outputDir, runRef: `docs/benchmarks/gh-51/${name}`};
 }
 const summarize = (bytes, {dir, runRef}, freeze = freezeFor(bytes)) => summarizeGh51FormalRun({planBytes: bytes, freeze, runDir: dir, runRef});

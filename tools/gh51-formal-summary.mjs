@@ -1,12 +1,16 @@
 import {createHash} from 'node:crypto';
 import {lstat, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {gh51FormalValidityRule, verifyGh51FormalPlan} from './gh51-formal.mjs';
+import {classifyGh51FormalAttempt, gh51FormalValidityRule, verifyGh51FormalPlan} from './gh51-formal.mjs';
+import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, readGh51RawSamples} from './phase2-benchmark.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const exists = async path => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
 const flip = direction => direction === 'lower-is-better' ? 'higher-is-better' : 'lower-is-better';
+// JSON with object keys sorted, so two values compare by content and not by key order.
+const canonical = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item) ?
+  Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
 const validRef = ref => typeof ref === 'string' && ref.startsWith('docs/benchmarks/gh-51/') &&
   ref.split('/').every(part => part && part !== '.' && part !== '..' && /^[A-Za-z0-9._-]+$/.test(part));
 
@@ -33,40 +37,76 @@ function checkAttempt(plan, series, attempt, evidence, samples, name) {
       plan.groups.some(group => plan.metrics.some(metric => !keys.has(`${group}\n${metric.name}`)))) throw new Error(`Attempt evidence does not agree with the samples of ${name}`);
 }
 
+// GH-51 AC-13 AC-16: applies gh51-formal-v1 again to the process records in the evidence and requires the same validity,
+// reasons, samples, collector readiness and stop as recorded, so evidence and samples edited together are refused. An
+// attempt recorded as interrupted or withheld has no process records; it must be invalid with no measured value.
+// Returns the recomputed collectors.
+function recomputeAttempt(plan, series, attempt, evidence, samples, name) {
+  if (evidence.interrupted === true || evidence.withheld === true) {
+    const status = evidence.interrupted === true ? 'missing' : 'failed';
+    if (evidence.interrupted === evidence.withheld || evidence.blockValid !== false || !Array.isArray(evidence.processRecords) || evidence.processRecords.length ||
+        samples.some(sample => sample.status !== status || sample.value !== null)) throw new Error(`Attempt evidence of ${name} does not match its process records`);
+    return [];
+  }
+  let result;
+  try {
+    result = classifyGh51FormalAttempt(plan, series, attempt, {processRecords: evidence.processRecords, isolation: evidence.isolation,
+      isolationAfter: evidence.isolationAfter, fixedAfter: evidence.fixedAfter});
+  } catch { throw new Error(`Attempt evidence of ${name} does not match its process records`); }
+  const recorded = {blockValid: evidence.blockValid, invalidReasons: evidence.invalidReasons, collectors: evidence.collectors, stop: evidence.stop ?? null, samples};
+  const computed = {blockValid: result.blockValid, invalidReasons: result.invalidReasons, collectors: result.collectors, stop: result.stop, samples: result.samples};
+  if (canonical(recorded) !== canonical(computed)) throw new Error(`Attempt evidence of ${name} does not match its process records`);
+  return result.collectors;
+}
+
 // GH-51 AC-17: summarizes one formal run directory as runGh51FormalRun leaves it. Every attempt file is read with its
 // hash and its process evidence, which must agree with the samples. Each series is summarized separately (sample counts,
 // ceil(p x n) p50 and p95, paired differences) next to the registered comparison: the primary metric in its own
 // direction and each guardrail as a regression (direction flipped, so the difference is candidate minus baseline for a
 // lower-is-better metric). Problems that keep the run out of a decision make `usable` false; they are listed, not thrown:
-// registration not authenticated, fixed section not applied, public path check off, run.stopped.json or run.lock present,
-// a series that did not finish, an attempt without its end time, a collector that does not report measurementReady true.
-// The run's end is the latest endedAt of its attempts.
-export async function summarizeGh51FormalRun({planBytes, runDir, runRef}) {
+// registration not verified against `freeze` and the GitHub evidence in run.json, a plan without a fixed section, fixed
+// section not applied, public path check off, run.stopped.json or run.lock present, a series that did not finish, an
+// attempt started without a record or without its end time, a collector of a valid attempt that does not report
+// measurementReady true. Each attempt is recomputed from its process records (recomputeAttempt). `files` names run.json,
+// run.stopped.json when present and every attempt file with its hash. The run's end is the latest endedAt of its attempts.
+export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}) {
   const {planId, plan} = readPlan(planBytes);
   if (!validRef(runRef)) throw new Error('Invalid run reference');
   let run;
-  try { run = JSON.parse(await readFile(join(runDir, 'run.json'), 'utf8')); } catch { throw new Error('Missing or invalid run.json'); }
+  let runBytes;
+  try { runBytes = await readFile(join(runDir, 'run.json')); run = JSON.parse(runBytes.toString('utf8')); } catch { throw new Error('Missing or invalid run.json'); }
   if (run?.start?.planId !== planId) throw new Error('The run belongs to another plan');
   const runId = run.runId;
   if (typeof runId !== 'string' || !/^formal-[A-Za-z0-9._-]+$/.test(runId)) throw new Error('Invalid formal run ID');
+  if (!plan.runs.ids.includes(runId)) throw new Error(`Run ${runId} is not registered in the plan`);
   const startTime = Date.parse(run.start.timestamp);
   if (typeof run.start.timestamp !== 'string' || !Number.isFinite(startTime)) throw new Error('Invalid run start');
 
   const problems = [];
+  // The registration is checked again here: the GitHub responses kept in run.json must prove the record for `freeze`,
+  // which must name this plan and precede the start (verifyGh51RegistrationEvidence). The flag alone is not believed.
   if (run.registration?.authenticated !== true) problems.push('registration not authenticated');
-  if (plan.fixed && run.fixed?.applied !== true) problems.push('fixed section not applied');
+  else {
+    const {authenticated, ...evidence} = run.registration;
+    try { await verifyGh51RegistrationEvidence(planBytes, freeze, run.start, evidence); }
+    catch (error) { problems.push(`registration evidence not verified: ${error.message}`); }
+  }
+  if (!plan.fixed) problems.push('plan has no fixed section');
+  else if (run.fixed?.applied !== true) problems.push('fixed section not applied');
   if (run.publicCheck?.applied !== true) problems.push('public path check not applied');
+  const files = [{ref: `${runRef}/run.json`, sha256: sha256(runBytes)}];
   const stopFile = join(runDir, 'run.stopped.json');
   if (await exists(stopFile)) {
+    const stopBytes = await readFile(stopFile);
+    files.push({ref: `${runRef}/run.stopped.json`, sha256: sha256(stopBytes)});
     let stop;
-    try { stop = JSON.parse(await readFile(stopFile, 'utf8')); } catch { stop = null; }
+    try { stop = JSON.parse(stopBytes.toString('utf8')); } catch { stop = null; }
     problems.push(`run stopped: ${typeof stop?.reason === 'string' ? stop.reason : 'unreadable run.stopped.json'}`);
   }
   if (await exists(join(runDir, 'run.lock'))) problems.push('run.lock present: an invocation is running or ended without removing it');
   let end = null;
   const notReady = new Set();
 
-  const files = [];
   const seriesRows = [];
   const comparisons = [];
   const header = {planId, runId};
@@ -87,9 +127,10 @@ export async function summarizeGh51FormalRun({planBytes, runDir, runRef}) {
       let evidence;
       try { evidence = JSON.parse(evidenceBytes.toString('utf8')); } catch { throw new Error(`Invalid attempt evidence for ${name}`); }
       checkAttempt(plan, series, attempt, evidence, raw.samples, name);
+      const collectors = recomputeAttempt(plan, series, attempt, evidence, raw.samples, name);
       if (typeof evidence.endedAt !== 'string' || !Number.isFinite(Date.parse(evidence.endedAt))) problems.push(`attempt ${name} has no end time`);
       else if (end === null || Date.parse(evidence.endedAt) > Date.parse(end)) end = evidence.endedAt;
-      for (const collector of evidence.collectors ?? []) if (collector?.measurementReady !== true) notReady.add(collector?.group);
+      if (evidence.blockValid) for (const collector of collectors) if (collector.measurementReady !== true) notReady.add(collector.group);
       validity.push(evidence.blockValid);
       samples.push(...raw.samples);
       files.push({ref: `${runRef}/${name}.jsonl`, sha256: sha256(rawBytes)}, {ref: `${runRef}/${name}.jsonl.processes.json`, sha256: sha256(evidenceBytes)});
@@ -110,16 +151,19 @@ export async function summarizeGh51FormalRun({planBytes, runDir, runRef}) {
         guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)]))});
     }
   }
-  if (notReady.size) problems.push(`collector reports measurementReady false or missing: ${[...notReady].join(', ')}`);
+  if (notReady.size) problems.push(`collector of a valid attempt reports measurementReady false or missing: ${[...notReady].join(', ')}`);
   return {planId, runId, start: run.start, end, usable: problems.length === 0, problems, series: seriesRows, files, comparisons};
 }
 
-// GH-51 AC-18: decides each registered comparison per judged series from the summaries of independent runs. Runs are
-// taken in start order. An unusable run is left out with its problems; a run that started less than
-// runs.minIntervalMinutes after the previous counted run ended, or one past runs.count, is left out with the reason. The
-// registered conformance status is used for every run (passed true, failed false, unverified null). Thresholds are
-// applied by gh51CandidateDecision; the summaries themselves are trusted as supplied, so they must come from
-// summarizeGh51FormalRun over the published files.
+// GH-51 AC-18: decides each registered comparison per judged series from the summaries of the registered runs. Every
+// summary must name a run in runs.ids; a registered run without a summary is listed in missingRuns, and with fewer
+// counted runs than runs.count the decision has insufficient evidence. Runs are taken in start order. An unusable run is
+// left out with its problems. A run that started less than runs.minIntervalMinutes after the run before it ended is left
+// out with the reason; the run before is the one that started just before, counted or not, since it ran on the same host
+// either way, and a run before without an end time leaves the next run out. The registered conformance status is used for
+// every run (passed true, failed false, unverified null); the conformance evidence files themselves are not read here.
+// Thresholds are applied by gh51CandidateDecision. The summaries are trusted as supplied, so they must come from
+// summarizeGh51FormalRun over the published files. `files` names every file of every counted run.
 export function decideGh51FormalCandidates({planBytes, summaries}) {
   const {planId, plan} = readPlan(planBytes);
   if (!Array.isArray(summaries)) throw new Error('Invalid summaries');
@@ -127,21 +171,22 @@ export function decideGh51FormalCandidates({planBytes, summaries}) {
   for (const summary of summaries) {
     if (summary?.planId !== planId) throw new Error('A summary belongs to another plan');
     if (typeof summary.runId !== 'string' || seen.has(summary.runId)) throw new Error('Invalid or duplicate run');
+    if (!plan.runs.ids.includes(summary.runId)) throw new Error(`Run ${summary.runId} is not registered in the plan`);
     seen.add(summary.runId);
     if (!Number.isFinite(Date.parse(summary.start?.timestamp))) throw new Error('Invalid run start');
   }
+  const missingRuns = plan.runs.ids.filter(id => !seen.has(id));
   const ordered = summaries.toSorted((a, b) => Date.parse(a.start.timestamp) - Date.parse(b.start.timestamp));
   const excludedRuns = [];
   const counted = [];
-  for (const summary of ordered) {
-    if (summary.usable !== true) { excludedRuns.push({runId: summary.runId, reason: (summary.problems ?? []).join('; ') || 'not usable'}); continue; }
-    const previous = counted.at(-1);
-    // The interval runs from the end of the previous counted run (its last attempt) to the start of this one.
-    const minutes = previous ? (Date.parse(summary.start.timestamp) - Date.parse(previous.end)) / 60000 : Infinity;
-    if (!(minutes >= plan.runs.minIntervalMinutes)) {
+  for (const [index, summary] of ordered.entries()) {
+    const previous = ordered[index - 1];
+    const previousEnd = previous ? Date.parse(previous.end) : NaN;
+    const minutes = previous ? (Date.parse(summary.start.timestamp) - previousEnd) / 60000 : Infinity;
+    if (summary.usable !== true) excludedRuns.push({runId: summary.runId, reason: (summary.problems ?? []).join('; ') || 'not usable'});
+    else if (previous && !Number.isFinite(previousEnd)) excludedRuns.push({runId: summary.runId, reason: `started after ${previous.runId}, which has no end time`});
+    else if (!(minutes >= plan.runs.minIntervalMinutes)) {
       excludedRuns.push({runId: summary.runId, reason: `started ${Number(minutes.toFixed(1))} minutes after ${previous.runId} ended; the plan requires ${plan.runs.minIntervalMinutes}`});
-    } else if (counted.length >= plan.runs.count) {
-      excludedRuns.push({runId: summary.runId, reason: `the plan registers ${plan.runs.count} runs`});
     } else counted.push(summary);
   }
   const conformant = {passed: true, failed: false, unverified: null}[plan.conformance.status];
@@ -161,5 +206,5 @@ export function decideGh51FormalCandidates({planBytes, summaries}) {
         runs: counted.map(summary => summary.runId), conformance: plan.conformance.status, detail: result});
     }
   }
-  return {planId, decisions, excludedRuns};
+  return {planId, decisions, excludedRuns, missingRuns, files: counted.map(summary => ({runId: summary.runId, files: summary.files}))};
 }

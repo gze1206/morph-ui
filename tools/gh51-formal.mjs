@@ -56,8 +56,11 @@ export function verifyGh51FormalPlan(plan) {
     if (series.maxAttempts > 10000) throw new Error('Invalid formal series');
   }
   if (plan.validity !== gh51FormalValidityRule) throw new Error('Invalid formal validity rule');
-  if (!onlyKeys(plan.runs, ['count', 'minIntervalMinutes']) || !Number.isSafeInteger(plan.runs.count) || plan.runs.count < 2 ||
-      !Number.isFinite(plan.runs.minIntervalMinutes) || plan.runs.minIntervalMinutes < 0) throw new Error('Invalid formal runs');
+  // GH-51 AC-18: the plan names each independent run, so a decision can tell a run left out from one never made.
+  if (!onlyKeys(plan.runs, ['count', 'minIntervalMinutes', 'ids']) || !Number.isSafeInteger(plan.runs.count) || plan.runs.count < 2 ||
+      !Number.isFinite(plan.runs.minIntervalMinutes) || plan.runs.minIntervalMinutes < 0 || !Array.isArray(plan.runs.ids) ||
+      plan.runs.ids.length !== plan.runs.count || new Set(plan.runs.ids).size !== plan.runs.ids.length ||
+      plan.runs.ids.some(id => typeof id !== 'string' || !/^formal-[A-Za-z0-9._-]+$/.test(id))) throw new Error('Invalid formal runs');
   if (!Array.isArray(plan.comparisons) || !plan.comparisons.length) throw new Error('Invalid formal comparisons');
   const metrics = new Map(plan.metrics.map(metric => [metric.name, metric]));
   for (const comparison of plan.comparisons) {
@@ -223,6 +226,7 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
     if (run.start?.planId !== planId) throw new Error('Output directory belongs to another plan');
   } else run = {runId, start: start ?? {planId, timestamp: now()}};
   const plan = verifyGh51FormalPlan(verifyGh51Registration(planBytes, freeze, run.start));
+  if (!plan.runs.ids.includes(runId)) throw new Error(`Run ${runId} is not registered in the plan`);
   if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, run.start, registration);
   if (requireFixed && !plan.fixed) throw new Error('Formal plan has no fixed section');
   for (const group of plan.groups) {
