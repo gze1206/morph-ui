@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import path from 'node:path';
 
 // Built by `dotnet build tools/gh51-job-runner -c Release` and run with the `dotnet` host on PATH,
 // the same SDK the repository builds with. Windows only (ADR 0005).
@@ -11,7 +12,11 @@ const runnerGraceMs = 30000;
 
 function validate(runner, command, options) {
   if (typeof runner !== 'string' || !runner || runner.includes('\0')) throw new Error('Invalid job runner path');
+  // Batch files run through cmd.exe, whose quoting differs from CommandLineToArgvW, so arguments could
+  // become commands. Only fully qualified, non-batch executables are accepted (the runner checks again).
+  const batch = file => /\.(bat|cmd)$/i.test(file.replace(/[. ]+$/, ''));
   if (!command || typeof command.file !== 'string' || !command.file || command.file.includes('\0') ||
+      !path.win32.isAbsolute(command.file) || /^[a-z]:(?![\\/])/i.test(command.file) || batch(command.file) ||
       !Array.isArray(command.args) || command.args.some(x => typeof x !== 'string' || x.includes('\0'))) throw new Error('Invalid job command');
   if (!options || typeof options.cwd !== 'string' || !options.cwd || !Number.isSafeInteger(options.timeoutMs) ||
       options.timeoutMs < 1 || options.timeoutMs > 600000 || !Number.isSafeInteger(options.maxBytes) ||

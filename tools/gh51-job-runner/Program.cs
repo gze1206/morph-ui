@@ -148,12 +148,14 @@ static class Runner
         return sb.Append('"').ToString();
     }
 
-    static uint Active(SafeHandle job)
+    static Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting(SafeHandle job)
     {
         if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
             Marshal.SizeOf<Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), IntPtr.Zero)) throw new Win32Exception();
-        return info.ActiveProcesses;
+        return info;
     }
+
+    static uint Active(SafeHandle job) => Accounting(job).ActiveProcesses;
 
     static IEnumerable<long> ProcessIds(SafeHandle job)
     {
@@ -171,23 +173,43 @@ static class Runner
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
+    // Batch files run through cmd.exe, which does not honour CommandLineToArgvW quoting, so arguments
+    // could become commands. Only fully qualified, non-batch executables are accepted.
+    static string? CommandError(string file)
+    {
+        if (!Path.IsPathFullyQualified(file)) return "the executable must be a fully qualified path";
+        string extension = Path.GetExtension(file.TrimEnd('.', ' ')).ToLowerInvariant();
+        if (extension is ".bat" or ".cmd") return "batch files are not accepted";
+        return null;
+    }
+
     static int Main(string[] argv)
     {
+        const string usage = "usage: Gh51JobRunner --timeout-ms N(1-600000) --max-bytes N(1-16777216) --cwd DIR -- FILE [ARGS...]";
         int separator = Array.IndexOf(argv, "--");
         int timeoutMs = 0, maxBytes = 0; string? cwd = null;
-        for (int i = 0; separator > 0 && i + 1 < separator; i += 2)
+        var given = new HashSet<string>();
+        bool valid = separator >= 0 && separator % 2 == 0 && separator + 1 < argv.Length;
+        for (int i = 0; valid && i < separator; i += 2)
         {
-            switch (argv[i])
+            string name = argv[i], value = argv[i + 1];
+            valid = given.Add(name) && name switch
             {
-                case "--timeout-ms": int.TryParse(argv[i + 1], out timeoutMs); break;
-                case "--max-bytes": int.TryParse(argv[i + 1], out maxBytes); break;
-                case "--cwd": cwd = argv[i + 1]; break;
-                default: timeoutMs = 0; break;
-            }
+                "--timeout-ms" => int.TryParse(value, out timeoutMs) && timeoutMs is >= 1 and <= 600000,
+                "--max-bytes" => int.TryParse(value, out maxBytes) && maxBytes is >= 1 and <= 16777216,
+                "--cwd" => (cwd = value).Length > 0,
+                _ => false,
+            };
         }
-        if (separator < 0 || separator + 1 >= argv.Length || timeoutMs < 1 || maxBytes < 1 || string.IsNullOrEmpty(cwd))
+        if (!valid || given.Count != 3)
         {
-            Fail("usage-error", "usage: Gh51JobRunner --timeout-ms N --max-bytes N --cwd DIR -- FILE [ARGS...]");
+            Fail("usage-error", usage);
+            return 2;
+        }
+        string? commandError = CommandError(argv[separator + 1]);
+        if (commandError != null)
+        {
+            Fail("usage-error", commandError);
             return 2;
         }
         if (!OperatingSystem.IsWindowsVersionAtLeast(10))
@@ -195,9 +217,10 @@ static class Runner
             Fail("isolation-unsupported", "PROC_THREAD_ATTRIBUTE_JOB_LIST requires Windows 10 or later");
             return 2;
         }
-        try { return Run(argv[(separator + 1)..], timeoutMs, maxBytes, cwd); }
+        try { return Run(argv[(separator + 1)..], timeoutMs, maxBytes, cwd!); }
         catch (Exception error)
         {
+            // Only failures before the child was created reach here.
             Fail("runner-error", error.Message);
             return 2;
         }
@@ -214,24 +237,25 @@ static class Runner
         if (!Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, ref limits, Marshal.SizeOf(limits))) throw new Win32Exception();
 
         var inherit = new Native.SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<Native.SECURITY_ATTRIBUTES>(), bInheritHandle = 1 };
-        if (!Native.CreatePipe(out var outRead, out var outWrite, ref inherit, 0)) throw new Win32Exception();
-        if (!Native.CreatePipe(out var errRead, out var errWrite, ref inherit, 0)) throw new Win32Exception();
-        Native.SetHandleInformation(outRead, 1, 0);
-        Native.SetHandleInformation(errRead, 1, 0);
-        using var nul = Native.CreateFileW("NUL", 0x80000000, 3, ref inherit, 3, 0, IntPtr.Zero);
-        if (nul.IsInvalid) throw new Win32Exception();
-
-        IntPtr size = IntPtr.Zero;
-        Native.InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
-        IntPtr attributes = Marshal.AllocHGlobal(size);
-        IntPtr jobList = Marshal.AllocHGlobal(IntPtr.Size);
-        IntPtr handleList = Marshal.AllocHGlobal(3 * IntPtr.Size);
-        Native.PROCESS_INFORMATION process;
-        bool created;
+        SafeFileHandle? outRead = null, outWrite = null, errRead = null, errWrite = null, nul = null;
+        IntPtr attributes = IntPtr.Zero, jobList = IntPtr.Zero, handleList = IntPtr.Zero;
+        bool attributesReady = false, created = false;
         int createError = 0;
+        Native.PROCESS_INFORMATION process = default;
         try
         {
+            if (!Native.CreatePipe(out outRead, out outWrite, ref inherit, 0)) throw new Win32Exception();
+            if (!Native.CreatePipe(out errRead, out errWrite, ref inherit, 0)) throw new Win32Exception();
+            if (!Native.SetHandleInformation(outRead, 1, 0) || !Native.SetHandleInformation(errRead, 1, 0)) throw new Win32Exception();
+            nul = Native.CreateFileW("NUL", 0x80000000, 3, ref inherit, 3, 0, IntPtr.Zero);
+            if (nul.IsInvalid) throw new Win32Exception();
+            IntPtr size = IntPtr.Zero;
+            Native.InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+            attributes = Marshal.AllocHGlobal(size);
+            jobList = Marshal.AllocHGlobal(IntPtr.Size);
+            handleList = Marshal.AllocHGlobal(3 * IntPtr.Size);
             if (!Native.InitializeProcThreadAttributeList(attributes, 2, 0, ref size)) throw new Win32Exception();
+            attributesReady = true;
             Marshal.WriteIntPtr(jobList, job.DangerousGetHandle());
             Marshal.WriteIntPtr(handleList, 0, nul.DangerousGetHandle());
             Marshal.WriteIntPtr(handleList, IntPtr.Size, outWrite.DangerousGetHandle());
@@ -246,23 +270,24 @@ static class Runner
             startup.StartupInfo.hStdOutput = outWrite.DangerousGetHandle();
             startup.StartupInfo.hStdError = errWrite.DangerousGetHandle();
             var commandLine = new StringBuilder(string.Join(" ", command.Select(Quote)));
-            created = Native.CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, true,
+            // The application name is the fully qualified file, so no search path is involved.
+            created = Native.CreateProcessW(command[0], commandLine, IntPtr.Zero, IntPtr.Zero, true,
                 Native.EXTENDED_STARTUPINFO_PRESENT | Native.CREATE_NO_WINDOW, IntPtr.Zero, cwd, ref startup, out process);
             if (!created) createError = Marshal.GetLastWin32Error();
         }
         finally
         {
-            Native.DeleteProcThreadAttributeList(attributes);
-            Marshal.FreeHGlobal(attributes);
-            Marshal.FreeHGlobal(jobList);
-            Marshal.FreeHGlobal(handleList);
-            outWrite.Dispose();
-            errWrite.Dispose();
+            if (attributesReady) Native.DeleteProcThreadAttributeList(attributes);
+            if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
+            if (jobList != IntPtr.Zero) Marshal.FreeHGlobal(jobList);
+            if (handleList != IntPtr.Zero) Marshal.FreeHGlobal(handleList);
+            outWrite?.Dispose();
+            errWrite?.Dispose();
+            nul?.Dispose();
+            if (!created) { outRead?.Dispose(); errRead?.Dispose(); }
         }
         if (!created)
         {
-            outRead.Dispose();
-            errRead.Dispose();
             Emit(w =>
             {
                 w.WriteString("event", "result"); w.WriteNumber("protocol", 1); w.WriteString("status", "spawn-error");
@@ -272,14 +297,44 @@ static class Runner
             return 0;
         }
         Native.CloseHandle(process.hThread);
+        try { return Supervise(job, process.hProcess, outRead!, errRead!, timeoutMs, maxBytes, runnerInJob); }
+        catch (Exception error)
+        {
+            // The child has started. Terminate the job and report whether it drained; never "not-started".
+            string cleanup = "unverified";
+            try
+            {
+                Native.TerminateJobObject(job, 1);
+                var drain = Stopwatch.StartNew();
+                while (Active(job) > 0 && drain.ElapsedMilliseconds < 10000) Thread.Sleep(20);
+                if (Active(job) == 0) cleanup = "confirmed";
+            }
+            catch (Exception) { }
+            Emit(w =>
+            {
+                w.WriteString("event", "result"); w.WriteNumber("protocol", 1); w.WriteString("status", "runner-error");
+                w.WriteString("error", error.Message); w.WriteString("treeCleanup", cleanup); w.WriteBoolean("runnerInJob", runnerInJob);
+            });
+            return 2;
+        }
+        finally { Native.CloseHandle(process.hProcess); }
+    }
+
+    static int Supervise(SafeFileHandle job, IntPtr hProcess, SafeFileHandle outRead, SafeFileHandle errRead, int timeoutMs, int maxBytes, bool runnerInJob)
+    {
         var stdout = new Capture(outRead, maxBytes);
         var stderr = new Capture(errRead, maxBytes);
-        Native.IsProcessInJob(process.hProcess, job, out bool childInJob);
+        if (!Native.IsProcessInJob(hProcess, job, out bool childInJob)) throw new Win32Exception();
         if (!childInJob)
         {
-            Native.TerminateProcess(process.hProcess, 1);
-            Native.CloseHandle(process.hProcess);
-            Fail("isolation-failed", "child process is not in the runner job");
+            // The root is outside the job, so the job cannot account for it or its descendants.
+            Native.TerminateProcess(hProcess, 1);
+            Native.WaitForSingleObject(hProcess, 5000);
+            Emit(w =>
+            {
+                w.WriteString("event", "result"); w.WriteNumber("protocol", 1); w.WriteString("status", "isolation-failed");
+                w.WriteString("error", "child process is not in the runner job"); w.WriteString("treeCleanup", "unverified"); w.WriteBoolean("runnerInJob", runnerInJob);
+            });
             return 0;
         }
 
@@ -291,6 +346,7 @@ static class Runner
         }) { IsBackground = true };
         control.Start();
 
+        // Polled IDs; processes that start and end between polls are only in totalProcesses.
         var seen = new SortedSet<long>();
         void Observe()
         {
@@ -303,7 +359,7 @@ static class Runner
         string? forced = null;
         while (true)
         {
-            uint wait = Native.WaitForSingleObject(process.hProcess, 25);
+            uint wait = Native.WaitForSingleObject(hProcess, 25);
             Observe();
             if (wait == Native.WAIT_OBJECT_0) break;
             if (wait != Native.WAIT_TIMEOUT) throw new Win32Exception();
@@ -313,7 +369,7 @@ static class Runner
             if (forced != null)
             {
                 Native.TerminateJobObject(job, 1);
-                Native.WaitForSingleObject(process.hProcess, 5000);
+                Native.WaitForSingleObject(hProcess, 5000);
                 break;
             }
         }
@@ -332,18 +388,19 @@ static class Runner
         uint active;
         while ((active = Active(job)) > 0 && drain.ElapsedMilliseconds < 10000) Thread.Sleep(20);
         long drainMs = drain.ElapsedMilliseconds;
+        uint totalProcesses = Accounting(job).TotalProcesses;
         stdout.Thread.Join(3000);
         stderr.Thread.Join(3000);
         if (forced == null && (stdout.Truncated || stderr.Truncated)) forced = "output-limit";
-        Native.GetExitCodeProcess(process.hProcess, out uint exitCode);
-        Native.CloseHandle(process.hProcess);
-        string status = forced ?? (exitCode == 0 ? "ok" : "exit-failed");
+        if (!Native.GetExitCodeProcess(hProcess, out uint exitCode)) throw new Win32Exception();
+        // A root that exits cleanly but leaves descendants broke the "close what you started" contract.
+        string status = forced ?? (exitCode != 0 ? "exit-failed" : lingering > 0 ? "ok-lingering" : "ok");
         Emit(w =>
         {
             w.WriteString("event", "result"); w.WriteNumber("protocol", 1); w.WriteString("status", status);
             w.WriteNumber("exitCode", exitCode); w.WriteBoolean("runnerInJob", runnerInJob); w.WriteBoolean("childInJob", true);
             w.WriteString("treeCleanup", active == 0 ? "confirmed" : "unverified"); w.WriteNumber("activeProcesses", active);
-            w.WriteNumber("drainMs", drainMs); w.WriteNumber("lingeringTerminated", lingering);
+            w.WriteNumber("drainMs", drainMs); w.WriteNumber("lingeringTerminated", lingering); w.WriteNumber("totalProcesses", totalProcesses);
             w.WriteStartArray("processIds"); foreach (var id in seen) w.WriteNumberValue(id); w.WriteEndArray();
             w.WriteString("stdoutBase64", Convert.ToBase64String(stdout.Bytes())); w.WriteBoolean("stdoutTruncated", stdout.Truncated);
             w.WriteString("stderrBase64", Convert.ToBase64String(stderr.Bytes())); w.WriteBoolean("stderrTruncated", stderr.Truncated);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -100,7 +100,7 @@ test('ADR 0005: batch files and relative executables are rejected before anythin
     writeFileSync(script, '@echo off\r\necho %1\r\n');
     const injection = `x" & echo INJECTED> "${marker}" & rem`;
     await assert.rejects(runGh51Isolated(gh51JobRunnerPath, {file: join(dir, name), args: [injection]}, options), /Invalid job command/);
-    const direct = execFileSync('dotnet', [gh51JobRunnerPath, '--timeout-ms', '5000', '--max-bytes', '1024', '--cwd', dir, '--', join(dir, name), injection], {encoding: 'utf8'});
+    const direct = spawnSync('dotnet', [gh51JobRunnerPath, '--timeout-ms', '5000', '--max-bytes', '1024', '--cwd', dir, '--', join(dir, name), injection], {encoding: 'utf8'}).stdout;
     const result = JSON.parse(direct.trim().split('\n').at(-1));
     assert.equal(result.status, 'usage-error', name);
     assert.equal(result.treeCleanup, 'not-started');
@@ -112,7 +112,7 @@ test('ADR 0005: batch files and relative executables are rejected before anythin
 test('ADR 0005: the runner rejects unknown or unpaired options', {skip: !windows}, () => {
   for (const args of [['--bogus', '1', '--timeout-ms', '5000', '--max-bytes', '10', '--cwd', '.'], ['stray', '--timeout-ms', '5000', '--max-bytes', '10', '--cwd', '.'],
     ['--timeout-ms', '5000', '--max-bytes', '2147483000', '--cwd', '.']]) {
-    const output = execFileSync('dotnet', [gh51JobRunnerPath, ...args, '--', process.execPath, '-e', '0'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).toString();
+    const output = spawnSync('dotnet', [gh51JobRunnerPath, ...args, '--', process.execPath, '-e', '0'], {encoding: 'utf8'}).stdout;
     assert.equal(JSON.parse(output.trim().split('\n').at(-1)).status, 'usage-error', args.join(' '));
   }
 });

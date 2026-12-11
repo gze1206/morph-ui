@@ -39,3 +39,4 @@ Microsoft의 [Job Object 문서](https://learn.microsoft.com/en-us/windows/win32
 ## 승인 기록
 
 - 2026-12-11: 운영자가 대안 5(Windows Job Object 기반 격리)를 승인했다. 코디네이터가 PR #107 작업자에게 전달했고 상태를 `proposed`에서 `accepted`로 바꿨다. 구현 언어·배포물, Windows 버전·상위 Job 제약, 제어 프로세스 강제 종료 시 정리는 구현 PR의 설계 검증에서 확정해 기록한다.
+- 2026-12-11: 구현 PR #111에서 미확정 항목을 확정했다. 구현은 C# `net11.0` 보조기를 PATH의 `dotnet`으로 실행하는 방식이고 Windows 10 이상이 필요하다. 상위 Job 안에서도 중첩 Job으로 동작함을 확인했다. 보조기가 죽으면 `KILL_ON_JOB_CLOSE`가, 제어 파이프가 닫히면 Job 종료가 정리를 맡는다. 근거와 한계는 [GH-51 측정 증거](../benchmarks/gh-51/README.md#windows-job-격리-실행)에 있다.
