@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-18: candidate needs every independent run to meet gain and guardrail', () => {
+  const groups = ['off', 'on'];
+  const scope = {engine: 'memory', workload: 'hud', stage: 'state', cache: 'warm', metric: 'update-cpu-ms', unit: 'ms'};
+  const primary = {workload: 'hud', metric: 'update-cpu-ms', unit: 'ms', direction: 'lower-is-better', denominator: 'none',
+    thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, minimumGain: 2, maxRegression: 5};
+  const guard = {metric: 'allocated-bytes', unit: 'bytes', direction: 'lower-is-better', denominator: 'none',
+    thresholdUnit: 'bytes', noise: {value: 1, unit: 'bytes', method: 'pilot'}, maxRegression: 10, statistic: 'p95'};
+  const plan = {planId: 'a'.repeat(64), groups, scope, validTarget: 2, requiredRuns: 2,
+    comparison: {kind: 'code', baseline: 'off', candidate: 'on', primary, guardrails: [guard]}};
+  function summary(runId, metric, unit, direction, values) {
+    const metricScope = {...scope, metric, unit};
+    const rows = [];
+    for (let block = 0; block < 2; block++) {
+      const order = benchmark.gh51BlockOrder(groups, block);
+      for (const [position, group] of order.entries()) rows.push({...metricScope, group, block, position, order,
+        status: 'ok', value: values[group]});
+    }
+    return benchmark.gh51PairedSummary({planId: plan.planId, runId},
+      {groups, baseline: 'off', candidate: 'on', direction, attempts: 2, scope: metricScope}, rows);
+  }
+  function run(runId, candidateTime = 6, candidateBytes = 105) {
+    return {conformant: true, primary: summary(runId, primary.metric, primary.unit, primary.direction, {off: 10, on: candidateTime}),
+      guards: {'allocated-bytes': summary(runId, guard.metric, guard.unit, 'higher-is-better', {off: 100, on: candidateBytes})}};
+  }
+  const accepted = benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2')]);
+  assert.equal(accepted.decision, 'adopt');
+  assert.equal(accepted.provisional, true);
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 9)]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 1000)]).decision, 'reject');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 15)]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 8)]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision({...plan, validTarget: 3}, [run('r1'), run('r2')]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 6, 120)]).decision, 'reject');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 6, 110)]).decision, 'adopt');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1')]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [{...run('r1'), conformant: null}, run('r2')]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [{...run('r1'), conformant: false}, run('r2')]).decision, 'reject');
+  const multiple = benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2', 1000, 120), conformant: false}]);
+  assert.deepEqual(multiple.reasons, ['conformance-failed', 'primary-regression', 'guardrail-exceeded']);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), run('r1')]), /run/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), guards: {}}]), /guard/i);
+  const relative = {...primary, denominator: 'baseline', zeroDenominator: 'defer', thresholdUnit: '%', noise: {...primary.noise, unit: '%'}};
+  assert.deepEqual(benchmark.gh51CandidateDecision({...plan, comparison: {...plan.comparison, primary: relative}}, [run('r1'), run('r2')]).reasons, ['relative-thresholds-not-supported']);
+  const contract = {...plan.comparison, kind: 'contract', stage: 'create', primary: {...primary, statistic: 'p50'}};
+  assert.deepEqual(benchmark.gh51CandidateDecision({...plan, comparison: contract}, [run('r1'), run('r2')]).reasons, ['contract-comparison-not-supported']);
+});
