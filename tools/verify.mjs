@@ -96,7 +96,7 @@ run('Phase 2 benchmark evidence', process.execPath, ['--test', 'tests/phase2-ben
 if (spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }).stdout?.trim()) {
   record('GH-51 fixed pilot source check', 'SKIP', 'working tree is not clean; tests/gh-51-pilot-fixed.test.mjs skips its checks');
 }
-if (hasSdk || process.platform !== 'win32') run('GH-51 pilot block', process.execPath, ['--test', 'tests/gh-51-job-build.test.mjs', 'tests/gh-51-pilot-block.test.mjs', 'tests/gh-51-pilot-fixed.test.mjs'], 300000);
+if (hasSdk || process.platform !== 'win32') run('GH-51 pilot block', process.execPath, ['--test', 'tests/gh-51-job-build.test.mjs', 'tests/gh-51-pilot-block.test.mjs', 'tests/gh-51-pilot-fixed.test.mjs', 'tests/gh-51-formal.test.mjs'], 300000);
 else record('GH-51 pilot block', 'SKIP', `${sdkRequired} for the Windows job helper`);
 
 function verifyGodot() {
