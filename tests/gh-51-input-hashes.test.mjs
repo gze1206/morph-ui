@@ -18,8 +18,14 @@ test('GH-51 AC-12: declared input and build file hashes must match bytes', async
     await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: '../outside'}]), /path/i);
     await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: 'build\\output.bin'}]), /path/i);
     await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], sha256: 'bad'}]), /hash/i);
-    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: 'build'}]), /file/i);
-    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: 'missing.bin'}]), /file/i);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: 'build'}]), /not a regular file/i);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: 'missing.bin'}]), /ENOENT/i);
+    for (const path of ['/absolute', 'build//output.bin', 'build/./output.bin', 'build/a:stream', 'build/\0bad']) {
+      await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path}]), /path/i);
+    }
+    if (process.platform === 'win32') {
+      await assert.rejects(benchmark.verifyGh51FileHashes(root, [manifest[0], {...manifest[0], path: 'BUILD/OUTPUT.BIN'}]), /duplicate/i);
+    }
     await assert.rejects(benchmark.verifyGh51FileHashes(root, [manifest[0], manifest[0]]), /duplicate/i);
     await assert.rejects(benchmark.verifyGh51FileHashes(root, []), /manifest/i);
   } finally { rmSync(root, {recursive: true, force: true}); }
