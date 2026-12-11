@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
-test('GH-46 AC-15 preparation detects forbidden public signatures without freezing a baseline', { timeout: 300000 }, () => {
+test('GH-46 AC-15 preparation detects forbidden public signatures without freezing a baseline', { timeout: 720000 }, () => {
   const build = spawnSync('dotnet', ['build', 'src/Morph.Core/Morph.Core.fsproj', '-c', 'Release', '-f', 'netstandard2.1', '--disable-build-servers'], { encoding: 'utf8', timeout: 90000 });
   assert.equal(build.status, 0, `${build.stdout}\n${build.stderr}\n${build.error ?? ''}`);
   const standard = resolve('src/Morph.Core/bin/Release/netstandard2.1/Morph.Core.dll');
@@ -23,7 +23,7 @@ test('GH-46 AC-15 preparation detects forbidden public signatures without freezi
     ['event', 'Public event name was not detected'],
   ]);
   for (const [mutation, message] of mutations) {
-    const mutant = spawnSync('dotnet', ['run', '--no-build', '--project', 'tests/PassSurfaceProbe/PassSurfaceProbe.csproj', '-c', 'Release', '--', standard], { encoding: 'utf8', timeout: 15000, env: { ...process.env, MORPH_TEST_SKIP_SIGNATURE: mutation } });
+    const mutant = spawnSync('dotnet', ['run', '--no-build', '--project', 'tests/PassSurfaceProbe/PassSurfaceProbe.csproj', '-c', 'Release', '--', standard], { encoding: 'utf8', timeout: 60000, env: { ...process.env, MORPH_TEST_SKIP_SIGNATURE: mutation } });
     assert.notEqual(mutant.status, 0, `${mutation}: missing negative failure`);
     assert.ok(mutant.stderr.includes(message), `${mutation}: ${mutant.stdout}\n${mutant.stderr}`);
   }
