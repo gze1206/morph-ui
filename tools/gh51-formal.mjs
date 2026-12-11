@@ -2,12 +2,13 @@ import {lstat, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {gh51BlockOrder, gh51BlockProgress, verifyGh51Registration, verifyGh51Thresholds, writeGh51RawSamples} from './phase2-benchmark.mjs';
+import {gh51BlockOrder, gh51BlockProgress, gh51SideCostCap, verifyGh51Registration, verifyGh51Thresholds, writeGh51RawSamples} from './phase2-benchmark.mjs';
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 import {gh51JobRunnerPath, validateGh51Isolated} from './gh51-job-process.mjs';
 import {checkGh51Fixed, collectorMismatch, gh51CollectorEnvironment, recheckGh51Fixed} from './gh51-pilot.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh51-public.mjs';
+import {gh51WarmPilotRules} from './gh51-warm-pilot.mjs';
 import {compareWrapperGroups} from '../runtimes/threejs/gh51-wrapper-compare.js';
 
 // The mechanical validity rule a formal plan registers by name. An attempt is valid only if all of these hold; metric
@@ -21,6 +22,9 @@ import {compareWrapperGroups} from '../runtimes/threejs/gh51-wrapper-compare.js'
 // - every registered metric is a finite, non-negative number;
 // - after the groups, the isolation record and (with a fixed section) the source, inputs and external files are unchanged.
 export const gh51FormalValidityRule = 'gh51-formal-v1';
+// GH-51 AC-3: read-ms + parse-ms of a collector output, the MorphUI groups' input read and parse. The manual group has no
+// input and reports neither.
+export const gh51SideCostMetric = 'read-parse-ms';
 
 const expectedGroups = ['pass-off', 'pass-on', 'manual-optimized'];
 const runnerPath = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
@@ -72,6 +76,15 @@ export function verifyGh51FormalPlan(plan) {
       const metric = metrics.get(item.metric);
       if (!metric || metric.unit !== item.unit || metric.direction !== item.direction) throw new Error(`Formal comparison metric is not registered: ${item.metric}`);
     }
+    // GH-51 AC-3 AC-11: every comparison states its side cost. A MorphUI candidate reads input, so it registers a cap on
+    // the one side cost the summary can report, its input read and parse; the manual group reads none, so its side cost
+    // is not applicable. The cap is the registered rule (p50 within gh51WarmPilotRules.sideCostCapMs), so it cannot be
+    // set after seeing pilot or formal values. The cost is the first display's, so it is judged on the cold series in
+    // every judged series; the other metrics stay judged per series.
+    const cap = gh51SideCostCap(comparison);
+    if (!Object.hasOwn(comparison, 'sideCost') || (comparison.candidate === 'manual-optimized' ? cap !== null :
+        !cap || cap.metric !== gh51SideCostMetric || cap.unit !== 'ms' || cap.statistic !== 'p50' || cap.cap !== gh51WarmPilotRules.sideCostCapMs ||
+        cap.cache !== 'cold' || !plan.series.some(series => series.cache === 'cold'))) throw new Error('Invalid formal side cost cap');
   }
   // GH-51 AC-13: the pilot evidence the warm-ups and the p95 sample size were chosen from, and the reasoning for each.
   const rationale = plan.rationale;

@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {lstat, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {classifyGh51FormalAttempt, gh51FormalValidityRule, verifyGh51FormalPlan} from './gh51-formal.mjs';
+import {classifyGh51FormalAttempt, gh51FormalValidityRule, gh51SideCostMetric, verifyGh51FormalPlan} from './gh51-formal.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
-import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, readGh51RawSamples} from './phase2-benchmark.mjs';
+import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, gh51SideCostCap, percentiles, readGh51RawSamples} from './phase2-benchmark.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const exists = async path => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
@@ -13,6 +13,16 @@ const canonical = value => JSON.stringify(value, (key, item) => item && typeof i
   Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
 const validRef = ref => typeof ref === 'string' && ref.startsWith('docs/benchmarks/gh-51/') &&
   ref.split('/').every(part => part && part !== '.' && part !== '..' && /^[A-Za-z0-9._-]+$/.test(part));
+
+// GH-51 AC-3: a group's read-ms + parse-ms in one attempt's process records, or null when the collector did not report
+// both as finite non-negative numbers.
+function sideCostValue(evidence, group) {
+  const record = evidence.processRecords?.find(item => item?.group === group);
+  let metrics;
+  try { metrics = JSON.parse(Buffer.from(record.stdoutBase64, 'base64').toString('utf8')).metrics; } catch { return null; }
+  const [read, parse] = [metrics?.['read-ms'], metrics?.['parse-ms']];
+  return [read, parse].every(value => Number.isFinite(value) && value >= 0) ? read + parse : null;
+}
 
 function readPlan(planBytes) {
   if (!(planBytes instanceof Uint8Array)) throw new TypeError('Plan must be exact bytes');
@@ -112,9 +122,12 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
   const seriesRows = [];
   const comparisons = [];
   const header = {planId, runId};
+  // GH-51 AC-3: side-cost values per series and group, so a cap can be judged on the series it names.
+  const sideValuesBySeries = Object.fromEntries(plan.series.map(series => [series.cache, Object.fromEntries(plan.groups.map(group => [group, []]))]));
   for (const series of plan.series) {
     const validity = [];
     const samples = [];
+    const sideValues = sideValuesBySeries[series.cache];
     for (let attempt = 0; ; attempt++) {
       const name = `${series.cache}-${attempt}`;
       const output = join(runDir, name + '.jsonl'), processes = output + '.processes.json';
@@ -138,6 +151,9 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
       }
       validity.push(evidence.blockValid);
       samples.push(...raw.samples);
+      if (evidence.blockValid) {
+        for (const group of plan.groups) { const side = sideCostValue(evidence, group); if (side !== null) sideValues[group].push(side); }
+      }
       files.push({ref: `${runRef}/${name}.jsonl`, sha256: sha256(rawBytes)}, {ref: `${runRef}/${name}.jsonl.processes.json`, sha256: sha256(evidenceBytes)});
     }
     let status = 'not-started';
@@ -155,6 +171,13 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
         primary: summary(comparison.primary, comparison.primary.direction, comparison),
         guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)]))});
     }
+  }
+  // GH-51 AC-3: the registered side cost of the candidate over the valid attempts of the cap's series that report it
+  // (the cold series in a formal plan), the same for every row of the comparison.
+  for (const row of comparisons) {
+    const cap = gh51SideCostCap(row.criteria);
+    if (cap) row.sideCost = {planId, runId, scope: {...plan.target, cache: cap.cache}, group: cap.group, metric: gh51SideCostMetric, unit: 'ms',
+      stats: percentiles(sideValuesBySeries[cap.cache][cap.group])};
   }
   for (const [key, names] of notReady) problems.push(`valid attempts not ready for measurement: ${key} in ${names.join(', ')}`);
   return {planId, runId, start: run.start, end, usable: problems.length === 0, problems, series: seriesRows, files, comparisons};
@@ -202,9 +225,15 @@ export function decideGh51FormalCandidates({planBytes, summaries}) {
         const row = summary.comparisons?.find(item => item.series === series.cache && item.baseline === comparison.baseline && item.candidate === comparison.candidate);
         if (!row) throw new Error(`Run ${summary.runId} has no summary for ${series.cache} ${comparison.candidate}`);
         const evidence = (summary.files ?? []).filter(file => new RegExp(`/${series.cache}-\\d+\\.jsonl$`).test(file.ref)).map(({ref, sha256: hash}) => ({ref, sha256: hash}));
-        return {conformant, target: plan.decision.target, evidence, primary: row.primary, guards: row.guards};
+        return {conformant, target: plan.decision.target, evidence, primary: row.primary, guards: row.guards,
+          // A row without a cap must carry no side cost; handing it on lets the decision refuse it.
+          ...(gh51SideCostCap(comparison) ? {sideCost: row.sideCost ?? null} : Object.hasOwn(row, 'sideCost') ? {sideCost: row.sideCost} : {})};
       });
+      // The side cost is judged on the series its cap names, with that series' valid target and attempt bound.
+      const sideCache = gh51SideCostCap(comparison)?.cache;
+      const sideSeries = sideCache && sideCache !== series.cache ? plan.series.find(item => item.cache === sideCache) : null;
       const result = gh51CandidateDecision({planId, validTarget: series.validTarget, requiredRuns: plan.runs.count, comparison, groups: plan.groups,
+        ...(sideSeries ? {sideCostSeries: {cache: sideSeries.cache, validTarget: sideSeries.validTarget, maxAttempts: sideSeries.maxAttempts}} : {}),
         scope: {...plan.target, cache: series.cache, metric: comparison.primary.metric, unit: comparison.primary.unit},
         target: plan.decision.target, affectedTargets: plan.decision.affectedTargets}, runs);
       decisions.push({series: series.cache, baseline: comparison.baseline, candidate: comparison.candidate, decision: result.decision, reasons: result.reasons,

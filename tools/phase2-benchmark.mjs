@@ -139,6 +139,25 @@ export function verifyGh51Thresholds(comparison) {
     if (!Number.isFinite(guard.maxRegression) || guard.maxRegression < 0) throw new Error('Invalid max regression');
     if (!['p50', 'p95'].includes(guard.statistic)) throw new Error('Invalid guardrail statistic');
   }
+  // GH-51 AC-3 AC-11: an absolute cap on a side cost the candidate group pays (for MorphUI groups, input read and parse),
+  // judged on the candidate's own values, not on a paired difference, with how the cap was set (`method`). The cap may
+  // name the cache series whose values it is judged on (`cache`); without it, the judged series' own values are used. A
+  // comparison whose candidate has no such cost states that instead: {status: 'not-applicable', reason}.
+  if (Object.hasOwn(comparison, 'sideCost')) {
+    const cap = comparison.sideCost;
+    const keys = cap && typeof cap === 'object' ? Object.keys(cap) : [];
+    const notApplicable = cap?.status === 'not-applicable' && keys.every(key => ['status', 'reason'].includes(key)) && nonempty(cap.reason);
+    if (!notApplicable && (!cap || typeof cap !== 'object' || keys.some(key => !['metric', 'unit', 'group', 'statistic', 'cap', 'method', 'cache'].includes(key)) ||
+        !nonempty(cap.metric) || !nonempty(cap.unit) || names.has(cap.metric) || cap.group !== comparison.candidate ||
+        !['p50', 'p95'].includes(cap.statistic) || !Number.isFinite(cap.cap) || cap.cap < 0 || !nonempty(cap.method) ||
+        (Object.hasOwn(cap, 'cache') && !nonempty(cap.cache)))) throw new Error('Invalid side cost cap');
+  }
+}
+
+// The registered side-cost cap of a comparison, or null when there is none or it is stated as not applicable.
+export function gh51SideCostCap(comparison) {
+  const cap = comparison?.sideCost;
+  return cap && cap.status !== 'not-applicable' ? cap : null;
 }
 
 // Summarizes one caller-supplied run and scope; registration and run provenance are separate checks.
@@ -211,6 +230,16 @@ export function gh51CandidateDecision(plan, runs) {
       plan.affectedTargets.some(target => !validTarget(target))) throw new Error('Invalid decision target');
   const targetKeys = plan.affectedTargets.map(targetKey);
   if (new Set(targetKeys).size !== targetKeys.length || !targetKeys.includes(targetKey(plan.target))) throw new Error('Invalid affected targets');
+  // GH-51 AC-18: a side-cost cap that names another series is judged against that series' valid target and attempt bound,
+  // which the plan supplies as sideCostSeries ({cache, validTarget, maxAttempts}); no other plan carries one.
+  const sideCap = gh51SideCostCap(comparison);
+  const sideCache = sideCap?.cache ?? plan.scope.cache;
+  const sideSeries = sideCache !== plan.scope.cache ? plan.sideCostSeries : null;
+  if (sideCache !== plan.scope.cache ? !sideSeries || Object.keys(sideSeries).some(key => !['cache', 'validTarget', 'maxAttempts'].includes(key)) ||
+      sideSeries.cache !== sideCache || !Number.isSafeInteger(sideSeries.validTarget) || sideSeries.validTarget < 1 ||
+      !Number.isSafeInteger(sideSeries.maxAttempts) || sideSeries.maxAttempts < sideSeries.validTarget : Object.hasOwn(plan, 'sideCostSeries')) {
+    throw new Error('Invalid side cost series');
+  }
   const evidence = [];
   const evidenceRefs = new Set();
   const evidenceHashes = new Map();
@@ -258,6 +287,8 @@ export function gh51CandidateDecision(plan, runs) {
   let primaryRegression = false;
   let regression = false;
   let conformanceFailure = false;
+  let sideCostExceeded = false;
+  let sideCostUnmeasured = false;
   function checkSummary(summary, runId, metric, unit, direction) {
     if (!summary || summary.planId !== plan.planId || summary.runId !== runId || summary.baseline !== comparison.baseline ||
         summary.candidate !== comparison.candidate || summary.direction !== direction ||
@@ -291,12 +322,36 @@ export function gh51CandidateDecision(plan, runs) {
       if (guardN < plan.validTarget) incomplete = true;
       else if (summary.difference[guard.statistic] > guard.maxRegression) regression = true;
     }
+    // GH-51 AC-3 AC-18: a run over the side-cost cap rejects; a run without the measurement, or with fewer values than the
+    // valid target, defers.
+    // The summary must name the plan, the run and the scope (engine, workload, stage, and the cap's series), and cannot
+    // count more values than that series' attempts.
+    const cap = gh51SideCostCap(comparison);
+    if (!cap) {
+      if (Object.hasOwn(run, 'sideCost')) throw new Error('Side cost measured without a registered cap');
+    } else if (!run.sideCost) sideCostUnmeasured = true;
+    else {
+      const side = run.sideCost;
+      const stats = side.stats;
+      const scopeFields = ['engine', 'workload', 'stage', 'cache'];
+      if (side.planId !== plan.planId || side.runId !== runId || !side.scope || Object.keys(side.scope).length !== scopeFields.length ||
+          scopeFields.some(field => side.scope[field] !== (field === 'cache' ? sideCache : plan.scope[field])) ||
+          side.group !== cap.group || side.metric !== cap.metric || side.unit !== cap.unit ||
+          !stats || !Number.isSafeInteger(stats.n) || stats.n < 0 || stats.n > (sideSeries ? sideSeries.maxAttempts : run.primary.attempts) ||
+          (stats.n === 0 ? stats.p50 !== null || stats.p95 !== null : !Number.isFinite(stats.p50) || !Number.isFinite(stats.p95) || stats.p50 > stats.p95)) {
+        throw new Error('Invalid side cost summary');
+      }
+      if (stats.n < (sideSeries ? sideSeries.validTarget : plan.validTarget)) sideCostUnmeasured = true;
+      else if (stats[cap.statistic] > cap.cap) sideCostExceeded = true;
+    }
   }
-  if (conformanceFailure || primaryRegression || regression) return result('reject', [
+  if (conformanceFailure || primaryRegression || regression || sideCostExceeded) return result('reject', [
     ...(conformanceFailure ? ['conformance-failed'] : []), ...(primaryRegression ? ['primary-regression'] : []), ...(regression ? ['guardrail-exceeded'] : []),
+    ...(sideCostExceeded ? ['side-cost-exceeded'] : []),
   ]);
-  if (incomplete || insufficientGain) return result('defer', [
+  if (incomplete || insufficientGain || sideCostUnmeasured) return result('defer', [
     ...(incomplete ? ['insufficient-evidence'] : []), ...(insufficientGain ? ['gain-below-threshold'] : []),
+    ...(sideCostUnmeasured ? ['side-cost-unmeasured'] : []),
   ]);
   return result('adopt', ['thresholds-met']);
 }
