@@ -13,7 +13,9 @@ import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh
 //
 // - primary, guards: the candidate primary metric and the guardrails with the statistic each is judged by.
 // - validTarget: the formal valid-attempt target the noise boundary is sized for.
-// - floorMs: the smallest boundary, twice the timer step the earlier pilot's collectors reported (about 0.005 ms).
+// - floorMs: the smallest boundary, two steps of the performance.now() clock of the collector page. The page is cross-origin
+//   isolated, where High Resolution Time coarsens the clock to 5 µs (Edge 158 measured 0.005 ms,
+//   docs/benchmarks/gh-51/timer-step-2026-12-12.json).
 // - noise: 2 x 1.2533 x robust SD / sqrt(validTarget), the half-width of an approximate 95 % interval of the p50 of
 //   validTarget paired differences; robust SD is 1.4826 x the median absolute deviation of the pilot's differences.
 // - gainShare (policy): the minimum gain is at least this share of the baseline p50.
@@ -21,14 +23,17 @@ import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh
 // - warm-up: the first iteration from 1, before the tail, from which every group's p50 of every judged metric stays within
 //   max(floorMs, warmupShare x tail p50) of the tail p50; the tail is the last tailIterations iterations (iteration 0
 //   excluded). The tail must not drift: the p50 of its second half may differ from the p50 of its first half by at most
-//   trendShare x that tolerance. warmupShare and trendShare are policy values.
+//   max(trendFloorMs, trendShare x that tolerance). warmupShare and trendShare are policy values. trendFloorMs is two
+//   clock steps, as floorMs: a p50 of quantized durations can move by one step, so a difference of two such p50s by two.
+//   It was added on 2026-12-12 after the pilot pilot-20261212w found no candidate; a plan registered before (its rules
+//   have no trendFloorMs) keeps the limit trendShare x tolerance it registered.
 // - sideCostCapMs: MorphUI input read and parse (p50) must fit in one 60 Hz frame.
 // - attempts: maxAttempts is the larger of maxAttemptsFloor and validTarget x attemptMargin / (1 - unusable rate);
 //   with half or more of the planned blocks unusable no limit is proposed. attemptMargin is a policy value.
 export const gh51WarmPilotRules = Object.freeze({
   primary: 'frame-ms',
   guards: Object.freeze([Object.freeze({metric: 'prepare-ms', statistic: 'p50'}), Object.freeze({metric: 'first-draw-ms', statistic: 'p95'})]),
-  validTarget: 30, floorMs: 0.01, gainShare: 0.05, guardShare: 0.10, warmupShare: 0.05, trendShare: 0.25, tailIterations: 10,
+  validTarget: 30, floorMs: 0.01, gainShare: 0.05, guardShare: 0.10, warmupShare: 0.05, trendShare: 0.25, trendFloorMs: 0.01, tailIterations: 10,
   sideCostCapMs: 16.7, maxAttemptsFloor: 48, attemptMargin: 1.25,
 });
 // The rules as they appear in a plan.
@@ -107,7 +112,8 @@ export function summarizeGh51WarmPilot({plan, blocks}) {
     const p50 = pooled(group, metric, tailStart, warmup + 1);
     const tolerance = Math.max(rules.floorMs, rules.warmupShare * Math.abs(p50));
     const drift = tailLength < 2 ? 0 : Math.abs(pooled(group, metric, half, warmup + 1) - pooled(group, metric, tailStart, half));
-    return [metric, {p50, tolerance, drift, steady: drift <= rules.trendShare * tolerance}];
+    const limit = Math.max(rules.trendFloorMs ?? 0, rules.trendShare * tolerance);
+    return [metric, {p50, tolerance, drift, limit, steady: drift <= limit}];
   }))]));
   const converged = groups.every(group => judged.every(metric => tail[group][metric].steady));
   let warmupCandidate = null;
