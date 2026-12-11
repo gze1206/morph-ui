@@ -189,7 +189,8 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
   const planId = createHash('sha256').update(planBytes).digest('hex');
   const runFile = join(outputDir, 'run.json');
   let run;
-  if (await exists(runFile)) {
+  const runExisted = await exists(runFile);
+  if (runExisted) {
     run = await readJson(runFile);
     if (run.runId !== runId) throw new Error('Output directory belongs to another run');
     if (run.start?.planId !== planId) throw new Error('Output directory belongs to another plan');
@@ -213,10 +214,20 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
   const lockFile = join(outputDir, 'run.lock');
   try { await writeFile(lockFile, JSON.stringify({pid: process.pid, startedAt: now()}) + '\n', {flag: 'wx'}); }
   catch (error) {
-    if (error.code === 'EEXIST') throw new Error('Output directory is locked by another invocation (run.lock); remove the lock only after that process has ended');
-    throw error;
+    if (error.code !== 'EEXIST') throw error;
+    let holder = null;
+    try { holder = JSON.parse(await readFile(lockFile, 'utf8')); } catch {}
+    let state = 'unknown';
+    if (Number.isSafeInteger(holder?.pid) && holder.pid > 0) {
+      try { process.kill(holder.pid, 0); state = 'a process with that PID is running on this host'; }
+      catch (probe) { state = probe.code === 'EPERM' ? 'a process with that PID is running on this host' : 'no process with that PID runs on this host'; }
+    }
+    throw new Error(`Output directory is locked by another invocation (run.lock, PID ${holder?.pid ?? 'unknown'}, started ${holder?.startedAt ?? 'unknown'}; ${state}). ` +
+      'Remove the lock only after confirming that invocation has ended');
   }
   try {
+    // Another invocation may have started the run between the first read and the lock; its start is the run's start.
+    if (!runExisted && await exists(runFile)) throw new Error('run.json appeared while this invocation started; call it again');
     if (!await exists(runFile)) {
       await write(runFile, JSON.stringify({...run, registration: registration ? {authenticated: true, ...registration} : {authenticated: false}, fixed, node: node.record,
         publicCheck: publicCheck ? {applied: true} : {applied: false}}) + '\n');
@@ -245,6 +256,11 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
           try { header = JSON.parse((await readFile(output, 'utf8')).split('\n', 1)[0]); } catch { throw new Error(`Attempt evidence ${name} has no readable samples`); }
           if (header?.planId !== planId || header.runId !== runId) throw new Error(`Attempt samples ${name} belong to another run; evidence refused`);
           validity.push(evidence.blockValid);
+          // The evidence names the stop, so a stop file lost before it was written is written again.
+          if (typeof evidence.stop === 'string' && !stopped) {
+            stopped = {reason: evidence.stop, series: series.cache, attempt, timestamp: now(), restoredFromEvidence: true};
+            await write(stopFile, JSON.stringify(stopped) + '\n');
+          }
           continue;
         }
         if (gh51BlockProgress(series, validity) !== 'continue' || stopped) break;
@@ -267,7 +283,7 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
           started++;
           result = await runAttempt(plan, series, attempt, context, isolation);
         }
-        const text = result => JSON.stringify({...result.evidence, publicCheck: publicCheck ? {applied: true, findings: 0} : {applied: false}}) + '\n';
+        const text = result => JSON.stringify({...result.evidence, stop: result.stop ?? null, publicCheck: publicCheck ? {applied: true, findings: 0} : {applied: false}}) + '\n';
         if (publicCheck) {
           const findings = [...gh51PublicFindings(text(result), privacy), ...gh51PublicFindings(JSON.stringify(result.samples), privacy)];
           if (findings.length) result = withheldAttempt(plan, series, attempt, findings, now);
