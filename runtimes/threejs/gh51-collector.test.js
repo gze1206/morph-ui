@@ -7,6 +7,7 @@ test('collector records inventory, HUD replay and replacement operations', async
   const calls = [];
   const makeHost = initial => ({
     prepare(doc) { calls.push(['prepare', doc.id, initial]); },
+    async waitForAssets() { await Promise.resolve(); calls.push(['assets-settled']); return {pending: 0, failures: 0}; },
     draw() { calls.push(['draw']); },
     counts() { return {nodes: 4, draws: 2}; },
     update(patch) { calls.push(['update', patch.hp]); },
@@ -27,4 +28,5 @@ test('collector records inventory, HUD replay and replacement operations', async
   assert.equal(report.at(-2).accepted, true);
   assert.equal(calls.filter(x => x[0] === 'dispose').length, 4);
   assert.deepEqual(calls.filter(x => x[0] === 'update').map(x => x[1]), [75, 30]);
+  for (const [index, call] of calls.entries()) if (call[0] === 'draw') assert.equal(calls[index - 1][0], 'assets-settled');
 });
