@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {execFileSync, spawn} from 'node:child_process';
 import {createReadStream, lstatSync, readFileSync} from 'node:fs';
+import {writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -205,6 +206,42 @@ export async function runGh51ProbeBlock(groups, blockIndex, commands, options) {
   const records = [];
   for (const spec of specs) records.push(await run(spec));
   return records;
+}
+
+// Writes provided records once; it does not collect measurements or prove registration.
+export async function writeGh51RawSamples(output, header, samples) {
+  const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+  if (!header || !/^[0-9a-f]{64}$/.test(header.planId ?? '') || !nonempty(header.runId) ||
+      Object.keys(header).some(key => !['planId', 'runId'].includes(key))) throw new Error('Invalid raw header');
+  if (!Array.isArray(samples) || !samples.length) throw new Error('Invalid raw samples');
+  const fields = ['engine', 'workload', 'stage', 'group', 'block', 'position', 'order', 'cache', 'metric', 'unit', 'status', 'value', 'reason'];
+  const lines = [JSON.stringify({type: 'header', planId: header.planId, runId: header.runId})];
+  let size = Buffer.byteLength(lines[0], 'utf8') + 1;
+  for (const sample of samples) {
+    if (!sample || Object.keys(sample).some(key => !fields.includes(key))) throw new Error('Invalid sample fields');
+    for (const field of ['engine', 'workload', 'stage', 'group', 'metric', 'unit']) {
+      if (!nonempty(sample[field])) throw new Error('Invalid sample field: ' + field);
+    }
+    if (!Number.isSafeInteger(sample.block) || sample.block < 0 || !Number.isSafeInteger(sample.position) ||
+        !Array.isArray(sample.order) || ![2, 3].includes(sample.order.length) ||
+        sample.order.some(group => !nonempty(group)) || new Set(sample.order).size !== sample.order.length ||
+        sample.position < 0 || sample.position >= sample.order.length || sample.order[sample.position] !== sample.group) throw new Error('Invalid sample order');
+    if (!['cold', 'warm'].includes(sample.cache)) throw new Error('Invalid sample cache');
+    if (!['ok', 'failed', 'missing', 'excluded', 'not-applicable'].includes(sample.status)) throw new Error('Invalid sample status');
+    if (sample.status === 'ok') {
+      if (!Number.isFinite(sample.value)) throw new Error('Invalid sample value');
+      if (Object.hasOwn(sample, 'reason')) throw new Error('Invalid sample reason');
+    } else {
+      if (!nonempty(sample.reason)) throw new Error('Invalid sample reason');
+      if (sample.value !== null && !(sample.status === 'excluded' && Number.isFinite(sample.value))) throw new Error('Invalid sample value');
+    }
+    const line = JSON.stringify({type: 'sample', ...sample});
+    size += Buffer.byteLength(line, 'utf8') + 1;
+    if (size > 16 * 1024 * 1024) throw new Error('Raw sample file exceeds size limit');
+    lines.push(line);
+  }
+  const bytes = Buffer.from(lines.join('\n') + '\n', 'utf8');
+  await writeFile(output, bytes, {flag: 'wx'});
 }
 
 export function verifyEvidence(planBytes, freeze, run) {
