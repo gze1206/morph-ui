@@ -9,7 +9,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // A block's process evidence decides whether its samples can be used at all: every process finished, the isolation
 // helper, source, inputs and external files did not change, and the registration was authenticated.
-function blockProblems(evidence) {
+export function gh51BlockProblems(evidence) {
   const problems = [];
   if (evidence.processesComplete !== true) problems.push('processesComplete is false');
   if (evidence.isolationAfter !== 'unchanged') problems.push(`isolation ${evidence.isolationAfter ?? 'not rechecked'}`);
@@ -24,7 +24,7 @@ function blockProblems(evidence) {
   return problems;
 }
 
-async function readEvidence(file, {planId, runId}) {
+export async function readGh51BlockEvidence(file, {planId, runId}) {
   const entry = file.processes;
   if (typeof entry?.path !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256 ?? '')) throw new Error('Missing process evidence for ' + file.path);
   const bytes = await readFile(entry.path);
@@ -64,9 +64,9 @@ export async function summarizeGh51Run({planBytes, runId, files}) {
   const blocks = [];
   for (const file of files) {
     const raw = await readGh51RawSamples(file.path, {sha256: file.sha256, planId, runId});
-    const evidence = await readEvidence(file, {planId, runId});
+    const evidence = await readGh51BlockEvidence(file, {planId, runId});
     if (raw.samples.some(sample => sample.block !== evidence.blockIndex)) throw new Error('Process evidence names another block: ' + file.processes.path);
-    const reasons = blockProblems(evidence);
+    const reasons = gh51BlockProblems(evidence);
     blocks.push({block: evidence.blockIndex, path: file.path, usable: reasons.length === 0, reasons});
     samples.push(...raw.samples.map(sample => reasons.length
       ? {...sample, status: 'excluded', reason: `block evidence: ${reasons.join('; ')}`, value: Number.isFinite(sample.value) ? sample.value : null}

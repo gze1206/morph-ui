@@ -149,6 +149,14 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 5. `TEMP`·`TMP`를 `C:\gh51\tmp`로, PATH 맨 앞을 `C:\gh51\dotnet`으로 둔 셸의 `C:\gh51\src`에서 블록 0~5를 차례로 `node tools/run-gh51-pilot.mjs <계획> <freeze.json> pilot-<id> <블록> C:\gh51\out\<run-id>\block-<블록>.jsonl`로 실행한다. 블록마다 군을 시작하기 전에 등록을 인증하고, 소스·입력·외부 파일·환경을 확인한다.
 6. `tools/summarize-gh51-run.mjs`로 요약한다. 블록 파일·프로세스 증거·요약을 `tools/check-gh51-public.mjs`로 검사한 뒤 같은 PR에 증거로 커밋한다. 검사에 걸리면 커밋하지 않는다.
 
+## 예열 예비 실행
+
+예열 예비 실행은 같은 절차에 세 가지가 다르다. 산정 규칙과 설계 근거는 [예열 예비 실행과 판정 값 후보 산정 규칙](warm-pilot-candidates.md)에 있다.
+
+- 2단계에서 생성기에 `--warmup <n> --attempts <k>`를 함께 준다. 계획은 `cache: "warm"`, `warmup`과 요약 규칙(`rules`)을 담고, 군마다 명령 인자 끝에 작업량(`wrappers`)과 예열 횟수가 붙는다. 둘 중 하나만 주면 생성기가 거부한다. 블록 실행기는 warm 계획에서 예열 횟수가 1~1000이고 명령이 그 값을 담는지 확인하며, cold 계획에 예열 횟수가 있으면 거부한다.
+- 5단계의 블록은 0부터 `k − 1`까지다. 수집기는 같은 페이지에서 예열을 n번 한 뒤 다음 측정을 기록하고, 예열마다 지표를 `warmupTrace`에 남긴다. 표본의 `cache`는 `warm`이다.
+- 6단계에서 `node tools/summarize-gh51-warm-pilot.mjs <계획> <run-id> <manifest.json>`으로 예열 횟수 후보, 그 반복의 잡음 경계·최소 이득·회귀 상한·p95 민감도·부수 비용, 비교용 cold 계열(반복 0)과 마지막 반복의 같은 값, 최대 시도 후보를 낸다. manifest는 `summarize-gh51-run.mjs`와 같은 형식이다. 도구는 두 파일의 해시, 증거의 계획·실행·블록, 계획의 모든 블록을 대조한다. 계획의 `rules`가 코드의 규칙과 다르거나, 작업 트리가 깨끗하지 않거나, 요약 코드가 계획의 소스 커밋과 다르면 거부한다. 그래서 요약은 `C:\gh51\src` 같은 깨끗한 checkout에서 돌린다. 출력에 비공개 경로가 있으면 출력하지 않는다. 쓸 수 있는 블록의 조건은 [산정 규칙 문서](warm-pilot-candidates.md)에 있다.
+
 ## 정식 실행기
 
 `runGh51FormalRun`(`tools/gh51-formal.mjs`)은 등록된 정식 계획(`kind: "formal"`)으로 한 번의 독립 실행을 하거나 이어 간다. CLI는 `tools/run-gh51-formal.mjs <계획> <freeze.json> formal-<id> <출력 디렉터리> [지금 시작할 시도 수]`다. 예비 실행과 같은 고정 절, 등록 인증, 허용 목록 환경, 공개 경로 검사, Windows Job 격리를 쓴다. CLI는 고정 절을 요구하고 공개 경로 검사를 켠다. 노드 옵션이 있거나, 임시 디렉터리가 사용자 홈 안이면 시작하지 않는다(Windows는 `TEMP`·`TMP`가 있어야 하고, 그 밖에서는 `TMPDIR`이 있으면 검사한다).
