@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
+import {gh51CrossGroupWrapperItems as crossGroup, passingWrapperRecord} from '../../tests/gh-51-wrapper-record.mjs';
 
 // GH-51 AC-3 AC-4 AC-9: compare three separately collected observations without claiming unverified semantics.
 test('wrapper comparison rejects differences and defers unchecked semantics', () => {
@@ -10,13 +11,13 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
     frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
     metrics: group === 'manual-optimized' ? {} : {'read-ms': 1, 'parse-ms': 1},
     notApplicable: group === 'manual-optimized' ? {'read-ms': 'no input', 'parse-ms': 'no input'} : {},
-    logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}]}, unverified: ['logical-node-identity', 'focus', 'asset-fallback', 'non-drawn-wrapper-identity']});
+    logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}]}, unverified: ['logical-node-identity', 'focus', 'asset-fallback', ...crossGroup]});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
   assert.equal(compareWrapperGroups(groups).status, 'defer');
   assert.equal(compareWrapperGroups(groups).checks.frame, true);
   assert.equal(compareWrapperGroups(groups).checks.events, true);
   assert.equal(compareWrapperGroups(groups).checks.provenance, true);
-  assert.deepEqual(compareWrapperGroups(groups).unverified, ['asset-fallback', 'focus', 'logical-node-identity', 'non-drawn-wrapper-identity']);
+  assert.deepEqual(compareWrapperGroups(groups).unverified, ['asset-fallback', 'focus', 'logical-node-identity', ...crossGroup].sort());
   groups[2].frameSha256 = 'b'.repeat(64);
   assert.equal(compareWrapperGroups(groups).status, 'fail');
   groups[2].frameSha256 = groups[0].frameSha256;
@@ -86,46 +87,52 @@ test('GH-51 AC-3: MorphUI groups report input read and parse; the manual group e
   assert.equal(compareWrapperGroups(groups).status, 'fail');
 });
 
-// GH-51 AC-6 AC-9: wrapper lookup (pass-off against pass-on), focus and asset applicability are each either checked or
-// left unverified. The manual group's missing wrapper lookup is a recorded feature difference.
-test('GH-51 AC-9: wrapper lookup, focus and assets are checked when recorded and deferred otherwise', () => {
-  const wrapper = visible => [{id: 'example', parent: null, order: 0, rect: [3, 4, 33, 34], clip: null, visible, opacity: 0}];
-  const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
-    fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
-    flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
-    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
-    metrics: group === 'manual-optimized' ? {} : {'read-ms': 1, 'parse-ms': 1},
-    notApplicable: group === 'manual-optimized' ? {'read-ms': 'no input', 'parse-ms': 'no input', 'asset-fallback': 'no assets'} : {'asset-fallback': 'no assets'},
-    assets: {references: []},
-    logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}],
-      wrappers: group === 'manual-optimized' ? null : {initial: wrapper(true), hidden: wrapper(false)}},
-    featureDifferences: group === 'manual-optimized' ? ['non-drawn-wrapper-lookup'] : [],
-    focus: {forward: 'gh51-after', backward: 'gh51-before', canvasAttached: true},
-    unverified: []});
-  const groups = () => ['pass-off', 'pass-on', 'manual-optimized'].map(record);
-  const all = groups();
-  assert.deepEqual([all].map(x => compareWrapperGroups(x)).map(x => [x.checks.wrappers, x.checks.focus, x.checks.assets, x.status]), [[true, true, true, 'pass']]);
+// GH-51 AC-6 AC-9 AC-16: the wrapper identity, sibling order, geometry and clip are confirmed only by comparing pass-off with
+// pass-on. Each collector lists them as unverified; the comparison clears them only when its wrapper check passes.
+// Host focus pass-through, focus applicability and assets are each checked when recorded; an item no group recorded is
+// null (not checked), never true.
+test('GH-51 AC-9: the comparison clears the cross-group wrapper items only when it checks them', () => {
+  const groups = () => ['pass-off', 'pass-on', 'manual-optimized'].map(passingWrapperRecord);
+  const passed = compareWrapperGroups(groups());
+  assert.deepEqual([passed.checks.wrappers, passed.checks.focus, passed.checks.hostFocus, passed.checks.assets, passed.status], [true, true, true, true, 'pass']);
+  assert.deepEqual(passed.unverified, []);
   const cases = [
     x => { x[1].logical.wrappers.initial[0].rect = [3, 4, 34, 34]; },
     x => { x[1].logical.wrappers.hidden = x[1].logical.wrappers.initial; x[0].logical.wrappers.hidden = x[0].logical.wrappers.initial; },
     x => { x[2].featureDifferences = []; },
-    x => { x[2].logical.wrappers = x[0].logical.wrappers; x[2].featureDifferences = []; delete x[2].logical.wrappers; },
-    x => { x[0].focus.forward = 'gh51-canvas'; },
-    x => { x[2].focus = {...x[2].focus, canvasAttached: false}; },
+    x => { x[2].featureDifferences = [{feature: 'non-drawn-wrapper-lookup', status: 'failed'}]; },
+    x => { x[2].featureDifferences = ['non-drawn-wrapper-lookup']; },
+    x => { x[0].featureDifferences = [{feature: 'non-drawn-wrapper-lookup', status: 'unsupported'}]; },
+    x => { x[2].logical.wrappers = x[0].logical.wrappers; },
+    x => { x[0].hostFocus.forward = 'gh51-canvas-slot'; },
+    x => { x[1].hostFocus.backward = 'gh51-after'; },
+    x => { x[2].hostFocus = {...x[2].hostFocus, canvasAttached: false}; },
+    x => { x[0].hostFocus = {error: 'probe-failed'}; },
+    x => { delete x[1].hostFocus; },
+    x => { delete x[1].notApplicable.focus; },
     x => { x[1].assets.references = ['games/assets/ui/gold.png']; },
     x => { delete x[1].notApplicable['asset-fallback']; },
   ];
   for (const [index, change] of cases.entries()) {
     const changed = groups();
     change(changed);
-    assert.equal(compareWrapperGroups(changed).status, 'fail', String(index));
+    const result = compareWrapperGroups(changed);
+    assert.equal(result.status, 'fail', String(index));
   }
-  // Not recorded at all: each item must be listed as unverified, and the comparison defers.
-  const bare = groups().map(x => { const {focus, assets, featureDifferences, ...rest} = x;
-    return {...rest, logical: {initial: x.logical.initial, hidden: x.logical.hidden}, notApplicable: Object.fromEntries(Object.entries(x.notApplicable).filter(([k]) => k !== 'asset-fallback'))}; });
+  // A failed wrapper check leaves the wrapper items unverified.
+  const moved = groups();
+  moved[1].logical.wrappers.initial[0].rect = [3, 4, 34, 34];
+  assert.deepEqual(compareWrapperGroups(moved).unverified, crossGroup.toSorted());
+  // Nothing recorded: every item must be listed as unverified, its check is null, and the comparison defers.
+  const bare = groups().map(x => { const {assets, featureDifferences, hostFocus, ...rest} = x;
+    return {...rest, logical: {initial: x.logical.initial, hidden: x.logical.hidden},
+      notApplicable: Object.fromEntries(Object.entries(x.notApplicable).filter(([k]) => k !== 'asset-fallback' && k !== 'focus'))}; });
   assert.equal(compareWrapperGroups(bare).status, 'fail');
-  for (const x of bare) x.unverified = ['asset-fallback', 'focus', 'non-drawn-wrapper-identity'];
+  for (const x of bare) x.unverified = [...crossGroup, 'asset-fallback', 'focus'];
   const deferred = compareWrapperGroups(bare);
-  assert.equal(deferred.status, 'defer');
-  assert.deepEqual(deferred.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-identity']);
+  assert.deepEqual([deferred.checks.wrappers, deferred.checks.focus, deferred.checks.hostFocus, deferred.checks.assets, deferred.status], [null, null, null, null, 'defer']);
+  assert.deepEqual(deferred.unverified, [...crossGroup, 'asset-fallback', 'focus'].sort());
+  // Without the runner's probe the host focus is not checked, and the comparison defers.
+  const unprobed = groups().map(({hostFocus, ...rest}) => rest);
+  assert.deepEqual([compareWrapperGroups(unprobed).checks.hostFocus, compareWrapperGroups(unprobed).status], [null, 'defer']);
 });

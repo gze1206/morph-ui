@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs';
 import {buildUil} from './builder.js';
 import {Group} from './vendor/three.module.min.js';
 import {buildManualWrappers} from './benchmark-manual.js';
-import {assetReferences, logicalSnapshot, wrapperSnapshot} from './gh51-wrapper-logical.js';
+import {assetReferences, logicalSnapshot, wrapperCollectorStatus, wrapperSnapshot} from './gh51-wrapper-logical.js';
+import {gh51CrossGroupWrapperItems as crossGroup} from '../../tests/gh-51-wrapper-record.mjs';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
 
 // Button labels draw through a 2D canvas; a stub keeps the builder runnable without a browser.
@@ -123,4 +124,24 @@ test('GH-51 AC-9: the wrapper fixture references no assets; the HUD fixture does
   assert.deepEqual(assetReferences(doc()), []);
   const hud = JSON.parse(readFileSync(new URL('../../tests/fixtures/uil-v1/hud.json', import.meta.url), 'utf8'));
   assert.ok(assetReferences(hud).length > 0);
+  // A binding that names an image is a reference too.
+  assert.deepEqual(assetReferences({root: {id: 'r', children: [{id: 'r/icon', bind: {image: 'icon'}}]}}), ['bind:icon']);
+});
+
+// GH-51 AC-6 AC-9 AC-16: one collector cannot confirm what only a comparison between groups shows, so it lists the wrapper
+// items as unverified and is not ready on its own. Focus is not on the measured path (the collector installs the tree into
+// the scene directly, without mountUil input and focus wiring). The manual group records its missing lookup as unsupported.
+test('GH-51 AC-16: a wrapper collector alone leaves the cross-group items unverified and is not ready', () => {
+  for (const group of ['pass-off', 'pass-on', 'manual-optimized']) {
+    const status = wrapperCollectorStatus(group, []);
+    assert.deepEqual(status.unverified, crossGroup, group);
+    assert.equal(status.measurementReady, false, group);
+    assert.equal(typeof status.notApplicable.focus, 'string', group);
+    assert.equal(typeof status.notApplicable['asset-fallback'], 'string', group);
+    assert.deepEqual(status.featureDifferences, group === 'manual-optimized' ? [{feature: 'non-drawn-wrapper-lookup', status: 'unsupported'}] : [], group);
+  }
+  const withImage = wrapperCollectorStatus('pass-off', ['bind:icon']);
+  assert.deepEqual(withImage.unverified, [...crossGroup, 'asset-fallback']);
+  assert.equal(withImage.notApplicable['asset-fallback'], undefined);
+  assert.throws(() => wrapperCollectorStatus('other', []), /group/);
 });
