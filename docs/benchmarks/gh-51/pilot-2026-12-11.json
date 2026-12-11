@@ -1,0 +1,256 @@
+{
+  "kind": "pilot",
+  "cache": "cold",
+  "target": {
+    "engine": "threejs",
+    "workload": "wrappers",
+    "stage": "display"
+  },
+  "groups": [
+    "pass-off",
+    "pass-on",
+    "manual-optimized"
+  ],
+  "commands": {
+    "pass-off": {
+      "file": "C:\\gh51\\node\\node.exe",
+      "args": [
+        "runtimes/threejs/gh51-browser-runner.mjs",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\gh51\\playwright-core\\index.mjs",
+        "-",
+        "pass-off"
+      ]
+    },
+    "pass-on": {
+      "file": "C:\\gh51\\node\\node.exe",
+      "args": [
+        "runtimes/threejs/gh51-browser-runner.mjs",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\gh51\\playwright-core\\index.mjs",
+        "-",
+        "pass-on"
+      ]
+    },
+    "manual-optimized": {
+      "file": "C:\\gh51\\node\\node.exe",
+      "args": [
+        "runtimes/threejs/gh51-browser-runner.mjs",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\gh51\\playwright-core\\index.mjs",
+        "-",
+        "manual-optimized"
+      ]
+    }
+  },
+  "metrics": [
+    {
+      "name": "prepare-ms",
+      "unit": "ms",
+      "direction": "lower-is-better"
+    },
+    {
+      "name": "first-draw-ms",
+      "unit": "ms",
+      "direction": "lower-is-better"
+    },
+    {
+      "name": "frame-ms",
+      "unit": "ms",
+      "direction": "lower-is-better"
+    }
+  ],
+  "timeoutMs": 60000,
+  "summary": {
+    "attempts": 6,
+    "comparisons": [
+      {
+        "baseline": "pass-off",
+        "candidate": "pass-on"
+      },
+      {
+        "baseline": "pass-off",
+        "candidate": "manual-optimized"
+      }
+    ]
+  },
+  "fixed": {
+    "source": {
+      "commit": "9d10c20e64f9c84ce2ba9a6b12f1618dcf39b7ec"
+    },
+    "inputs": [
+      {
+        "path": "tests/fixtures/phase2/wrappers.json",
+        "sha256": "ee88b8eba7706068aafc9ea99182f4b54cbabe9008b4d22ff17b12f95c362c74"
+      },
+      {
+        "path": "tests/fixtures/phase2/replay.json",
+        "sha256": "b24f9ddf5d5bb64de7231cdaa71c507cc2e5bcef9479336dcc4c4c8bbd07a693"
+      },
+      {
+        "path": "runtimes/threejs/vendor/three.module.min.js",
+        "sha256": "8e71269b773b81802e7f5f71d8528f1e0c29a82c55f0609845b528389aed8439"
+      }
+    ],
+    "external": [
+      {
+        "path": "C:\\gh51\\node\\node.exe",
+        "sha256": "f691be7921d1e32d13307f3ed4ef16958d2ea36b69586c5a51043cbd220ca825"
+      },
+      {
+        "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "sha256": "a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd"
+      },
+      {
+        "path": "C:\\gh51\\playwright-core\\index.mjs",
+        "sha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd"
+      }
+    ],
+    "environment": {
+      "os": {
+        "status": "observed",
+        "value": "Windows_NT 10.0.26300 x64"
+      },
+      "cpu": {
+        "status": "observed",
+        "value": "AMD Ryzen 7 3700X 8-Core Processor"
+      },
+      "gpu": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "driver": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "sdk": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "runtime": {
+        "status": "observed",
+        "value": "node v22.24.0"
+      },
+      "executionMode": {
+        "status": "observed",
+        "value": "node without options; collector environment limited to ComSpec, HOMEDRIVE, HOMEPATH, LOGONSERVER, NUMBER_OF_PROCESSORS, OS, PATH, PATHEXT, PROCESSOR_ARCHITECTURE, SystemDrive, SystemRoot, TEMP, TMP, TMPDIR, USERDOMAIN, USERNAME, USERPROFILE, windir"
+      },
+      "tfm": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "engine": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "browser": {
+        "status": "observed",
+        "value": "158.0.4370.61"
+      },
+      "renderer": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "buildMode": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "resolution": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "dpr": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "font": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "vsync": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "frameLimit": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "backgroundLoad": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "processCache": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "engineCache": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "osFileCache": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "tieredCompilation": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "tieredPgo": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "readyToRun": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "gcMode": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "concurrentGc": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "powerPlan": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "cpuClock": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "turbo": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "processPriority": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "affinity": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "unityBackend": {
+        "status": "not-applicable",
+        "reason": "Three.js pilot in a browser"
+      },
+      "profiler": {
+        "status": "observed",
+        "value": "not-attached"
+      },
+      "debugger": {
+        "status": "observed",
+        "value": "not-attached"
+      },
+      "counterScope": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "tools": {
+        "status": "observed",
+        "value": "playwright-core 1.56.1"
+      }
+    }
+  }
+}

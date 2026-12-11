@@ -4,3 +4,4 @@ runtimes/godot/binary/benchmark_native.gd text eol=lf
 docs/benchmarks/gh-27/plan.json text eol=lf
 docs/benchmarks/gh-51/*.json text eol=lf
 docs/benchmarks/gh-51/**/*.jsonl text eol=lf
+docs/benchmarks/gh-51/**/*.json text eol=lf
