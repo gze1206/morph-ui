@@ -7,7 +7,7 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
   const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
     fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
     flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
-    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, unverified: ['logical-node-identity', 'focus']});
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build', unverified: ['logical-node-identity', 'focus']});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
   assert.equal(compareWrapperGroups(groups).status, 'defer');
   assert.equal(compareWrapperGroups(groups).checks.frame, true);
@@ -35,4 +35,19 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
     groups[2][key] = old;
   }
   assert.throws(() => compareWrapperGroups(groups.slice(0, 2)), /three groups/);
+});
+
+test('GH-51 AC-9: wrapper comparison rejects groups whose prepare-ms starts differ', () => {
+  const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
+    fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
+    flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false,
+    prepareStart: 'object-build', unverified: ['focus']});
+  const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
+  assert.equal(compareWrapperGroups(groups).checks.intervals, true);
+  groups[0].prepareStart = 'fixture-read';
+  assert.equal(compareWrapperGroups(groups).checks.intervals, false);
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  delete groups[0].prepareStart;
+  assert.equal(compareWrapperGroups(groups).checks.intervals, false);
 });

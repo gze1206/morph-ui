@@ -729,6 +729,13 @@ async function gh51Collector() {
     if (!Number.isFinite(record.metrics['frame-ms']) || record.metrics.nodes < 1) throw new Error('missing frame or node observation');
     equal(record.assetSettlement.pending, 0, `${record.workload} assets settled`);
   }
+  for (const record of result.records.slice(0, 2)) {
+    const m = record.metrics;
+    if (!['read-ms', 'parse-ms', 'build-ms', 'asset-wait-ms'].every(key => Number.isFinite(m[key]))) throw new Error(`${record.workload} missing input intervals`);
+    equal(record.prepareStart, 'fixture-read', `${record.workload} prepare start`);
+    if (Math.abs(m['prepare-ms'] - (m['read-ms'] + m['parse-ms'] + m['build-ms'] + m['asset-wait-ms'])) > 1e-6) throw new Error(`${record.workload} prepare sub-intervals do not add up`);
+    if (Math.abs(m['first-draw-ms'] - (m['prepare-ms'] + m['frame-ms'])) > 1e-6) throw new Error(`${record.workload} first draw does not meet prepare and frame`);
+  }
   const hud = result.records.filter(record => record.workload === 'hud-update');
   equal(hud.map(record => record.assetSettlement.failures), [0, 0], 'HUD failures exclude earlier workload');
   const inventory100 = result.records.find(record => record.workload === 'inventory-100');
@@ -752,7 +759,8 @@ async function gh51WrapperGroups() {
   for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureWrapperGroup(group), ...provenance});
   const comparison = compareWrapperGroups(records);
   equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
-  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true}, 'wrapper frame and replay');
+  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true, intervals: true}, 'wrapper frame and replay');
+  equal(records.map(record => record.prepareStart), ['object-build', 'object-build', 'object-build'], 'wrapper prepare start');
 }
 
 async function gh51AssetFallback() {
