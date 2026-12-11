@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildUil} from './builder.js';
+import {Group} from './vendor/three.module.min.js';
 import {buildManualWrappers} from './benchmark-manual.js';
 import {logicalSnapshot} from './gh51-wrapper-logical.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
@@ -59,4 +60,30 @@ test('GH-51 AC-9: wrapper comparison fails on a logical snapshot difference', ()
   assert.equal(compareWrapperGroups(groups).status, 'fail');
   groups[2].logical = undefined;
   assert.equal(compareWrapperGroups(groups).checks.logical, false);
+});
+
+test('GH-51 AC-9: wrapper comparison requires the hidden snapshot to keep every drawn node hidden', () => {
+  const node = visible => ({id: 'a', order: 0, rect: [0, 0, 1, 1], visible, color: 'ff0000', opacity: 1});
+  const record = (group, hidden) => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
+    fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
+    flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'a', event: 'click'}], visibleAfterHide: false,
+    logical: {initial: [node(true)], hidden}, unverified: ['focus']});
+  const groups = hidden => ['pass-off', 'pass-on', 'manual-optimized'].map(group => record(group, hidden));
+  assert.equal(compareWrapperGroups(groups([node(false)])).checks.logical, true);
+  assert.equal(compareWrapperGroups(groups([])).checks.logical, false);
+  assert.equal(compareWrapperGroups(groups([node(true)])).checks.logical, false);
+});
+
+test('GH-51 AC-9: logical snapshot rejects nested tagged meshes and tied render orders', () => {
+  const ui = buildManualWrappers();
+  try {
+    ui.root.children[1].renderOrder = ui.root.children[0].renderOrder;
+    assert.throws(() => logicalSnapshot(ui.root), /render order/);
+    ui.root.children[1].renderOrder = 1;
+    const holder = new Group();
+    holder.add(ui.root.children[1]);
+    ui.root.add(holder);
+    assert.throws(() => logicalSnapshot(ui.root), /direct child/);
+  } finally { ui.dispose(); }
 });
