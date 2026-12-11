@@ -43,3 +43,20 @@ test('GH-51 AC-3: HUD comparison fails on a differing frame, a missing step, an 
     assert.equal(compareHudGroups(groups).status, 'fail', `case ${index}`);
   }
 });
+
+// GH-51 AC-3: inventory 100 loads one intentionally missing icon; the same expected failure in every group is not an error.
+test('GH-51 AC-3: inventory comparison accepts the same expected image failure in every group', async () => {
+  const {compareInventoryGroups} = await import('./gh51-hud-compare.js');
+  const inventory = group => ({...record(group), workload: 'inventory-100', frames: [{step: 'first-display', sha256: 'a'.repeat(64), hasPixels: true}],
+    events: [{point: [415, 292], observed: [{id: 'slot', event: 'inventory.select.0'}]}, {point: [415, 656], observed: []}],
+    assets: {expected: 2, loaded: 1, failed: 1, expectedFailed: 1}});
+  const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(inventory);
+  assert.equal(compareInventoryGroups(groups).checks.assets, true);
+  groups[2].assets = {expected: 2, loaded: 0, failed: 2, expectedFailed: 1};
+  assert.equal(compareInventoryGroups(groups).checks.assets, false);
+  groups[2].assets = {expected: 2, loaded: 1, failed: 1, expectedFailed: 0};
+  assert.equal(compareInventoryGroups(groups).checks.assets, false);
+  groups[2].assets = {expected: 2, loaded: 1, failed: 1, expectedFailed: 1};
+  groups[2].workload = 'inventory-24';
+  assert.equal(compareInventoryGroups(groups).status, 'fail');
+});
