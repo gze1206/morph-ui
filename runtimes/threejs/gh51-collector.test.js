@@ -46,6 +46,23 @@ test('GH-51 AC-2: preparation includes asset settlement and update CPU excludes 
   assert.equal(records[2].metrics['frame-ms'], 2);
 });
 
+test('GH-51 AC-2: asset wait time is recorded apart from preparation and frames', async () => {
+  let time = 0;
+  const makeHost = () => ({
+    prepare() { time += 3; }, async waitForAssets() { time += 5; return {pending: 0, failures: 0}; },
+    draw() { time += 2; }, counts() { return {nodes: 1, draws: 1}; },
+    update() { time += 1; }, replace(doc) { time += 1; return {accepted: doc.valid}; }, dispose() {},
+  });
+  const docs = {inventory24: {}, inventory100: {}, hud: {}, before: {}, after: {valid: true}, invalid: {valid: false}};
+  const records = await collectThreeWorkloads({docs, hudPatches: [{}], makeHost, now: () => time});
+  assert.equal(records[0].metrics['prepare-ms'], 8);
+  assert.equal(records[0].metrics['asset-wait-ms'], 5);
+  assert.equal(records[2].metrics['asset-wait-ms'], 5);
+  assert.equal(records[3].workload, 'replace-valid');
+  assert.equal(records[3].metrics['asset-wait-ms'], 5);
+  assert.equal(records[4].metrics['asset-wait-ms'], undefined);
+});
+
 test('GH-51 AC-2: a failed asset wait disposes the current host', async () => {
   let disposed = 0;
   const makeHost = () => ({prepare() {}, async waitForAssets() { throw new Error('asset load timeout'); }, dispose() { disposed++; }});
