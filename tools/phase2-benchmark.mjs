@@ -299,8 +299,7 @@ export async function runGh51ProbeBlock(groups, blockIndex, commands, options) {
   return records;
 }
 
-// Writes provided records once; it does not collect measurements or prove registration.
-export async function writeGh51RawSamples(output, header, samples) {
+function encodeGh51RawSamples(header, samples) {
   const nonempty = value => typeof value === 'string' && value.trim().length > 0;
   if (!header || !/^[0-9a-f]{64}$/.test(header.planId ?? '') || !nonempty(header.runId) ||
       Object.keys(header).some(key => !['planId', 'runId'].includes(key))) throw new Error('Invalid raw header');
@@ -331,8 +330,46 @@ export async function writeGh51RawSamples(output, header, samples) {
     if (size > 16 * 1024 * 1024) throw new Error('Raw sample file exceeds size limit');
     lines.push(line);
   }
-  const bytes = Buffer.from(lines.join('\n') + '\n', 'utf8');
-  await writeFile(output, bytes, {flag: 'wx'});
+  return Buffer.from(lines.join('\n') + '\n', 'utf8');
+}
+
+// Writes provided records once; it does not collect measurements or prove registration.
+export async function writeGh51RawSamples(output, header, samples) {
+  await writeFile(output, encodeGh51RawSamples(header, samples), {flag: 'wx'});
+}
+
+// Reads one bounded file and checks its bytes and header, not the provenance of either.
+export async function readGh51RawSamples(path, expected) {
+  if (!expected || !/^[0-9a-f]{64}$/.test(expected.sha256 ?? '') ||
+      !/^[0-9a-f]{64}$/.test(expected.planId ?? '') || typeof expected.runId !== 'string' || !expected.runId.trim()) throw new Error('Invalid expected raw evidence');
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Invalid raw file');
+  const chunks = [];
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of createReadStream(path)) {
+    size += chunk.length;
+    if (size > 16 * 1024 * 1024) throw new Error('Raw sample file exceeds size limit');
+    hash.update(chunk);
+    chunks.push(chunk);
+  }
+  if (hash.digest('hex') !== expected.sha256) throw new Error('Raw file hash mismatch');
+  let records;
+  const rawBytes = Buffer.concat(chunks);
+  try {
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(rawBytes);
+    if (!text.endsWith('\n')) throw new Error('Missing final newline');
+    records = text.slice(0, -1).split('\n').map(line => JSON.parse(line));
+  } catch { throw new Error('Invalid raw JSONL'); }
+  if (records.length < 2 || records[0]?.type !== 'header' || records[0].planId !== expected.planId || records[0].runId !== expected.runId) throw new Error('Raw header mismatch');
+  const {type: headerType, ...header} = records[0];
+  const samples = records.slice(1).map(record => {
+    if (!record || record.type !== 'sample') throw new Error('Invalid raw sample type');
+    const {type, ...sample} = record;
+    return sample;
+  });
+  if (!encodeGh51RawSamples(header, samples).equals(rawBytes)) throw new Error('Non-canonical raw JSONL');
+  return {header, samples};
 }
 
 export function verifyEvidence(planBytes, freeze, run) {
