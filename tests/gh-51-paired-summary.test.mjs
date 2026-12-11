@@ -42,4 +42,17 @@ test('GH-51 AC-17: paired summary excludes incomplete blocks and reports nearest
   assert.throws(() => benchmark.gh51PairedSummary(header, config, [...rows, {...rows[0], workload: 'other', block: 1}]), /scope/i);
   assert.throws(() => benchmark.gh51PairedSummary(header, {...config, direction: 'unknown'}, rows), /direction/i);
   assert.throws(() => benchmark.gh51PairedSummary(header, config, [{...rows[0], order: [...rows[0].order].reverse()}]), /order/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, config, [{...rows[0], value: NaN}]), /value/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, config, [{...rows[0], runId: 'other'}]), /fields/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, config, [{...rows[0], block: 3}]), /block/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, {...config, candidate: 'off'}, rows), /groups/i);
+  const excluded = rows.map(row => row.block === 2 && row.group === 'manual'
+    ? {...row, status: 'excluded', reason: 'predeclared'} : row);
+  assert.equal(benchmark.gh51PairedSummary(header, config, excluded).exclusionReasons[1].status, 'excluded');
+  const pair = ['off', 'on'];
+  const pairConfig = {...config, groups: pair, attempts: 1};
+  const pairRows = pair.map((group, position) => ({...rows[0], group, block: 0, order: pair, position, value: position ? 7 : 10}));
+  const pairResult = benchmark.gh51PairedSummary(header, pairConfig, pairRows);
+  assert.equal(pairResult.excludedCount, 0);
+  assert.equal(pairResult.missingnessBias, 'not-assessed');
 });

@@ -111,10 +111,12 @@ export function gh51PairedSummary(header, config, samples) {
   if (!['lower-is-better', 'higher-is-better'].includes(config.direction)) throw new Error('Invalid comparison direction');
   if (!Number.isSafeInteger(config.attempts) || config.attempts < 1 || config.attempts > 100000 || !Array.isArray(samples)) throw new Error('Invalid attempts or samples');
   const fields = ['engine', 'workload', 'stage', 'cache', 'metric', 'unit'];
+  const sampleFields = [...fields, 'group', 'block', 'position', 'order', 'status', 'value', 'reason', 'type'];
   if (!config.scope || fields.some(field => typeof config.scope[field] !== 'string' || !config.scope[field].trim())) throw new Error('Invalid summary scope');
   const blocks = new Map();
   for (const sample of samples) {
     if (!sample || fields.some(field => sample[field] !== config.scope[field])) throw new Error('Sample scope mismatch');
+    if (Object.keys(sample).some(field => !sampleFields.includes(field)) || (Object.hasOwn(sample, 'type') && sample.type !== 'sample')) throw new Error('Invalid sample fields');
     if (!Number.isSafeInteger(sample.block) || sample.block < 0 || sample.block >= config.attempts || !groups.includes(sample.group)) throw new Error('Invalid sample block or group');
     const expected = gh51BlockOrder(groups, sample.block);
     if (!Array.isArray(sample.order) || sample.order.length !== expected.length ||
@@ -129,9 +131,16 @@ export function gh51PairedSummary(header, config, samples) {
   }
   const accepted = [];
   const excludedBlocks = [];
+  const exclusionReasons = [];
   for (let block = 0; block < config.attempts; block++) {
     const rows = blocks.get(block);
-    if (!rows || groups.some(group => !rows.has(group) || rows.get(group).status !== 'ok')) excludedBlocks.push(block);
+    const issues = groups.flatMap(group => {
+      const sample = rows?.get(group);
+      if (!sample) return [{block, group, status: 'missing', reason: 'no sample recorded'}];
+      if (sample.status !== 'ok') return [{block, group, status: sample.status, reason: sample.reason}];
+      return [];
+    });
+    if (issues.length) { excludedBlocks.push(block); exclusionReasons.push(...issues); }
     else accepted.push(rows);
   }
   const summaries = Object.fromEntries(groups.map(group => [group, percentiles(accepted.map(rows => rows.get(group).value))]));
@@ -141,7 +150,8 @@ export function gh51PairedSummary(header, config, samples) {
   if (differences.some(value => !Number.isFinite(value))) throw new Error('Invalid paired difference');
   const difference = percentiles(differences);
   return {planId: header.planId, runId: header.runId, scope: {...config.scope}, baseline: config.baseline, candidate: config.candidate, direction: config.direction,
-    attempts: config.attempts, excludedBlocks, groups: summaries, difference};
+    attempts: config.attempts, excludedBlocks, excludedCount: excludedBlocks.length, exclusionReasons,
+    missingnessBias: excludedBlocks.length ? 'possible' : 'not-assessed', groups: summaries, difference};
 }
 
 const gh51EnvironmentFields = [
