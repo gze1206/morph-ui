@@ -134,7 +134,10 @@ export async function measureInventoryGroup(group, workload) {
     const belowTimerResolution = Object.fromEntries(timed.map(([key, value]) => [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: manual ? null : group === 'pass-on',
       engine: 'threejs', workload, stage: 'display-and-update', prepareStart: 'object-build', initialState: initial, assets, frames, events, replayPass,
-      unverified: ['text-binding-read', 'image-binding-read', 'asset-fallback', 'focus'],
+      // No logical snapshot and no binding readers: structure, text and images are only compared through pixels.
+      unverified: ['text-binding-read', 'image-binding-read', 'logical-structure', 'asset-fallback', 'focus'],
+      // Three.js draws a transparent double-sided quad twice; the manual path sets forceSinglePass, so draws differ by this too.
+      transparentPasses: manual ? 1 : 2,
       metrics, updates, notApplicable, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
       measurementReady: false,

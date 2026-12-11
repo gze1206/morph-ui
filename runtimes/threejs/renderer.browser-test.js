@@ -817,6 +817,8 @@ async function gh51InventoryGroups() {
     const comparison = compareInventoryGroups(records);
     equal(comparison.checks, {provenance: true, workload: true, frames: true, events: true, replay: true, assets: true, intervals: true, inputCost: true}, `${workload} frames, replay and assets`);
     equal(comparison.status, 'defer', `${workload} unchecked semantics keep comparison deferred`);
+    equal(comparison.unverified, ['asset-fallback', 'focus', 'image-binding-read', 'logical-structure', 'text-binding-read'], `${workload} structure and bindings are only compared through pixels`);
+    equal(records.map(record => record.transparentPasses), [2, 2, 1], `${workload} draw passes per transparent quad`);
     equal(records.map(record => record.frames.length), [frames, frames, frames], `${workload} frames per state step`);
     equal(records.map(record => record.events.length), [events, events, events], `${workload} clicks`);
     equal(records.map(record => record.assets), Array(3).fill(assets), `${workload} assets settle`);
@@ -864,7 +866,7 @@ for (const [name, run] of [
   ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
   ['GH-51 AC-3 AC-4 compares HUD groups', gh51HudGroups],
   ['GH-51 AC-3 manual HUD replay reads the scene', gh51ManualHudObservesScene],
-  ['GH-51 AC-3 AC-4 AC-9 compares inventory groups', gh51InventoryGroups],
+  ['GH-51 AC-3 AC-4 compares inventory groups', gh51InventoryGroups],
   ['GH-51 AC-2 waits for failed asset fallback', gh51AssetFallback],
   ['GH-51 AC-2 resolves replacement required image', gh51ReplacementAsset],
 ]) {
