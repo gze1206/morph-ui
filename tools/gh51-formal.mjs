@@ -91,6 +91,10 @@ export function verifyGh51FormalPlan(plan) {
   if (!onlyKeys(rationale, ['pilot', 'warmup', 'p95']) || !Array.isArray(rationale.pilot) || !rationale.pilot.length ||
       rationale.pilot.some(item => !onlyKeys(item, ['ref', 'sha256']) || !nonempty(item.ref) || !/^[0-9a-f]{64}$/.test(item.sha256 ?? '')) ||
       !nonempty(rationale.warmup) || !nonempty(rationale.p95)) throw new Error('Invalid formal rationale');
+  // GH-51 AC-13: the warm pilots seen before the warm-up policy was set (their results led to it) cannot be the basis of
+  // the formal values; pilot-20261212w60 even holds the iteration-60 values the policy names.
+  const seenPilots = /^docs\/benchmarks\/gh-51\/(pilot-20261212w(60)?\/|pilot-2026-12-12-warm(60)?\.json$)/;
+  if (rationale.pilot.some(item => seenPilots.test(item.ref))) throw new Error('Formal rationale cites a warm pilot seen before the warm-up policy');
   // GH-51 AC-18: the decision names the TFM and host runtime the runs measure, every target the change affects, and the
   // series that are judged (each separately).
   const decisionTarget = value => onlyKeys(value, ['tfm', 'hostRuntime']) &&
