@@ -25,6 +25,8 @@ const planOptions = {commit: 'a'.repeat(40), node: 'C:\\gh51\\node\\node.exe', b
 test('GH-51 AC-15: the pilot plan builder registers a warm series with its warm-up count', () => {
   const plan = JSON.parse(buildGh51PilotPlan({...planOptions, cache: 'warm', warmup: 30, attempts: 30}).toString('utf8'));
   assert.deepEqual([plan.kind, plan.cache, plan.warmup, plan.summary.attempts], ['pilot', 'warm', 30, 30]);
+  // A warm pilot needs warm-ups before its tail (gh51WarmPilotRules.tailIterations, 10), or no warm-up candidate can come.
+  assert.doesNotThrow(() => buildGh51PilotPlan({...planOptions, cache: 'warm', warmup: 11, attempts: 6}));
   // The rules that turn the pilot into candidate values are part of the plan, so the plan ID covers them.
   assert.deepEqual(plan.rules, JSON.parse(JSON.stringify(gh51WarmPilotRules)));
   for (const group of groups) {
@@ -33,7 +35,7 @@ test('GH-51 AC-15: the pilot plan builder registers a warm series with its warm-
   // The cold plan keeps its form: no warm-up field and five arguments.
   const cold = JSON.parse(buildGh51PilotPlan(planOptions).toString('utf8'));
   assert.deepEqual([cold.cache, Object.hasOwn(cold, 'warmup'), Object.hasOwn(cold, 'rules'), cold.commands['pass-on'].args.length], ['cold', false, false, 5]);
-  for (const options of [{cache: 'warm'}, {cache: 'warm', warmup: 0}, {cache: 'warm', warmup: 1001}, {cache: 'warm', warmup: 2.5}, {cache: 'cold', warmup: 3}, {cache: 'hot'}]) {
+  for (const options of [{cache: 'warm'}, {cache: 'warm', warmup: 0}, {cache: 'warm', warmup: 1001}, {cache: 'warm', warmup: 10}, {cache: 'warm', warmup: 2.5}, {cache: 'cold', warmup: 3}, {cache: 'hot'}]) {
     assert.throws(() => buildGh51PilotPlan({...planOptions, ...options}), /warm-up|cache/, JSON.stringify(options));
   }
 });
@@ -279,6 +281,49 @@ test('GH-51 AC-13: the noise boundary, minimum gain, p95 check and side cost fol
   assert.equal(summarize(blocks(), {rules: {...rules, sideCostCapMs: 1.499}}).series.warm.sideCost['pass-on'].withinCap, false);
 });
 
+// GH-51 AC-13: the unusable-rate limit and the drift limit include their boundaries as written: half the blocks unusable
+// proposes no attempt limit, and a drift equal to its limit is steady.
+test('GH-51 AC-13: the attempt and drift rules hold at their boundaries', () => {
+  const half = blocks();
+  for (const k of [0, 1, 2]) half[k].problems = ['registration not authenticated'];
+  assert.deepEqual([summarize(half).invalidRate, summarize(half).candidates.maxAttempts], [0.5, null]);
+  // Every value 8 ms except the recorded frame (iteration 4), 8 + top. Tail p50 8, tolerance 0.125 x 8 = 1, drift limit 0.25.
+  const flat = top => e.map((_, block) => ({block, problems: [], outputs: Object.fromEntries(groups.map(group => {
+    const at = i => ({'frame-ms': i === 4 ? 8 + top : 8, 'prepare-ms': 8, 'first-draw-ms': 8, 'read-ms': 1, 'parse-ms': 0.5});
+    return [group, {group, warmup: 4, warmupTrace: [0, 1, 2, 3].map(at), metrics: at(4)}];
+  }))}));
+  const shares = {rules: {...rules, warmupShare: 0.125, trendShare: 0.25}};
+  assert.equal(summarize(flat(0.25), shares).candidates.warmup, 1);
+  assert.equal(summarize(flat(0.375), shares).candidates.warmup, null);
+});
+
+// GH-51 AC-13: the summary code that applies the rules must be the code of the plan's source commit, in a clean checkout.
+test('GH-51 AC-13: the summarizer runs only the summary code of the plan commit from a clean checkout', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-warm-summarizer-'));
+  try {
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], {cwd: root, encoding: 'utf8'}).trim();
+    git('init', '-q');
+    await mkdir(join(root, 'tools'), {recursive: true});
+    for (const file of warmPilot.gh51WarmPilotSummarizerFiles) await writeFile(join(root, file), `// ${file}\n`);
+    await writeFile(join(root, 'README.md'), 'a\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'plan source');
+    const planCommit = git('rev-parse', 'HEAD');
+    assert.deepEqual(warmPilot.verifyGh51WarmPilotSummarizer(root, planCommit), {commit: planCommit, planCommit});
+    // A later commit that leaves the summary code alone (the plan file itself, for example) is the same summarizer.
+    await writeFile(join(root, 'README.md'), 'b\n');
+    git('commit', '-q', '-am', 'plan file');
+    const later = git('rev-parse', 'HEAD');
+    assert.deepEqual(warmPilot.verifyGh51WarmPilotSummarizer(root, planCommit), {commit: later, planCommit});
+    // A change to the summary code after the plan, committed or not, is refused.
+    await writeFile(join(root, 'tools/gh51-warm-pilot.mjs'), '// changed\n');
+    assert.throws(() => warmPilot.verifyGh51WarmPilotSummarizer(root, planCommit), /clean/);
+    git('commit', '-q', '-am', 'changed rules code');
+    assert.throws(() => warmPilot.verifyGh51WarmPilotSummarizer(root, planCommit), /summary code/);
+    assert.throws(() => warmPilot.verifyGh51WarmPilotSummarizer(root, 'f'.repeat(40)), /commit/);
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
 test('GH-51 AC-13: the summary refuses a plan without registered rules', () => {
   assert.throws(() => summarize(blocks(), {rules: undefined}), /rules/);
 });
@@ -339,16 +384,10 @@ test('GH-51 AC-15: warm pilot blocks are read from the manifest', async () => {
     const refused = spawnSync(process.execPath, [cli, join(root, 'plan.json'), 'pilot-warm', join(root, 'manifest.json')], {encoding: 'utf8'});
     assert.notEqual(refused.status, 0);
     assert.match(refused.stderr, /rules/);
-    const registered = Buffer.from(JSON.stringify({...plan, rules: gh51WarmPilotRules}));
-    const registeredId = createHash('sha256').update(registered).digest('hex');
-    const registeredFiles = [];
-    for (const {block, outputs} of blocks()) {
-      const records = groups.map(group => ({group, status: 'ok', stdoutBase64: Buffer.from(JSON.stringify(outputs[group])).toString('base64')}));
-      registeredFiles.push(await write(block, {...intact, freeze: {planId: registeredId}, start: {planId: registeredId}, blockIndex: block, processRecords: records}));
-    }
-    await writeFile(join(root, 'manifest.json'), JSON.stringify(registeredFiles));
-    await writeFile(join(root, 'plan.json'), registered);
-    const printed = JSON.parse(execFileSync(process.execPath, [cli, join(root, 'plan.json'), 'pilot-warm', join(root, 'manifest.json')], {encoding: 'utf8'}));
-    assert.deepEqual([printed.attempts, printed.usableBlocks], [6, 6]);
+    // With the registered rules it still refuses a plan that names no source commit: the summary code must be the plan's.
+    await writeFile(join(root, 'plan.json'), JSON.stringify({...plan, rules: gh51WarmPilotRules}));
+    const noCommit = spawnSync(process.execPath, [cli, join(root, 'plan.json'), 'pilot-warm', join(root, 'manifest.json')], {encoding: 'utf8'});
+    assert.notEqual(noCommit.status, 0);
+    assert.match(noCommit.stderr, /commit/);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
