@@ -98,6 +98,27 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 
 고정 환경 값 밖의 실제 호스트 상태, 적합성, 워밍업, 유효 표본 목표와 반복 중단은 이 연결에서 확인하지 않는다. 정식 실행기, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.
 
+## 예비 실행 등록 절차
+
+등록한 예비 실행은 다음 순서로 한다. 저장소가 공개이므로 계획·증거·문서 어디에도 로컬 사용자 이름이나 홈 경로가 남으면 안 된다. 그래서 실행에 쓰는 파일은 모두 사용자 프로필 밖의 중립 디렉터리(예: `C:\gh51`)에 둔다.
+
+| 경로 | 내용 |
+| --- | --- |
+| `C:\gh51\src` | 고정할 커밋의 깨끗한 checkout. Job 보조기도 여기서 빌드한다. |
+| `C:\gh51\node\node.exe` | 명령이 실행할 node 사본 |
+| `C:\gh51\playwright-core` | Playwright core 패키지 사본 |
+| `C:\gh51\dotnet` | 보조기를 실행할 .NET 호스트와 런타임 사본. PATH 맨 앞에 둔다. |
+| `C:\gh51\out\<run-id>` | 블록 출력. 작업 트리 밖이다. |
+
+브라우저는 설치 위치(`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`)를 그대로 쓴다.
+
+1. 등록 인증, 고정 절, 요약이 main에 들어간 뒤 main HEAD를 P로 둔다. `C:\gh51\src`를 P로 맞춘다.
+2. `C:\gh51\src`에서 `C:\gh51\node\node.exe tools/make-gh51-pilot-plan.mjs <node> <브라우저> <playwright index.mjs> <작업 트리 밖 계획 파일>`로 계획을 만든다. 생성기는 깨끗한 HEAD, 입력·외부 파일 해시, node·브라우저·Playwright 버전, 호스트 OS·CPU를 기록하고 비공개 경로가 있으면 실패한다.
+3. 계획 파일을 P의 자식 커밋 C(`docs/benchmarks/gh-51/pilot-<날짜>.json`)로 새 브랜치에 올리고 PR을 연다. 계획은 자기 커밋 해시를 담을 수 없으므로 소스는 P, 등록 blob은 C다.
+4. 그 PR에 `계획 ID: <ID>` 한 줄과 `계획: <C의 blob 링크>` 한 줄로 댓글을 단다. 댓글의 `created_at`으로 `freeze.json`(`planId`, `commit: C`, `planUrl`, `recordUrl`, `timestamp`)을 만든다. 이 단계와 다음 단계는 코디네이터에게 알린 뒤에 한다.
+5. `C:\gh51\src`에서 블록 0~5를 차례로 `node tools/run-gh51-pilot.mjs <계획> <freeze.json> pilot-<id> <블록> C:\gh51\out\<run-id>\block-<블록>.jsonl`로 실행한다. 블록마다 군을 시작하기 전에 등록을 인증하고, 소스·입력·외부 파일·환경을 확인한다.
+6. `tools/summarize-gh51-run.mjs`로 요약한다. 블록 파일·프로세스 증거·요약을 `tools/check-gh51-public.mjs`로 검사한 뒤 같은 PR에 증거로 커밋한다. 검사에 걸리면 커밋하지 않는다.
+
 ## Windows Job 격리 실행
 
 [ADR 0005](../../decisions/0005-benchmark-process-isolation.md)에 따라 `tools/gh51-job-runner`는 명령 하나를 전용 Windows Job에서 실행한다. `tools/gh51-job-process.mjs`의 `runGh51Isolated(gh51JobRunnerPath, {file, args}, {cwd, timeoutMs, maxBytes})`가 이 보조기를 호출한다. 보조기는 `dotnet build tools/gh51-job-runner -c Release`로 빌드하고 PATH의 `dotnet`으로 `Gh51JobRunner.dll`을 실행한다. 따라서 PATH의 `dotnet`에 .NET 11 런타임이 있어야 한다. 프레임워크 의존 apphost(`Gh51JobRunner.exe`)는 런타임을 `DOTNET_ROOT`나 기본 설치 위치에서 찾는다. 이 호스트에서는 기본 위치에 11.0 런타임이 없어 실행되지 않았기 때문에 쓰지 않는다. Native AOT는 네이티브 링커 도구가 필요해 택하지 않았다. 저장소 내부 측정 도구이며 공개 API가 아니다. 시험은 `tools/gh51-job-build.mjs`의 `buildGh51JobRunner()`로 빌드한다. 이 함수는 `obj/build.lock`을 배타적으로 만들어 동시에 실행되는 시험 파일의 빌드를 직렬화한다(10분보다 오래된 잠금은 버린다). `tools/verify.mjs`는 예비 블록 시험을 SDK가 있거나 Windows가 아닐 때만 'GH-51 pilot block' 단계로 실행하고, SDK가 없는 Windows에서는 SKIP으로 기록한다.
