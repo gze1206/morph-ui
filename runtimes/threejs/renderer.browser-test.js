@@ -6,6 +6,7 @@ import {measureWrapperGroup} from './gh51-wrapper-group.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
 import {measureHudGroup} from './gh51-hud-group.js';
 import {compareHudGroups} from './gh51-hud-compare.js';
+import {buildManualHud} from './benchmark-manual-hud.js';
 import {trackAssetLoads} from './gh51-asset-tracker.js';
 
 function equal(actual, expected, message) {
@@ -774,12 +775,35 @@ async function gh51HudGroups() {
   const comparison = compareHudGroups(records);
   equal(comparison.checks, {provenance: true, frames: true, events: true, replay: true, assets: true, intervals: true, inputCost: true}, 'HUD frames, replay and assets');
   equal(comparison.status, 'defer', 'unchecked HUD semantics keep comparison deferred');
+  equal(comparison.unverified, ['asset-fallback', 'focus', 'logical-structure', 'text-binding-read'], 'HUD structure is only compared through pixels');
+  equal(records.map(record => record.transparentPasses), [2, 2, 1], 'draw passes per transparent quad');
   equal(records.map(record => record.frames.length), [3, 3, 3], 'first display and two state steps');
   equal(new Set(records[0].frames.map(frame => frame.sha256)).size, 3, 'each HUD state step changes the frame');
   equal(records.map(record => record.updates.length), [2, 2, 2], 'two timed state updates');
   equal(records.map(record => record.assets), Array(3).fill({expected: 6, loaded: 6, failed: 0}), 'HUD assets settle');
   const manual = records.find(record => record.group === 'manual-optimized');
   equal(manual.metrics.draws < records[0].metrics.draws, true, 'manual path skips transparent wrapper draws');
+}
+
+// The manual group's replay check reads the scene, so a stale mesh fails it even when the state is right.
+async function gh51ManualHudObservesScene() {
+  let loaded = 0;
+  const ui = buildManualHud({onLoad: () => loaded++});
+  try {
+    for (let i = 0; i < 200 && loaded < 6; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    equal(loaded, 6, 'manual HUD images');
+    ui.updateState({hpRatio: 0.5, inventoryButtonVisible: false}, ['hpRatio', 'inventoryButtonVisible']);
+    equal(ui.observe('hud/i0/nhealth/nhealth-fill', 'width'), 172.5, 'fill width from geometry');
+    equal(ui.observe('hud/i0/ninventory', 'visible'), false, 'button visibility from meshes');
+    const fill = ui.root.children.find(mesh => mesh.userData.uilId === 'hud/i0/nhealth/nhealth-fill');
+    fill.geometry.getAttribute('position').array[9] = 218;
+    equal(ui.observe('hud/i0/nhealth/nhealth-fill', 'width'), 0, 'a stale fill geometry is observed');
+    ui.root.children.find(mesh => mesh.userData.uilId === 'hud/i0/ninventory').visible = true;
+    equal(ui.observe('hud/i0/ninventory', 'visible'), true, 'a stale button mesh is observed');
+    ui.updateState({gold: 120, stage: 3}, ['gold', 'stage']);
+    equal(ui.observe('hud/i0/nresources/ngold', 'text'), '골드 120 G', 'gold label text');
+    equal(ui.observe('hud/i0/nresources/nstage', 'text'), '스테이지 3', 'stage label text');
+  } finally { ui.dispose(); }
 }
 
 async function gh51AssetFallback() {
@@ -819,7 +843,8 @@ for (const [name, run] of [
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
   ['GH-51 AC-2 records Three.js workload operations', gh51Collector],
   ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
-  ['GH-51 AC-3 AC-4 AC-9 compares HUD groups', gh51HudGroups],
+  ['GH-51 AC-3 AC-4 compares HUD groups', gh51HudGroups],
+  ['GH-51 AC-3 manual HUD replay reads the scene', gh51ManualHudObservesScene],
   ['GH-51 AC-2 waits for failed asset fallback', gh51AssetFallback],
   ['GH-51 AC-2 resolves replacement required image', gh51ReplacementAsset],
 ]) {
