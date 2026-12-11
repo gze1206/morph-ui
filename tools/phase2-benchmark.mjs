@@ -27,7 +27,7 @@ const gh51EnvironmentFields = [
   'frameLimit', 'backgroundLoad', 'processCache', 'engineCache', 'osFileCache',
   'tieredCompilation', 'tieredPgo', 'readyToRun', 'gcMode', 'concurrentGc',
   'powerPlan', 'cpuClock', 'turbo', 'processPriority', 'affinity', 'unityBackend',
-  'profiler', 'debugger', 'counterScope',
+  'profiler', 'debugger', 'counterScope', 'tools',
 ];
 
 // Only validates the record; actual values and applicability require independent verification.
@@ -38,7 +38,11 @@ export function gh51EnvironmentGaps(record) {
     const item = Object.hasOwn(record, field) ? record[field] : null;
     const property = item?.status === 'observed' ? 'value' : 'reason';
     if (!item || !['observed', 'unobserved', 'not-applicable'].includes(item.status) ||
-        typeof item[property] !== 'string' || !item[property].trim()) throw new Error('Invalid environment field: ' + field);
+        typeof item[property] !== 'string' || !item[property].trim() ||
+        Object.keys(item).some(key => key !== 'status' && key !== property) ||
+        (property === 'reason' && !/[\p{L}\p{N}]/u.test(item.reason))) throw new Error('Invalid environment field: ' + field);
+    if (field === 'profiler' && (item.status !== 'observed' || item.value !== 'not-attached')) throw new Error('Invalid environment field: profiler');
+    if (field === 'debugger' && (item.status !== 'observed' || !['attached', 'not-attached'].includes(item.value))) throw new Error('Invalid environment field: debugger');
     if (item.status === 'unobserved') gaps.push(field);
   }
   return gaps;
