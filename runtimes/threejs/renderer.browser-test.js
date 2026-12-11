@@ -729,6 +729,13 @@ async function gh51Collector() {
     if (!Number.isFinite(record.metrics['frame-ms']) || record.metrics.nodes < 1) throw new Error('missing frame or node observation');
     equal(record.assetSettlement.pending, 0, `${record.workload} assets settled`);
   }
+  const hud = result.records.filter(record => record.workload === 'hud-update');
+  equal(hud.map(record => record.assetSettlement.failures), [0, 0], 'HUD failures exclude earlier workload');
+  const replacement = result.records.find(record => record.workload === 'replace-valid');
+  const art = replacement.assetSettlement.outcomes.filter(item => item.url.endsWith('/games/assets/ui/button.png'));
+  equal(art.some(item => item.status === 'loaded'), true, 'replacement required image loaded');
+  equal(art.filter(item => item.status === 'failed').length, 0, 'replacement required image failures');
+  equal(replacement.assetSettlement.diagnostics.filter(item => item.id === 'art'), [], 'replacement required image diagnostics');
   equal(result.records.at(-1).missing['frame-ms'], 'not-applicable', 'invalid replacement has no frame');
 }
 
@@ -756,6 +763,12 @@ async function gh51AssetFallback() {
   } finally { tracker.restore(); }
 }
 
+async function gh51ReplacementAsset() {
+  const result = await measureThreeWorkloads();
+  const replacement = result.records.find(record => record.workload === 'replace-valid');
+  equal(replacement.assetSettlement.diagnostics.filter(item => item.id === 'art'), [], 'replacement required image loads without errors');
+}
+
 const results = document.querySelector('#results');
 let failed = false;
 for (const [name, run] of [
@@ -773,6 +786,7 @@ for (const [name, run] of [
   ['GH-51 AC-2 records Three.js workload operations', gh51Collector],
   ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
   ['GH-51 AC-2 waits for failed asset fallback', gh51AssetFallback],
+  ['GH-51 AC-2 resolves replacement required image', gh51ReplacementAsset],
 ]) {
   try {
     await run();

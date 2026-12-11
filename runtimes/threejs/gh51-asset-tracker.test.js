@@ -15,6 +15,7 @@ test('asset tracker waits for fallback started by a failed request', async () =>
     assert.equal(loaded, true);
     assert.equal(result.pending, 0);
     assert.equal(result.failures, 1);
+    assert.deepEqual(result.outcomes, [{url: 'missing', status: 'failed'}, {url: 'fallback', status: 'loaded'}]);
   } finally { tracker.restore(); }
   assert.equal(Loader.prototype.load, original);
 });
