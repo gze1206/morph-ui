@@ -40,23 +40,25 @@ function checkAttempt(plan, series, attempt, evidence, samples, name) {
 // GH-51 AC-13 AC-16: applies gh51-formal-v1 again to the process records in the evidence and requires the same validity,
 // reasons, samples, collector readiness and stop as recorded, so evidence and samples edited together are refused. An
 // attempt recorded as interrupted or withheld has no process records; it must be invalid with no measured value.
-// Returns the recomputed collectors.
+// Returns the recomputed readiness (null for an interrupted or withheld attempt).
 function recomputeAttempt(plan, series, attempt, evidence, samples, name) {
   if (evidence.interrupted === true || evidence.withheld === true) {
     const status = evidence.interrupted === true ? 'missing' : 'failed';
     if (evidence.interrupted === evidence.withheld || evidence.blockValid !== false || !Array.isArray(evidence.processRecords) || evidence.processRecords.length ||
         samples.some(sample => sample.status !== status || sample.value !== null)) throw new Error(`Attempt evidence of ${name} does not match its process records`);
-    return [];
+    return null;
   }
   let result;
   try {
     result = classifyGh51FormalAttempt(plan, series, attempt, {processRecords: evidence.processRecords, isolation: evidence.isolation,
       isolationAfter: evidence.isolationAfter, fixedAfter: evidence.fixedAfter});
   } catch { throw new Error(`Attempt evidence of ${name} does not match its process records`); }
-  const recorded = {blockValid: evidence.blockValid, invalidReasons: evidence.invalidReasons, collectors: evidence.collectors, stop: evidence.stop ?? null, samples};
-  const computed = {blockValid: result.blockValid, invalidReasons: result.invalidReasons, collectors: result.collectors, stop: result.stop, samples: result.samples};
+  const recorded = {blockValid: evidence.blockValid, invalidReasons: evidence.invalidReasons, collectors: evidence.collectors, readiness: evidence.readiness,
+    stop: evidence.stop ?? null, samples};
+  const computed = {blockValid: result.blockValid, invalidReasons: result.invalidReasons, collectors: result.collectors, readiness: result.readiness,
+    stop: result.stop, samples: result.samples};
   if (canonical(recorded) !== canonical(computed)) throw new Error(`Attempt evidence of ${name} does not match its process records`);
-  return result.collectors;
+  return result.readiness;
 }
 
 // GH-51 AC-17: summarizes one formal run directory as runGh51FormalRun leaves it. Every attempt file is read with its
@@ -66,8 +68,8 @@ function recomputeAttempt(plan, series, attempt, evidence, samples, name) {
 // lower-is-better metric). Problems that keep the run out of a decision make `usable` false; they are listed, not thrown:
 // registration not verified against `freeze` and the GitHub evidence in run.json, a plan without a fixed section, fixed
 // section not applied, public path check off, run.stopped.json or run.lock present, a series that did not finish, an
-// attempt started without a record or without its end time, a collector of a valid attempt that does not report
-// measurementReady true. Each attempt is recomputed from its process records (recomputeAttempt). `files` names run.json,
+// attempt started without a record or without its end time, a valid attempt that is not ready for measurement (its
+// recomputed readiness: compareWrapperGroups pass for wrappers, every collector's measurementReady for other workloads). Each attempt is recomputed from its process records (recomputeAttempt). `files` names run.json,
 // run.stopped.json when present and every attempt file with its hash. The run's end is the latest endedAt of its attempts.
 export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}) {
   const {planId, plan} = readPlan(planBytes);
@@ -105,7 +107,7 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
   }
   if (await exists(join(runDir, 'run.lock'))) problems.push('run.lock present: an invocation is running or ended without removing it');
   let end = null;
-  const notReady = new Set();
+  const notReady = new Map();
 
   const seriesRows = [];
   const comparisons = [];
@@ -127,10 +129,13 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
       let evidence;
       try { evidence = JSON.parse(evidenceBytes.toString('utf8')); } catch { throw new Error(`Invalid attempt evidence for ${name}`); }
       checkAttempt(plan, series, attempt, evidence, raw.samples, name);
-      const collectors = recomputeAttempt(plan, series, attempt, evidence, raw.samples, name);
+      const readiness = recomputeAttempt(plan, series, attempt, evidence, raw.samples, name);
       if (typeof evidence.endedAt !== 'string' || !Number.isFinite(Date.parse(evidence.endedAt))) problems.push(`attempt ${name} has no end time`);
       else if (end === null || Date.parse(evidence.endedAt) > Date.parse(end)) end = evidence.endedAt;
-      if (evidence.blockValid) for (const collector of collectors) if (collector.measurementReady !== true) notReady.add(collector.group);
+      if (evidence.blockValid && readiness?.ready !== true) {
+        const key = `${readiness?.method} ${readiness?.status}`;
+        notReady.set(key, [...notReady.get(key) ?? [], name]);
+      }
       validity.push(evidence.blockValid);
       samples.push(...raw.samples);
       files.push({ref: `${runRef}/${name}.jsonl`, sha256: sha256(rawBytes)}, {ref: `${runRef}/${name}.jsonl.processes.json`, sha256: sha256(evidenceBytes)});
@@ -151,7 +156,7 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
         guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)]))});
     }
   }
-  if (notReady.size) problems.push(`collector of a valid attempt reports measurementReady false or missing: ${[...notReady].join(', ')}`);
+  for (const [key, names] of notReady) problems.push(`valid attempts not ready for measurement: ${key} in ${names.join(', ')}`);
   return {planId, runId, start: run.start, end, usable: problems.length === 0, problems, series: seriesRows, files, comparisons};
 }
 

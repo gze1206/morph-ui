@@ -65,6 +65,21 @@ export function wrapperSnapshot(ui, doc) {
   return rows;
 }
 
+// GH-51 AC-6 AC-9 AC-16: what one wrapper collector can say on its own. The wrapper identity, sibling order, geometry and
+// clip are confirmed only by comparing the pass-off and pass-on lookups (compareWrapperGroups), so every group lists them
+// as unverified and no collector is ready alone. Focus is not on the measured path: the collector installs the tree into
+// the scene directly, without mountUil input and focus wiring. The manual path offers no UIL lookup; that is recorded as an
+// unsupported feature (AC-6), not added to the manual path, since it would change what is measured.
+export const gh51CrossGroupWrapperItems = ['non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order', 'non-drawn-wrapper-geometry-and-clip'];
+export function wrapperCollectorStatus(group, references) {
+  if (!['pass-off', 'pass-on', 'manual-optimized'].includes(group)) throw new Error('Unknown wrapper group');
+  const unverified = [...gh51CrossGroupWrapperItems, ...(references.length ? ['asset-fallback'] : [])];
+  const notApplicable = {focus: 'the collector installs the tree into the scene directly; mountUil input and focus wiring is not on the measured path',
+    ...(references.length ? {} : {'asset-fallback': 'the wrapper fixture references no image, so no asset loads or falls back'})};
+  const featureDifferences = group === 'manual-optimized' ? [{feature: 'non-drawn-wrapper-lookup', status: 'unsupported'}] : [];
+  return {unverified, notApplicable, featureDifferences, measurementReady: unverified.length === 0};
+}
+
 // Image paths a UIL document can load (style.image, and bindings that name an image). Asset and fallback comparison
 // applies only when this is not empty.
 export function assetReferences(doc) {
