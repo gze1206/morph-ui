@@ -30,7 +30,7 @@ export function validateGh51Isolated(runner, command, options) {
 export function startGh51Isolated(runner, command, options) {
   validateGh51Isolated(runner, command, options);
   const child = spawn('dotnet', [runner, '--timeout-ms', String(options.timeoutMs), '--max-bytes', String(options.maxBytes), '--cwd', options.cwd,
-    '--', command.file, ...command.args], {shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+    '--', command.file, ...command.args], {env: options.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
   let pending = '', final = null, processes = [], spawnError = null;
   const stderr = [];
   const waiters = [];
