@@ -103,11 +103,14 @@ function cleanupUnconfirmed(record, isolation) {
   return record.status === 'exit-failed';
 }
 
-// One attempt of one series: every group once in the attempt's permutation order.
-async function runAttempt(plan, series, attempt, context, isolation) {
+// GH-51 AC-13 AC-16: applies gh51-formal-v1 to one attempt's records. Pure: the runner calls it after the groups ran, and the
+// summary calls it again on the evidence to confirm the recorded validity, samples and collector readiness. The process
+// records must be the groups in the attempt's permutation order.
+export function classifyGh51FormalAttempt(plan, series, attempt, {processRecords, isolation, isolationAfter, fixedAfter}) {
   const order = gh51BlockOrder(plan.groups, attempt);
-  const runBlock = context.blockRunner ?? (isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock);
-  const processRecords = await runBlock(plan.groups, attempt, context.commands(series), {cwd: context.cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576, env: context.node.env});
+  if (!Array.isArray(processRecords) || processRecords.length !== order.length || processRecords.some((record, i) => record?.group !== order[i])) {
+    throw new Error('Process records do not follow the attempt order');
+  }
   const invalidReasons = [];
   let cleanupStop = false;
   const outputs = processRecords.map(record => {
@@ -144,12 +147,9 @@ async function runAttempt(plan, series, attempt, context, isolation) {
   });
   const frames = new Set(outputs.filter(x => x.data).map(x => x.data.frameSha256));
   if (outputs.every(x => x.data) && (frames.size !== 1 || ![...frames].every(x => /^[0-9a-f]{64}$/.test(x ?? '')))) invalidReasons.push('frame differs between groups');
-  let isolationAfter;
-  try { isolationAfter = JSON.stringify(await context.isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
-  catch { isolationAfter = 'unverified'; }
   if (isolationAfter !== 'unchanged') invalidReasons.push(`isolation ${isolationAfter}`);
-  const fixedAfter = plan.fixed ? await context.fixedProbe.recheck(plan.fixed) : null;
-  const environmentChanged = fixedAfter && (fixedAfter.source !== 'clean' || fixedAfter.inputs !== 'unchanged' || fixedAfter.external !== 'unchanged');
+  const environmentChanged = Boolean(fixedAfter) && (fixedAfter.source !== 'clean' || fixedAfter.inputs !== 'unchanged' || fixedAfter.external !== 'unchanged');
+  if (plan.fixed && !fixedAfter) invalidReasons.push('fixed files not rechecked');
   if (environmentChanged) invalidReasons.push('fixed source, inputs or external files changed');
   const blockValid = invalidReasons.length === 0;
   const samples = [];
@@ -167,6 +167,18 @@ async function runAttempt(plan, series, attempt, context, isolation) {
   const collectors = outputs.map(({record, data}) => ({group: record.group, measurementReady: typeof data?.measurementReady === 'boolean' ? data.measurementReady : null,
     unverified: Array.isArray(data?.unverified) ? data.unverified : null}));
   const stop = cleanupStop ? 'process cleanup not confirmed' : environmentChanged ? 'fixed source, inputs or external files changed' : null;
+  return {order, blockValid, invalidReasons, samples, collectors, stop};
+}
+
+// One attempt of one series: every group once in the attempt's permutation order.
+async function runAttempt(plan, series, attempt, context, isolation) {
+  const runBlock = context.blockRunner ?? (isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock);
+  const processRecords = await runBlock(plan.groups, attempt, context.commands(series), {cwd: context.cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576, env: context.node.env});
+  let isolationAfter;
+  try { isolationAfter = JSON.stringify(await context.isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
+  catch { isolationAfter = 'unverified'; }
+  const fixedAfter = plan.fixed ? await context.fixedProbe.recheck(plan.fixed) : null;
+  const {order, blockValid, invalidReasons, samples, collectors, stop} = classifyGh51FormalAttempt(plan, series, attempt, {processRecords, isolation, isolationAfter, fixedAfter});
   return {evidence: {formal: true, series: series.cache, warmup: series.warmup, attempt, order, blockValid, invalidReasons,
     validity: plan.validity, isolation, isolationAfter, fixedAfter, collectors, processRecords, endedAt: context.now()}, samples, stop};
 }
