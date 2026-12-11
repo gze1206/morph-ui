@@ -4,22 +4,24 @@
 export async function collectThreeWorkloads({docs, readFirstDisplay, initialStates = {}, timerResolutionMs, hudPatches, replacementState, makeHost, now = () => performance.now()}) {
   const records = [];
   const elapsed = action => { const start = now(); const value = action(); return {value, ms: now() - start}; };
-  const first = async (host, source) => {
+  // Recorded first displays start at the fixture read; the sub-intervals and frame share boundaries.
+  const first = async (host, read) => {
     const start = now();
-    const loaded = typeof source === 'function';
-    const text = loaded ? await source() : null;
-    const read = now();
-    const doc = loaded ? JSON.parse(text) : source;
+    const text = await read();
+    const received = now();
+    const doc = JSON.parse(text);
     const parsed = now();
     host.prepare(doc);
     const waitStart = now();
     const assetSettlement = await host.waitForAssets();
     const prepared = now();
-    const frame = elapsed(() => host.draw());
-    const firstDraw = now() - start;
-    const input = loaded ? {'read-ms': read - start, 'parse-ms': parsed - read} : {};
-    return {metrics: {'prepare-ms': prepared - start, ...input, 'build-ms': waitStart - parsed, 'asset-wait-ms': prepared - waitStart, 'first-draw-ms': firstDraw, 'frame-ms': frame.ms, ...host.counts()}, assetSettlement};
+    host.draw();
+    const drawn = now();
+    return {prepareStart: 'fixture-read', metrics: {'prepare-ms': prepared - start, 'read-ms': received - start, 'parse-ms': parsed - received,
+      'build-ms': waitStart - parsed, 'asset-wait-ms': prepared - waitStart, 'first-draw-ms': drawn - start, 'frame-ms': drawn - prepared, ...host.counts()}, assetSettlement};
   };
+  // HUD and replacement first displays are setup for later steps and record no interval.
+  const setup = async (host, doc) => { host.prepare(doc); await host.waitForAssets(); host.draw(); };
   const settle = async host => { const start = now(); const assetSettlement = await host.waitForAssets(); return {assetSettlement, waitMs: now() - start}; };
   const missing = {'allocated-bytes': 'browser allocation is not exposed by this collector', 'peak-memory-bytes': 'browser peak memory is not exposed by this collector'};
   for (const [workload, initial] of [['inventory-24', initialStates.inventory24], ['inventory-100', initialStates.inventory100]]) {
@@ -30,7 +32,7 @@ export async function collectThreeWorkloads({docs, readFirstDisplay, initialStat
   {
     const host = makeHost({}, 'hud');
     try {
-      await first(host, docs.hud);
+      await setup(host, docs.hud);
       for (const patch of hudPatches) {
         const update = elapsed(() => host.update(patch));
         const {assetSettlement, waitMs} = await settle(host);
@@ -42,7 +44,7 @@ export async function collectThreeWorkloads({docs, readFirstDisplay, initialStat
   {
     const host = makeHost({}, 'replacement');
     try {
-      await first(host, docs.before);
+      await setup(host, docs.before);
       if (replacementState) { host.update(replacementState); await host.waitForAssets(); }
       const valid = elapsed(() => host.replace(docs.after));
       const {assetSettlement, waitMs} = await settle(host);

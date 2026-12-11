@@ -64,7 +64,7 @@ Three.js 0.170.0을 `vendor`에 포함하며 라이선스는 `vendor/LICENSE`에
 
 `node runtimes/threejs/gh51-browser-runner.mjs <브라우저 실행 파일> <playwright-core index.mjs> <새 출력 파일>`은 실제 WebGL 렌더러로 공통 inventory 24·100, HUD 상태 변경 두 단계, 유효·무효 교체를 실행한다. HUD 패치는 공통 `phase2/replay.json`에서 읽고 교체는 공통 `uil-v1/replacement.json`을 사용한다. 기존 파일은 덮어쓰지 않는다. 이 명령은 실행 연결을 확인하는 단계이며 사전 등록·군 교대·원시 표본 보관을 수행하지 않는다.
 
-inventory 24·100의 `prepare-ms`는 fixture 읽기 시작부터 추적한 이미지 요청의 완료까지이며 호스트 생성은 제외한다. 읽기는 `cache: 'no-store'`로 로컬 서버에 매번 요청하고, 같은 구간 안에서 `read-ms`(응답 본문 수신), `parse-ms`(JSON 역직렬화), `build-ms`(UIL 트리 구성), `asset-wait-ms`를 나눠 기록한다. 로컬 HTTP 서버를 거치므로 `read-ms`는 디스크·OS 파일 캐시와 서버 상태의 영향을 받는다. HUD와 교체 fixture는 미리 읽으며 해당 첫 표시는 기록하지 않는다. `first-draw-ms`는 같은 읽기 시작부터 첫 `renderer.render` 및 WebGL `finish` 완료까지다. `update-cpu-ms`는 상태 변경 또는 교체 호출만 감싸고, 이미지 요청이 끝난 뒤의 `frame-ms`는 별도 `render`와 `finish` 시간이다. 무효 교체는 렌더링하지 않아 프레임 시간이 해당 없다. `nodes`는 Three.js 객체 수이며 UIL 노드 수와 같다고 가정하지 않는다. `draws`는 마지막 프레임의 렌더 호출 수다. 브라우저 관리 할당과 최대 메모리는 이 수집기에서 관측하지 못한다.
+inventory 24·100의 `prepare-ms`는 fixture 읽기 시작부터 추적한 이미지 요청의 완료까지이며 호스트 생성은 제외한다. 읽기는 `cache: 'no-store'`로 로컬 서버에 매번 요청하고, 같은 구간 안에서 `read-ms`(응답 본문 수신과 UTF-8 디코드), `parse-ms`(JSON 역직렬화), `build-ms`(UIL 트리 구성), `asset-wait-ms`를 나눠 기록한다. 로컬 HTTP 서버를 거치므로 `read-ms`는 디스크·OS 파일 캐시와 서버 상태의 영향을 받는다. 이 기록에는 `prepareStart: 'fixture-read'`를 남기며 `prepare-ms`는 네 하위 구간의 합, `first-draw-ms`는 `prepare-ms`와 `frame-ms`의 합과 같다. HUD와 교체 fixture는 미리 읽으며 해당 첫 표시는 기록하지 않는다. `first-draw-ms`는 같은 읽기 시작부터 첫 `renderer.render` 및 WebGL `finish` 완료까지다. `update-cpu-ms`는 상태 변경 또는 교체 호출만 감싸고, 이미지 요청이 끝난 뒤의 `frame-ms`는 별도 `render`와 `finish` 시간이다. 무효 교체는 렌더링하지 않아 프레임 시간이 해당 없다. `nodes`는 Three.js 객체 수이며 UIL 노드 수와 같다고 가정하지 않는다. `draws`는 마지막 프레임의 렌더 호출 수다. 브라우저 관리 할당과 최대 메모리는 이 수집기에서 관측하지 못한다.
 
 격리된 페이지에서 `TextureLoader.load`를 임시 관찰해 요청과 실패 콜백 안에서 시작한 폴백 요청이 모두 끝날 때까지 기다린다. 10초 안에 끝나지 않으면 실행은 실패한다. 각 준비·갱신·교체 단계의 요청 성공·실패와 진단을 별도로 기록한다. 공통 재생이 의도한 inventory 누락 이미지와 교체 fixture의 누락 이미지는 해당 노드 ID와 URL이 일치할 때만 예상된 진단으로 표시한다. 진단이 없던 실패 요청이나 일치하지 않은 진단은 예상 밖 실패로 남긴다. 교체 fixture는 `games/assets`를, inventory와 HUD는 `runtimes`를 에셋 기준으로 사용한다.
 
@@ -79,6 +79,8 @@ inventory 첫 상태와 교체 전 상태는 공통 재생에서 가져온다. H
 ## GH-51 래퍼 수작업 대조
 
 `gh51-browser-runner.mjs`의 마지막 선택 인자에 `pass-off`, `pass-on`, `manual-optimized` 중 하나를 주면 공통 래퍼 fixture의 해당 군만 새 브라우저 프로세스에서 실행한다. 두 패스 군은 같은 `buildUil` 코드에서 `flattenStaticWrappers`만 달리하고 수작업 군은 독립 Three.js 경로를 쓴다. 수작업 경로는 두 사각형이 하나의 지오메트리를 공유하고 각각의 머티리얼을 사용하며 클릭은 직접 좌표로 판정한다. 이 fixture에는 이미지 에셋과 텍스트가 없다. 각 군은 같은 뷰포트·초기 가시 상태와 공통 클릭·상태 재생을 사용한다.
+
+래퍼 군의 `prepare-ms`는 fixture를 미리 읽은 뒤 `buildUil` 또는 수작업 구성 호출부터 재며 `prepareStart: 'object-build'`를 남긴다. 같은 이름이라도 inventory 수집기의 `prepare-ms`와 구간이 다르므로 두 수집기의 값을 서로 비교하지 않는다. `compareWrapperGroups`의 `intervals` 검사는 세 군의 시작점이 같지 않으면 실패한다. 수작업 군은 읽을 입력이 없어 군 간 비교에서 읽기 구간을 어떻게 맞출지 아직 정하지 않았다. 모든 군이 같은 입력을 읽게 할지, 읽기를 뺀 `build-ms`·`asset-wait-ms` 같은 구간만 비교할지는 사전 등록 계획에서 정한다. 정하기 전에는 읽기를 포함한 구간을 군 간 비교에 쓰지 않는다.
 
 출력은 첫 프레임의 픽셀 해시와 투명도, 재생별 이벤트와 숨김 상태, 준비·첫 프레임·WebGL `finish`까지의 프레임 시간을 담는다. 픽셀 읽기와 재생은 시간 구간 밖이다. 렌더러는 alpha와 보존 버퍼를 사용하고 antialias는 끄며 픽셀 비율은 1이다. 이는 `mountUil`의 기본 설정과 다르다. GPU 동기화는 브라우저 합성·표시 완료를 뜻하지 않는다. 타이머 해상도 추정과 그보다 짧은 시간 표시를 함께 기록한다.
 

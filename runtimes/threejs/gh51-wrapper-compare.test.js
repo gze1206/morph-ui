@@ -7,7 +7,7 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
   const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
     fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
     flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
-    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, unverified: ['logical-node-identity', 'focus']});
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build', unverified: ['logical-node-identity', 'focus']});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
   assert.equal(compareWrapperGroups(groups).status, 'defer');
   assert.equal(compareWrapperGroups(groups).checks.frame, true);
