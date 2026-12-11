@@ -297,6 +297,26 @@ test('GH-51 AC-13: the attempt and drift rules hold at their boundaries', () => 
   assert.equal(summarize(flat(0.375), shares).candidates.warmup, null);
 });
 
+// GH-51 AC-13: the drift limit has a floor of two timer steps (trendFloorMs). A quarter of a tolerance near its floor is
+// under one step of the 5 µs timer of a cross-origin isolated page, which no tail can be held to.
+test('GH-51 AC-13: the drift limit never falls below the registered timer floor', () => {
+  assert.equal(gh51WarmPilotRules.trendFloorMs, 0.01);
+  // Every value flat except prepare-ms at the recorded iteration (4), 0.125 + top; the tail is iterations 3 and 4.
+  const small = top => e.map((_, block) => ({block, problems: [], outputs: Object.fromEntries(groups.map(group => {
+    const at = i => ({'frame-ms': 8, 'prepare-ms': i === 4 ? 0.125 + top : 0.125, 'first-draw-ms': 8, 'read-ms': 1, 'parse-ms': 0.5});
+    return [group, {group, warmup: 4, warmupTrace: [0, 1, 2, 3].map(at), metrics: at(4)}];
+  }))}));
+  // Tolerance max(0.01, 0.05 x 0.125) = 0.01; a quarter of it is 0.0025, so the limit is the floor, 0.01.
+  const within = summarize(small(0.0078125));
+  assert.deepEqual([within.settle.tail['pass-on']['prepare-ms'].limit, within.settle.converged, within.candidates.warmup], [0.01, true, 1]);
+  const over = summarize(small(0.015625));
+  assert.deepEqual([over.settle.converged, over.candidates.warmup], [false, null]);
+  // A plan registered before the floor (its rules have no trendFloorMs) keeps the limit it registered.
+  const {trendFloorMs: _, ...before} = rules;
+  const old = summarize(small(0.0078125), {rules: before});
+  assert.deepEqual([old.settle.tail['pass-on']['prepare-ms'].limit, old.settle.converged, old.candidates.warmup], [0.0025, false, null]);
+});
+
 // GH-51 AC-13: the summary code that applies the rules must be the code of the plan's source commit, in a clean checkout.
 test('GH-51 AC-13: the summarizer runs only the summary code of the plan commit from a clean checkout', async () => {
   const root = await mkdtemp(join(tmpdir(), 'gh51-warm-summarizer-'));

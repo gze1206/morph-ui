@@ -1,0 +1,124 @@
+{
+  "kind": "timer-step-observation",
+  "browser": "158.0.4370.61",
+  "timestamp": "2026-12-11T17:55:36.035Z",
+  "method": "performance.now() read in a loop until it changed 200000 times or 2 s passed, three runs per page, on a local page with and without COOP/COEP",
+  "isolated": [
+    {
+      "crossOriginIsolated": true,
+      "changes": 200000,
+      "minStepMs": 0.005,
+      "commonSteps": [
+        {
+          "stepMs": 0.005,
+          "count": 197777
+        },
+        {
+          "stepMs": 0.01,
+          "count": 585
+        },
+        {
+          "stepMs": 0.015,
+          "count": 530
+        }
+      ]
+    },
+    {
+      "crossOriginIsolated": true,
+      "changes": 200000,
+      "minStepMs": 0.005,
+      "commonSteps": [
+        {
+          "stepMs": 0.005,
+          "count": 196921
+        },
+        {
+          "stepMs": 0.015,
+          "count": 1112
+        },
+        {
+          "stepMs": 0.01,
+          "count": 1021
+        }
+      ]
+    },
+    {
+      "crossOriginIsolated": true,
+      "changes": 200000,
+      "minStepMs": 0.005,
+      "commonSteps": [
+        {
+          "stepMs": 0.005,
+          "count": 197419
+        },
+        {
+          "stepMs": 0.01,
+          "count": 889
+        },
+        {
+          "stepMs": 0.015,
+          "count": 756
+        }
+      ]
+    }
+  ],
+  "plain": [
+    {
+      "crossOriginIsolated": false,
+      "changes": 19947,
+      "minStepMs": 0.1,
+      "commonSteps": [
+        {
+          "stepMs": 0.1,
+          "count": 19911
+        },
+        {
+          "stepMs": 0.2,
+          "count": 25
+        },
+        {
+          "stepMs": 0.3,
+          "count": 7
+        }
+      ]
+    },
+    {
+      "crossOriginIsolated": false,
+      "changes": 19953,
+      "minStepMs": 0.1,
+      "commonSteps": [
+        {
+          "stepMs": 0.1,
+          "count": 19914
+        },
+        {
+          "stepMs": 0.2,
+          "count": 33
+        },
+        {
+          "stepMs": 0.3,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "crossOriginIsolated": false,
+      "changes": 19944,
+      "minStepMs": 0.1,
+      "commonSteps": [
+        {
+          "stepMs": 0.1,
+          "count": 19895
+        },
+        {
+          "stepMs": 0.2,
+          "count": 42
+        },
+        {
+          "stepMs": 0.3,
+          "count": 6
+        }
+      ]
+    }
+  ]
+}
