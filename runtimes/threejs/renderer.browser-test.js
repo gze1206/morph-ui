@@ -731,11 +731,17 @@ async function gh51Collector() {
   }
   const hud = result.records.filter(record => record.workload === 'hud-update');
   equal(hud.map(record => record.assetSettlement.failures), [0, 0], 'HUD failures exclude earlier workload');
+  const inventory100 = result.records.find(record => record.workload === 'inventory-100');
+  equal(inventory100.assetSettlement.failures, 1, 'inventory intentional missing image');
+  equal(inventory100.assetSettlement.unexpectedFailures, 0, 'inventory expected missing image is identified');
+  equal(inventory100.assetSettlement.diagnostics.every(item => item.expected), true, 'inventory diagnostics match replay');
   const replacement = result.records.find(record => record.workload === 'replace-valid');
   const art = replacement.assetSettlement.outcomes.filter(item => item.url.endsWith('/games/assets/ui/button.png'));
   equal(art.some(item => item.status === 'loaded'), true, 'replacement required image loaded');
   equal(art.filter(item => item.status === 'failed').length, 0, 'replacement required image failures');
   equal(replacement.assetSettlement.diagnostics.filter(item => item.id === 'art'), [], 'replacement required image diagnostics');
+  equal(replacement.assetSettlement.failures, 1, 'replacement intentional missing image');
+  equal(replacement.assetSettlement.unexpectedFailures, 0, 'replacement expected missing image is identified');
   equal(result.records.at(-1).missing['frame-ms'], 'not-applicable', 'invalid replacement has no frame');
 }
 
@@ -759,7 +765,8 @@ async function gh51AssetFallback() {
     });
     const result = await tracker.wait();
     equal(fallbackLoaded, true, 'fallback load completed');
-    equal(result, {pending: 0, failures: 1}, 'fallback tracked after original failure');
+    equal(result.pending, 0, 'fallback has no pending requests');
+    equal(result.failures, 1, 'fallback tracked after original failure');
   } finally { tracker.restore(); }
 }
 

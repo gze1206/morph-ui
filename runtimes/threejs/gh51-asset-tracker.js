@@ -5,8 +5,9 @@ export function trackAssetLoads(loaderPrototype, timeoutMs) {
   if (activeLoaders.has(loaderPrototype)) throw new Error('Asset tracker already active');
   const original = loaderPrototype.load;
   let pending = 0, failures = 0, restored = false;
+  const outcomes = [];
   const waiters = new Set();
-  const snapshot = () => ({pending, failures});
+  const snapshot = () => ({pending, failures, outcomes: [...outcomes]});
   function notify() {
     if (pending !== 0) return;
     for (const waiter of waiters) { clearTimeout(waiter.timer); waiter.resolve(snapshot()); }
@@ -19,19 +20,21 @@ export function trackAssetLoads(loaderPrototype, timeoutMs) {
       if (finished) return;
       finished = true;
       if (failed) failures++;
+      outcomes.push({url: String(url), status: failed ? 'failed' : 'loaded'});
       try { callback?.(...args); } finally { pending--; notify(); }
     }
     try {
       return original.call(this, url, (...args) => finish(onLoad, false, args), onProgress,
         (...args) => finish(onError, true, args));
     } catch (error) {
-      if (!finished) { finished = true; failures++; pending--; notify(); }
+      if (!finished) { finished = true; failures++; outcomes.push({url: String(url), status: 'failed'}); pending--; notify(); }
       throw error;
     }
   }
   activeLoaders.add(loaderPrototype);
   loaderPrototype.load = wrapped;
   return {
+    snapshot,
     wait() {
       if (restored) return Promise.reject(new Error('Asset tracker restored'));
       if (pending === 0) return Promise.resolve(snapshot());

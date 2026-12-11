@@ -14,12 +14,12 @@ export async function collectThreeWorkloads({docs, initialStates = {}, timerReso
   };
   const missing = {'allocated-bytes': 'browser allocation is not exposed by this collector', 'peak-memory-bytes': 'browser peak memory is not exposed by this collector'};
   for (const [workload, doc, initial] of [['inventory-24', docs.inventory24, initialStates.inventory24], ['inventory-100', docs.inventory100, initialStates.inventory100]]) {
-    const host = makeHost(initial ?? {});
+    const host = makeHost(initial ?? {}, workload);
     try { records.push({workload, initialState: initial ?? {}, ...await first(host, doc), missing: {...missing}}); }
     finally { host.dispose(); }
   }
   {
-    const host = makeHost();
+    const host = makeHost({}, 'hud');
     try {
       await first(host, docs.hud);
       for (const patch of hudPatches) {
@@ -31,7 +31,7 @@ export async function collectThreeWorkloads({docs, initialStates = {}, timerReso
     } finally { host.dispose(); }
   }
   {
-    const host = makeHost();
+    const host = makeHost({}, 'replacement');
     try {
       await first(host, docs.before);
       if (replacementState) { host.update(replacementState); await host.waitForAssets(); }
