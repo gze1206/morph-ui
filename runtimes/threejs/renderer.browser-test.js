@@ -720,6 +720,8 @@ async function gh51Collector() {
   equal(result.records.map(record => record.workload),
     ['inventory-24', 'inventory-100', 'hud-update', 'hud-update', 'replace-valid', 'replace-invalid'], 'workload sequence');
   equal(result.records.slice(-2).map(record => record.accepted), [true, false], 'replacement outcomes');
+  equal(result.records[0].initialState.sortLabel, 'Name', 'inventory 24 replay state');
+  equal(result.records[1].initialState.sortLabel, 'Quantity', 'inventory 100 replay state');
   for (const record of result.records.slice(0, -1)) {
     if (!Number.isFinite(record.metrics['frame-ms']) || record.metrics.nodes < 1) throw new Error('missing frame or node observation');
   }

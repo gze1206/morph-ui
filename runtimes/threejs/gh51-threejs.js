@@ -3,13 +3,13 @@ import {buildUil} from './builder.js';
 import {validateUil} from './uil-loader.js';
 import {collectThreeWorkloads} from './gh51-collector.js';
 
-function makeHost() {
-  const renderer = new THREE.WebGLRenderer({alpha: true, preserveDrawingBuffer: true});
+function makeHost(initial = {}) {
+  const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
   renderer.localClippingEnabled = true;
   renderer.setPixelRatio(1);
   document.body.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const state = {};
+  const state = {...initial};
   let ui, camera;
   function install(doc) {
     const next = buildUil(doc, {state, assetBase: '/runtimes/'});
@@ -53,9 +53,24 @@ export async function measureThreeWorkloads() {
     read('/tests/fixtures/uil-v1/hud.json'), read('/tests/fixtures/uil-v1/replacement.json'),
     read('/tests/fixtures/phase2/replay.json'),
   ]);
-  const hudPatches = replay.sequences.find(x => x.id === 'hud-updates').steps.filter(x => x.action === 'state').map(x => x.patch);
+  const sequence = id => replay.sequences.find(x => x.id === id).steps;
+  const initialState = id => sequence(id).find(x => x.action === 'state').patch;
+  const hudPatches = sequence('hud-updates').filter(x => x.action === 'state').map(x => x.patch);
+  const beforeReplace = sequence('document-replacement');
+  const replacementState = Object.assign({}, ...beforeReplace.slice(0, beforeReplace.findIndex(x => x.action === 'replace'))
+    .filter(x => x.action === 'state').map(x => x.patch));
+  let previous = performance.now(), timerResolutionMs = Infinity;
+  for (let i = 0; i < 10000; i++) {
+    const current = performance.now();
+    if (current > previous) timerResolutionMs = Math.min(timerResolutionMs, current - previous);
+    previous = current;
+  }
+  if (!Number.isFinite(timerResolutionMs)) timerResolutionMs = null;
   const records = await collectThreeWorkloads({docs: {inventory24, inventory100, hud, ...replacement}, hudPatches,
-    replacementState: {gold: '11', open: false}, makeHost});
-  return {measurementReady: false, records, assetReadiness: 'unverified: asynchronous image completion is not awaited',
-    notes: 'WebGL finish is included in frame-ms; host setup, fetch and image completion are excluded.'};
+    initialStates: {inventory24: initialState('inventory-24-first-display'), inventory100: initialState('inventory-100-first-display')},
+    replacementState, timerResolutionMs, makeHost});
+  return {measurementReady: false, crossOriginIsolated: globalThis.crossOriginIsolated, timerResolutionMs, records,
+    rendererOptions: {antialias: true, alpha: true, preserveDrawingBuffer: false}, execution: 'same page, sequential',
+    assetReadiness: 'unverified: asynchronous image completion is not awaited',
+    notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup, input wiring, fetch and image completion are excluded.'};
 }

@@ -1,6 +1,6 @@
 // The caller supplies already loaded fixture documents and a host implementation.
 // This collects individual operations; it does not register a measurement plan.
-export async function collectThreeWorkloads({docs, hudPatches, replacementState, makeHost, now = () => performance.now()}) {
+export async function collectThreeWorkloads({docs, initialStates = {}, timerResolutionMs, hudPatches, replacementState, makeHost, now = () => performance.now()}) {
   const records = [];
   const elapsed = action => { const start = now(); const value = action(); return {value, ms: now() - start}; };
   const first = (host, doc) => {
@@ -11,9 +11,9 @@ export async function collectThreeWorkloads({docs, hudPatches, replacementState,
     return { 'prepare-ms': prep.ms, 'first-draw-ms': firstDraw, 'frame-ms': frame.ms, ...host.counts() };
   };
   const missing = {'allocated-bytes': 'browser allocation is not exposed by this collector', 'peak-memory-bytes': 'browser peak memory is not exposed by this collector'};
-  for (const [workload, doc] of [['inventory-24', docs.inventory24], ['inventory-100', docs.inventory100]]) {
-    const host = makeHost();
-    try { records.push({workload, metrics: first(host, doc), missing: {...missing}}); }
+  for (const [workload, doc, initial] of [['inventory-24', docs.inventory24, initialStates.inventory24], ['inventory-100', docs.inventory100, initialStates.inventory100]]) {
+    const host = makeHost(initial ?? {});
+    try { records.push({workload, initialState: initial ?? {}, metrics: first(host, doc), missing: {...missing}}); }
     finally { host.dispose(); }
   }
   {
@@ -39,5 +39,7 @@ export async function collectThreeWorkloads({docs, hudPatches, replacementState,
       records.push({workload: 'replace-invalid', accepted: invalid.value.accepted, reason: invalid.value.reason, metrics: {'update-cpu-ms': invalid.ms, 'frame-ms': null}, missing: {...missing, 'frame-ms': 'not-applicable'}});
     } finally { host.dispose(); }
   }
-  return records;
+  return records.map(record => ({...record, belowTimerResolution: Object.fromEntries(
+    Object.entries(record.metrics).filter(([key, value]) => key.endsWith('-ms') && typeof value === 'number')
+      .map(([key, value]) => [key, timerResolutionMs == null ? null : value < timerResolutionMs]))}));
 }
