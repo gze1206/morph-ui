@@ -21,6 +21,39 @@ export function percentiles(values) {
   return {n: sorted.length, p50: at(0.5), p95: at(0.95)};
 }
 
+// These helpers only produce a schedule and evaluate preclassified validity flags.
+export function gh51BlockOrder(groups, blockIndex) {
+  if (!Array.isArray(groups) || ![2, 3].includes(groups.length) ||
+      groups.some(group => typeof group !== 'string' || !group.trim() || group !== group.trim()) || new Set(groups).size !== groups.length) {
+    throw new Error('Invalid groups');
+  }
+  if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) throw new Error('Invalid block index');
+  const permutations = groups.flatMap((first, index) => {
+    const rest = groups.filter((_, i) => i !== index);
+    return rest.length === 1 ? [[first, rest[0]]] : [[first, ...rest], [first, ...rest.toReversed()]];
+  });
+  return permutations[blockIndex % permutations.length];
+}
+
+export function gh51BlockProgress(plan, validity) {
+  if (!Number.isSafeInteger(plan?.validTarget) || !Number.isSafeInteger(plan?.maxAttempts) ||
+      plan.validTarget < 1 || plan.maxAttempts < plan.validTarget) throw new Error('Invalid plan');
+  if (!Array.isArray(validity) || validity.some(value => typeof value !== 'boolean')) throw new Error('Invalid validity flags');
+  let valid = 0;
+  for (let i = 0; i < validity.length; i++) {
+    if (valid >= plan.validTarget || i >= plan.maxAttempts) throw new Error('Samples recorded after stop');
+    if (validity[i]) valid++;
+  }
+  if (valid >= plan.validTarget) return 'complete';
+  return validity.length >= plan.maxAttempts ? 'defer' : 'continue';
+}
+
+// The next index counts attempts, including invalid blocks, not valid samples.
+export function gh51NextBlockOrder(groups, plan, validity) {
+  if (gh51BlockProgress(plan, validity) !== 'continue') throw new Error('Cannot schedule after stop');
+  return gh51BlockOrder(groups, validity.length);
+}
+
 export function verifyEvidence(planBytes, freeze, run) {
   const planId = createHash('sha256').update(planBytes).digest('hex');
   if (freeze.planId !== planId || run.planId !== planId) throw new Error('Benchmark plan ID does not match');
