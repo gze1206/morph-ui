@@ -19,6 +19,9 @@ test('GH-51 AC-17: paired summary excludes incomplete blocks and reports nearest
   rows.splice(rows.findIndex(row => row.block === 1 && row.group === 'manual'), 1);
   const result = benchmark.gh51PairedSummary(header, config, rows);
   assert.deepEqual(result.excludedBlocks, [1]);
+  assert.equal(result.excludedCount, 1);
+  assert.deepEqual(result.exclusionReasons, [{block: 1, group: 'manual', status: 'missing', reason: 'no sample recorded'}]);
+  assert.equal(result.missingnessBias, 'possible');
   assert.deepEqual(result.groups.off, {n: 2, p50: 8, p95: 10});
   assert.deepEqual(result.groups.on, {n: 2, p50: 6, p95: 7});
   assert.deepEqual(result.difference, {n: 2, p50: 2, p95: 3});
@@ -29,7 +32,9 @@ test('GH-51 AC-17: paired summary excludes incomplete blocks and reports nearest
   assert.deepEqual(reversed.difference, {n: 2, p50: -3, p95: -2});
   const failed = rows.map(row => row.block === 2 && row.group === 'manual'
     ? {...row, status: 'failed', value: null, reason: 'engine failed'} : row);
-  assert.deepEqual(benchmark.gh51PairedSummary(header, config, failed).excludedBlocks, [1, 2]);
+  const failedResult = benchmark.gh51PairedSummary(header, config, failed);
+  assert.deepEqual(failedResult.excludedBlocks, [1, 2]);
+  assert.deepEqual(failedResult.exclusionReasons[1], {block: 2, group: 'manual', status: 'failed', reason: 'engine failed'});
   const empty = benchmark.gh51PairedSummary(header, config, []);
   assert.deepEqual(empty.excludedBlocks, [0, 1, 2]);
   assert.deepEqual(empty.difference, {n: 0, p50: null, p95: null});
