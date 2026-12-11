@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+// GH-51 AC-3 AC-18: a registered side-cost cap (the MorphUI candidate's input read and parse) is part of the decision:
+// a run over the cap rejects the candidate, and a run without a usable side-cost measurement defers it.
+const groups = ['off', 'on'];
+const scope = {engine: 'threejs', workload: 'wrappers', stage: 'display', cache: 'warm', metric: 'frame-ms', unit: 'ms'};
+const primary = {workload: 'wrappers', metric: 'frame-ms', unit: 'ms', direction: 'lower-is-better', denominator: 'none',
+  thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, minimumGain: 2, maxRegression: 5};
+const guard = {metric: 'prepare-ms', unit: 'ms', direction: 'lower-is-better', denominator: 'none',
+  thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, maxRegression: 10, statistic: 'p50'};
+const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'on', statistic: 'p50', cap: 16.7};
+const target = {tfm: 'browser', hostRuntime: 'Edge'};
+const plan = {planId: 'a'.repeat(64), groups, scope, target, affectedTargets: [target], validTarget: 2, requiredRuns: 2,
+  comparison: {kind: 'pass', baseline: 'off', candidate: 'on', primary, guardrails: [guard], sideCost}};
+
+function summary(runId, metric, direction, values) {
+  const metricScope = {...scope, metric};
+  const rows = [];
+  for (let block = 0; block < 2; block++) {
+    const order = benchmark.gh51BlockOrder(groups, block);
+    for (const [position, group] of order.entries()) rows.push({...metricScope, group, block, position, order, status: 'ok', value: values[group]});
+  }
+  return benchmark.gh51PairedSummary({planId: plan.planId, runId}, {groups, baseline: 'off', candidate: 'on', direction, attempts: 2, scope: metricScope}, rows);
+}
+function run(runId, side = {n: 2, p50: 10, p95: 12}) {
+  return {conformant: true, target, evidence: [{ref: `docs/benchmarks/gh-51/${runId}.jsonl`, sha256: createHash('sha256').update(runId).digest('hex')}],
+    primary: summary(runId, 'frame-ms', 'lower-is-better', {off: 10, on: 6}),
+    guards: {'prepare-ms': summary(runId, 'prepare-ms', 'higher-is-better', {off: 1, on: 1})},
+    ...(side === 'absent' ? {} : {sideCost: side && {runId, group: 'on', metric: 'read-parse-ms', unit: 'ms', stats: side}})};
+}
+const decide = (runs, p = plan) => benchmark.gh51CandidateDecision(p, runs);
+
+test('GH-51 AC-18: a candidate within the side-cost cap in every run can be adopted', () => {
+  assert.deepEqual(decide([run('r1'), run('r2', {n: 2, p50: 16.7, p95: 40})]).reasons, ['thresholds-met']);
+});
+
+test('GH-51 AC-18: a run whose side cost exceeds the cap rejects the candidate', () => {
+  const result = decide([run('r1'), run('r2', {n: 2, p50: 16.701, p95: 17})]);
+  assert.equal(result.decision, 'reject');
+  assert.deepEqual(result.reasons, ['side-cost-exceeded']);
+  const p95 = {...plan, comparison: {...plan.comparison, sideCost: {...sideCost, statistic: 'p95'}}};
+  assert.deepEqual(decide([run('r1'), run('r2', {n: 2, p50: 10, p95: 17})], p95).reasons, ['side-cost-exceeded']);
+  // An exceeded cap is a rejection even when other evidence is missing.
+  assert.equal(decide([run('r1', {n: 2, p50: 20, p95: 20})]).decision, 'reject');
+});
+
+test('GH-51 AC-18: a run without a usable side-cost measurement defers the candidate', () => {
+  for (const runs of [
+    [run('r1'), run('r2', 'absent')],
+    [run('r1'), run('r2', null)],
+    [run('r1'), run('r2', {n: 1, p50: 10, p95: 10})],
+    [run('r1'), run('r2', {n: 0, p50: null, p95: null})],
+  ]) {
+    const result = decide(runs);
+    assert.equal(result.decision, 'defer');
+    assert.deepEqual(result.reasons, ['side-cost-unmeasured']);
+  }
+});
+
+test('GH-51 AC-18: a side-cost measurement must match the registered cap and run', () => {
+  const other = run('r2');
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, runId: 'r1'}}]), /side cost/i);
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, group: 'off'}}]), /side cost/i);
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, metric: 'read-ms'}}]), /side cost/i);
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, unit: 's'}}]), /side cost/i);
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, stats: {n: 2, p50: 12, p95: 10}}}]), /side cost/i);
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, stats: {n: 2, p50: Number.NaN, p95: 10}}}]), /side cost/i);
+  assert.throws(() => decide([run('r1'), {...other, sideCost: {...other.sideCost, stats: {n: 1.5, p50: 1, p95: 1}}}]), /side cost/i);
+  // Without a registered cap a run must not carry a side-cost measurement, and runs without one decide as before.
+  const uncapped = {...plan, comparison: {...plan.comparison, sideCost: undefined}};
+  delete uncapped.comparison.sideCost;
+  assert.throws(() => decide([run('r1'), run('r2')], uncapped), /side cost/i);
+  assert.equal(decide([run('r1', 'absent'), run('r2', 'absent')], uncapped).decision, 'adopt');
+});
+
+test('GH-51 AC-18: the registered side-cost cap names the candidate group, a statistic and a finite cap', () => {
+  const comparison = plan.comparison;
+  for (const bad of [
+    {...sideCost, group: 'off'}, {...sideCost, group: 'other'}, {...sideCost, statistic: 'p99'}, {...sideCost, cap: -1},
+    {...sideCost, cap: Number.POSITIVE_INFINITY}, {...sideCost, metric: ' '}, {...sideCost, unit: ''}, {...sideCost, extra: 1}, null,
+  ]) assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, sideCost: bad}), /side cost/i);
+  assert.doesNotThrow(() => benchmark.verifyGh51Thresholds(comparison));
+  // A side-cost metric may not share a judged metric's name.
+  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, sideCost: {...sideCost, metric: 'prepare-ms'}}), /side cost/i);
+});
