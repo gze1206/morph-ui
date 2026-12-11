@@ -9,7 +9,7 @@ import {verifyGh51CleanSource} from '../../tools/phase2-benchmark.mjs';
 
 const [browserPath, playwrightPath, output, group, workload = 'wrappers'] = process.argv.slice(2);
 if (!browserPath || !playwrightPath || !output || (group && !['pass-off', 'pass-on', 'manual-optimized'].includes(group)) ||
-    !['wrappers', 'hud'].includes(workload) || (workload !== 'wrappers' && !group)) throw new Error('Usage: node gh51-browser-runner.mjs <browser> <playwright-core index.mjs> <new output> [pass-off|pass-on|manual-optimized [wrappers|hud]]');
+    !['wrappers', 'hud', 'inventory-24', 'inventory-100'].includes(workload) || (workload !== 'wrappers' && !group)) throw new Error('Usage: node gh51-browser-runner.mjs <browser> <playwright-core index.mjs> <new output> [pass-off|pass-on|manual-optimized [wrappers|hud|inventory-24|inventory-100]]');
 const {chromium} = await import(pathToFileURL(resolve(playwrightPath)));
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const artifactPaths = ['runtimes/threejs/gh51-browser-runner.mjs', 'runtimes/threejs/gh51-runner-support.mjs',
@@ -17,10 +17,15 @@ const artifactPaths = ['runtimes/threejs/gh51-browser-runner.mjs', 'runtimes/thr
   'runtimes/threejs/builder.js', 'runtimes/threejs/uil-loader.js', 'runtimes/threejs/binding-analysis.js',
   'runtimes/threejs/bindings.js', 'runtimes/threejs/benchmark-manual.js', 'runtimes/threejs/vendor/three.module.min.js',
   'runtimes/threejs/gh51-hud-group.js', 'runtimes/threejs/gh51-hud-compare.js', 'runtimes/threejs/gh51-group-checks.js',
-  'runtimes/threejs/benchmark-manual-hud.js', 'tools/phase2-benchmark.mjs'];
+  'runtimes/threejs/benchmark-manual-hud.js', 'runtimes/threejs/gh51-inventory-group.js', 'runtimes/threejs/benchmark-manual-inventory.js',
+  'tools/phase2-benchmark.mjs'];
 const hudImages = ['hero-portrait', 'health-bar', 'health-fill', 'gold', 'button', 'corner'].map(name => `games/assets/ui/${name}.png`);
 // The fixture hash covers the workload document and, for the HUD, its images.
-const fixturePaths = workload === 'hud' ? ['tests/fixtures/uil-v1/hud.json', ...hudImages] : ['tests/fixtures/phase2/wrappers.json'];
+// Inventory first displays load the popup frame and the icon the replay's first state names (100 names a missing file).
+const fixturePaths = {hud: ['tests/fixtures/uil-v1/hud.json', ...hudImages],
+  'inventory-24': ['tests/fixtures/inventory/24-6.json', 'games/assets/ui/panel-frame-small.png', 'games/assets/items/sword.png'],
+  'inventory-100': ['tests/fixtures/inventory/100-10.json', 'games/assets/ui/panel-frame-small.png'],
+  wrappers: ['tests/fixtures/phase2/wrappers.json']}[workload];
 const replayPath = 'tests/fixtures/phase2/replay.json';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 async function provenance() {
@@ -57,6 +62,8 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     const result = workload === 'hud'
       ? await page.evaluate(async group => (await import('/runtimes/threejs/gh51-hud-group.js')).measureHudGroup(group), group)
+      : workload.startsWith('inventory-')
+        ? await page.evaluate(async ([group, workload]) => (await import('/runtimes/threejs/gh51-inventory-group.js')).measureInventoryGroup(group, workload), [group, workload])
       : await page.evaluate(async group => group
         ? (await import('/runtimes/threejs/gh51-wrapper-group.js')).measureWrapperGroup(group)
         : (await import('/runtimes/threejs/gh51-threejs.js')).measureThreeWorkloads(), group ?? null);

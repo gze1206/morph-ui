@@ -5,8 +5,9 @@ import {measureThreeWorkloads} from './gh51-threejs.js';
 import {measureWrapperGroup} from './gh51-wrapper-group.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
 import {measureHudGroup} from './gh51-hud-group.js';
-import {compareHudGroups} from './gh51-hud-compare.js';
 import {buildManualHud} from './benchmark-manual-hud.js';
+import {compareHudGroups, compareInventoryGroups} from './gh51-hud-compare.js';
+import {measureInventoryGroup} from './gh51-inventory-group.js';
 import {trackAssetLoads} from './gh51-asset-tracker.js';
 
 function equal(actual, expected, message) {
@@ -806,6 +807,26 @@ async function gh51ManualHudObservesScene() {
   } finally { ui.dispose(); }
 }
 
+async function gh51InventoryGroups() {
+  const provenance = {sourceCommit: 'a'.repeat(40), sourceClean: true, artifactSha256: 'b'.repeat(64), fixtureSha256: 'c'.repeat(64), replaySha256: 'd'.repeat(64)};
+  for (const [workload, frames, events, assets] of [
+    ['inventory-24', 2, 1, {expected: 2, loaded: 2, failed: 0, expectedFailed: 0, failedPaths: [], expectedFailedPaths: []}],
+    ['inventory-100', 1, 2, {expected: 2, loaded: 1, failed: 1, expectedFailed: 1, failedPaths: ['/runtimes/uil-fixture-missing.png'], expectedFailedPaths: ['/runtimes/uil-fixture-missing.png']}]]) {
+    const records = [];
+    for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureInventoryGroup(group, workload), ...provenance});
+    const comparison = compareInventoryGroups(records);
+    equal(comparison.checks, {provenance: true, workload: true, frames: true, events: true, replay: true, assets: true, intervals: true, inputCost: true}, `${workload} frames, replay and assets`);
+    equal(comparison.status, 'defer', `${workload} unchecked semantics keep comparison deferred`);
+    equal(comparison.unverified, ['asset-fallback', 'filled-inventory', 'focus', 'image-binding-read', 'logical-structure', 'text-binding-read'], `${workload} structure and bindings are only compared through pixels`);
+    equal(records.map(record => record.transparentPasses), [2, 2, 1], `${workload} draw passes per transparent quad`);
+    equal(records.map(record => record.frames.length), [frames, frames, frames], `${workload} frames per state step`);
+    equal(records.map(record => record.events.length), [events, events, events], `${workload} clicks`);
+    equal(records.map(record => record.assets), Array(3).fill(assets), `${workload} assets settle`);
+    const manual = records.find(record => record.group === 'manual-optimized');
+    equal(manual.metrics.draws < records[0].metrics.draws, true, `${workload} manual path draws less`);
+  }
+}
+
 async function gh51AssetFallback() {
   const tracker = trackAssetLoads(THREE.TextureLoader.prototype, 10000);
   let fallbackLoaded = false;
@@ -845,6 +866,7 @@ for (const [name, run] of [
   ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
   ['GH-51 AC-3 AC-4 compares HUD groups', gh51HudGroups],
   ['GH-51 AC-3 manual HUD replay reads the scene', gh51ManualHudObservesScene],
+  ['GH-51 AC-3 AC-4 compares inventory groups', gh51InventoryGroups],
   ['GH-51 AC-2 waits for failed asset fallback', gh51AssetFallback],
   ['GH-51 AC-2 resolves replacement required image', gh51ReplacementAsset],
 ]) {
