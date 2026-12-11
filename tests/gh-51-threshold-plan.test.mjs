@@ -9,7 +9,10 @@ test('GH-51 AC-11: comparison thresholds require units, direction, denominator a
     denominator: 'none', thresholdUnit: 'bytes', noise: {value: 8, method: 'counter resolution'}, maxRegression: 64, statistic: 'p95'};
   const comparison = {kind: 'pass', baseline: 'off', candidate: 'on', primary, guardrails: [guard]};
   assert.doesNotThrow(() => benchmark.verifyGh51Thresholds(comparison));
-  assert.doesNotThrow(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create'}));
+  assert.doesNotThrow(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: 2, statistic: 'p50'}}));
+  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create'}), /regression/i);
+  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: -1, statistic: 'p50'}}), /regression/i);
+  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: 2}}), /statistic/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract'}), /stage/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, primary: {...primary, noise: {value: 1, method: ''}}}), /noise/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, primary: {...primary, denominator: 'none'}}), /unit/i);
