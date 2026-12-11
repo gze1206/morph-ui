@@ -10,4 +10,5 @@ const planBytes = await readFile(planPath);
 const freeze = JSON.parse(await readFile(freezePath, 'utf8'));
 const start = {planId: createHash('sha256').update(planBytes).digest('hex'), timestamp: new Date().toISOString()};
 const result = await runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex: Number(blockText), cwd: process.cwd(), output});
-console.log(JSON.stringify({pilot: true, start, order: result.order, statuses: result.samples.map(sample => sample.status)}));
+console.log(JSON.stringify({pilot: true, blockValid: result.blockValid, processesComplete: result.processesComplete,
+  start, order: result.order, statuses: result.samples.map(sample => sample.status)}));

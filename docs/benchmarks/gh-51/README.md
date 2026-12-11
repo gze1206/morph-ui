@@ -30,8 +30,10 @@
 
 ## 예비 블록 연결
 
-`node tools/run-gh51-pilot.mjs <plan.json> <freeze.json> <pilot-run-id> <block-index> <new-output.jsonl>`은 예비 실행 전용이다. 계획 원본은 `kind: "pilot"`, `cache: "cold"`, 세 `groups`, 각 군의 `commands`(`file`, `args`), `metrics`(`name`, `unit: "ms"`)와 `timeoutMs`를 포함한다. run ID는 `pilot-`로 시작한다. 래퍼 수집기의 명령은 `node runtimes/threejs/gh51-browser-runner.mjs <browser> <playwright-core index.mjs> - <group>` 형식이다. `-`는 파일 대신 JSON을 표준 출력으로 전달한다. `cold`는 새 프로세스·브라우저로 시작한다는 뜻이며 OS 파일 캐시 초기화를 보장하지 않는다.
+`node tools/run-gh51-pilot.mjs <plan.json> <freeze.json> <pilot-run-id> <block-index> <new-output.jsonl>`은 예비 실행 전용이다. 계획 원본은 `kind: "pilot"`, `cache: "cold"`, `target: {"engine":"threejs","workload":"wrappers","stage":"display"}`, 세 `groups`, 각 군의 `commands`(`file`, `args`), `metrics`(`name`, `unit: "ms"`)와 `timeoutMs`를 포함한다. run ID는 `pilot-`로 시작한다. 명령은 현재 Node 실행 파일로 `runtimes/threejs/gh51-browser-runner.mjs <browser> <playwright-core index.mjs> - <group>`을 실행하며 브라우저와 Playwright 경로가 모든 군에서 같아야 한다. 수집기 출력의 대상·군도 계획과 대조한다. `-`는 파일 대신 JSON을 표준 출력으로 전달한다. `cold`는 새 프로세스·브라우저로 시작한다는 뜻이며 OS 파일 캐시 초기화를 보장하지 않는다.
 
 계획 바이트와 전달받은 등록 메타데이터의 형식·시간 순서를 확인하고 시도 번호에 따른 세 군을 차례로 실행한다. 수집값은 모두 `excluded`와 예비 실행 사유로만 기록하고 프로세스 실패나 누락도 보존한다. `<new-output.jsonl>.processes.json`에는 군별 종료 상태와 제한된 표준 출력·오류를 남기며 두 출력은 기존 파일을 덮어쓰지 않는다. 한 블록의 프로세스가 모두 끝난 뒤에 기록하므로 중간에 실행기 자체가 중단되면 해당 블록이 남지 않을 수 있다.
 
-전달한 GitHub 링크와 시각의 진위, 계획과 실제 호스트 환경의 일치, 적합성, 워밍업, 유효 표본 목표와 반복 중단, 전체 프로세스 트리 종료는 이 연결에서 확인하지 않는다. 타임아웃은 기존 프로브의 단일 종료 신호를 사용한다. 정식 실행기, 계획 등록 원본 확인, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.
+타임아웃이나 출력 상한에 도달하면 Windows에서 `taskkill /T /F`, POSIX에서 별도 프로세스 그룹 종료를 시도한다. 종료가 확인되지 않거나 프로세스가 실패하고 트리 상태를 확인할 수 없으면 뒤 군을 실행하지 않는다. 종료 상태와 확인 실패 사유는 프로세스 기록에 남긴다. 종료가 확인되지 않은 경우 다음 블록을 실행하기 전에 잔존 프로세스를 별도로 확인한다. 예비 블록의 `blockValid`는 항상 false이므로 정식 목표에 산입하지 않는다. 정상 종료는 수집기가 브라우저를 닫은 뒤 종료한다는 계약에 의존한다.
+
+전달한 GitHub 링크와 시각의 진위, 계획과 실제 호스트 환경의 일치, 적합성, 워밍업, 유효 표본 목표와 반복 중단은 이 연결에서 확인하지 않는다. 정식 실행기, 계획 등록 원본 확인, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.

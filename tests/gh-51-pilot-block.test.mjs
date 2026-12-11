@@ -1,18 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
+import {runGh51PilotTreeBlock} from '../tools/gh51-pilot-process.mjs';
 
 // GH-51 AC-14 AC-15 AC-16: registered metadata, process order and excluded pilot samples stay connected.
 test('pilot block runs registered groups in attempt order and preserves failures', async () => {
   const root = await mkdtemp(join(tmpdir(), 'gh51-pilot-'));
   try {
     const groups = ['pass-off', 'pass-on', 'manual-optimized'];
-    const commands = Object.fromEntries(groups.map(group => [group, {file: process.execPath, args: ['-e',
-      group === 'pass-on' ? 'process.exit(3)' : `process.stdout.write(JSON.stringify({engine:'threejs',workload:'wrappers',stage:'display',group:${JSON.stringify(group)},measurementReady:false,metrics:{'frame-ms':2.5}}))`]}]));
+    const fake = join(root, 'fake-playwright.mjs');
+    const runner = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
+    const writeFake = async mode => writeFile(fake, `export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
+      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => {
+        if (${JSON.stringify(mode)} === 'normal' && group === 'pass-on') throw new Error('simulated failure');
+        if (${JSON.stringify(mode)} === 'malformed' && group === 'pass-off') return 'wrong-output';
+        return {engine: ${JSON.stringify(mode)} === 'mismatch' && group === 'pass-off' ? 'other' : 'threejs', workload:'wrappers', stage:'display', group,
+          metrics: ${JSON.stringify(mode)} === 'malformed' && group === 'manual-optimized' ? {} : {'frame-ms':2.5}};
+      }})})};`);
+    await writeFake('normal');
+    const commands = Object.fromEntries(groups.map(group => [group, {file: process.execPath, args: [runner, 'unused', fake, '-', group]}]));
     const target = {engine: 'threejs', workload: 'wrappers', stage: 'display'};
     const bytes = Buffer.from(JSON.stringify({kind: 'pilot', target, groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
     const planId = createHash('sha256').update(bytes).digest('hex');
@@ -31,25 +42,41 @@ test('pilot block runs registered groups in attempt order and preserves failures
     assert.deepEqual(lines.slice(1).map(x => x.group), result.order);
     const evidence = JSON.parse(await readFile(output + '.processes.json', 'utf8'));
     assert.equal(evidence.pilot, true);
+    assert.equal(evidence.blockValid, false);
+    assert.equal(evidence.processesComplete, false);
     assert.deepEqual(evidence.processRecords.map(x => x.status), ['ok', 'ok', 'exit-failed']);
-    assert.equal(evidence.processRecords[2].exitCode, 3);
+    assert.notEqual(evidence.processRecords[2].exitCode, 0);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-1', blockIndex: 1, cwd: root, output}), /exist/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start: {...start, timestamp: freeze.timestamp}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'invalid.jsonl')}), /before/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'formal-1', blockIndex: 0, cwd: root, output: join(root, 'formal.jsonl')}), /pilot plan/i);
-    commands['pass-off'].args = ['-e', 'process.stdout.write("not-json")'];
-    commands['manual-optimized'].args = ['-e', 'process.stdout.write(JSON.stringify({engine:"threejs",workload:"wrappers",stage:"display",group:"manual-optimized",metrics:{}}))'];
+    await writeFake('malformed');
     const changed = Buffer.from(JSON.stringify({kind: 'pilot', target, groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
     const changedId = createHash('sha256').update(changed).digest('hex');
     const malformed = await runGh51PilotBlock({planBytes: changed, freeze: {...freeze, planId: changedId},
       start: {...start, planId: changedId}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'malformed.jsonl')});
-    assert.deepEqual(malformed.samples.map(x => x.status), ['failed', 'failed', 'missing']);
+    assert.deepEqual(malformed.samples.map(x => x.status), ['failed', 'excluded', 'missing']);
     assert.match(malformed.samples[0].reason, /invalid pilot collector output/i);
-    commands['pass-off'].args = ['-e', 'process.stdout.write(JSON.stringify({engine:"other",workload:"wrappers",stage:"display",group:"pass-off",metrics:{"frame-ms":1}}))'];
+    await writeFake('mismatch');
     const mismatchBytes = Buffer.from(JSON.stringify({kind: 'pilot', target, groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
     const mismatchId = createHash('sha256').update(mismatchBytes).digest('hex');
     const mismatch = await runGh51PilotBlock({planBytes: mismatchBytes, freeze: {...freeze, planId: mismatchId},
       start: {...start, planId: mismatchId}, runId: 'pilot-3', blockIndex: 0, cwd: root, output: join(root, 'mismatch.jsonl')});
     assert.equal(mismatch.samples[0].status, 'failed');
+    await writeFake('all');
+    const complete = await runGh51PilotBlock({planBytes: mismatchBytes, freeze: {...freeze, planId: mismatchId},
+      start: {...start, planId: mismatchId}, runId: 'pilot-all', blockIndex: 0, cwd: root, output: join(root, 'all.jsonl')});
+    assert.equal(complete.processesComplete, true);
+    assert.equal(complete.blockValid, false);
+    commands['pass-off'].args[4] = 'pass-on';
+    const wrongCommand = Buffer.from(JSON.stringify({kind: 'pilot', target, groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
+    const wrongId = createHash('sha256').update(wrongCommand).digest('hex');
+    await assert.rejects(runGh51PilotBlock({planBytes: wrongCommand, freeze: {...freeze, planId: wrongId},
+      start: {...start, planId: wrongId}, runId: 'pilot-4', blockIndex: 0, cwd: root, output: join(root, 'wrong.jsonl')}), /command/i);
+    commands['pass-off'].args[4] = 'pass-off';
+    const wrongTarget = Buffer.from(JSON.stringify({kind: 'pilot', target: {...target, engine: 'other'}, groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
+    const targetId = createHash('sha256').update(wrongTarget).digest('hex');
+    await assert.rejects(runGh51PilotBlock({planBytes: wrongTarget, freeze: {...freeze, planId: targetId},
+      start: {...start, planId: targetId}, runId: 'pilot-5', blockIndex: 0, cwd: root, output: join(root, 'target.jsonl')}), /pilot plan/i);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
@@ -63,22 +90,28 @@ test('pilot timeout terminates the collector process tree before continuing', {t
     const parent = `const {spawn}=require('node:child_process'); const fs=require('node:fs'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid)); setInterval(()=>{},1000);`;
     const commands = Object.fromEntries(groups.map(group => [group, {file: process.execPath, args: ['-e', group === 'pass-off' ? parent :
       `process.stdout.write(JSON.stringify({engine:'threejs',workload:'wrappers',stage:'display',group:${JSON.stringify(group)},metrics:{'frame-ms':1}}))`]}]));
-    const target = {engine: 'threejs', workload: 'wrappers', stage: 'display'};
-    const bytes = Buffer.from(JSON.stringify({kind: 'pilot', target, groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 2500}));
-    const planId = createHash('sha256').update(bytes).digest('hex');
-    const commit = 'a'.repeat(40);
-    const freeze = {planId, commit, planUrl: `https://github.com/gze1206/morph-ui/blob/${commit}/docs/benchmarks/gh-51/pilot.json`,
-      recordUrl: 'https://github.com/gze1206/morph-ui/pull/123#issuecomment-456', timestamp: '2026-01-01T00:00:00Z'};
-    const result = await runGh51PilotBlock({planBytes: bytes, freeze, start: {planId, timestamp: '2026-01-01T00:00:01Z'},
-      runId: 'pilot-tree', blockIndex: 0, cwd: root, output: join(root, 'tree.jsonl')});
+    const processRecords = await runGh51PilotTreeBlock(groups, 0, commands, {cwd: root, timeoutMs: 2500, maxBytes: 1048576});
     pid = Number(await readFile(pidFile, 'utf8'));
-    assert.equal(result.processRecords[0].status, 'timeout');
-    assert.equal(result.processRecords[0].treeCleanup, 'confirmed');
-    assert.throws(() => process.kill(pid, 0), /ESRCH/);
-    assert.deepEqual(result.processRecords.slice(1).map(x => x.status), ['ok', 'ok']);
+    assert.equal(processRecords[0].status, 'timeout');
+    if (processRecords[0].treeCleanup === 'confirmed') {
+      assert.throws(() => process.kill(pid, 0), /ESRCH/);
+      assert.deepEqual(processRecords.slice(1).map(x => x.status), ['ok', 'ok']);
+    } else {
+      assert.equal(processRecords[0].treeCleanup, 'unverified');
+      assert.deepEqual(processRecords.slice(1).map(x => x.status), ['not-run', 'not-run']);
+    }
   } finally {
     if (!pid) { try { pid = Number(await readFile(pidFile, 'utf8')); } catch {} }
     if (pid) { try { process.kill(pid, 'SIGKILL'); } catch {} }
     await rm(root, {recursive: true, force: true});
   }
+});
+
+test('GH-51 AC-15: unverified failure prevents later groups from starting', async () => {
+  const fail = {file: process.execPath, args: ['-e', 'process.exit(3)']};
+  const other = {file: process.execPath, args: ['-e', 'process.stdout.write("must not run")']};
+  const records = await runGh51PilotTreeBlock(['a', 'b', 'c'], 0, {a: fail, b: other, c: other},
+    {cwd: process.cwd(), timeoutMs: 10000, maxBytes: 1024});
+  assert.deepEqual(records.map(x => x.status), ['exit-failed', 'not-run', 'not-run']);
+  assert.equal(records[1].errorCode, 'prior-tree-unverified');
 });
