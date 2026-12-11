@@ -23,12 +23,24 @@ test('GH-51 AC-16: raw samples preserve failures and cannot overwrite prior reco
     assert.equal(existsSync(invalid), false);
     await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...failed, reason: ''}]), /reason/i);
     await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...sample, position: 1}]), /order/i);
-    await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...failed, status: 'not-applicable', metric: 'update-cpu-ms'}]), /metric/i);
     await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...sample, status: 'ok', reason: 'unexpected'}]), /reason/i);
     const excluded = {...sample, status: 'excluded', reason: 'predeclared condition'};
     const rejectedFrame = {...failed, metric: 'frame-ms', status: 'not-applicable', reason: 'rejected replacement'};
     await benchmark.writeGh51RawSamples(invalid, header, [excluded, rejectedFrame]);
     const preserved = readFileSync(invalid, 'utf8').trimEnd().split('\n').map(JSON.parse);
     assert.deepEqual(preserved.slice(1), [{type: 'sample', ...excluded}, {type: 'sample', ...rejectedFrame}]);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test('GH-51 AC-16: metrics unavailable by design retain not-applicable status', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gh51-na-'));
+  try {
+    const output = join(root, 'samples.jsonl');
+    const header = {planId: 'a'.repeat(64), runId: 'run-2'};
+    const sample = {engine: 'memory', workload: 'frame', stage: 'static', group: 'off', block: 0,
+      position: 0, order: ['off', 'on'], cache: 'cold', metric: 'draw-calls', unit: 'count',
+      status: 'not-applicable', value: null, reason: 'in-memory backend has no GPU draw'};
+    await benchmark.writeGh51RawSamples(output, header, [sample]);
+    assert.deepEqual(JSON.parse(readFileSync(output, 'utf8').trimEnd().split('\n')[1]), {type: 'sample', ...sample});
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
