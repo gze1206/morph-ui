@@ -17,7 +17,12 @@ const target = {engine: 'threejs', workload: 'wrappers', stage: 'display'};
 const runner = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
 const threshold = (metric, extra) => ({metric, unit: 'ms', direction: 'lower-is-better', denominator: 'none', thresholdUnit: 'ms',
   noise: {value: 0.5, unit: 'ms', method: 'test value'}, ...extra});
+// GH-51 AC-3 AC-11: every comparison states its side cost: a cap on a MorphUI candidate's input read and parse, or not
+// applicable for the manual group, which reads no input.
+const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7, method: 'one 60 Hz frame; policy value, not set from data'};
+const noInput = {status: 'not-applicable', reason: 'the manual group reads no input'};
 const comparison = candidate => ({kind: 'pass', baseline: 'pass-off', candidate,
+  sideCost: candidate === 'manual-optimized' ? noInput : {...sideCost, group: candidate},
   primary: threshold('frame-ms', {workload: 'wrappers', minimumGain: 1, maxRegression: 1}),
   guardrails: [threshold('prepare-ms', {maxRegression: 1, statistic: 'p50'})]});
 const decisionTarget = {tfm: 'browser-esm', hostRuntime: 'Edge 158.0.4370.61'};
@@ -299,16 +304,21 @@ test('GH-51 AC-18: the formal summary CLI prints the run summaries and the decis
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
-// GH-51 AC-3 AC-18: a comparison may register a cap on the candidate's input read and parse (read-parse-ms). The summary
-// takes read-ms + parse-ms from the candidate's collector output in each valid attempt, and the decision applies the cap.
-const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7};
-const capped = () => [{...comparison('pass-on'), sideCost}, comparison('manual-optimized')];
+// GH-51 AC-3 AC-18: the summary takes read-ms + parse-ms from the candidate's collector output in each valid attempt, and
+// the decision applies the cap.
+const capped = () => [comparison('pass-on'), comparison('manual-optimized')];
 
-test('GH-51 AC-3: a formal plan registers a side-cost cap only for read-parse-ms of a MorphUI candidate', () => {
+test('GH-51 AC-11: a formal plan states the side cost of every comparison', () => {
   assert.doesNotThrow(() => verifyGh51FormalPlan(plan({comparisons: capped()})));
-  assert.throws(() => verifyGh51FormalPlan(plan({comparisons: [{...comparison('pass-on'), sideCost: {...sideCost, metric: 'read-ms'}}]})), /side cost/i);
-  assert.throws(() => verifyGh51FormalPlan(plan({comparisons: [{...comparison('manual-optimized'),
-    sideCost: {...sideCost, group: 'manual-optimized'}}]})), /side cost/i);
+  const without = ({sideCost: _, ...rest}) => rest;
+  for (const comparisons of [
+    [without(comparison('pass-on')), comparison('manual-optimized')],
+    [comparison('pass-on'), without(comparison('manual-optimized'))],
+    // A MorphUI candidate reads input, so its side cost is always applicable; the manual group has none to cap.
+    [{...comparison('pass-on'), sideCost: noInput}],
+    [{...comparison('manual-optimized'), sideCost: {...sideCost, group: 'manual-optimized'}}],
+    [{...comparison('pass-on'), sideCost: {...sideCost, metric: 'read-ms'}}],
+  ]) assert.throws(() => verifyGh51FormalPlan(plan({comparisons})), /side cost/i, JSON.stringify(comparisons.map(x => x.sideCost)));
 });
 
 test('GH-51 AC-3: the formal summary reports the candidate side cost of valid attempts', async () => {
@@ -322,10 +332,11 @@ test('GH-51 AC-3: the formal summary reports the candidate side cost of valid at
     const summary = await summarize(bytes, run);
     const cold = summary.comparisons.find(x => x.series === 'cold' && x.candidate === 'pass-on');
     // read-ms + parse-ms (1): 4 and 6.
-    assert.deepEqual(cold.sideCost, {runId: 'formal-1', group: 'pass-on', metric: 'read-parse-ms', unit: 'ms', stats: {n: 2, p50: 4, p95: 6}});
+    assert.deepEqual(cold.sideCost, {planId: summary.planId, runId: 'formal-1', scope: {...target, cache: 'cold'}, group: 'pass-on', metric: 'read-parse-ms',
+      unit: 'ms', stats: {n: 2, p50: 4, p95: 6}});
     const warm = summary.comparisons.find(x => x.series === 'warm' && x.candidate === 'pass-on');
     assert.deepEqual(warm.sideCost.stats, {n: 1, p50: 2, p95: 2});
-    // A comparison without a cap carries no side cost.
+    // A comparison whose side cost is not applicable carries none.
     assert.equal(Object.hasOwn(summary.comparisons.find(x => x.candidate === 'manual-optimized'), 'sideCost'), false);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
