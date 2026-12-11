@@ -24,3 +24,15 @@ test('GH-51 AC-16: probe records a bounded output failure', async () => {
     assert.equal(Buffer.from(item.stdoutBase64, 'base64').length, 64);
   }
 });
+
+test('GH-51 AC-16: probe records timeout and spawn errors', async () => {
+  const commands = {
+    a: {file: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)']},
+    b: {file: 'gh51-executable-that-does-not-exist', args: []},
+  };
+  const result = await runner.runGh51ProbeBlock(['a', 'b'], 0, commands, {cwd: process.cwd(), timeoutMs: 500, maxBytes: 1024});
+  assert.equal(result[0].status, 'timeout');
+  assert.equal(result[1].status, 'spawn-error');
+  assert.equal(result[1].errorCode, 'ENOENT');
+  await assert.rejects(runner.runGh51ProbeBlock(['a', 'b'], 0, {a: commands.a}, {cwd: process.cwd(), timeoutMs: 500, maxBytes: 1024}), /command/i);
+});
