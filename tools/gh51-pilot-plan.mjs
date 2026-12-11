@@ -18,10 +18,14 @@ const environmentFields = ['os', 'cpu', 'gpu', 'driver', 'sdk', 'runtime', 'exec
 const defaultInputs = ['tests/fixtures/phase2/wrappers.json', 'tests/fixtures/phase2/replay.json', 'runtimes/threejs/vendor/three.module.min.js'];
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-// GH-51 AC-12 AC-14: a pilot plan for the wrappers workload, in the form runGh51PilotBlock accepts, with a fixed section.
-// Paths are written as given; the plan is refused if any private path is left in it.
+// GH-51 AC-12 AC-14 AC-15: a pilot plan for the wrappers workload, in the form runGh51PilotBlock accepts, with a fixed
+// section. A warm pilot (`cache: "warm"`) registers its warm-up count, and every collector command names the workload and
+// that count. Paths are written as given; the plan is refused if any private path is left in it.
 export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, external, host, browserVersion, tools, attempts = 6, timeoutMs = 60000,
-  privacy = currentGh51Privacy()}) {
+  cache = 'cold', warmup, privacy = currentGh51Privacy()}) {
+  if (!['cold', 'warm'].includes(cache)) throw new Error('Invalid pilot cache');
+  if (cache === 'warm' && !(Number.isSafeInteger(warmup) && warmup >= 1 && warmup <= 1000)) throw new Error('A warm pilot needs a warm-up count from 1 to 1000');
+  if (cache === 'cold' && warmup !== undefined) throw new Error('A cold pilot takes no warm-up count');
   const groups = ['pass-off', 'pass-on', 'manual-optimized'];
   const environment = Object.fromEntries(environmentFields.map(field => [field, {status: 'unobserved', reason: 'not collected by the pilot plan generator'}]));
   for (const field of ['os', 'cpu', 'runtime']) environment[field] = {status: 'observed', value: host[field]};
@@ -32,10 +36,11 @@ export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, e
   environment.executionMode = {status: 'observed', value: gh51CollectorExecutionMode};
   environment.unityBackend = {status: 'not-applicable', reason: 'Three.js pilot in a browser'};
   const plan = {
-    kind: 'pilot', cache: 'cold',
+    kind: 'pilot', cache, ...(cache === 'warm' ? {warmup} : {}),
     target: {engine: 'threejs', workload: 'wrappers', stage: 'display'},
     groups,
-    commands: Object.fromEntries(groups.map(group => [group, {file: node, args: ['runtimes/threejs/gh51-browser-runner.mjs', browser, playwright, '-', group]}])),
+    commands: Object.fromEntries(groups.map(group => [group, {file: node, args: ['runtimes/threejs/gh51-browser-runner.mjs', browser, playwright, '-', group,
+      ...(cache === 'warm' ? ['wrappers', String(warmup)] : [])]}])),
     metrics: ['prepare-ms', 'first-draw-ms', 'frame-ms'].map(name => ({name, unit: 'ms', direction: 'lower-is-better'})),
     timeoutMs,
     summary: {attempts, comparisons: [{baseline: 'pass-off', candidate: 'pass-on'}, {baseline: 'pass-off', candidate: 'manual-optimized'}]},
@@ -50,7 +55,7 @@ export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, e
 
 // Reads the facts for a plan on this host: the clean HEAD of the running code, input and external hashes, the node
 // version the commands run, the browser version Playwright reports and the Playwright version.
-export async function makeGh51PilotPlan({node, browser, playwright, attempts, timeoutMs, privacy}) {
+export async function makeGh51PilotPlan({node, browser, playwright, attempts, timeoutMs, cache, warmup, privacy}) {
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
   verifyGh51CleanSource(repo, commit);
   const inputs = await verifyGh51FileHashes(repo, await Promise.all(defaultInputs.map(async path => ({path, sha256: sha256(await readFile(join(repo, path)))}))));
@@ -61,5 +66,5 @@ export async function makeGh51PilotPlan({node, browser, playwright, attempts, ti
   let browserVersion;
   try { browserVersion = instance.version(); } finally { await instance.close(); }
   const tools = `playwright-core ${JSON.parse(await readFile(join(dirname(playwright), 'package.json'), 'utf8')).version}`;
-  return buildGh51PilotPlan({commit, node, browser, playwright, inputs, external, host, browserVersion, tools, attempts, timeoutMs, privacy});
+  return buildGh51PilotPlan({commit, node, browser, playwright, inputs, external, host, browserVersion, tools, attempts, timeoutMs, cache, warmup, privacy});
 }

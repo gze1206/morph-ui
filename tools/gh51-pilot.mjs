@@ -107,7 +107,11 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   const registrationRecord = registration ? {authenticated: true, ...registration} : {authenticated: false};
   const order = gh51BlockOrder(plan.groups, blockIndex);
   const expectedGroups = ['pass-off', 'pass-on', 'manual-optimized'];
-  if (plan.kind !== 'pilot' || plan.cache !== 'cold' || !runId?.startsWith('pilot-') || runId.length <= 6 ||
+  // GH-51 AC-15: a cold pilot has no warm-up count; a warm pilot registers one from 1 to 1000.
+  const warm = plan.cache === 'warm';
+  if (plan.kind !== 'pilot' || !['cold', 'warm'].includes(plan.cache) ||
+      (warm ? !(Number.isSafeInteger(plan.warmup) && plan.warmup >= 1 && plan.warmup <= 1000) : Object.hasOwn(plan, 'warmup')) ||
+      !runId?.startsWith('pilot-') || runId.length <= 6 ||
       plan.target?.engine !== 'threejs' || plan.target?.workload !== 'wrappers' || plan.target?.stage !== 'display' ||
       Object.keys(plan.target).some(key => !['engine', 'workload', 'stage'].includes(key)) ||
       plan.groups.length !== 3 || expectedGroups.some(group => !plan.groups.includes(group)) ||
@@ -120,8 +124,9 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   for (const group of plan.groups) {
     const command = plan.commands?.[group];
     if (!command || typeof command.file !== 'string' || pathKey(command.file) !== pathKey(process.execPath) ||
-        !Array.isArray(command.args) || command.args.length !== 5 || command.args.some(x => typeof x !== 'string' || !x || x.includes('\0')) ||
+        !Array.isArray(command.args) || command.args.length !== (warm ? 7 : 5) || command.args.some(x => typeof x !== 'string' || !x || x.includes('\0')) ||
         pathKey(command.args[0]) !== pathKey(runnerPath) || command.args[3] !== '-' || command.args[4] !== group ||
+        (warm && (command.args[5] !== plan.target.workload || command.args[6] !== String(plan.warmup))) ||
         command.args[1] !== first?.args?.[1] || command.args[2] !== first?.args?.[2]) throw new Error('Invalid pilot collector command');
   }
   const processOutput = output + '.processes.json';
@@ -151,7 +156,7 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
     for (const metric of plan.metrics) {
       const value = data?.metrics?.[metric.name];
       const sample = {...plan.target, group: processRecord.group,
-        block: blockIndex, position, order, cache: 'cold', metric: metric.name, unit: metric.unit};
+        block: blockIndex, position, order, cache: plan.cache, metric: metric.name, unit: metric.unit};
       if (failure) samples.push({...sample, status: 'failed', value: null, reason: failure});
       else if (!Number.isFinite(value) || value < 0) samples.push({...sample, status: 'missing', value: null, reason: 'pilot collector did not produce a valid metric'});
       else samples.push({...sample, status: 'excluded', value, reason: 'pilot sample; not a registered formal measurement'});

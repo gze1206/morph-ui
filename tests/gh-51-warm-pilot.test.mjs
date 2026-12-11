@@ -151,7 +151,20 @@ test('GH-51 AC-15: the warm pilot summary derives the candidate values by the re
   spread[3].outputs['pass-on'].metrics['frame-ms'] += 2;
   spread[4].outputs['pass-on'].metrics['frame-ms'] -= 2;
   spread[1].outputs['pass-on'].metrics['frame-ms'] += 2;
-  assert.ok(summarizeGh51WarmPilot({plan, blocks: spread, rules}).series.warm.comparisons[0].primary.noise > 0.01);
+  spread[5].outputs['pass-on'].metrics['frame-ms'] -= 2;
+  // One block whose first draw regresses far more moves p95 by more than its limit: that guard is judged by p50.
+  const outlier = blocks();
+  outlier[0].outputs['pass-on'].metrics['first-draw-ms'] += 100;
+  const outlierGuard = summarizeGh51WarmPilot({plan, blocks: outlier, rules}).series.warm.comparisons[0].guards.find(x => x.metric === 'first-draw-ms');
+  assert.deepEqual([outlierGuard.statistic, outlierGuard.recommendedStatistic], ['p95', 'p50']);
+  // The tail never includes iteration 0, even when tailIterations reaches back to it: with one warm-up and a first
+  // measurement far below the rest, the recorded iteration alone is the tail.
+  const single = blocks().map(({block, outputs}) => ({block, outputs: Object.fromEntries(groups.map(group => [group,
+    {...outputs[group], warmupTrace: [{'frame-ms': 1, 'prepare-ms': 1, 'first-draw-ms': 2}]}]))}));
+  assert.equal(summarizeGh51WarmPilot({plan: {...plan, warmup: 1}, blocks: single, rules: gh51WarmPilotRules}).candidates.warmup, 1);
+  // Gains [2, -0.1, 2, 0.1, 4, 4]: median 2, median absolute deviation 1.9, so 2 x 1.2533 x 1.4826 x 1.9 / sqrt(30) = 1.289,
+  // rounded up to 1.29.
+  assert.equal(summarizeGh51WarmPilot({plan, blocks: spread, rules}).series.warm.comparisons[0].primary.noise, 1.29);
 });
 
 // GH-51 AC-15: block files are read with their registration and process evidence; outputs come from the process records.

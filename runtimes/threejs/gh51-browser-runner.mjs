@@ -90,9 +90,15 @@ try {
     // host focus pass-through only (hostFocus): it does not change the collector's unverified list or its readiness.
     const focusProbe = group && workload === 'wrappers';
     if (focusProbe) await page.evaluate(focusStep, 'focus:setup');
-    for (let i = 0; i < warmup; i++) await measure();
+    // GH-51 AC-15: the metrics of each warm-up measurement, so a pilot can see where the values settle. Iteration 0 is the
+    // first measurement in this fresh browser process.
+    const warmupTrace = [];
+    for (let i = 0; i < warmup; i++) warmupTrace.push((await measure())?.metrics ?? null);
     const result = await measure();
-    if (group && result && typeof result === 'object') result.warmup = warmup;
+    if (group && result && typeof result === 'object') {
+      result.warmup = warmup;
+      if (warmup > 0) result.warmupTrace = warmupTrace;
+    }
     if (focusProbe && result && typeof result === 'object') {
       try {
         await page.focus('#gh51-before');
