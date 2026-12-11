@@ -102,6 +102,45 @@ export function percentiles(values) {
   return {n: sorted.length, p50: at(0.5), p95: at(0.95)};
 }
 
+// Validates one comparison's threshold fields, not the complete registered plan.
+export function verifyGh51Thresholds(comparison) {
+  const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+  if (!comparison || !['pass', 'code', 'contract'].includes(comparison.kind) ||
+      !nonempty(comparison.baseline) || !nonempty(comparison.candidate) || comparison.baseline === comparison.candidate) throw new Error('Invalid comparison');
+  if (comparison.kind === 'contract' && !nonempty(comparison.stage)) throw new Error('Invalid contract stage');
+  function metric(item) {
+    if (!item || !nonempty(item.metric) || !nonempty(item.unit)) throw new Error('Invalid metric or unit');
+    if (!['lower-is-better', 'higher-is-better'].includes(item.direction)) throw new Error('Invalid metric direction');
+    if (!['none', 'baseline', 'candidate'].includes(item.denominator)) throw new Error('Invalid denominator');
+    if (item.denominator === 'none') {
+      if (item.thresholdUnit !== item.unit) throw new Error('Invalid threshold unit');
+      if (Object.hasOwn(item, 'zeroDenominator')) throw new Error('Invalid zero denominator rule');
+    } else {
+      if (item.thresholdUnit !== '%') throw new Error('Invalid threshold unit');
+      if (item.zeroDenominator !== 'defer') throw new Error('Invalid zero denominator rule');
+    }
+    if (!item.noise || !Number.isFinite(item.noise.value) || item.noise.value < 0 ||
+        item.noise.unit !== item.thresholdUnit || !nonempty(item.noise.method)) throw new Error('Invalid noise boundary');
+  }
+  metric(comparison.primary);
+  if (!nonempty(comparison.primary.workload)) throw new Error('Invalid primary workload');
+  if (!Number.isFinite(comparison.primary.minimumGain) || comparison.primary.minimumGain < 0) throw new Error('Invalid minimum gain');
+  if (comparison.kind === 'contract') {
+    if (!Number.isFinite(comparison.primary.maxRegression) || comparison.primary.maxRegression < 0) throw new Error('Invalid primary max regression');
+    if (comparison.primary.statistic !== 'p50') throw new Error('Invalid primary statistic');
+  }
+  if (!Array.isArray(comparison.guardrails) || !comparison.guardrails.length) throw new Error('Invalid guardrails');
+  const names = new Set([comparison.primary.metric]);
+  for (const guard of comparison.guardrails) {
+    metric(guard);
+    if (Object.hasOwn(guard, 'workload') && guard.workload !== comparison.primary.workload) throw new Error('Invalid guardrail workload');
+    if (names.has(guard.metric)) throw new Error('Duplicate metric');
+    names.add(guard.metric);
+    if (!Number.isFinite(guard.maxRegression) || guard.maxRegression < 0) throw new Error('Invalid max regression');
+    if (!['p50', 'p95'].includes(guard.statistic)) throw new Error('Invalid guardrail statistic');
+  }
+}
+
 // Summarizes one caller-supplied run and scope; registration and run provenance are separate checks.
 export function gh51PairedSummary(header, config, samples) {
   if (!header || !/^[0-9a-f]{64}$/.test(header.planId ?? '') || typeof header.runId !== 'string' || !header.runId.trim()) throw new Error('Invalid summary header');
