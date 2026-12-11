@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareWrapperGroups} from './gh51-wrapper-compare.js';
+
+// GH-51 AC-3 AC-4 AC-9: compare three separately collected observations without claiming unverified semantics.
+test('wrapper comparison rejects differences and defers unchecked semantics', () => {
+  const record = group => ({group, frameSha256: 'a'.repeat(64), events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, unverified: ['logical-node-identity', 'focus']});
+  const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
+  assert.equal(compareWrapperGroups(groups).status, 'defer');
+  assert.equal(compareWrapperGroups(groups).checks.frame, true);
+  assert.equal(compareWrapperGroups(groups).checks.events, true);
+  assert.deepEqual(compareWrapperGroups(groups).unverified, ['focus', 'logical-node-identity']);
+  groups[2].frameSha256 = 'b'.repeat(64);
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  assert.throws(() => compareWrapperGroups(groups.slice(0, 2)), /three groups/);
+});
