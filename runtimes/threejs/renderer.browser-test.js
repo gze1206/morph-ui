@@ -817,7 +817,7 @@ async function gh51InventoryGroups() {
     const comparison = compareInventoryGroups(records);
     equal(comparison.checks, {provenance: true, workload: true, frames: true, events: true, replay: true, assets: true, intervals: true, inputCost: true}, `${workload} frames, replay and assets`);
     equal(comparison.status, 'defer', `${workload} unchecked semantics keep comparison deferred`);
-    equal(comparison.unverified, ['asset-fallback', 'focus', 'image-binding-read', 'logical-structure', 'text-binding-read'], `${workload} structure and bindings are only compared through pixels`);
+    equal(comparison.unverified, ['asset-fallback', 'filled-inventory', 'focus', 'image-binding-read', 'logical-structure', 'text-binding-read'], `${workload} structure and bindings are only compared through pixels`);
     equal(records.map(record => record.transparentPasses), [2, 2, 1], `${workload} draw passes per transparent quad`);
     equal(records.map(record => record.frames.length), [frames, frames, frames], `${workload} frames per state step`);
     equal(records.map(record => record.events.length), [events, events, events], `${workload} clicks`);

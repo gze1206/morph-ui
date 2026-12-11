@@ -33,11 +33,14 @@ export async function measureInventoryGroup(group, workload) {
   const first = steps.findIndex(x => x.action === 'state');
   const initial = steps[first].patch;
   // Bound images the replay expects to be absent although the state names a path are intended load failures.
-  const expectedFailed = steps[first].expect.bindings.filter(x => {
+  // Paths are compared as resolved URL paths, the form both the builder and the manual path report.
+  const assetPath = path => new URL(path, new URL(assetBase, document.baseURI)).pathname;
+  const expectedFailedPaths = steps[first].expect.bindings.flatMap(x => {
     const slot = /nslot-(\d+)\/nicon$/.exec(x.id);
     const path = slot ? initial[`slotIcon${slot[1]}`] : null;
-    return x.field === 'image' && x.value === null && typeof path === 'string' && path.length > 0;
-  }).length;
+    return x.field === 'image' && x.value === null && typeof path === 'string' && path.length > 0 ? [assetPath(path)] : [];
+  }).sort();
+  const expectedFailed = expectedFailedPaths.length;
   let previous = performance.now(), timerResolutionMs = Infinity;
   for (let i = 0; i < 10000; i++) {
     const current = performance.now();
@@ -68,11 +71,11 @@ export async function measureInventoryGroup(group, workload) {
     gl.finish();
   }
 
-  const assets = {expected: 0, loaded: 0, failed: 0, expectedFailed};
+  const assets = {expected: 0, loaded: 0, failed: 0, expectedFailed, failedPaths: [], expectedFailedPaths};
   let settle = null;
   const progress = () => { if (settle && assets.loaded + assets.failed >= assets.expected) settle(); };
   const loaded = () => { assets.loaded++; progress(); };
-  const failed = () => { assets.failed++; progress(); };
+  const failed = url => { assets.failed++; assets.failedPaths.push(assetPath(url)); assets.failedPaths.sort(); progress(); };
 
   const state = {...initial};
   let ui;
@@ -81,7 +84,7 @@ export async function measureInventoryGroup(group, workload) {
     ui = manual
       ? buildManualInventory(count, {state: {...state}, assetBase, onLoad: loaded, onError: failed})
       : buildUil(doc, {flattenStaticWrappers: group === 'pass-on', state: {...state}, assetBase, onChange: loaded,
-        onDiagnostic: diagnostic => { if (diagnostic.kind === 'image') failed(); }});
+        onDiagnostic: diagnostic => { if (diagnostic.kind === 'image') failed(diagnostic.url); }});
     scene.add(ui.root);
     const built = performance.now();
     assets.expected = manual ? ui.loads : countLoads(doc.root, state);
@@ -135,7 +138,8 @@ export async function measureInventoryGroup(group, workload) {
     return {group, flattenStaticWrappers: manual ? null : group === 'pass-on',
       engine: 'threejs', workload, stage: 'display-and-update', prepareStart: 'object-build', initialState: initial, assets, frames, events, replayPass,
       // No logical snapshot and no binding readers: structure, text and images are only compared through pixels.
-      unverified: ['text-binding-read', 'image-binding-read', 'logical-structure', 'asset-fallback', 'focus'],
+      // The replay fills one slot; a filled inventory is not measured (the manual path skips culled slots' images).
+      unverified: ['text-binding-read', 'image-binding-read', 'logical-structure', 'asset-fallback', 'focus', 'filled-inventory'],
       // Three.js draws a transparent double-sided quad twice; the manual path sets forceSinglePass, so draws differ by this too.
       transparentPasses: manual ? 1 : 2,
       metrics, updates, notApplicable, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,

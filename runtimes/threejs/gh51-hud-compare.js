@@ -1,5 +1,19 @@
 import {requireThreeGroups, provenanceCheck, inputCostCheck, inputCostSummary, verdict} from './gh51-group-checks.js';
 
+const paths = list => JSON.stringify([...(list ?? [])].sort());
+
+// Every group waits for the same images; only the failures the replay expects (a missing image) are allowed, matched by
+// path so an intended failure that loads cannot hide another image that fails. Records without paths count as none.
+function assetsCheck(records, baseline) {
+  const expectedFailed = baseline.assets?.expectedFailed ?? 0;
+  const expectedPaths = paths(baseline.assets?.expectedFailedPaths);
+  return Number.isInteger(baseline.assets?.expected) && baseline.assets.expected > 0 &&
+    records.every(x => x.assets?.expected === baseline.assets.expected && x.assets.loaded + x.assets.failed === x.assets.expected &&
+      x.assets.failed === expectedFailed && (x.assets.expectedFailed ?? 0) === expectedFailed &&
+      (x.assets.failedPaths ?? []).length === x.assets.failed && (x.assets.expectedFailedPaths ?? []).length === expectedFailed &&
+      paths(x.assets.expectedFailedPaths) === expectedPaths && paths(x.assets.failedPaths) === expectedPaths);
+}
+
 // HUD and inventory groups must draw the same pixels at first display and after every state step of the common replay.
 function compareStateGroups(records, {workload = false} = {}) {
   const baseline = requireThreeGroups(records);
@@ -13,10 +27,7 @@ function compareStateGroups(records, {workload = false} = {}) {
     frames,
     events: Array.isArray(baseline.events) && baseline.events.length > 0 && records.every(x => JSON.stringify(x.events) === JSON.stringify(baseline.events)),
     replay: records.every(x => x.replayPass === true),
-    // Every group waits for the same images; only the failures the replay expects (a missing image) are allowed.
-    assets: Number.isInteger(baseline.assets?.expected) && baseline.assets.expected > 0 &&
-      records.every(x => x.assets?.expected === baseline.assets.expected && x.assets.loaded + x.assets.failed === x.assets.expected &&
-        x.assets.failed === (baseline.assets.expectedFailed ?? 0) && (x.assets.expectedFailed ?? 0) === (baseline.assets.expectedFailed ?? 0)),
+    assets: assetsCheck(records, baseline),
     intervals: typeof baseline.prepareStart === 'string' && records.every(x => x.prepareStart === baseline.prepareStart),
     inputCost: inputCostCheck(records),
   };
