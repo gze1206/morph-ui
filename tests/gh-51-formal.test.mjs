@@ -31,7 +31,7 @@ function formalPlan(fake, overrides = {}) {
     timeoutMs: 10000,
     series,
     validity: gh51FormalValidityRule,
-    runs: {count: 2, minIntervalMinutes: 30},
+    runs: {count: 2, minIntervalMinutes: 30, ids: ['formal-1', 'formal-2']},
     comparisons: [comparison('pass-on'), comparison('manual-optimized')],
     rationale: {pilot: [{ref: 'docs/benchmarks/gh-51/pilot-2026-12-11.json', sha256: 'd'.repeat(64)}], warmup: 'test warm-up rationale',
       p95: 'test p95 sample size rationale'},
