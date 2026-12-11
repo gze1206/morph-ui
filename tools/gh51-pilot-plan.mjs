@@ -6,6 +6,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {verifyGh51CleanSource, verifyGh51FileHashes} from './phase2-benchmark.mjs';
 import {gh51CollectorExecutionMode, gh51HostObservation} from './gh51-pilot.mjs';
 import {currentGh51Privacy, describeGh51Findings, gh51PrivatePaths, gh51PublicFindings} from './gh51-public.mjs';
+import {gh51WarmPilotPlanRules} from './gh51-warm-pilot.mjs';
 
 export {gh51PrivatePaths, gh51PublicFindings};
 
@@ -19,8 +20,8 @@ const defaultInputs = ['tests/fixtures/phase2/wrappers.json', 'tests/fixtures/ph
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 // GH-51 AC-12 AC-14 AC-15: a pilot plan for the wrappers workload, in the form runGh51PilotBlock accepts, with a fixed
-// section. A warm pilot (`cache: "warm"`) registers its warm-up count, and every collector command names the workload and
-// that count. Paths are written as given; the plan is refused if any private path is left in it.
+// section. A warm pilot (`cache: "warm"`) registers its warm-up count and the rules its summary applies, and every
+// collector command names the workload and that count. Paths are written as given; the plan is refused if any private path is left in it.
 export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, external, host, browserVersion, tools, attempts = 6, timeoutMs = 60000,
   cache = 'cold', warmup, privacy = currentGh51Privacy()}) {
   if (!['cold', 'warm'].includes(cache)) throw new Error('Invalid pilot cache');
@@ -36,7 +37,7 @@ export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, e
   environment.executionMode = {status: 'observed', value: gh51CollectorExecutionMode};
   environment.unityBackend = {status: 'not-applicable', reason: 'Three.js pilot in a browser'};
   const plan = {
-    kind: 'pilot', cache, ...(cache === 'warm' ? {warmup} : {}),
+    kind: 'pilot', cache, ...(cache === 'warm' ? {warmup, rules: gh51WarmPilotPlanRules()} : {}),
     target: {engine: 'threejs', workload: 'wrappers', stage: 'display'},
     groups,
     commands: Object.fromEntries(groups.map(group => [group, {file: node, args: ['runtimes/threejs/gh51-browser-runner.mjs', browser, playwright, '-', group,

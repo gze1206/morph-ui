@@ -182,9 +182,10 @@ test('GH-51 AC-13: the warm-up rule refuses a late, relapsing or drifting series
   assert.equal(relapse.candidates.warmup, 3);
   // Settling only at the tail start is not settling before the tail.
   assert.equal(summarize(blocks({slow: 3})).candidates.warmup, null);
-  // Every value grows 0.04 ms per iteration (12 % over 30 iterations): the tail drifts, so there is no candidate.
+  // The frame grows 0.04 ms per iteration (12 % over 30 iterations): the tail drifts by 0.2 ms between its halves, under the
+  // 0.55 ms warm-up tolerance but over a quarter of it, so there is no candidate.
   const drift = Array.from({length: 6}, (_, block) => ({block, problems: [], outputs: Object.fromEntries(groups.map(group => {
-    const at = i => ({'frame-ms': 10 + 0.04 * i, 'prepare-ms': 3 + 0.04 * i, 'first-draw-ms': 13 + 0.08 * i, 'read-ms': 1, 'parse-ms': 0.5});
+    const at = i => ({'frame-ms': 10 + 0.04 * i, 'prepare-ms': 3, 'first-draw-ms': 13 + 0.04 * i, 'read-ms': 1, 'parse-ms': 0.5});
     return [group, {group, warmup: 30, warmupTrace: Array.from({length: 30}, (_, i) => at(i)), metrics: at(30)}];
   }))}));
   const drifting = summarize(drift, {warmup: 30, rules: gh51WarmPilotRules});
@@ -248,7 +249,7 @@ test('GH-51 AC-13: the noise boundary, minimum gain, p95 check and side cost fol
   assert.deepEqual([spreadPrimary.noise, spreadPrimary.minimumGain], [1.29, 1.29]);
   // The spread is taken around the median, not the mean: one far block leaves it at zero.
   const far = blocks();
-  far[0].outputs['pass-on'].metrics['frame-ms'] -= 10;
+  far[0].outputs['pass-on'].metrics['frame-ms'] += 10;
   const farPrimary = summarize(far).series.warm.comparisons[0].primary;
   assert.ok(farPrimary.robustSd < 1e-9);
   assert.equal(farPrimary.noise, 0.01);
