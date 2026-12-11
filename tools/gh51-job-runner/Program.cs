@@ -176,8 +176,10 @@ static class Runner
     // Batch files run through cmd.exe, which does not honour CommandLineToArgvW quoting, so arguments
     // could become commands. Windows normalizes a path (trailing dots and spaces, "." and ".." segments,
     // "/" separators) before it decides how to run it, so the check applies to a path that is already in
-    // that normal form: a local drive path ending in ".exe", with no stream suffix, that Path.GetFullPath
-    // leaves unchanged. The same string is then passed to CreateProcessW.
+    // that normal form: a local drive path ending in ".exe", with "\" separators only, no stream suffix and no
+    // empty, "." or "..", or dot- or space-ending segment. The check is lexical; Path.GetFullPath is not used
+    // because it also expands 8.3 short names (RUNNER~1), which are valid. The same string is then passed
+    // to CreateProcessW.
     static string? CommandError(string file)
     {
         if (file.Length < 4 || !char.IsAsciiLetter(file[0]) || file[1] != ':' || file[2] != '\\')
@@ -185,9 +187,8 @@ static class Runner
         if (file.IndexOf(':', 2) >= 0) return "a colon after the drive (stream syntax) is not accepted";
         if (file.Any(c => c < ' ' || c == '/' || c is '"' or '*' or '?' or '<' or '>' or '|'))
             return "the executable path contains characters that are not accepted";
-        if (file.Split('\\').Any(segment => segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ')))
+        if (file[3..].Split('\\').Any(segment => segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ')))
             return "the executable path must not contain empty, dot or space-ending segments";
-        if (!string.Equals(Path.GetFullPath(file), file, StringComparison.Ordinal)) return "the executable path must already be normalized";
         if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return "only .exe files are accepted";
         return null;
     }
