@@ -25,3 +25,22 @@ test('GH-51 AC-1: artifact sizes count the same bytes whose hashes are checked',
     await assert.rejects(benchmark.gh51ArtifactSizes(root, manifest), /hash mismatch/i);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
+
+test('GH-51 AC-1: one file can have stage and bundle roles without duplicate roles', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gh51-roles-'));
+  try {
+    const bytes = Buffer.alloc(0);
+    writeFileSync(join(root, 'shared.bin'), bytes);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const stage = {path: 'shared.bin', sha256, kind: 'stage', stage: 'serialize'};
+    const bundle = {path: 'shared.bin', sha256, kind: 'bundle'};
+    assert.deepEqual(await benchmark.gh51ArtifactSizes(root, [stage, bundle]), [
+      {...stage, bytes: 0}, {...bundle, bytes: 0},
+    ]);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [stage, {...stage, stage: 'layout'}]), /duplicate/i);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [stage, {...bundle, sha256: '0'.repeat(64)}]), /hash/i);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [{...stage, compressed: true}]), /field/i);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, []), /manifest/i);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [{...stage, stage: '  '}]), /stage/i);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
