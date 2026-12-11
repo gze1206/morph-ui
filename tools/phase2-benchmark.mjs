@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {createReadStream, lstatSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -159,6 +159,52 @@ export function gh51BlockProgress(plan, validity) {
 export function gh51NextBlockOrder(groups, plan, validity) {
   if (gh51BlockProgress(plan, validity) !== 'continue') throw new Error('Cannot schedule after stop');
   return gh51BlockOrder(groups, validity.length);
+}
+
+// Probe only: this does not verify registration or produce measurement samples.
+export async function runGh51ProbeBlock(groups, blockIndex, commands, options) {
+  const order = gh51BlockOrder(groups, blockIndex);
+  if (!commands || typeof commands !== 'object' || !options || typeof options.cwd !== 'string' || !options.cwd ||
+      !Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 120000 ||
+      !Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1 || options.maxBytes > 1048576) throw new Error('Invalid probe options');
+  const specs = order.map(group => {
+    const command = Object.hasOwn(commands, group) ? commands[group] : null;
+    if (!command || typeof command.file !== 'string' || !command.file || command.file.includes('\0') ||
+        !Array.isArray(command.args) || command.args.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('Invalid probe command: ' + group);
+    return {group, file: command.file, args: [...command.args]};
+  });
+  async function run(spec) {
+    return await new Promise(resolveResult => {
+      let child;
+      try {
+        child = spawn(spec.file, spec.args, {cwd: options.cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe']});
+      } catch (error) {
+        resolveResult({probe: true, group: spec.group, status: 'spawn-error', exitCode: null, signal: null,
+          errorCode: error.code ?? 'unknown', stdoutBase64: '', stderrBase64: ''});
+        return;
+      }
+      const chunks = {stdout: [], stderr: []};
+      const lengths = {stdout: 0, stderr: 0};
+      let forced = null;
+      let errorCode = null;
+      const stop = status => { if (!forced) { forced = status; child.kill(); } };
+      const timer = setTimeout(() => stop('timeout'), options.timeoutMs);
+      for (const stream of ['stdout', 'stderr']) child[stream].on('data', chunk => {
+        const remaining = options.maxBytes - lengths[stream];
+        if (remaining > 0) { const part = chunk.subarray(0, remaining); chunks[stream].push(part); lengths[stream] += part.length; }
+        if (chunk.length > remaining) stop('output-limit');
+      });
+      child.on('error', error => { errorCode = error.code ?? 'unknown'; if (!forced) forced = 'spawn-error'; });
+      child.on('close', (exitCode, signal) => {
+        clearTimeout(timer);
+        resolveResult({probe: true, group: spec.group, status: forced ?? (exitCode === 0 ? 'ok' : 'exit-failed'), exitCode, signal,
+          errorCode, stdoutBase64: Buffer.concat(chunks.stdout).toString('base64'), stderrBase64: Buffer.concat(chunks.stderr).toString('base64')});
+      });
+    });
+  }
+  const records = [];
+  for (const spec of specs) records.push(await run(spec));
+  return records;
 }
 
 export function verifyEvidence(planBytes, freeze, run) {
