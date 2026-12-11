@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import * as benchmark from '../tools/phase2-benchmark.mjs';
 
 test('GH-51 AC-14: registration binds plan bytes, commit and UTC start order', () => {
@@ -19,4 +20,18 @@ test('GH-51 AC-14: registration binds plan bytes, commit and UTC start order', (
   assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: '2026-02-30T00:00:00Z'}), /UTC/i);
   assert.deepEqual(benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: '2026-12-11T00:00:00.001Z'}), {fixture: 'inventory-24'});
   assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, planId: '0'.repeat(64)}), /plan ID/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, planId: '0'.repeat(64)}, start), /plan ID/i);
+  assert.throws(() => benchmark.verifyGh51Registration('text', freeze, start), /bytes/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, commit: 'main'}, start), /commit/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, planUrl: freeze.planUrl.replace('github.com', 'example.com')}, start), /plan URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, planUrl: freeze.planUrl.replace('plan.json', 'README.md')}, start), /plan URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, planUrl: freeze.planUrl.replace('plan.json', '')}, start), /plan URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, planUrl: freeze.planUrl.replace('https://', 'https://user:pass@')}, start), /plan URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, recordUrl: freeze.recordUrl.replace('#issuecomment-456', '')}, start), /record URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, recordUrl: freeze.recordUrl.replace('https://', 'https://user:pass@')}, start), /record URL/i);
+});
+
+test('GH-51 AC-14: plan checkout preserves LF bytes', () => {
+  const output = execFileSync('git', ['check-attr', 'eol', '--', 'docs/benchmarks/gh-51/plan.json'], {encoding: 'utf8'});
+  assert.match(output, /eol: lf/);
 });
