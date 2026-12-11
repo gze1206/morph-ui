@@ -149,6 +149,48 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 5. `TEMP`·`TMP`를 `C:\gh51\tmp`로, PATH 맨 앞을 `C:\gh51\dotnet`으로 둔 셸의 `C:\gh51\src`에서 블록 0~5를 차례로 `node tools/run-gh51-pilot.mjs <계획> <freeze.json> pilot-<id> <블록> C:\gh51\out\<run-id>\block-<블록>.jsonl`로 실행한다. 블록마다 군을 시작하기 전에 등록을 인증하고, 소스·입력·외부 파일·환경을 확인한다.
 6. `tools/summarize-gh51-run.mjs`로 요약한다. 블록 파일·프로세스 증거·요약을 `tools/check-gh51-public.mjs`로 검사한 뒤 같은 PR에 증거로 커밋한다. 검사에 걸리면 커밋하지 않는다.
 
+## 정식 실행기
+
+`runGh51FormalRun`(`tools/gh51-formal.mjs`)은 등록된 정식 계획(`kind: "formal"`)으로 한 번의 독립 실행을 하거나 이어 간다. CLI는 `tools/run-gh51-formal.mjs <계획> <freeze.json> formal-<id> <출력 디렉터리> [지금 시작할 시도 수]`다. 예비 실행과 같은 고정 절, 등록 인증, 허용 목록 환경, 공개 경로 검사, Windows Job 격리를 쓴다. CLI는 고정 절을 요구하고 공개 경로 검사를 켠다. 노드 옵션이 있거나, Windows에서 `TEMP`·`TMP`가 사용자 프로필 안이면 시작하지 않는다.
+
+계획에는 예비 계획의 대상·군·명령·고정 절에 더해 다음을 등록한다(`verifyGh51FormalPlan`).
+
+- `metrics`: 이름, 단위(`ms`), 방향(`lower-is-better`·`higher-is-better`)
+- `series`: 계열별 `cache`(`cold`·`warm`), `warmup`(cold는 0, warm은 1 이상), `validTarget`, `maxAttempts`. 계열은 등록 순서대로 실행한다.
+- `validity`: 유효성 규칙 이름. 지금은 `gh51-formal-v1`만 있다.
+- `runs`: 독립 실행 수(2 이상)와 실행 사이 최소 간격(분)
+- `comparisons`: `verifyGh51Thresholds` 형식의 판정 기준. 기준 지표·감시 지표는 `metrics`에 등록된 이름·단위·방향과 같아야 하고, 기준 지표의 작업 부하는 대상과 같아야 한다.
+
+한 계열의 시도 k는 군 세 개를 `gh51BlockOrder(groups, k)`의 순열 순서로 한 번씩 실행한다. 시도가 끝날 때마다 유효 여부 목록으로 `gh51BlockProgress`를 계산한다. `complete`(유효 목표 도달)나 `defer`(최대 시도에서 부족)가 되면 그 계열을 멈추고 다음 계열로 간다. 측정값은 유효 판정에 쓰지 않는다. 그래서 값을 보기 전에 멈춘다.
+
+`gh51-formal-v1`에서 시도는 다음을 모두 만족할 때만 유효하다.
+
+- 모든 군의 프로세스가 `ok`로 끝났다(Job이 비었음을 보조기가 확인했거나 프로세스 그룹이 정상 종료).
+- 모든 수집기 출력이 계획의 대상과 자기 군을 말하고, 계열의 예열 수(`warmup`)를 보고한다.
+- 고정 절이 있으면 모든 수집기가 고정 커밋·깨끗함·브라우저를 보고한다.
+- 모든 수집기가 `replayPass: true`, `hasPixels: true`를 보고하고, 군 세 개의 `frameSha256`이 같다.
+- 등록된 모든 지표가 0 이상의 유한한 수다.
+- 군을 실행한 뒤 격리 기록이 같고, 고정 절이 있으면 소스·입력·외부 파일도 같다.
+
+유효한 시도의 표본은 `ok`다. 무효한 시도에서 실패한 군의 표본은 `failed`(값 없음)이고, 나머지 군의 표본은 값을 남긴 채 `excluded`(사유 `attempt invalid: …`)다. 증거의 `invalidReasons`에 이유를 모두 남긴다. 고정 소스·입력·외부 파일이 바뀌면 그 시도를 무효로 하고 실행 전체를 멈춘다(`stopped`).
+
+예열 계열(`warm`)의 수집기는 같은 브라우저 페이지에서 군의 측정 함수를 `warmup`번 실행해 버리고, 그다음 한 번을 기록한다. 측정 함수는 매번 렌더러와 장면을 새로 만든다. 따라서 예열이 덮는 것은 같은 프로세스의 JavaScript JIT, 모듈과 브라우저 쪽 캐시(셰이더 프로그램 캐시 등)다. 렌더러 객체 재사용은 포함하지 않는다. 차가운 계열(`cold`)은 군마다 새 Node·브라우저 프로세스에서 한 번 측정한다. 두 계열의 표본은 `cache` 값으로 나뉘며 합치지 않는다.
+
+출력 디렉터리에는 다음 파일이 생긴다.
+
+- `run.json`: 실행 ID, 시작(계획 ID·UTC), 등록 인증, 고정 확인, 환경 기록
+- 시도마다 `<계열>-<k>.started.json`(시작 표식), `<계열>-<k>.jsonl`(원시 표본), `<계열>-<k>.jsonl.processes.json`(증거)
+
+CLI의 마지막 인자로 이번 호출에서 시작할 시도 수를 정하면, 그 수만큼 실행하고 멈춘다. 같은 명령을 다시 실행하면 이어 간다. 이어 갈 때는 `run.json`의 시작 시각을 그대로 쓰고, 이미 쓴 시도는 증거의 `blockValid`만 읽는다. 시작 표식만 있고 결과가 없는 시도(도중 종료)는 `interrupted: true`인 무효 시도로 기록하고 다시 실행하지 않는다. 다른 계획이나 다른 실행 ID로는 이어 갈 수 없다.
+
+독립 실행은 실행 ID와 출력 디렉터리를 달리해 `runs.count`번 한다. 실행 사이 간격(`runs.minIntervalMinutes`)은 실행기가 강제하지 않는다. 각 실행의 `run.json` 시작 시각으로 요약 단계에서 확인한다. 정식 실행의 요약(AC-17)과 후보 판정(AC-18) 연결은 이 실행기에 들어 있지 않다.
+
+확인하지 않는 것은 다음과 같다.
+
+- `gh51-formal-v1` 밖의 적합성(논리 노드, 에셋·폴백, 포커스): 수집기가 `unverified`로 보고하는 항목이다.
+- 군 사이의 시간 간격과 호스트 부하
+- 이어 가기 전후의 호스트 상태 변화: 고정 절 확인은 호출마다 다시 하지만, 고정 값 밖의 상태는 보지 않는다.
+
 ## Windows Job 격리 실행
 
 [ADR 0005](../../decisions/0005-benchmark-process-isolation.md)에 따라 `tools/gh51-job-runner`는 명령 하나를 전용 Windows Job에서 실행한다. `tools/gh51-job-process.mjs`의 `runGh51Isolated(gh51JobRunnerPath, {file, args}, {cwd, timeoutMs, maxBytes})`가 이 보조기를 호출한다. 보조기는 `dotnet build tools/gh51-job-runner -c Release`로 빌드하고 PATH의 `dotnet`으로 `Gh51JobRunner.dll`을 실행한다. 따라서 PATH의 `dotnet`에 .NET 11 런타임이 있어야 한다. 프레임워크 의존 apphost(`Gh51JobRunner.exe`)는 런타임을 `DOTNET_ROOT`나 기본 설치 위치에서 찾는다. 이 호스트에서는 기본 위치에 11.0 런타임이 없어 실행되지 않았기 때문에 쓰지 않는다. Native AOT는 네이티브 링커 도구가 필요해 택하지 않았다. 저장소 내부 측정 도구이며 공개 API가 아니다. 시험은 `tools/gh51-job-build.mjs`의 `buildGh51JobRunner()`로 빌드한다. 이 함수는 `obj/build.lock`을 배타적으로 만들어 동시에 실행되는 시험 파일의 빌드를 직렬화한다(10분보다 오래된 잠금은 버린다). `tools/verify.mjs`는 예비 블록 시험을 SDK가 있거나 Windows가 아닐 때만 'GH-51 pilot block' 단계로 실행하고, SDK가 없는 Windows에서는 SKIP으로 기록한다.
