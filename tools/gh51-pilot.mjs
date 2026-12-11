@@ -12,6 +12,20 @@ export function gh51HostObservation() {
   return {os: `${type()} ${release()} ${arch()}`, cpu: cpus()[0]?.model?.trim() || 'unknown', runtime: `node ${process.version}`};
 }
 
+// The execution mode a fixed plan registers: the block enforces it with gh51CollectorEnvironment.
+export const gh51CollectorExecutionMode = 'node without options; NODE_* variables removed from the collector environment';
+
+// NODE_* variables can load code from outside the repository into every collector. A runner whose environment sets
+// NODE_OPTIONS or NODE_PATH is refused (they already apply to the runner); every other NODE_* variable is removed from the
+// environment the groups run with. The record names what was removed and the runner's own node options, which spawned
+// collectors do not inherit; the pilot CLI refuses those.
+export function gh51CollectorEnvironment(env = process.env, execArgv = process.execArgv) {
+  const refused = Object.keys(env).filter(key => /^node_(options|path)$/i.test(key));
+  if (refused.length) throw new Error(`Pilot runner environment sets ${refused.map(key => key.toUpperCase()).join(', ')}`);
+  const removed = Object.keys(env).filter(key => /^node_/i.test(key)).sort();
+  return {env: Object.fromEntries(Object.entries(env).filter(([key]) => !removed.includes(key))), record: {execArgv: [...execArgv], removed}};
+}
+
 // The repository the running pilot code comes from: the collector, this module and the job wrapper all live here.
 const sourceRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sameFile = (a, b) => process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
@@ -52,6 +66,9 @@ async function checkGh51Fixed(fixed, cwd, plan) {
   }
   for (const field of Object.keys(host)) {
     if (fixed.environment[field].value !== host[field]) throw new Error(`Environment does not match plan: ${field}`);
+  }
+  if (fixed.environment.executionMode.status !== 'observed' || fixed.environment.executionMode.value !== gh51CollectorExecutionMode) {
+    throw new Error('Environment does not match plan: executionMode');
   }
   return {applied: true, source: {root: sourceRoot, commit: fixed.source.commit, clean: true}, inputs, external, host, environmentGaps};
 }
@@ -102,12 +119,13 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
     try { await lstat(path); throw new Error('Pilot output already exists'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  const node = gh51CollectorEnvironment();
   if (requireFixed && !plan.fixed) throw new Error('Pilot plan has no fixed section');
   const fixed = plan.fixed ? await checkGh51Fixed(plan.fixed, cwd, plan) : {applied: false};
   // ADR 0005: Windows groups run in a job; other platforms keep the process-group fallback.
   const isolation = await isolationProbe();
   const runBlock = isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock;
-  const processRecords = await runBlock(plan.groups, blockIndex, plan.commands, {cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576});
+  const processRecords = await runBlock(plan.groups, blockIndex, plan.commands, {cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576, env: node.env});
   const samples = [];
   for (const [position, processRecord] of processRecords.entries()) {
     let data, failure;
@@ -137,7 +155,7 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   const blockValid = false; // Pilot samples cannot count toward the formal target.
   const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded') &&
     isolationAfter === 'unchanged' && (!fixed.applied || (fixed.after.source === 'clean' && fixed.after.inputs === 'unchanged' && fixed.after.external === 'unchanged'));
-  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, fixed, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
+  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, fixed, node: node.record, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
   await writeGh51RawSamples(output, {planId: start.planId, runId}, samples);
   return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, fixed, processRecords, samples};
 }

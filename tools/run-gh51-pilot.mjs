@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 import {runGh51PilotBlock} from './gh51-pilot.mjs';
 import {authenticateGh51Registration} from './gh51-registration.mjs';
 
+// Node options would apply to this runner, which checks the source and collects the samples.
+if (process.execArgv.length) throw new Error(`Pilot runner has node options: ${process.execArgv.join(' ')}`);
 const [planPath, freezePath, runId, blockText, output] = process.argv.slice(2);
 if (process.argv.length !== 7 || !planPath || !freezePath || !runId || !/^\d+$/.test(blockText ?? '') || !output) {
   throw new Error('Usage: node tools/run-gh51-pilot.mjs <plan.json> <freeze.json> <pilot-run-id> <block-index> <new-output.jsonl>');

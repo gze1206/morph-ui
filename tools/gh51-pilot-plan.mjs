@@ -5,7 +5,7 @@ import {homedir, userInfo} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {verifyGh51CleanSource, verifyGh51FileHashes} from './phase2-benchmark.mjs';
-import {gh51HostObservation} from './gh51-pilot.mjs';
+import {gh51CollectorExecutionMode, gh51HostObservation} from './gh51-pilot.mjs';
 
 const environmentFields = ['os', 'cpu', 'gpu', 'driver', 'sdk', 'runtime', 'executionMode', 'tfm',
   'engine', 'browser', 'renderer', 'buildMode', 'resolution', 'dpr', 'font', 'vsync',
@@ -58,6 +58,7 @@ export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, e
   environment.tools = {status: 'observed', value: tools};
   environment.profiler = {status: 'observed', value: 'not-attached'};
   environment.debugger = {status: 'observed', value: 'not-attached'};
+  environment.executionMode = {status: 'observed', value: gh51CollectorExecutionMode};
   environment.unityBackend = {status: 'not-applicable', reason: 'Three.js pilot in a browser'};
   const plan = {
     kind: 'pilot', cache: 'cold',

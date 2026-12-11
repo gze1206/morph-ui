@@ -41,7 +41,7 @@ export async function runGh51PilotTreeBlock(groups, blockIndex, commands, option
   async function run(spec) {
     return await new Promise(resolve => {
       let child;
-      try { child = spawn(spec.file, spec.args, {cwd: options.cwd, shell: false, windowsHide: true,
+      try { child = spawn(spec.file, spec.args, {cwd: options.cwd, env: options.env, shell: false, windowsHide: true,
         detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe']}); }
       catch (error) { resolve({probe: true, group: spec.group, status: 'spawn-error', exitCode: null, signal: null,
         errorCode: error.code ?? 'unknown', stdoutBase64: '', stderrBase64: '', treeCleanup: 'not-started'}); return; }
@@ -106,7 +106,7 @@ export async function runGh51PilotJobBlock(groups, blockIndex, commands, options
     if (!command || typeof command.file !== 'string' || !Array.isArray(command.args)) throw new Error('Invalid pilot command');
     return {group, file: command.file, args: [...command.args]};
   });
-  const jobOptions = {cwd: options.cwd, timeoutMs: options.timeoutMs, maxBytes: options.maxBytes};
+  const jobOptions = {cwd: options.cwd, timeoutMs: options.timeoutMs, maxBytes: options.maxBytes, env: options.env};
   // Every command is checked before the first group starts, so a bad later command cannot leave a half-run block.
   for (const spec of specs) validateGh51Isolated(gh51JobRunnerPath, {file: spec.file, args: spec.args}, jobOptions);
   const records = [];
