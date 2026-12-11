@@ -139,6 +139,14 @@ export function verifyGh51Thresholds(comparison) {
     if (!Number.isFinite(guard.maxRegression) || guard.maxRegression < 0) throw new Error('Invalid max regression');
     if (!['p50', 'p95'].includes(guard.statistic)) throw new Error('Invalid guardrail statistic');
   }
+  // GH-51 AC-3: an optional absolute cap on a side cost the candidate group pays (for MorphUI groups, input read and
+  // parse). It is judged on the candidate's own values, not on a paired difference.
+  if (Object.hasOwn(comparison, 'sideCost')) {
+    const cap = comparison.sideCost;
+    if (!cap || typeof cap !== 'object' || Object.keys(cap).some(key => !['metric', 'unit', 'group', 'statistic', 'cap'].includes(key)) ||
+        !nonempty(cap.metric) || !nonempty(cap.unit) || names.has(cap.metric) || cap.group !== comparison.candidate ||
+        !['p50', 'p95'].includes(cap.statistic) || !Number.isFinite(cap.cap) || cap.cap < 0) throw new Error('Invalid side cost cap');
+  }
 }
 
 // Summarizes one caller-supplied run and scope; registration and run provenance are separate checks.
@@ -258,6 +266,8 @@ export function gh51CandidateDecision(plan, runs) {
   let primaryRegression = false;
   let regression = false;
   let conformanceFailure = false;
+  let sideCostExceeded = false;
+  let sideCostUnmeasured = false;
   function checkSummary(summary, runId, metric, unit, direction) {
     if (!summary || summary.planId !== plan.planId || summary.runId !== runId || summary.baseline !== comparison.baseline ||
         summary.candidate !== comparison.candidate || summary.direction !== direction ||
@@ -291,12 +301,31 @@ export function gh51CandidateDecision(plan, runs) {
       if (guardN < plan.validTarget) incomplete = true;
       else if (summary.difference[guard.statistic] > guard.maxRegression) regression = true;
     }
+    // GH-51 AC-3 AC-18: a run over the side-cost cap rejects; a run without the measurement, or with fewer values than the
+    // valid target, defers.
+    const cap = comparison.sideCost;
+    if (!cap) {
+      if (Object.hasOwn(run, 'sideCost')) throw new Error('Side cost measured without a registered cap');
+    } else if (!run.sideCost) sideCostUnmeasured = true;
+    else {
+      const side = run.sideCost;
+      const stats = side.stats;
+      if (side.runId !== runId || side.group !== cap.group || side.metric !== cap.metric || side.unit !== cap.unit ||
+          !stats || !Number.isSafeInteger(stats.n) || stats.n < 0 ||
+          (stats.n === 0 ? stats.p50 !== null || stats.p95 !== null : !Number.isFinite(stats.p50) || !Number.isFinite(stats.p95) || stats.p50 > stats.p95)) {
+        throw new Error('Invalid side cost summary');
+      }
+      if (stats.n < plan.validTarget) sideCostUnmeasured = true;
+      else if (stats[cap.statistic] > cap.cap) sideCostExceeded = true;
+    }
   }
-  if (conformanceFailure || primaryRegression || regression) return result('reject', [
+  if (conformanceFailure || primaryRegression || regression || sideCostExceeded) return result('reject', [
     ...(conformanceFailure ? ['conformance-failed'] : []), ...(primaryRegression ? ['primary-regression'] : []), ...(regression ? ['guardrail-exceeded'] : []),
+    ...(sideCostExceeded ? ['side-cost-exceeded'] : []),
   ]);
-  if (incomplete || insufficientGain) return result('defer', [
+  if (incomplete || insufficientGain || sideCostUnmeasured) return result('defer', [
     ...(incomplete ? ['insufficient-evidence'] : []), ...(insufficientGain ? ['gain-below-threshold'] : []),
+    ...(sideCostUnmeasured ? ['side-cost-unmeasured'] : []),
   ]);
   return result('adopt', ['thresholds-met']);
 }
