@@ -66,7 +66,8 @@ export async function measureWrapperGroup(group) {
     const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared};
     const belowTimerResolution = Object.fromEntries(Object.entries(metrics).map(([key, value]) =>
       [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
-    return {group, workload: 'wrappers', frameSha256, hasPixels, events, visibleAfterHide, replayPass,
+    return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+      workload: 'wrappers', frameSha256, hasPixels, events, visibleAfterHide, replayPass,
       unverified: ['logical-node-identity', 'sibling-order', 'geometry-and-clip', 'asset-fallback', 'focus'],
       metrics, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},

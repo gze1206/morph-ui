@@ -4,7 +4,14 @@ export function compareWrapperGroups(records) {
     throw new Error('Expected three groups exactly once.');
   }
   const baseline = records.find(x => x.group === 'pass-off');
+  const sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const switchFor = {'pass-off': false, 'pass-on': true, 'manual-optimized': null};
   const checks = {
+    provenance: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseline.sourceCommit ?? '') &&
+      ['artifactSha256', 'fixtureSha256', 'replaySha256'].every(key => sha256(baseline[key])) &&
+      records.every(x => x.sourceClean === true && x.sourceCommit === baseline.sourceCommit &&
+        x.flattenStaticWrappers === switchFor[x.group] &&
+        ['artifactSha256', 'fixtureSha256', 'replaySha256'].every(key => x[key] === baseline[key])),
     frame: /^[a-f0-9]{64}$/.test(baseline.frameSha256) && records.every(x => x.hasPixels === true && x.frameSha256 === baseline.frameSha256),
     events: Array.isArray(baseline.events) && baseline.events.length > 0 && records.every(x => JSON.stringify(x.events) === JSON.stringify(baseline.events)),
     hidden: records.every(x => x.visibleAfterHide === false),

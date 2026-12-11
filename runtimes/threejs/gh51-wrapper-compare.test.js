@@ -27,5 +27,12 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
   groups[2].fixtureSha256 = groups[0].fixtureSha256;
   groups[1].flattenStaticWrappers = false;
   assert.equal(compareWrapperGroups(groups).status, 'fail');
+  groups[1].flattenStaticWrappers = true;
+  for (const [key, value] of [['sourceCommit', '0'.repeat(40)], ['artifactSha256', '0'.repeat(64)], ['replaySha256', '0'.repeat(64)], ['sourceClean', false]]) {
+    const old = groups[2][key];
+    groups[2][key] = value;
+    assert.equal(compareWrapperGroups(groups).status, 'fail', key);
+    groups[2][key] = old;
+  }
   assert.throws(() => compareWrapperGroups(groups.slice(0, 2)), /three groups/);
 });

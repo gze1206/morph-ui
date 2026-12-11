@@ -732,10 +732,12 @@ async function gh51Collector() {
 
 async function gh51WrapperGroups() {
   const records = [];
-  for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push(await measureWrapperGroup(group));
+  // Synthetic provenance tests comparison wiring; the standalone runner records real hashes.
+  const provenance = {sourceCommit: 'a'.repeat(40), sourceClean: true, artifactSha256: 'b'.repeat(64), fixtureSha256: 'c'.repeat(64), replaySha256: 'd'.repeat(64)};
+  for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureWrapperGroup(group), ...provenance});
   const comparison = compareWrapperGroups(records);
   equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
-  equal(comparison.checks, {frame: true, events: true, hidden: true, replay: true}, 'wrapper frame and replay');
+  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true}, 'wrapper frame and replay');
 }
 
 const results = document.querySelector('#results');
