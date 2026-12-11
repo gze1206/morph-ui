@@ -102,6 +102,48 @@ export function percentiles(values) {
   return {n: sorted.length, p50: at(0.5), p95: at(0.95)};
 }
 
+// Summarizes one caller-supplied run and scope; registration and run provenance are separate checks.
+export function gh51PairedSummary(header, config, samples) {
+  if (!header || !/^[0-9a-f]{64}$/.test(header.planId ?? '') || typeof header.runId !== 'string' || !header.runId.trim()) throw new Error('Invalid summary header');
+  const groups = config?.groups;
+  gh51BlockOrder(groups, 0);
+  if (!groups.includes(config.baseline) || !groups.includes(config.candidate) || config.baseline === config.candidate) throw new Error('Invalid comparison groups');
+  if (!['lower-is-better', 'higher-is-better'].includes(config.direction)) throw new Error('Invalid comparison direction');
+  if (!Number.isSafeInteger(config.attempts) || config.attempts < 1 || config.attempts > 100000 || !Array.isArray(samples)) throw new Error('Invalid attempts or samples');
+  const fields = ['engine', 'workload', 'stage', 'cache', 'metric', 'unit'];
+  if (!config.scope || fields.some(field => typeof config.scope[field] !== 'string' || !config.scope[field].trim())) throw new Error('Invalid summary scope');
+  const blocks = new Map();
+  for (const sample of samples) {
+    if (!sample || fields.some(field => sample[field] !== config.scope[field])) throw new Error('Sample scope mismatch');
+    if (!Number.isSafeInteger(sample.block) || sample.block < 0 || sample.block >= config.attempts || !groups.includes(sample.group)) throw new Error('Invalid sample block or group');
+    const expected = gh51BlockOrder(groups, sample.block);
+    if (!Array.isArray(sample.order) || sample.order.length !== expected.length ||
+        expected.some((group, i) => sample.order[i] !== group) || sample.position !== expected.indexOf(sample.group)) throw new Error('Invalid sample order');
+    if (!['ok', 'failed', 'missing', 'excluded', 'not-applicable'].includes(sample.status) ||
+        (sample.status === 'ok' && !Number.isFinite(sample.value)) ||
+        (sample.status !== 'ok' && (typeof sample.reason !== 'string' || !sample.reason.trim() ||
+          (sample.value !== null && !(sample.status === 'excluded' && Number.isFinite(sample.value)))))) throw new Error('Invalid sample status or value');
+    if (!blocks.has(sample.block)) blocks.set(sample.block, new Map());
+    if (blocks.get(sample.block).has(sample.group)) throw new Error('Duplicate block group');
+    blocks.get(sample.block).set(sample.group, sample);
+  }
+  const accepted = [];
+  const excludedBlocks = [];
+  for (let block = 0; block < config.attempts; block++) {
+    const rows = blocks.get(block);
+    if (!rows || groups.some(group => !rows.has(group) || rows.get(group).status !== 'ok')) excludedBlocks.push(block);
+    else accepted.push(rows);
+  }
+  const summaries = Object.fromEntries(groups.map(group => [group, percentiles(accepted.map(rows => rows.get(group).value))]));
+  const differences = accepted.map(rows => config.direction === 'lower-is-better'
+    ? rows.get(config.baseline).value - rows.get(config.candidate).value
+    : rows.get(config.candidate).value - rows.get(config.baseline).value);
+  if (differences.some(value => !Number.isFinite(value))) throw new Error('Invalid paired difference');
+  const difference = percentiles(differences);
+  return {planId: header.planId, runId: header.runId, scope: {...config.scope}, baseline: config.baseline, candidate: config.candidate, direction: config.direction,
+    attempts: config.attempts, excludedBlocks, groups: summaries, difference};
+}
+
 const gh51EnvironmentFields = [
   'os', 'cpu', 'gpu', 'driver', 'sdk', 'runtime', 'executionMode', 'tfm',
   'engine', 'browser', 'renderer', 'buildMode', 'resolution', 'dpr', 'font', 'vsync',

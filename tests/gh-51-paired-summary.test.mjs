@@ -5,7 +5,8 @@ import * as benchmark from '../tools/phase2-benchmark.mjs';
 test('GH-51 AC-17: paired summary excludes incomplete blocks and reports nearest-rank percentiles', () => {
   const header = {planId: 'a'.repeat(64), runId: 'run-1'};
   const groups = ['off', 'on', 'manual'];
-  const config = {groups, baseline: 'off', candidate: 'on', direction: 'lower-is-better', attempts: 3};
+  const config = {groups, baseline: 'off', candidate: 'on', direction: 'lower-is-better', attempts: 3,
+    scope: {engine: 'test', workload: 'hud', stage: 'state-1', cache: 'warm', metric: 'update-cpu-ms', unit: 'ms'}};
   const rows = [];
   for (let block = 0; block < 3; block++) {
     const order = benchmark.gh51BlockOrder(groups, block);
@@ -22,7 +23,18 @@ test('GH-51 AC-17: paired summary excludes incomplete blocks and reports nearest
   assert.deepEqual(result.groups.on, {n: 2, p50: 6, p95: 7});
   assert.deepEqual(result.difference, {n: 2, p50: 2, p95: 3});
   assert.equal(result.runId, 'run-1');
+  assert.equal(result.baseline, 'off');
+  assert.equal(result.candidate, 'on');
+  const reversed = benchmark.gh51PairedSummary(header, {...config, direction: 'higher-is-better'}, rows);
+  assert.deepEqual(reversed.difference, {n: 2, p50: -3, p95: -2});
+  const failed = rows.map(row => row.block === 2 && row.group === 'manual'
+    ? {...row, status: 'failed', value: null, reason: 'engine failed'} : row);
+  assert.deepEqual(benchmark.gh51PairedSummary(header, config, failed).excludedBlocks, [1, 2]);
+  const empty = benchmark.gh51PairedSummary(header, config, []);
+  assert.deepEqual(empty.excludedBlocks, [0, 1, 2]);
+  assert.deepEqual(empty.difference, {n: 0, p50: null, p95: null});
   assert.throws(() => benchmark.gh51PairedSummary(header, config, [...rows, {...rows[0]}]), /duplicate/i);
   assert.throws(() => benchmark.gh51PairedSummary(header, config, [...rows, {...rows[0], workload: 'other', block: 1}]), /scope/i);
   assert.throws(() => benchmark.gh51PairedSummary(header, {...config, direction: 'unknown'}, rows), /direction/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, config, [{...rows[0], order: [...rows[0].order].reverse()}]), /order/i);
 });
