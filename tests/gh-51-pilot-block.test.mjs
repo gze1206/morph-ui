@@ -50,6 +50,8 @@ test('pilot block runs registered groups in attempt order and preserves failures
     assert.deepEqual(lines.slice(1).map(x => x.group), result.order);
     const evidence = JSON.parse(await readFile(output + '.processes.json', 'utf8'));
     assert.equal(evidence.pilot, true);
+    // GH-51 AC-14: a block run without GitHub authentication says so in its evidence.
+    assert.deepEqual(evidence.registration, {authenticated: false});
     assert.equal(evidence.blockValid, false);
     assert.equal(evidence.processesComplete, false);
     assert.deepEqual(evidence.processRecords.map(x => x.status), ['ok', 'ok', 'exit-failed']);
@@ -64,6 +66,12 @@ test('pilot block runs registered groups in attempt order and preserves failures
       assert.equal(evidence.isolation.method, 'process-tree');
     }
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-1', blockIndex: 1, cwd: root, output}), /exist/i);
+    // GH-51 AC-14: authenticated registration evidence is kept with the block, and evidence for another plan is refused.
+    const registration = {planSha256: planId, blobSha256: planId, comment: {id: 456}, raw: {}};
+    await runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-3', blockIndex: 0, cwd: root, output: join(root, 'registered.jsonl'), registration});
+    assert.deepEqual(JSON.parse(await readFile(join(root, 'registered.jsonl.processes.json'), 'utf8')).registration, {authenticated: true, ...registration});
+    await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-4', blockIndex: 0, cwd: root, output: join(root, 'other.jsonl'),
+      registration: {...registration, planSha256: '0'.repeat(64)}}), /registration/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start: {...start, timestamp: freeze.timestamp}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'invalid.jsonl')}), /before/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'formal-1', blockIndex: 0, cwd: root, output: join(root, 'formal.jsonl')}), /pilot plan/i);
     await writeFake('malformed');
