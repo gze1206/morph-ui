@@ -2,17 +2,21 @@ import * as THREE from './vendor/three.module.min.js';
 import {buildUil} from './builder.js';
 import {validateUil} from './uil-loader.js';
 import {collectThreeWorkloads} from './gh51-collector.js';
+import {trackAssetLoads} from './gh51-asset-tracker.js';
 
-function makeHost(initial = {}) {
+function makeHost(initial = {}, tracker) {
   const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
   renderer.localClippingEnabled = true;
   renderer.setPixelRatio(1);
   document.body.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const state = {...initial};
+  const diagnostics = [];
   let ui, camera;
   function install(doc) {
-    const next = buildUil(doc, {state, assetBase: '/runtimes/'});
+    const next = buildUil(doc, {state, assetBase: '/runtimes/', onDiagnostic: diagnostic => {
+      if (diagnostic.kind === 'image') diagnostics.push({id: diagnostic.id, url: String(diagnostic.url)});
+    }});
     const nextCamera = new THREE.OrthographicCamera(0, doc.viewport.width, 0, doc.viewport.height, -100, 100);
     nextCamera.position.z = 10;
     renderer.setSize(doc.viewport.width, doc.viewport.height);
@@ -23,6 +27,7 @@ function makeHost(initial = {}) {
   }
   return {
     prepare(doc) { install(doc); },
+    async waitForAssets() { const state = await tracker.wait(); return {pending: state.pending, failuresSinceStart: state.failures, diagnostics: [...diagnostics]}; },
     update(patch) { Object.assign(state, patch); ui.updateState(state, Object.keys(patch)); },
     replace(doc) {
       try { validateUil(doc); } catch (error) { return {accepted: false, reason: String(error.message)}; }
@@ -66,11 +71,14 @@ export async function measureThreeWorkloads() {
     previous = current;
   }
   if (!Number.isFinite(timerResolutionMs)) timerResolutionMs = null;
-  const records = await collectThreeWorkloads({docs: {inventory24, inventory100, hud, ...replacement}, hudPatches,
-    initialStates: {inventory24: initialState('inventory-24-first-display'), inventory100: initialState('inventory-100-first-display')},
-    replacementState, timerResolutionMs, makeHost});
-  return {measurementReady: false, crossOriginIsolated: globalThis.crossOriginIsolated, timerResolutionMs, records,
-    rendererOptions: {antialias: true, alpha: true, preserveDrawingBuffer: false}, execution: 'same page, sequential',
-    assetReadiness: 'unverified: asynchronous image completion is not awaited',
-    notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup, input wiring, fetch and image completion are excluded.'};
+  const tracker = trackAssetLoads(THREE.TextureLoader.prototype, 10000);
+  try {
+    const records = await collectThreeWorkloads({docs: {inventory24, inventory100, hud, ...replacement}, hudPatches,
+      initialStates: {inventory24: initialState('inventory-24-first-display'), inventory100: initialState('inventory-100-first-display')},
+      replacementState, timerResolutionMs, makeHost: initial => makeHost(initial, tracker)});
+    return {measurementReady: false, crossOriginIsolated: globalThis.crossOriginIsolated, timerResolutionMs, records,
+      rendererOptions: {antialias: true, alpha: true, preserveDrawingBuffer: false}, execution: 'same page, sequential',
+      assetReadiness: 'loads settled; required asset and fallback correctness remain unverified',
+      notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup, input wiring and fixture fetch are excluded.'};
+  } finally { tracker.restore(); }
 }

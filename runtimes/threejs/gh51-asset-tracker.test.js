@@ -24,6 +24,7 @@ test('GH-51 AC-2: unresolved asset load fails within the configured timeout', as
   const original = Loader.prototype.load;
   const tracker = trackAssetLoads(Loader.prototype, 15);
   try {
+    assert.throws(() => trackAssetLoads(Loader.prototype, 15), /already active/);
     new Loader().load('never');
     await assert.rejects(tracker.wait(), /asset.*timeout/i);
   } finally { tracker.restore(); }
