@@ -6,11 +6,19 @@ import {buildManualWrappers} from './benchmark-manual.js';
 import {logicalSnapshot} from './gh51-wrapper-logical.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
 
+// Button labels draw through a 2D canvas; a stub keeps the builder runnable without a browser.
+function withCanvasStub(action) {
+  const previous = globalThis.document;
+  const context = {save() {}, restore() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, fillText() {}, measureText: () => ({width: 0})};
+  globalThis.document = {createElement: () => ({width: 1, height: 1, getContext: () => context})};
+  try { return action(); } finally { globalThis.document = previous; }
+}
+
 const doc = () => JSON.parse(readFileSync(new URL('../../tests/fixtures/phase2/wrappers.json', import.meta.url), 'utf8'));
 
 // GH-51 AC-9: the three wrapper groups expose the same drawn nodes, order, clipped geometry and visibility.
 test('GH-51 AC-9: wrapper groups share drawn node identity, order, clipped geometry and visibility', () => {
-  const groups = [buildUil(doc(), {state: {open: true}}), buildUil(doc(), {state: {open: true}, flattenStaticWrappers: true}), buildManualWrappers()];
+  const groups = withCanvasStub(() => [buildUil(doc(), {state: {open: true}}), buildUil(doc(), {state: {open: true}, flattenStaticWrappers: true}), buildManualWrappers()]);
   try {
     const initial = groups.map(ui => logicalSnapshot(ui.root));
     assert.deepEqual(initial[0].map(x => x.id), ['example/outer/inner/lower', 'example/outer/inner/upper']);

@@ -12,7 +12,7 @@ if (!browserPath || !playwrightPath || !output || (group && !['pass-off', 'pass-
 const {chromium} = await import(pathToFileURL(resolve(playwrightPath)));
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const artifactPaths = ['runtimes/threejs/gh51-browser-runner.mjs', 'runtimes/threejs/gh51-runner-support.mjs',
-  'runtimes/threejs/gh51-wrapper-group.js', 'runtimes/threejs/gh51-wrapper-compare.js',
+  'runtimes/threejs/gh51-wrapper-group.js', 'runtimes/threejs/gh51-wrapper-compare.js', 'runtimes/threejs/gh51-wrapper-logical.js',
   'runtimes/threejs/builder.js', 'runtimes/threejs/uil-loader.js', 'runtimes/threejs/binding-analysis.js',
   'runtimes/threejs/bindings.js', 'runtimes/threejs/benchmark-manual.js', 'runtimes/threejs/vendor/three.module.min.js',
   'tools/phase2-benchmark.mjs'];
