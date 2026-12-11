@@ -122,10 +122,12 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
   const seriesRows = [];
   const comparisons = [];
   const header = {planId, runId};
+  // GH-51 AC-3: side-cost values per series and group, so a cap can be judged on the series it names.
+  const sideValuesBySeries = Object.fromEntries(plan.series.map(series => [series.cache, Object.fromEntries(plan.groups.map(group => [group, []]))]));
   for (const series of plan.series) {
     const validity = [];
     const samples = [];
-    const sideValues = Object.fromEntries(plan.groups.map(group => [group, []]));
+    const sideValues = sideValuesBySeries[series.cache];
     for (let attempt = 0; ; attempt++) {
       const name = `${series.cache}-${attempt}`;
       const output = join(runDir, name + '.jsonl'), processes = output + '.processes.json';
@@ -167,11 +169,15 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
     for (const comparison of plan.comparisons) {
       comparisons.push({series: series.cache, baseline: comparison.baseline, candidate: comparison.candidate, criteria: comparison,
         primary: summary(comparison.primary, comparison.primary.direction, comparison),
-        guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)])),
-        // GH-51 AC-3: the registered side cost of the candidate over the valid attempts that report it.
-        ...(gh51SideCostCap(comparison) ? {sideCost: {planId, runId, scope: {...plan.target, cache: series.cache}, group: comparison.sideCost.group,
-          metric: gh51SideCostMetric, unit: 'ms', stats: percentiles(sideValues[comparison.sideCost.group])}} : {})});
+        guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)]))});
     }
+  }
+  // GH-51 AC-3: the registered side cost of the candidate over the valid attempts of the cap's series that report it
+  // (the cold series in a formal plan), the same for every row of the comparison.
+  for (const row of comparisons) {
+    const cap = gh51SideCostCap(row.criteria);
+    if (cap) row.sideCost = {planId, runId, scope: {...plan.target, cache: cap.cache}, group: cap.group, metric: gh51SideCostMetric, unit: 'ms',
+      stats: percentiles(sideValuesBySeries[cap.cache][cap.group])};
   }
   for (const [key, names] of notReady) problems.push(`valid attempts not ready for measurement: ${key} in ${names.join(', ')}`);
   return {planId, runId, start: run.start, end, usable: problems.length === 0, problems, series: seriesRows, files, comparisons};
@@ -220,9 +226,14 @@ export function decideGh51FormalCandidates({planBytes, summaries}) {
         if (!row) throw new Error(`Run ${summary.runId} has no summary for ${series.cache} ${comparison.candidate}`);
         const evidence = (summary.files ?? []).filter(file => new RegExp(`/${series.cache}-\\d+\\.jsonl$`).test(file.ref)).map(({ref, sha256: hash}) => ({ref, sha256: hash}));
         return {conformant, target: plan.decision.target, evidence, primary: row.primary, guards: row.guards,
-          ...(gh51SideCostCap(comparison) ? {sideCost: row.sideCost ?? null} : {})};
+          // A row without a cap must carry no side cost; handing it on lets the decision refuse it.
+          ...(gh51SideCostCap(comparison) ? {sideCost: row.sideCost ?? null} : Object.hasOwn(row, 'sideCost') ? {sideCost: row.sideCost} : {})};
       });
+      // The side cost is judged on the series its cap names, with that series' valid target and attempt bound.
+      const sideCache = gh51SideCostCap(comparison)?.cache;
+      const sideSeries = sideCache && sideCache !== series.cache ? plan.series.find(item => item.cache === sideCache) : null;
       const result = gh51CandidateDecision({planId, validTarget: series.validTarget, requiredRuns: plan.runs.count, comparison, groups: plan.groups,
+        ...(sideSeries ? {sideCostSeries: {cache: sideSeries.cache, validTarget: sideSeries.validTarget, maxAttempts: sideSeries.maxAttempts}} : {}),
         scope: {...plan.target, cache: series.cache, metric: comparison.primary.metric, unit: comparison.primary.unit},
         target: plan.decision.target, affectedTargets: plan.decision.affectedTargets}, runs);
       decisions.push({series: series.cache, baseline: comparison.baseline, candidate: comparison.candidate, decision: result.decision, reasons: result.reasons,

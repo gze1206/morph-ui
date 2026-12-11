@@ -8,6 +8,7 @@ import {gh51JobRunnerPath, validateGh51Isolated} from './gh51-job-process.mjs';
 import {checkGh51Fixed, collectorMismatch, gh51CollectorEnvironment, recheckGh51Fixed} from './gh51-pilot.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh51-public.mjs';
+import {gh51WarmPilotRules} from './gh51-warm-pilot.mjs';
 import {compareWrapperGroups} from '../runtimes/threejs/gh51-wrapper-compare.js';
 
 // The mechanical validity rule a formal plan registers by name. An attempt is valid only if all of these hold; metric
@@ -77,10 +78,13 @@ export function verifyGh51FormalPlan(plan) {
     }
     // GH-51 AC-3 AC-11: every comparison states its side cost. A MorphUI candidate reads input, so it registers a cap on
     // the one side cost the summary can report, its input read and parse; the manual group reads none, so its side cost
-    // is not applicable.
+    // is not applicable. The cap is the registered rule (p50 within gh51WarmPilotRules.sideCostCapMs), so it cannot be
+    // set after seeing pilot or formal values. The cost is the first display's, so it is judged on the cold series in
+    // every judged series; the other metrics stay judged per series.
     const cap = gh51SideCostCap(comparison);
     if (!Object.hasOwn(comparison, 'sideCost') || (comparison.candidate === 'manual-optimized' ? cap !== null :
-        !cap || cap.metric !== gh51SideCostMetric || cap.unit !== 'ms')) throw new Error('Invalid formal side cost cap');
+        !cap || cap.metric !== gh51SideCostMetric || cap.unit !== 'ms' || cap.statistic !== 'p50' || cap.cap !== gh51WarmPilotRules.sideCostCapMs ||
+        cap.cache !== 'cold' || !plan.series.some(series => series.cache === 'cold'))) throw new Error('Invalid formal side cost cap');
   }
   // GH-51 AC-13: the pilot evidence the warm-ups and the p95 sample size were chosen from, and the reasoning for each.
   const rationale = plan.rationale;
