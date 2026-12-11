@@ -119,15 +119,21 @@ export function verifyGh51Thresholds(comparison) {
       if (item.thresholdUnit !== '%') throw new Error('Invalid threshold unit');
       if (item.zeroDenominator !== 'defer') throw new Error('Invalid zero denominator rule');
     }
-    if (!item.noise || !Number.isFinite(item.noise.value) || item.noise.value < 0 || !nonempty(item.noise.method)) throw new Error('Invalid noise boundary');
+    if (!item.noise || !Number.isFinite(item.noise.value) || item.noise.value < 0 ||
+        item.noise.unit !== item.thresholdUnit || !nonempty(item.noise.method)) throw new Error('Invalid noise boundary');
   }
   metric(comparison.primary);
   if (!nonempty(comparison.primary.workload)) throw new Error('Invalid primary workload');
   if (!Number.isFinite(comparison.primary.minimumGain) || comparison.primary.minimumGain < 0) throw new Error('Invalid minimum gain');
+  if (comparison.kind === 'contract') {
+    if (!Number.isFinite(comparison.primary.maxRegression) || comparison.primary.maxRegression < 0) throw new Error('Invalid primary max regression');
+    if (comparison.primary.statistic !== 'p50') throw new Error('Invalid primary statistic');
+  }
   if (!Array.isArray(comparison.guardrails) || !comparison.guardrails.length) throw new Error('Invalid guardrails');
   const names = new Set([comparison.primary.metric]);
   for (const guard of comparison.guardrails) {
     metric(guard);
+    if (Object.hasOwn(guard, 'workload') && guard.workload !== comparison.primary.workload) throw new Error('Invalid guardrail workload');
     if (names.has(guard.metric)) throw new Error('Duplicate metric');
     names.add(guard.metric);
     if (!Number.isFinite(guard.maxRegression) || guard.maxRegression < 0) throw new Error('Invalid max regression');
