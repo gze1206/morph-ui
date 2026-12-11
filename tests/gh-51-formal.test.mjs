@@ -117,7 +117,12 @@ test('GH-51 AC-15: the formal run stops each series at its valid target and keep
     const raw = async name => readGh51RawSamples(join(output, `${name}.jsonl`), {sha256: createHash('sha256').update(await readFile(join(output, `${name}.jsonl`))).digest('hex'), planId, runId: 'formal-1'});
     const cold1 = (await raw('cold-1')).samples;
     assert.deepEqual(cold1.filter(x => x.group === 'manual-optimized').map(x => x.status), ['failed', 'failed']);
-    assert.ok(cold1.filter(x => x.group !== 'manual-optimized').every(x => x.status === 'excluded' && Number.isFinite(x.value) && /attempt invalid/.test(x.reason)));
+    // The group before the failure keeps its values as excluded. The group after it is excluded too where the job helper
+    // confirmed the failed group's cleanup; the process-group path (POSIX) may not start it and records it as failed.
+    assert.ok(cold1.filter(x => x.group === 'pass-off').every(x => x.status === 'excluded' && Number.isFinite(x.value) && /attempt invalid/.test(x.reason)));
+    assert.ok(cold1.filter(x => x.group === 'pass-on').every(x => (x.status === 'excluded' && Number.isFinite(x.value) && /attempt invalid/.test(x.reason)) ||
+      (x.status === 'failed' && x.value === null && /process/.test(x.reason))));
+    if (windows) assert.ok(cold1.filter(x => x.group === 'pass-on').every(x => x.status === 'excluded'));
     const warm0 = (await raw('warm-0')).samples;
     assert.ok(warm0.every(x => x.cache === 'warm' && x.status === 'ok'));
     assert.ok((await raw('cold-0')).samples.every(x => x.cache === 'cold' && x.status === 'ok'));
@@ -130,7 +135,10 @@ test('GH-51 AC-15: the formal run stops each series at its valid target and keep
       const [process_] = line.split(' ');
       perProcess.set(process_, (perProcess.get(process_) ?? 0) + 1);
     }
-    assert.deepEqual([...perProcess.values()], [1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3]);
+    // Nine cold processes (eight where the process-group path did not start the group after the failure), then three warm.
+    const counts = [...perProcess.values()];
+    assert.deepEqual(counts.slice(-3), [3, 3, 3]);
+    assert.ok(counts.slice(0, -3).every(count => count === 1) && counts.length === (windows ? 12 : counts.length) && [11, 12].includes(counts.length), JSON.stringify(counts));
     // The paired summary accepts the samples of one series as they are.
     const cold = [];
     for (const name of ['cold-0', 'cold-1', 'cold-2']) cold.push(...(await raw(name)).samples.filter(x => x.metric === 'frame-ms'));
