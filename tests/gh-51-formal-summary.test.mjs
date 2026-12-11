@@ -73,7 +73,8 @@ async function writeRun(root, name, {bytes, freeze = freezeFor(bytes), runId, st
     const base = passingWrapperRecord(group);
     // Not ready: the host focus probe saw Shift+Tab stop on the canvas slot, so the comparison fails.
     const data = {...base, warmup, frameSha256: spec.valid === false && group === 'pass-on' ? 'b'.repeat(64) : 'a'.repeat(64),
-      metrics: {...base.metrics, 'frame-ms': spec.frame[group], 'prepare-ms': spec.prepare?.[group] ?? 1},
+      metrics: {...base.metrics, 'frame-ms': spec.frame[group], 'prepare-ms': spec.prepare?.[group] ?? 1,
+        ...(spec.read && Object.hasOwn(spec.read, group) ? {'read-ms': spec.read[group]} : {})},
       ...(ready ? {} : {hostFocus: {...base.hostFocus, backward: 'gh51-canvas-slot'}})};
     return {group, status: 'ok', exitCode: 0, stdoutBase64: Buffer.from(JSON.stringify(data)).toString('base64'), stderrBase64: '', treeCleanup: 'confirmed'};
   });
@@ -295,5 +296,58 @@ test('GH-51 AC-18: the formal summary CLI prints the run summaries and the decis
     assert.deepEqual(output.summaries.map(x => x.runId), ['formal-1', 'formal-2']);
     assert.ok(output.summaries[1].files.every(x => x.ref.startsWith('docs/benchmarks/gh-51/run-2/')));
     assert.ok(output.decision.decisions.every(x => x.decision === 'adopt'));
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// GH-51 AC-3 AC-18: a comparison may register a cap on the candidate's input read and parse (read-parse-ms). The summary
+// takes read-ms + parse-ms from the candidate's collector output in each valid attempt, and the decision applies the cap.
+const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7};
+const capped = () => [{...comparison('pass-on'), sideCost}, comparison('manual-optimized')];
+
+test('GH-51 AC-3: a formal plan registers a side-cost cap only for read-parse-ms of a MorphUI candidate', () => {
+  assert.doesNotThrow(() => verifyGh51FormalPlan(plan({comparisons: capped()})));
+  assert.throws(() => verifyGh51FormalPlan(plan({comparisons: [{...comparison('pass-on'), sideCost: {...sideCost, metric: 'read-ms'}}]})), /side cost/i);
+  assert.throws(() => verifyGh51FormalPlan(plan({comparisons: [{...comparison('manual-optimized'),
+    sideCost: {...sideCost, group: 'manual-optimized'}}]})), /side cost/i);
+});
+
+test('GH-51 AC-3: the formal summary reports the candidate side cost of valid attempts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-formal-side-'));
+  try {
+    const bytes = Buffer.from(JSON.stringify(plan({comparisons: capped()})));
+    // Cold: attempt 1 is invalid and its value is not used; attempt 2 reports a negative read, which is not a value.
+    const run = await writeRun(root, 'run-1', {bytes, runId: 'formal-1', start: '2026-01-01T01:00:00.000Z',
+      attempts: {cold: [{frame: good, read: {'pass-on': 3}}, {frame: good, valid: false, read: {'pass-on': 50}}, {frame: good, read: {'pass-on': -5}},
+        {frame: good, read: {'pass-on': 5}}], warm: [{frame: good}, {frame: good}]}});
+    const summary = await summarize(bytes, run);
+    const cold = summary.comparisons.find(x => x.series === 'cold' && x.candidate === 'pass-on');
+    // read-ms + parse-ms (1): 4 and 6.
+    assert.deepEqual(cold.sideCost, {runId: 'formal-1', group: 'pass-on', metric: 'read-parse-ms', unit: 'ms', stats: {n: 2, p50: 4, p95: 6}});
+    const warm = summary.comparisons.find(x => x.series === 'warm' && x.candidate === 'pass-on');
+    assert.deepEqual(warm.sideCost.stats, {n: 2, p50: 2, p95: 2});
+    // A comparison without a cap carries no side cost.
+    assert.equal(Object.hasOwn(summary.comparisons.find(x => x.candidate === 'manual-optimized'), 'sideCost'), false);
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+test('GH-51 AC-18: formal decisions reject a candidate over its side-cost cap and defer one without the measurement', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-formal-side-decision-'));
+  try {
+    const bytes = Buffer.from(JSON.stringify(plan({comparisons: capped()})));
+    let made = 0;
+    const decide = async (coldRead, warmRead) => {
+      const summaries = [];
+      for (const [index, start] of ['2026-01-01T01:00:00.000Z', '2026-01-01T02:00:00.000Z'].entries()) {
+        const attempts = {cold: [{frame: good, read: coldRead}, {frame: good, read: coldRead}], warm: [{frame: good, read: warmRead}, {frame: good, read: warmRead}]};
+        summaries.push(await summarize(bytes, await writeRun(root, `run-${made++}`, {bytes, runId: `formal-${index + 1}`, start, attempts})));
+      }
+      return Object.fromEntries(decideGh51FormalCandidates({planBytes: bytes, summaries}).decisions.map(x => [`${x.series} ${x.candidate}`, [x.decision, x.reasons]]));
+    };
+    const within = await decide({'pass-on': 15.7}, {'pass-on': 1});
+    assert.deepEqual(within['cold pass-on'], ['adopt', ['thresholds-met']]);
+    const over = await decide({'pass-on': 20}, {'pass-on': -5});
+    assert.deepEqual(over['cold pass-on'], ['reject', ['side-cost-exceeded']]);
+    assert.deepEqual(over['warm pass-on'], ['defer', ['side-cost-unmeasured']]);
+    assert.deepEqual(over['cold manual-optimized'], ['adopt', ['thresholds-met']]);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
