@@ -107,6 +107,7 @@ export async function measureHudGroup(group) {
         updates.push({step: index, metrics: {'update-cpu-ms': updated - before, 'frame-ms': drawn - updated}});
         frames.push(await capture(index));
         // Text bindings are not readable from the builder; equal frames across groups cover the drawn text.
+        // Both paths read width and visibility from scene objects (builder background mesh, manual fill geometry and button mesh).
         for (const binding of step.expect.bindings.filter(x => x.field !== 'text')) {
           if (observe(binding.id, binding.field) !== binding.value) replayPass = false;
         }
@@ -131,7 +132,10 @@ export async function measureHudGroup(group) {
     const belowTimerResolution = Object.fromEntries(timed.map(([key, value]) => [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: manual ? null : group === 'pass-on',
       engine: 'threejs', workload: 'hud', stage: 'display-and-update', prepareStart: 'object-build', assets, frames, events, replayPass,
-      unverified: ['text-binding-read', 'asset-fallback', 'focus'],
+      // No logical snapshot: node identity, sibling and draw order, geometry and clip are only compared through pixels.
+      unverified: ['text-binding-read', 'logical-structure', 'asset-fallback', 'focus'],
+      // Three.js draws a transparent double-sided quad twice; the manual path sets forceSinglePass, so draws differ by this too.
+      transparentPasses: manual ? 1 : 2,
       metrics, updates, notApplicable, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
       measurementReady: false,

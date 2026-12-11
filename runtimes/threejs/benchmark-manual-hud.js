@@ -8,19 +8,20 @@ import * as THREE from './vendor/three.module.min.js';
 // - one draw pass per transparent quad instead of Three.js's two-pass double-sided default.
 // Not done: texture atlas, merged geometry or instancing, so every image is still its own draw call.
 const asset = name => `/games/assets/ui/${name}.png`;
+// Rectangles copied from the compiled hud.json layout (absolute positions); frame hashes catch a drift.
 const images = [
   {key: 'portrait', file: 'hero-portrait', rect: [20, 23.47222222222222, 125, 118.05555555555556]},
   {key: 'frame', file: 'health-bar', rect: [140, 12, 500, 160], slice: [70, 75, 70, 75]},
-  {key: 'fill', file: 'health-fill', rect: [218, 74, 345, 28], slice: [10, 9, 10, 9]},
+  {key: 'fill', file: 'health-fill', rect: [218, 74, 345, 28], slice: [10, 9, 10, 9], id: 'hud/i0/nhealth/nhealth-fill'},
   {key: 'gold', file: 'gold', rect: [1476, 37.6, 60, 52.8]},
-  {key: 'button', file: 'button', rect: [1520, 856, 360, 200], slice: [75, 65, 75, 65]},
+  {key: 'button', file: 'button', rect: [1520, 856, 360, 200], slice: [75, 65, 75, 65], id: 'hud/i0/ninventory'},
   {key: 'corner', file: 'corner', rect: [1860, 1020, 52, 52]},
 ];
 const labels = [
-  {key: 'hp', rect: [280, 28, 210, 32], color: '#FFFFFF', size: 30, text: state => `HP ${state.hp ?? ''} / 100`},
-  {key: 'gold', rect: [1546, 34, 300, 45], color: '#FFE59A', size: 34, text: state => `골드 ${state.gold ?? ''} G`},
-  {key: 'stage', rect: [1546, 84, 300, 40], color: '#FFFFFF', size: 30, text: state => `스테이지 ${state.stage ?? ''}`},
-  {key: 'button', rect: [1520, 956, 360, 40], color: '#FFFFFF', size: 30, center: true, text: () => '인벤토리 [I]'},
+  {key: 'hp', id: 'hud/i0/nhealth/nhp', rect: [280, 28, 210, 32], color: '#FFFFFF', size: 30, text: state => `HP ${state.hp ?? ''} / 100`},
+  {key: 'gold', id: 'hud/i0/nresources/ngold', rect: [1546, 34, 300, 45], color: '#FFE59A', size: 34, text: state => `골드 ${state.gold ?? ''} G`},
+  {key: 'stage', id: 'hud/i0/nresources/nstage', rect: [1546, 84, 300, 40], color: '#FFFFFF', size: 30, text: state => `스테이지 ${state.stage ?? ''}`},
+  {key: 'button', id: 'hud/i0/ninventory/i0', rect: [1520, 956, 360, 40], color: '#FFFFFF', size: 30, center: true, text: () => '인벤토리 [I]'},
 ];
 export const manualHudImageCount = images.length;
 // Paint order matches the fixture's tree order.
@@ -93,6 +94,7 @@ export function buildManualHud({state = {}, onLoad = () => {}, onError = () => {
       resources.push(texture, ink);
       root.add(mesh);
       meshes[`label:${key}`] = mesh;
+      mesh.userData.uilId = spec.id;
       mesh.userData.draw = text => {
         if (textCache[key] === text) return;
         textCache[key] = text;
@@ -120,6 +122,7 @@ export function buildManualHud({state = {}, onLoad = () => {}, onError = () => {
       resources.push(geometry, mesh.material);
       root.add(mesh);
       meshes[`image:${key}`] = mesh;
+      if (spec.id) mesh.userData.uilId = spec.id;
       loader.load(asset(spec.file), texture => {
         if (disposed) { texture.dispose(); return; }
         texture.magFilter = THREE.NearestFilter;
@@ -182,10 +185,19 @@ export function buildManualHud({state = {}, onLoad = () => {}, onError = () => {
         }
       }
     },
-    // Observed binding values for the replay expectations.
+    // Observed values for the replay expectations, read from the scene rather than from the state.
     observe(id, field) {
-      if (id === 'hud/i0/nhealth/nhealth-fill' && field === 'width') return fillCurrentWidth();
-      if (id === 'hud/i0/ninventory' && field === 'visible') return buttonVisible();
+      if (id === 'hud/i0/nhealth/nhealth-fill' && field === 'width') {
+        const mesh = meshes['image:fill'];
+        if (!mesh.material.map) return undefined;
+        const positions = mesh.geometry.getAttribute('position').array;
+        return positions[9] - positions[0];
+      }
+      if (id === 'hud/i0/ninventory' && field === 'visible') return meshes['image:button'].material.map ? meshes['image:button'].visible : undefined;
+      if (field === 'text') {
+        const spec = labels.find(x => x.id === id);
+        return spec ? textCache[spec.key] : undefined;
+      }
       return undefined;
     },
     pickAt(x, y) {
