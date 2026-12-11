@@ -775,6 +775,7 @@ async function gh51HudGroups() {
   equal(comparison.checks, {provenance: true, frames: true, events: true, replay: true, assets: true, intervals: true, inputCost: true}, 'HUD frames, replay and assets');
   equal(comparison.status, 'defer', 'unchecked HUD semantics keep comparison deferred');
   equal(records.map(record => record.frames.length), [3, 3, 3], 'first display and two state steps');
+  equal(new Set(records[0].frames.map(frame => frame.sha256)).size, 3, 'each HUD state step changes the frame');
   equal(records.map(record => record.updates.length), [2, 2, 2], 'two timed state updates');
   equal(records.map(record => record.assets), Array(3).fill({expected: 6, loaded: 6, failed: 0}), 'HUD assets settle');
   const manual = records.find(record => record.group === 'manual-optimized');
