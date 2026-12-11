@@ -262,6 +262,23 @@ CLI의 마지막 인자로 이번 호출에서 시작할 시도 수를 정하면
 
 판정 함수는 받은 요약을 그대로 믿는다. 판정에 쓰는 요약은 공개된 실행 파일로 `summarizeGh51FormalRun`을 다시 실행해 얻는다.
 
+## Three.js wrappers 적합성 항목
+
+wrappers 세 군의 AC-9 비교(`compareWrapperGroups`)는 다음을 확인한다. 각 항목은 모든 군이 기록했으면 확인하고, 어느 군도 기록하지 않았으면 모든 군이 `unverified`에 남겨야 한다. 일부 군만 기록하면 실패다.
+
+- 그려지는 노드: ID·그리기 순서·잘린 좌표·가시성·색·불투명도(초기와 숨김 뒤). 세 군이 같아야 한다.
+- 그려지지 않는 래퍼(`wrappers`): pass-off와 pass-on은 문서의 모든 UIL 노드를 ID로 조회해 부모, 그리기 순서, 좌표, 클립, 가시성, 불투명도를 남긴다. pass-on이 접은 래퍼는 조회할 때 투명 메시로 만들어진다(GH-10). 그래서 조회는 화면을 캡처한 뒤, 모든 시간 구간 밖에서 한다. 두 군의 기록이 같아야 한다.
+- 수작업 군의 래퍼 조회: 수작업 경로는 그려지는 버튼만 만들고 UIL 조회를 제공하지 않는다. 이것은 기능 차이로 기록한다(`featureDifferences: ["non-drawn-wrapper-lookup"]`, AC-6). 수작업 군은 그려지는 노드, 이벤트, 화면으로 비교한다. 수작업 경로에 조회 코드를 더하지 않는다.
+- 에셋·폴백: wrappers fixture는 이미지를 참조하지 않는다. 수집기는 문서에서 이미지 참조를 찾고(`assets.references`), 없으면 `notApplicable["asset-fallback"]`에 사유를 적는다. 참조가 있으면 `asset-fallback`은 `unverified`로 남는다.
+- 포커스: 실행기는 wrappers 군이면 측정 전에 페이지에 호스트 버튼 두 개와 그 사이의 빈 칸을 만든다. 수집기는 측정 뒤 자기 캔버스를 그 칸에 넣는다. 실행기는 앞 버튼에서 Tab을 눌러 뒤 버튼으로, Shift+Tab을 눌러 앞 버튼으로 가는지 확인한다(`focus`). 통과하면 `unverified`에서 `focus`를 뺀다. 확인이 실패하거나 오류가 나면 `focus`는 남는다.
+
+`measurementReady`는 수집기 출력의 `unverified`가 비었을 때만 `true`다. wrappers는 실행기의 포커스 확인을 거쳐야 `true`가 된다. 대상의 준비 판정은 세 군의 비교가 `pass`인 것으로 한다.
+
+확인하지 않은 것은 다음과 같다.
+
+- 실행기 포커스 확인의 실제 실행: 단위 시험은 가짜 브라우저를 쓰며, 실제 Edge에서는 아직 실행하지 않았다. 예열 포함 예비 실행에서 처음 확인한다.
+- 준비 판정의 기록(AC-23): 근거와 시각을 정식 계획 등록 전에 기록한다.
+
 ## Windows Job 격리 실행
 
 [ADR 0005](../../decisions/0005-benchmark-process-isolation.md)에 따라 `tools/gh51-job-runner`는 명령 하나를 전용 Windows Job에서 실행한다. `tools/gh51-job-process.mjs`의 `runGh51Isolated(gh51JobRunnerPath, {file, args}, {cwd, timeoutMs, maxBytes})`가 이 보조기를 호출한다. 보조기는 `dotnet build tools/gh51-job-runner -c Release`로 빌드하고 PATH의 `dotnet`으로 `Gh51JobRunner.dll`을 실행한다. 따라서 PATH의 `dotnet`에 .NET 11 런타임이 있어야 한다. 프레임워크 의존 apphost(`Gh51JobRunner.exe`)는 런타임을 `DOTNET_ROOT`나 기본 설치 위치에서 찾는다. 이 호스트에서는 기본 위치에 11.0 런타임이 없어 실행되지 않았기 때문에 쓰지 않는다. Native AOT는 네이티브 링커 도구가 필요해 택하지 않았다. 저장소 내부 측정 도구이며 공개 API가 아니다. 시험은 `tools/gh51-job-build.mjs`의 `buildGh51JobRunner()`로 빌드한다. 이 함수는 `obj/build.lock`을 배타적으로 만들어 동시에 실행되는 시험 파일의 빌드를 직렬화한다(10분보다 오래된 잠금은 버린다). `tools/verify.mjs`는 예비 블록 시험을 SDK가 있거나 Windows가 아닐 때만 'GH-51 pilot block' 단계로 실행하고, SDK가 없는 Windows에서는 SKIP으로 기록한다.
