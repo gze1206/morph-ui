@@ -10,4 +10,4 @@
 
 `gh51EnvironmentGaps(record)`는 환경 항목마다 `{status: 'observed', value: '실제 값'}`, `{status: 'unobserved', reason: '사유'}`, `{status: 'not-applicable', reason: '사유'}` 중 하나를 요구하고 미관측 항목 이름을 반환한다. 값과 사유는 문자열이며 함께 쓸 수 없다. 본 측정의 `profiler`는 관측된 `not-attached`를 요구하고 `debugger`는 관측된 `attached` 또는 `not-attached`를 요구한다. `tools`에는 계측 도구와 버전을 기록한다. 필드 목록은 테스트와 함수에 있다. 이 함수는 환경을 수집하지 않고 값이나 해당 없음의 타당성도 검증하지 않는다. 미관측 항목이 측정·판정에 미치는 영향은 계획과 결과에서 별도로 검토한다. 커밋·군별 빌드와 해시, fixture·에셋 해시, 명령과 기타 계획 항목의 검증은 후속 작업이다.
 
-`verifyGh51CleanSource(root, commit)`는 HEAD가 지정된 전체 커밋과 일치하고 추적 파일·스테이징·미추적 파일 및 하위 모듈 상태가 깨끗한지 검사한다. Git이 무시하는 파일의 내용과 검사 이후 변경은 확인하지 않는다. 빌드 입력과 출력·의존성의 해시 및 격리 여부는 별도로 확인해야 한다.
+`verifyGh51CleanSource(root, commit)`는 HEAD가 지정된 전체 커밋과 일치하고 Git status에서 추적 파일·스테이징·미추적 파일 및 하위 모듈 변경이 없는지 검사한다. 최상위 인덱스의 skip-worktree·assume-unchanged 표시는 거부한다. 하위 모듈 내부의 인덱스 표시는 별도로 확인해야 한다. Git 정규화 기준으로 비교하므로 작업 트리의 실제 줄바꿈 바이트가 blob과 달라도 통과할 수 있다. Git이 무시하는 파일의 내용과 검사 이후 변경은 확인하지 않는다. 빌드 입력과 출력·의존성의 해시 및 격리 여부는 별도로 확인해야 한다. 기존 `verifySource`는 일부 경로의 차이를 검사하며 GH-51의 전체 작업 트리 검사 대신 쓰지 않는다.

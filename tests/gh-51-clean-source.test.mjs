@@ -45,5 +45,13 @@ test('GH-51 AC-12: hidden index flags cannot conceal modified input', () => {
       git('update-index', clear, 'input.txt');
     }
     assert.doesNotThrow(() => benchmark.verifyGh51CleanSource(dir, commit));
+    const previous = process.env.GIT_DIR;
+    try {
+      process.env.GIT_DIR = join(dir, 'not-a-repository');
+      assert.doesNotThrow(() => benchmark.verifyGh51CleanSource(dir, commit));
+    } finally {
+      if (previous === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = previous;
+    }
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
