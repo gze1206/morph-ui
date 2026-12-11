@@ -66,6 +66,8 @@ run('Canvas resource ownership', process.execPath, ['--test', 'runtimes/canvas/r
 run('Phaser backend prototype', process.execPath, ['--test', 'runtimes/phaser/backend.test.mjs']);
 if (hasSdk) run('Cross-target UIL', process.execPath, ['--test', 'tests/gh-42-output.test.mjs']);
 else record('Cross-target UIL', 'SKIP', sdkRequired);
+if (hasSdk) run('Compiler probe', process.execPath, ['--test', 'tests/gh-51-compiler-probe.test.mjs'], 180000);
+else record('Compiler probe', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend', process.execPath, ['--test', 'tests/gh-46-cross-target.test.mjs']);
 else record('Cross-target backend', 'SKIP', sdkRequired);
 if (hasSdk) run('Cross-target backend services', process.execPath, ['--test', 'tests/gh-46-services-cross-target.test.mjs']);

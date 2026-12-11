@@ -10,3 +10,5 @@
 ## 컴파일 계측 연결 확인
 
 `dotnet run --project benchmarks/backend-probe/backend-probe.fsproj -c Release -- --compiler-probe`는 inventory 24 생성의 정규화, 독립 layout, UIL 변환, 직렬화 및 전체 경로의 경과 틱과 현재 스레드 할당 바이트를 한 번씩 기록하고 결과를 공통 fixture와 비교한다. layout과 변환·전체 구간은 겹치므로 서로 빼지 않는다. 출력 크기는 UTF-8 바이트이며 계측 주파수·환경, 예열, 반복, 사전 등록과 에셋 변환·배포 번들 크기 계측은 아직 없다. 이 출력은 계측 연결 확인용이며 GH-51 AC-1의 완료나 성능 판정이 아니다.
+
+단계별 첫 호출은 JIT 비용을 포함할 수 있고 `total`은 앞 단계 뒤에 실행되므로 구간 간 수치를 비교하지 않는다. 독립 layout 입력은 정규화 전 트리이며 UIL 변환 내부의 정규화된 입력과 다르다. 실행 명령은 저장소 루트를 기준으로 한다. `CoreTarget=netstandard2.1` 구성은 net11.0을 대상으로 빌드된 inventory 프로젝트를 전이 참조하며 실제로 로드한 Core 타깃은 교차 타깃 테스트로 확인한다.
