@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import * as benchmark from '../tools/phase2-benchmark.mjs';
 
 test('GH-51 AC-18: candidate needs every independent run to meet gain and guardrail', () => {
@@ -10,7 +11,7 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   const guard = {metric: 'allocated-bytes', unit: 'bytes', direction: 'lower-is-better', denominator: 'none',
     thresholdUnit: 'bytes', noise: {value: 1, unit: 'bytes', method: 'pilot'}, maxRegression: 10, statistic: 'p95'};
   const target = {tfm: 'net11.0', hostRuntime: '.NET 11.0.1'};
-  const plan = {planId: 'a'.repeat(64), groups, scope, target, validTarget: 2, requiredRuns: 2,
+  const plan = {planId: 'a'.repeat(64), groups, scope, target, affectedTargets: [target], validTarget: 2, requiredRuns: 2,
     comparison: {kind: 'code', baseline: 'off', candidate: 'on', primary, guardrails: [guard]}};
   function summary(runId, metric, unit, direction, values) {
     const metricScope = {...scope, metric, unit};
@@ -24,7 +25,7 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
       {groups, baseline: 'off', candidate: 'on', direction, attempts: 2, scope: metricScope}, rows);
   }
   function run(runId, candidateTime = 6, candidateBytes = 105) {
-    return {conformant: true, target, evidence: [{ref: 'docs/benchmarks/gh-51/' + runId + '.jsonl', sha256: 'c'.repeat(64)}],
+    return {conformant: true, target, evidence: [{ref: 'docs/benchmarks/gh-51/' + runId + '.jsonl', sha256: createHash('sha256').update(runId).digest('hex')}],
       primary: summary(runId, primary.metric, primary.unit, primary.direction, {off: 10, on: candidateTime}),
       guards: {'allocated-bytes': summary(runId, guard.metric, guard.unit, 'higher-is-better', {off: 100, on: candidateBytes})}};
   }
@@ -32,6 +33,8 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   assert.equal(accepted.decision, 'adopt');
   assert.equal(accepted.provisional, true);
   assert.deepEqual(accepted.target, target);
+  assert.deepEqual(accepted.measuredTargets, [target]);
+  assert.deepEqual(accepted.unmeasuredTargets, []);
   assert.deepEqual(accepted.evidence, [
     {runId: 'r1', files: run('r1').evidence}, {runId: 'r2', files: run('r2').evidence},
   ]);
@@ -53,6 +56,18 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: []}]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: [{ref: '../other', sha256: 'c'.repeat(64)}]}]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: run('r1').evidence}]), /evidence/i);
+  const otherTarget = {tfm: 'netstandard2.1', hostRuntime: '.NET 11.0.1'};
+  const partial = benchmark.gh51CandidateDecision({...plan, affectedTargets: [target, otherTarget]}, [run('r1'), run('r2')]);
+  assert.equal(partial.decision, 'defer');
+  assert.deepEqual(partial.unmeasuredTargets, [{...otherTarget, decision: 'not-adopted'}]);
+  assert.ok(partial.reasons.includes('unmeasured-targets'));
+  const first = run('r1');
+  const second = run('r2');
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [first, {...second, evidence: [{...second.evidence[0], sha256: first.evidence[0].sha256}]}]), /evidence/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [
+    {...first, evidence: [{ref: 'https://example.com/a', sha256: first.evidence[0].sha256}]},
+    {...second, evidence: [{ref: 'https://EXAMPLE.com/a#part', sha256: second.evidence[0].sha256}]},
+  ]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [{...run('r1'), evidence: [{ref: 'https://user:pass@example.com/raw', sha256: 'c'.repeat(64)}]}]), /evidence/i);
   const split = {...run('r1'), evidence: [...run('r1').evidence, {ref: 'https://example.com/immutable/raw-2', sha256: 'd'.repeat(64)}]};
   assert.equal(benchmark.gh51CandidateDecision(plan, [split, run('r2')]).evidence[0].files.length, 2);
