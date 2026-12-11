@@ -3,12 +3,13 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gh51BlockOrder, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
+import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 
 // This connector is deliberately pilot-only. Registration metadata alone is not proof of a GitHub record: pass the
 // evidence from authenticateGh51Registration as `registration`; without it the block records authenticated: false.
 export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, isolationProbe = gh51PilotIsolation}) {
   const plan = verifyGh51Registration(planBytes, freeze, start);
-  if (registration && registration.planSha256 !== freeze.planId) throw new Error('Registration evidence is for another plan');
+  if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, start, registration);
   const registrationRecord = registration ? {authenticated: true, ...registration} : {authenticated: false};
   const order = gh51BlockOrder(plan.groups, blockIndex);
   const expectedGroups = ['pass-off', 'pass-on', 'manual-optimized'];
