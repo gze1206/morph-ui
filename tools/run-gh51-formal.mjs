@@ -8,8 +8,10 @@ import {gh51PrivatePaths} from './gh51-public.mjs';
 // Node options would apply to this runner, which checks the source and collects the samples.
 if (process.execArgv.length) throw new Error(`Formal runner has node options: ${process.execArgv.join(' ')}`);
 // Edge and Playwright put profiles and artifacts under the temporary directory, which then shows up in error output.
-for (const name of ['TEMP', 'TMP']) {
-  if (process.platform === 'win32' && (!process.env[name] || gh51PrivatePaths(process.env[name]).length)) {
+// Windows needs TEMP and TMP set; elsewhere TMPDIR, when set, must also be outside the home directory.
+for (const name of process.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR']) {
+  const value = process.env[name];
+  if ((process.platform === 'win32' && !value) || (value && gh51PrivatePaths(value).length)) {
     throw new Error(`${name} must name a neutral directory outside the user profile`);
   }
 }
