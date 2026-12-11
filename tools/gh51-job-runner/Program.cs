@@ -174,12 +174,21 @@ static class Runner
     }
 
     // Batch files run through cmd.exe, which does not honour CommandLineToArgvW quoting, so arguments
-    // could become commands. Only fully qualified, non-batch executables are accepted.
+    // could become commands. Windows normalizes a path (trailing dots and spaces, "." and ".." segments,
+    // "/" separators) before it decides how to run it, so the check applies to a path that is already in
+    // that normal form: a local drive path ending in ".exe", with no stream suffix, that Path.GetFullPath
+    // leaves unchanged. The same string is then passed to CreateProcessW.
     static string? CommandError(string file)
     {
-        if (!Path.IsPathFullyQualified(file)) return "the executable must be a fully qualified path";
-        string extension = Path.GetExtension(file.TrimEnd('.', ' ')).ToLowerInvariant();
-        if (extension is ".bat" or ".cmd") return "batch files are not accepted";
+        if (file.Length < 4 || !char.IsAsciiLetter(file[0]) || file[1] != ':' || file[2] != '\\')
+            return "the executable must be a local drive path such as C:\\dir\\tool.exe";
+        if (file.IndexOf(':', 2) >= 0) return "a colon after the drive (stream syntax) is not accepted";
+        if (file.Any(c => c < ' ' || c == '/' || c is '"' or '*' or '?' or '<' or '>' or '|'))
+            return "the executable path contains characters that are not accepted";
+        if (file.Split('\\').Any(segment => segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ')))
+            return "the executable path must not contain empty, dot or space-ending segments";
+        if (!string.Equals(Path.GetFullPath(file), file, StringComparison.Ordinal)) return "the executable path must already be normalized";
+        if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return "only .exe files are accepted";
         return null;
     }
 
@@ -220,7 +229,9 @@ static class Runner
         try { return Run(argv[(separator + 1)..], timeoutMs, maxBytes, cwd!); }
         catch (Exception error)
         {
-            // Only failures before the child was created reach here.
+            // Failures before the child was created reach here. After creation Supervise reports its own errors;
+            // only a failure to write that report (stdout already broken) can also land here, and then the
+            // controller sees no result line and treats cleanup as unverified.
             Fail("runner-error", error.Message);
             return 2;
         }

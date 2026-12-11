@@ -13,10 +13,12 @@ const runnerGraceMs = 30000;
 function validate(runner, command, options) {
   if (typeof runner !== 'string' || !runner || runner.includes('\0')) throw new Error('Invalid job runner path');
   // Batch files run through cmd.exe, whose quoting differs from CommandLineToArgvW, so arguments could
-  // become commands. Only fully qualified, non-batch executables are accepted (the runner checks again).
-  const batch = file => /\.(bat|cmd)$/i.test(file.replace(/[. ]+$/, ''));
-  if (!command || typeof command.file !== 'string' || !command.file || command.file.includes('\0') ||
-      !path.win32.isAbsolute(command.file) || /^[a-z]:(?![\\/])/i.test(command.file) || batch(command.file) ||
+  // become commands. Windows normalizes the path before deciding how to run it, so only a local drive path
+  // already in normal form and ending in .exe is accepted (the runner checks again and runs that exact string).
+  const executable = file => /^[a-z]:\\/i.test(file) && file.indexOf(':', 2) < 0 && !/[\u0000-\u001f/"*?<>|]/.test(file) &&
+    file.split('\\').every(segment => segment.length > 0 && !/[. ]$/.test(segment)) &&
+    path.win32.normalize(file) === file && /\.exe$/i.test(file);
+  if (!command || typeof command.file !== 'string' || !executable(command.file) ||
       !Array.isArray(command.args) || command.args.some(x => typeof x !== 'string' || x.includes('\0'))) throw new Error('Invalid job command');
   if (!options || typeof options.cwd !== 'string' || !options.cwd || !Number.isSafeInteger(options.timeoutMs) ||
       options.timeoutMs < 1 || options.timeoutMs > 600000 || !Number.isSafeInteger(options.maxBytes) ||
