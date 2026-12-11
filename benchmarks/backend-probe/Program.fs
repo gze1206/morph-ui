@@ -154,6 +154,8 @@ let compilerMeasure fixtureName warmupCount sampleCount (outputDir: string optio
             let full = System.IO.Path.GetFullPath(path)
             if System.IO.Directory.Exists(full) || System.IO.File.Exists(full) then failwithf "Output directory must be new: %s" full
             System.IO.Directory.CreateDirectory(full) |> ignore
+            // Another process may have created the directory between the check and the creation.
+            if not (Seq.isEmpty (System.IO.Directory.EnumerateFileSystemEntries(full))) then failwithf "Output directory must be new: %s" full
             full)
     let run index series =
         let intervals = ResizeArray<_>()
@@ -182,11 +184,12 @@ let compilerMeasure fixtureName warmupCount sampleCount (outputDir: string optio
         let bytes = System.Text.Encoding.UTF8.GetBytes(complete)
         let hash = sha256 bytes
         let fileRecord =
-            file |> Option.map (fun path -> let written = System.IO.File.ReadAllBytes(path) in box {| path = slash path; bytes = written.Length; sha256 = sha256 written |}) |> Option.toObj
+            file |> Option.map (fun path -> let written = System.IO.File.ReadAllBytes(path) in box {| path = System.IO.Path.GetFileName(path); bytes = written.Length; sha256 = sha256 written |}) |> Option.toObj
         {| index = index; series = series; intervals = intervals.ToArray(); outputBytes = bytes.Length; outputSha256 = hash; file = fileRecord; matchesFixture = bytes = expected && separate = complete |}
     for warmup = 1 to warmupCount do run (-warmup) "warmup" |> ignore
     let samples = Array.init sampleCount (fun index -> run index (if warmupCount = 0 && index = 0 then "cold" else "warm"))
-    // Deployment bundle: the written UIL file plus static style.image assets resolved like the runtimes (assetBase runtimes/).
+    // Static bundle: the written UIL file plus static style.image assets resolved like the runtimes (assetBase runtimes/).
+    // It is not the deployment size: images bound at run time, fonts and runtime code are listed as excluded.
     let bundle =
         dir |> Option.map (fun dir ->
             let uil = System.IO.Path.Combine(dir, sprintf "%s-%s-0.uil.json" fixtureName samples[0].series)
@@ -205,19 +208,33 @@ let compilerMeasure fixtureName warmupCount sampleCount (outputDir: string optio
                     | null -> ()
                     | children -> for child in children.AsArray() do walk child
             walk (System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(uil))["root"])
-            let entry role (path: string) = let bytes = System.IO.File.ReadAllBytes(path) in {| role = role; path = slash path; bytes = bytes.Length; sha256 = sha256 bytes |}
+            let entry role pathBase (path: string) (recorded: string) = let bytes = System.IO.File.ReadAllBytes(path) in {| role = role; ``base`` = pathBase; path = slash recorded; bytes = bytes.Length; sha256 = sha256 bytes |}
+            // Paths are resolved against the process directory, which must be the repository root.
+            let repository = System.IO.Path.GetFullPath(".")
+            let asset (image: string) =
+                let full = System.IO.Path.GetFullPath(System.IO.Path.Combine("runtimes", image))
+                let relative = System.IO.Path.GetRelativePath(repository, full)
+                if image.Contains("://") || System.IO.Path.IsPathRooted(image) || relative = ".." || relative.StartsWith(".." + string System.IO.Path.DirectorySeparatorChar) || System.IO.Path.IsPathRooted(relative) then
+                    failwithf "Bundle asset outside the repository: %s" image
+                entry "asset" "repository" full relative
             let files =
-                [| yield entry "uil" uil
-                   for image in images -> entry "asset" (System.IO.Path.GetFullPath(System.IO.Path.Combine("runtimes", image))) |]
-            {| files = files; bytes = files |> Array.sumBy (fun f -> f.bytes); assetBase = "runtimes/"
-               excluded = "bind.image targets depend on host state and are not in the bundle; assets are copied as is without conversion" |})
+                [| yield entry "uil" "output" uil (System.IO.Path.GetFileName(uil))
+                   for image in images -> asset image |]
+            {| scope = "uil+static-style-image"; deploymentSize = false; files = files; bytes = files |> Array.sumBy (fun f -> f.bytes); assetBase = "runtimes/"
+               assetConversion = "none: assets are counted at their source size"
+               excluded =
+                   [| {| item = "bind.image"; reason = "images bound to host state (inventory slot icons and rarity frames) are supplied at run time" |}
+                      {| item = "fonts"; reason = "the default font comes from the engine or host" |}
+                      {| item = "runtime-code"; reason = "engine runtimes and loaders are not counted" |}
+                      {| item = "compression"; reason = "sizes are uncompressed" |}
+                      {| item = "engine-packaging"; reason = "engine import or packaging results (for example Unity imports) are not measured" |} |] |})
     let core = typeof<Morph.Core.Node>.Assembly
     let configuration = (core.GetCustomAttributes(typeof<System.Reflection.AssemblyConfigurationAttribute>, false)[0] :?> System.Reflection.AssemblyConfigurationAttribute).Configuration
     let coreTargetFramework = (core.GetCustomAttributes(typeof<System.Runtime.Versioning.TargetFrameworkAttribute>, false)[0] :?> System.Runtime.Versioning.TargetFrameworkAttribute).FrameworkName
     let result = {| fixture = fixtureName; warmupCount = warmupCount; configuration = configuration; coreTargetFramework = coreTargetFramework; runtimeVersion = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription; debuggerAttached = Debugger.IsAttached; stopwatchFrequency = Stopwatch.Frequency; samples = samples; matchesFixture = samples |> Array.forall (fun s -> s.matchesFixture); overlapping = true; externalProcessesIncluded = false; assetConversionIncluded = false
                     intermediateFiles = "none: normalize, layout, lower and serialize keep their results in memory; only the write stage creates a file"
                     bundle = (bundle |> Option.map box |> Option.toObj)
-                    bundleBytes = (match bundle with Some b -> Nullable<int>(b.bytes) | None -> Nullable<int>()) |}
+                    staticBundleBytes = (match bundle with Some b -> Nullable<int>(b.bytes) | None -> Nullable<int>()) |}
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
     0
 
