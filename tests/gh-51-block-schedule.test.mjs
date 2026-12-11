@@ -26,3 +26,16 @@ test('GH-51 AC-13: stop on valid target or defer at maximum attempts', () => {
   assert.throws(() => benchmark.gh51BlockProgress({validTarget: 4, maxAttempts: 3}, []), /plan/i);
   assert.throws(() => benchmark.gh51BlockProgress(plan, [false, false, false, true]), /after stop/i);
 });
+
+test('GH-51 AC-15: next order counts every attempted block, including invalid ones', () => {
+  const groups = ['a', 'b'];
+  const plan = {validTarget: 2, maxAttempts: 4};
+  assert.deepEqual(benchmark.gh51NextBlockOrder(groups, plan, []), ['a', 'b']);
+  assert.deepEqual(benchmark.gh51NextBlockOrder(groups, plan, [false]), ['b', 'a']);
+  assert.deepEqual(benchmark.gh51NextBlockOrder(groups, plan, [false, true]), ['a', 'b']);
+  assert.throws(() => benchmark.gh51NextBlockOrder(groups, plan, [true, true]), /after stop/i);
+  assert.throws(() => benchmark.gh51BlockOrder([' a', 'a'], 0), /groups/i);
+  assert.throws(() => benchmark.gh51BlockOrder(['a', 'b', 'c', 'd'], 0), /groups/i);
+  assert.throws(() => benchmark.gh51BlockProgress({validTarget: 0, maxAttempts: 1}, []), /plan/i);
+  assert.throws(() => benchmark.gh51BlockProgress({validTarget: 1, maxAttempts: 2.5}, []), /plan/i);
+});
