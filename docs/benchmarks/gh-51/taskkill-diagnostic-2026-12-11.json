@@ -1,0 +1,117 @@
+{
+  "kind": "taskkill-diagnostic",
+  "formal": false,
+  "startedUtc": "2026-12-11T06:15:34.043Z",
+  "finishedUtc": "2026-12-11T06:15:54.603Z",
+  "attempts": 10,
+  "timeoutMs": 1500,
+  "probe": "signal 0 immediately after taskkill for PIDs mentioned in stderr",
+  "newHeadlessAfterRun": 1,
+  "newHeadlessAtNextCheck": 0,
+  "headlessAttribution": "unknown",
+  "observations": [
+    {
+      "iteration": 0,
+      "code": 128,
+      "stderr": "오류: PID 43756인 프로세스(PID 33480인 자식 프로세스)를 종료할 수 없습니다.\r\n원인: 실행 중인 작업 인스턴스가 없습니다.\r\r\n오류: PID 33480인 프로세스(PID 66784인 자식 프로세스)를 종료할 수 없습니다.\r\n원인: 시도한 작업은 지원하지 않습니다.",
+      "states": [
+        {
+          "pid": 43756,
+          "state": "ESRCH"
+        },
+        {
+          "pid": 33480,
+          "state": "ESRCH"
+        },
+        {
+          "pid": 66784,
+          "state": "ESRCH"
+        }
+      ]
+    },
+    {
+      "iteration": 1,
+      "code": 128,
+      "stderr": "오류: PID 50336인 프로세스(PID 37764인 자식 프로세스)를 종료할 수 없습니다.\r\n원인: 실행 중인 작업 인스턴스가 없습니다.\r\r\n오류: PID 37764인 프로세스(PID 19304인 자식 프로세스)를 종료할 수 없습니다.\r\n원인: 시도한 작업은 지원하지 않습니다.",
+      "states": [
+        {
+          "pid": 50336,
+          "state": "ESRCH"
+        },
+        {
+          "pid": 37764,
+          "state": "ESRCH"
+        },
+        {
+          "pid": 19304,
+          "state": "ESRCH"
+        }
+      ]
+    },
+    {
+      "iteration": 2,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    },
+    {
+      "iteration": 3,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    },
+    {
+      "iteration": 4,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    },
+    {
+      "iteration": 5,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    },
+    {
+      "iteration": 6,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    },
+    {
+      "iteration": 7,
+      "code": 128,
+      "stderr": "오류: PID 62140인 프로세스(PID 47068인 자식 프로세스)를 종료할 수 없습니다.\r\n원인: 실행 중인 작업 인스턴스가 없습니다.\r\r\n오류: PID 47068인 프로세스(PID 54460인 자식 프로세스)를 종료할 수 없습니다.\r\n원인: 시도한 작업은 지원하지 않습니다.",
+      "states": [
+        {
+          "pid": 62140,
+          "state": "ESRCH"
+        },
+        {
+          "pid": 47068,
+          "state": "ESRCH"
+        },
+        {
+          "pid": 54460,
+          "state": "ESRCH"
+        }
+      ]
+    },
+    {
+      "iteration": 8,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    },
+    {
+      "iteration": 9,
+      "code": 0,
+      "stderr": "",
+      "states": []
+    }
+  ],
+  "sourceCommit": "9b699d606e890de0d0415271303ce3180c78a6da",
+  "runner": "runtimes/threejs/gh51-browser-runner.mjs - pass-off",
+  "browser": "Edge 158.0.4370.61 headless",
+  "note": "Derived from diagnostic console output; original local log is not included."
+}
