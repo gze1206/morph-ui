@@ -80,7 +80,11 @@ inventory 첫 상태와 교체 전 상태는 공통 재생에서 가져온다. H
 
 `gh51-browser-runner.mjs`의 마지막 선택 인자에 `pass-off`, `pass-on`, `manual-optimized` 중 하나를 주면 공통 래퍼 fixture의 해당 군만 새 브라우저 프로세스에서 실행한다. 두 패스 군은 같은 `buildUil` 코드에서 `flattenStaticWrappers`만 달리하고 수작업 군은 독립 Three.js 경로를 쓴다. 수작업 경로는 두 사각형이 하나의 지오메트리를 공유하고 각각의 머티리얼을 사용하며 클릭은 직접 좌표로 판정한다. 이 fixture에는 이미지 에셋과 텍스트가 없다. 각 군은 같은 뷰포트·초기 가시 상태와 공통 클릭·상태 재생을 사용한다.
 
-래퍼 군의 `prepare-ms`는 fixture를 미리 읽은 뒤 `buildUil` 또는 수작업 구성 호출부터 재며 `prepareStart: 'object-build'`를 남긴다. 같은 이름이라도 inventory 수집기의 `prepare-ms`와 구간이 다르므로 두 수집기의 값을 서로 비교하지 않는다. `compareWrapperGroups`의 `intervals` 검사는 세 군의 시작점이 같지 않으면 실패한다. 수작업 군은 읽을 입력이 없어 군 간 비교에서 읽기 구간을 어떻게 맞출지 아직 정하지 않았다. 모든 군이 같은 입력을 읽게 할지, 읽기를 뺀 `build-ms`·`asset-wait-ms` 같은 구간만 비교할지는 사전 등록 계획에서 정한다. 정하기 전에는 읽기를 포함한 구간을 군 간 비교에 쓰지 않는다.
+래퍼 군의 `prepare-ms`는 fixture를 읽은 뒤 `buildUil` 또는 수작업 구성 호출부터 재며 `prepareStart: 'object-build'`를 남긴다. 같은 이름이라도 inventory 수집기의 `prepare-ms`와 구간이 다르므로 두 수집기의 값을 서로 비교하지 않는다. `compareWrapperGroups`의 `intervals` 검사는 세 군의 시작점이 같지 않으면 실패한다. 수작업 경로는 UIL 입력을 쓰지 않는다. 그래서 이 수집기는 군 간 비교에 객체 구성부터의 구간을 쓰고, 두 MorphUI 군의 fixture 읽기(`cache: 'no-store'`, 본문 수신과 UTF-8 디코드)와 JSON 역직렬화를 `read-ms`, `parse-ms`로 따로 기록한다. 이 두 값은 `prepare-ms`에 들어가지 않는다. 수작업 군은 두 지표를 `notApplicable`에 이유와 함께 남긴다. 이는 누락(`missing`)이 아니며, 원시 표본으로 옮길 때 `status: 'not-applicable'`과 그 이유가 된다. 수작업 군의 수집기 프로세스도 뷰포트와 루트 ID를 얻으려고 fixture를 읽지만, 계측 구간 전에 끝나고 수작업 경로는 그 문서를 쓰지 않는다.
+
+이 규칙은 `pass-off`와 `pass-on` 비교에서는 중립이다. 두 군이 같은 입력을 같은 방식으로 읽기 때문이다. MorphUI 군과 수작업 군을 비교할 때는 MorphUI 쪽에 유리하다. 데이터 주도 UI의 입력 비용이 비교 구간에서 빠지기 때문이다. 기능 확인 실행에서 `read-ms`는 약 5.7ms로 `pass-on`의 `prepare-ms` 7.6ms에 가까웠다. 그래서 `compareWrapperGroups`는 결과의 `inputCosts`에 군별 `read-ms`, `parse-ms`와 이 둘을 `prepare-ms`에 더한 `prepare-with-input-ms`를 낸다. MorphUI 군과 수작업 군의 비교는 `read-ms + parse-ms`를 MorphUI 군의 부수 비용으로 판정하고, `prepare-with-input-ms`를 보조 지표로 함께 보고한다. 부수 비용 상한은 사전 등록 계획에 등록한다. `read-ms`는 새 브라우저에서 한 번만 읽은 차가운 값이라 JIT와 네트워크 스택 초기화가 섞이며, 같은 이름의 inventory 수집기 값과 직접 비교하지 않는다.
+
+`compareWrapperGroups`의 `inputCost` 검사는 MorphUI 군에 0 이상의 두 값이 있고, 수작업 군에 해당 없음 사유가 있으며, 어느 군도 두 지표를 `missing`에 두지 않아야 통과한다. 두 값이 `prepare-ms`에 섞이지 않는다는 점은 수집기 코드 구조로만 보장한다. 읽기를 포함한 구간은 군 간 비교에 쓰지 않는다. 사전 등록 계획은 이 규칙을 그대로 등록하거나 다른 규칙을 정할 수 있다.
 
 출력은 첫 프레임의 픽셀 해시와 투명도, 재생별 이벤트와 숨김 상태, 준비·첫 프레임·WebGL `finish`까지의 프레임 시간을 담는다. 픽셀 읽기와 재생은 시간 구간 밖이다. 렌더러는 alpha와 보존 버퍼를 사용하고 antialias는 끄며 픽셀 비율은 1이다. 이는 `mountUil`의 기본 설정과 다르다. GPU 동기화는 브라우저 합성·표시 완료를 뜻하지 않는다. 타이머 해상도 추정과 그보다 짧은 시간 표시를 함께 기록한다.
 

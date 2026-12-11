@@ -11,7 +11,16 @@ export async function measureWrapperGroup(group) {
     if (!response.ok) throw new Error(`Fixture ${path}: HTTP ${response.status}`);
     return response.json();
   }
-  const [doc, replay] = await Promise.all([read('/tests/fixtures/phase2/wrappers.json'), read('/tests/fixtures/phase2/replay.json')]);
+  // The UIL fixture is the MorphUI groups' input. Its no-store read and parse are timed apart from prepare-ms,
+  // which starts at object construction for every group; the manual path has no UIL input to read.
+  const readStart = performance.now();
+  const response = await fetch('/tests/fixtures/phase2/wrappers.json', {cache: 'no-store'});
+  if (!response.ok) throw new Error(`Fixture wrappers: HTTP ${response.status}`);
+  const text = await response.text();
+  const received = performance.now();
+  const doc = JSON.parse(text);
+  const parsed = performance.now();
+  const replay = await read('/tests/fixtures/phase2/replay.json');
   const steps = replay.sequences.find(x => x.id === 'nested-wrappers').steps;
   let previous = performance.now(), timerResolutionMs = Infinity;
   for (let i = 0; i < 10000; i++) {
@@ -66,13 +75,19 @@ export async function measureWrapperGroup(group) {
     }
     logical.hidden = logicalSnapshot(ui.root);
     const visibleAfterHide = ui.getObjectByUilId?.(doc.root.id).visible ?? ui.root.visible;
-    const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared};
+    const manual = group === 'manual-optimized';
+    const input = manual ? {} : {'read-ms': received - readStart, 'parse-ms': parsed - received};
+    // Not applicable, not missing: the manual path has no UIL input. The collector process still reads the fixture for
+    // the viewport and root ID before the timed interval, but the manual path does not consume it.
+    const reason = 'manual path has no UIL input; MorphUI input read and parse are reported separately';
+    const notApplicable = manual ? {'read-ms': reason, 'parse-ms': reason} : {};
+    const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared, ...input};
     const belowTimerResolution = Object.fromEntries(Object.entries(metrics).map(([key, value]) =>
       [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
       engine: 'threejs', workload: 'wrappers', stage: 'display', prepareStart: 'object-build', frameSha256, hasPixels, events, visibleAfterHide, replayPass, logical,
       unverified: ['non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order', 'non-drawn-wrapper-geometry-and-clip', 'asset-fallback', 'focus'],
-      metrics, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
+      metrics, notApplicable, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
       measurementReady: false,
       notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture, logical snapshots and replay are outside timings. Logical snapshots cover meshes tagged with a UIL ID and non-zero opacity; builder text labels and transparent wrappers are not in them.'};
