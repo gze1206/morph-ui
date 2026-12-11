@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {gh51CollectorEnvironment, runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
 import {authenticateGh51Registration} from '../tools/gh51-registration.mjs';
 import {gh51PilotIsolation, runGh51PilotTreeBlock, runGh51PilotJobBlock} from '../tools/gh51-pilot-process.mjs';
 import {gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
@@ -218,4 +219,61 @@ test('ADR 0005: a helper that changes during the block leaves the block incomple
     assert.equal(evidence.isolationAfter, 'changed');
     assert.equal(result.processesComplete, false);
   } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// Review round 2 of #118 (should 1): Node options and NODE_* variables can run code from outside the repository in every
+// collector. A runner whose environment sets NODE_OPTIONS or NODE_PATH is refused before any group starts, and the groups
+// run with every NODE_* variable removed; the evidence names what was removed and the runner's own node options.
+test('GH-51 AC-12: NODE_OPTIONS and NODE_PATH are refused and NODE_* variables never reach the collectors', {timeout: 60000}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-node-env-'));
+  const saved = {NODE_OPTIONS: process.env.NODE_OPTIONS, NODE_PATH: process.env.NODE_PATH, NODE_GH51_PROBE: process.env.NODE_GH51_PROBE};
+  try {
+    const groups = ['pass-off', 'pass-on', 'manual-optimized'];
+    const fake = join(root, 'fake-playwright.mjs');
+    const seen = join(root, 'seen.txt');
+    const injected = join(root, 'injected.mjs');
+    const injectedMarker = join(root, 'injected.txt');
+    await writeFile(injected, `import {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(injectedMarker)}, 'ran\\n');`);
+    await writeFile(fake, `import {appendFileSync} from 'node:fs';
+      appendFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(process.env).filter(key => /^node_/i.test(key)).concat(process.execArgv)) + '\\n');
+      export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
+      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => ({engine: 'threejs', workload: 'wrappers', stage: 'display', group, metrics: {'frame-ms': 1}})})})};`);
+    const runner = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
+    const commands = Object.fromEntries(groups.map(group => [group, {file: process.execPath, args: [runner, 'unused', fake, '-', group]}]));
+    const bytes = Buffer.from(JSON.stringify({kind: 'pilot', target: {engine: 'threejs', workload: 'wrappers', stage: 'display'}, groups, commands,
+      cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
+    const planId = createHash('sha256').update(bytes).digest('hex');
+    const freeze = {planId, commit: 'a'.repeat(40), planUrl: `https://github.com/gze1206/morph-ui/blob/${'a'.repeat(40)}/docs/benchmarks/gh-51/pilot.json`,
+      recordUrl: 'https://github.com/gze1206/morph-ui/pull/123#issuecomment-456', timestamp: '2026-01-01T00:00:00Z'};
+    let run = 0;
+    const attempt = () => runGh51PilotBlock({planBytes: bytes, freeze, start: {planId, timestamp: '2026-01-01T00:00:01Z'}, runId: `pilot-${++run}`,
+      blockIndex: 0, cwd: root, output: join(root, `samples-${run}.jsonl`)});
+
+    // The runner's own node options are recorded (the test runner passes its own flags); the pilot CLI refuses them.
+    assert.deepEqual(gh51CollectorEnvironment({PATH: 'p', node_test_context: 'c'}, ['--require=x']),
+      {env: {PATH: 'p'}, record: {execArgv: ['--require=x'], removed: ['node_test_context']}});
+    const cli = spawnSync(process.execPath, ['--no-warnings', fileURLToPath(new URL('../tools/run-gh51-pilot.mjs', import.meta.url))], {encoding: 'utf8'});
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /node options/i);
+    process.env.NODE_OPTIONS = `--import=${pathToFileURL(injected).href}`;
+    await assert.rejects(attempt(), /NODE_OPTIONS/);
+    delete process.env.NODE_OPTIONS;
+    process.env.NODE_PATH = root;
+    await assert.rejects(attempt(), /NODE_PATH/);
+    delete process.env.NODE_PATH;
+    await assert.rejects(readFile(seen), {code: 'ENOENT'});
+    await assert.rejects(readFile(injectedMarker), {code: 'ENOENT'});
+
+    process.env.NODE_GH51_PROBE = '1';
+    const result = await attempt();
+    assert.equal(result.processesComplete, true, JSON.stringify(result.samples));
+    assert.deepEqual((await readFile(seen, 'utf8')).trimEnd().split('\n').map(JSON.parse), [[], [], []]);
+    const evidence = JSON.parse(await readFile(join(root, `samples-${run}.jsonl.processes.json`), 'utf8'));
+    assert.deepEqual(evidence.node.execArgv, process.execArgv);
+    assert.ok(evidence.node.removed.includes('NODE_GH51_PROBE'), JSON.stringify(evidence.node));
+    assert.ok(evidence.node.removed.every(name => /^node_/i.test(name)));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await rm(root, {recursive: true, force: true});
+  }
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildGh51PilotPlan, gh51PrivatePaths, gh51PublicFindings} from '../tools/gh51-pilot-plan.mjs';
+import {gh51CollectorExecutionMode} from '../tools/gh51-pilot.mjs';
 
 const privacy = {home: 'C:\\Users\\alice', user: 'alice'};
 
@@ -52,6 +53,7 @@ test('GH-51 AC-12: the pilot plan builder fixes commands, metrics, summary and t
   for (const field of ['os', 'cpu', 'runtime']) assert.deepEqual(plan.fixed.environment[field], {status: 'observed', value: options.host[field]});
   assert.deepEqual(plan.fixed.environment.browser, {status: 'observed', value: '158.0.4370.61'});
   assert.deepEqual(plan.fixed.environment.profiler, {status: 'observed', value: 'not-attached'});
+  assert.deepEqual(plan.fixed.environment.executionMode, {status: 'observed', value: gh51CollectorExecutionMode});
   assert.equal(plan.fixed.environment.gpu.status, 'unobserved');
   // A private path anywhere in the plan stops generation.
   assert.throws(() => buildGh51PilotPlan({...options, node: 'C:\\Users\\alice\\AppData\\Local\\mise\\node.exe'}), /private path/i);

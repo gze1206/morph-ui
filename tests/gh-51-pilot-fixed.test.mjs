@@ -6,7 +6,7 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {gh51HostObservation, runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
+import {gh51CollectorExecutionMode, gh51HostObservation, runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
 import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
 
 const windows = process.platform === 'win32';
@@ -56,6 +56,7 @@ test('GH-51 AC-12: a fixed pilot plan checks the running source, inputs, tools a
     environment.browser = {status: 'observed', value: 'fake-browser 1.0'};
     environment.profiler = {status: 'observed', value: 'not-attached'};
     environment.debugger = {status: 'observed', value: 'not-attached'};
+    environment.executionMode = {status: 'observed', value: gh51CollectorExecutionMode};
     const external = [{path: process.execPath, sha256: await sha256(process.execPath)}, {path: browser, sha256: await sha256(browser)},
       {path: fake, sha256: await sha256(fake)}];
     const fixed = {source: {commit}, inputs: [{path: inputPath, sha256: await sha256(join(repo, inputPath))}], external, environment};
@@ -79,7 +80,7 @@ test('GH-51 AC-12: a fixed pilot plan checks the running source, inputs, tools a
     assert.deepEqual(evidence.fixed.inputs, fixed.inputs);
     assert.deepEqual(evidence.fixed.external, external);
     assert.deepEqual(evidence.fixed.host, host);
-    assert.deepEqual(evidence.fixed.environmentGaps, environmentFields.filter(name => !['os', 'cpu', 'runtime', 'browser', 'profiler', 'debugger'].includes(name)));
+    assert.deepEqual(evidence.fixed.environmentGaps, environmentFields.filter(name => !['os', 'cpu', 'runtime', 'executionMode', 'browser', 'profiler', 'debugger'].includes(name)));
     assert.deepEqual(evidence.fixed.after, {source: 'clean', inputs: 'unchanged', external: 'unchanged'});
 
     assert.deepEqual((await attempt(null)).evidence.fixed, {applied: false});
@@ -96,6 +97,8 @@ test('GH-51 AC-12: a fixed pilot plan checks the running source, inputs, tools a
       await assert.rejects(attempt({...fixed, environment: {...environment, [field]: {status: 'unobserved', reason: 'skipped'}}}), new RegExp(`environment.*${field}`, 'i'));
     }
     await assert.rejects(attempt({...fixed, environment: {...environment, os: {status: 'observed', value: 'Other OS'}}}), /environment.*os/i);
+    // The registered execution mode must be the one the block enforces (no node options, NODE_* removed).
+    await assert.rejects(attempt({...fixed, environment: {...environment, executionMode: {status: 'observed', value: 'inherit'}}}), /environment.*executionMode/i);
     await assert.rejects(attempt({...fixed, environment: {...environment, profiler: {status: 'observed', value: 'attached'}}}), /profiler/i);
     // A collector that reports another browser than the plan fixes is a failed sample.
     const otherBrowser = await attempt({...fixed, environment: {...environment, browser: {status: 'observed', value: 'other-browser 2.0'}}});
