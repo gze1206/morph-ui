@@ -73,15 +73,26 @@ export async function verifyGh51FileHashes(root, manifest) {
 
 export async function gh51ArtifactSizes(root, manifest) {
   if (!Array.isArray(manifest) || !manifest.length) throw new Error('Invalid artifact manifest');
+  const unique = new Map();
+  const roles = new Set();
+  const entries = [];
   for (const entry of manifest) {
     if (!['stage', 'bundle'].includes(entry?.kind)) throw new Error('Invalid artifact kind');
     if (entry.kind === 'stage' && (typeof entry.stage !== 'string' || !entry.stage.trim())) throw new Error('Invalid artifact stage');
     if (entry.kind === 'bundle' && Object.hasOwn(entry, 'stage')) throw new Error('Invalid artifact stage');
+    if (Object.keys(entry).some(key => !['path', 'sha256', 'kind', ...(entry.kind === 'stage' ? ['stage'] : [])].includes(key))) throw new Error('Invalid artifact field');
+    if (typeof entry.path !== 'string') throw new Error('Invalid file path');
+    const key = process.platform === 'win32' ? entry.path.toLowerCase() : entry.path;
+    const role = key + '\0' + entry.kind;
+    if (roles.has(role)) throw new Error('Duplicate artifact role');
+    roles.add(role);
+    if (unique.has(key) && unique.get(key).sha256 !== entry.sha256) throw new Error('Conflicting file hash');
+    if (!unique.has(key)) unique.set(key, {path: entry.path, sha256: entry.sha256});
+    entries.push({path: entry.path, sha256: entry.sha256, kind: entry.kind, ...(entry.kind === 'stage' ? {stage: entry.stage} : {})});
   }
-  const files = await inspectGh51Files(root, manifest);
-  return files.map((file, i) => manifest[i].kind === 'stage'
-    ? {...file, kind: 'stage', stage: manifest[i].stage}
-    : {...file, kind: 'bundle'});
+  const files = await inspectGh51Files(root, [...unique.values()]);
+  const sizes = new Map(files.map(file => [process.platform === 'win32' ? file.path.toLowerCase() : file.path, file.bytes]));
+  return entries.map(entry => ({...entry, bytes: sizes.get(process.platform === 'win32' ? entry.path.toLowerCase() : entry.path)}));
 }
 
 export function percentiles(values) {
