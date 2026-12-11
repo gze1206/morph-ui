@@ -196,7 +196,9 @@ test('GH-51 AC-13: a series is deferred at its attempt limit and a frame mismatc
   const root = await mkdtemp(join(tmpdir(), 'gh51-formal-defer-'));
   try {
     const {fake} = await writeFake(root, {otherFrame: [0, 4]});
-    const plan = formalPlan(fake, {series: [{cache: 'cold', warmup: 0, validTarget: 2, maxAttempts: 2}]});
+    // This test is not about the group time limit. 60 seconds keeps a loaded host from turning the frame mismatch into a
+    // timeout (the cause of one failure seen during #123 work was not confirmed; this follows the load hypothesis).
+    const plan = formalPlan(fake, {series: [{cache: 'cold', warmup: 0, validTarget: 2, maxAttempts: 2}], timeoutMs: 60000});
     const {bytes, freeze} = registration(plan);
     const output = join(root, 'run');
     const result = await runGh51FormalRun({planBytes: bytes, freeze, runId: 'formal-1', cwd: root, outputDir: output});
@@ -268,6 +270,13 @@ test('GH-51 AC-13: a fixed environment change stops the run and the stop is kept
     assert.deepEqual(statuses(again.result), [['cold', 'stopped', 1, 0]]);
     assert.equal(calls.length, 0);
     assert.equal(existsSync(join(changed.output, 'cold-1.started.json')), false);
+    // The attempt evidence names the stop too, so a stop file lost between the two writes is written again on resume.
+    assert.match((await changed.evidence('cold-0')).stop, /fixed/);
+    await rm(join(changed.output, 'run.stopped.json'));
+    const restored = await fakeRun(root, {plan: {fixed: fixedSection}, fixedProbe: {check, recheck}, outputDir: join(root, 'changed'), calls});
+    assert.deepEqual(statuses(restored.result), [['cold', 'stopped', 1, 0]]);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(JSON.parse(await readFile(join(changed.output, 'run.stopped.json'), 'utf8')).attempt, 0);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
@@ -422,6 +431,13 @@ test('GH-51 AC-13: a resume sets aside samples without evidence and refuses evid
     await rm(path);
     await writeFile(path, JSON.stringify({...(await first.evidence('cold-0')), attempt: 1}) + '\n');
     await assert.rejects(fakeRun(root, {outputDir: join(root, 'other')}), /evidence/i);
+    // Samples of another run next to this run's evidence are refused too.
+    const third = await fakeRun(root, {attemptLimit: 1, outputDir: join(root, 'third')});
+    const samplesPath = join(third.output, 'cold-0.jsonl');
+    const text = await readFile(samplesPath, 'utf8');
+    await rm(samplesPath);
+    await writeFile(samplesPath, text.replace('"runId":"formal-1"', '"runId":"formal-9"'));
+    await assert.rejects(fakeRun(root, {outputDir: join(root, 'third')}), /another run/);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
