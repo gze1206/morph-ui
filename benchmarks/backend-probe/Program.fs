@@ -147,7 +147,7 @@ let compilerMeasure fixtureName warmupCount sampleCount =
     let popup = InventoryPanel.panel context Inventory.sortOptions
     let root = Morph.Core.UI.columnPanel 0. [popup] |> Morph.Core.UI.sizing (Morph.Core.Fixed context.Width) (Morph.Core.Fixed context.Height) |> Morph.Core.UI.justify Morph.Core.Center |> Morph.Core.UI.align Morph.Core.CrossCenter
     let expected = System.IO.File.ReadAllBytes(fixturePath)
-    let run () =
+    let run index series =
         let intervals = ResizeArray<_>()
         let sample stage action =
             let beforeBytes = GC.GetAllocatedBytesForCurrentThread()
@@ -164,10 +164,13 @@ let compilerMeasure fixtureName warmupCount sampleCount =
         let complete = sample "total" (fun () -> Morph.Core.UI.document "inventory" context.Width context.Height root |> Morph.Core.UI.json)
         let bytes = System.Text.Encoding.UTF8.GetBytes(complete)
         let hash = System.Security.Cryptography.SHA256.HashData(bytes) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
-        {| intervals = intervals.ToArray(); outputBytes = bytes.Length; outputSha256 = hash; matchesFixture = bytes = expected && separate = complete |}
-    for _ = 1 to warmupCount do run () |> ignore
-    let samples = Array.init sampleCount (fun _ -> run ())
-    let result = {| fixture = fixtureName; warmupCount = warmupCount; stopwatchFrequency = Stopwatch.Frequency; samples = samples; matchesFixture = samples |> Array.forall (fun s -> s.matchesFixture); overlapping = true; externalProcessesIncluded = false; assetConversionIncluded = false; bundleBytes = Nullable<int>() |}
+        {| index = index; series = series; intervals = intervals.ToArray(); outputBytes = bytes.Length; outputSha256 = hash; matchesFixture = bytes = expected && separate = complete |}
+    for _ = 1 to warmupCount do run (-1) "warmup" |> ignore
+    let samples = Array.init sampleCount (fun index -> run index (if warmupCount = 0 && index = 0 then "cold" else "warm"))
+    let core = typeof<Morph.Core.Node>.Assembly
+    let configuration = (core.GetCustomAttributes(typeof<System.Reflection.AssemblyConfigurationAttribute>, false)[0] :?> System.Reflection.AssemblyConfigurationAttribute).Configuration
+    let coreTargetFramework = (core.GetCustomAttributes(typeof<System.Runtime.Versioning.TargetFrameworkAttribute>, false)[0] :?> System.Runtime.Versioning.TargetFrameworkAttribute).FrameworkName
+    let result = {| fixture = fixtureName; warmupCount = warmupCount; configuration = configuration; coreTargetFramework = coreTargetFramework; runtimeVersion = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription; debuggerAttached = Debugger.IsAttached; stopwatchFrequency = Stopwatch.Frequency; samples = samples; matchesFixture = samples |> Array.forall (fun s -> s.matchesFixture); overlapping = true; externalProcessesIncluded = false; assetConversionIncluded = false; bundleBytes = Nullable<int>() |}
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
     0
 
