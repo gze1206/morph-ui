@@ -92,3 +92,21 @@ test('GH-51 AC-2: first display preparation starts at the fixture read and recor
   assert.equal(records[0].metrics['first-draw-ms'], 14);
   assert.equal(records[0].metrics['frame-ms'], 2);
 });
+
+test('GH-51 AC-2: first display records its start point and frame intervals meet exactly', async () => {
+  let time = 0;
+  const now = () => ++time;
+  const makeHost = () => ({
+    prepare() {}, async waitForAssets() { return {pending: 0, failures: 0}; },
+    draw() {}, counts() { return {nodes: 1, draws: 1}; },
+    update() {}, replace(doc) { return {accepted: doc.valid}; }, dispose() {},
+  });
+  const docs = {hud: {}, before: {}, after: {valid: true}, invalid: {valid: false}};
+  const records = await collectThreeWorkloads({docs, readFirstDisplay: async () => '{}', hudPatches: [{}], makeHost, now});
+  for (const record of records.slice(0, 2)) {
+    const m = record.metrics;
+    assert.equal(record.prepareStart, 'fixture-read');
+    assert.equal(m['first-draw-ms'], m['prepare-ms'] + m['frame-ms']);
+    assert.equal(m['prepare-ms'], m['read-ms'] + m['parse-ms'] + m['build-ms'] + m['asset-wait-ms']);
+  }
+});
