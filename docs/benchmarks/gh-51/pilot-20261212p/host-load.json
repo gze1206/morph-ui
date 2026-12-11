@@ -1,0 +1,96 @@
+{
+  "kind": "host-load-observation",
+  "runId": "pilot-20261212p",
+  "method": "Win32_Processor LoadPercentage averaged over processors, sampled every 30 s by a separate process during the run",
+  "note": "Blocks 0-29 ran once each in order. The running worker started no other benchmark, test or build during the run; ordinary desktop applications stayed open.",
+  "startUtc": "2026-12-11T19:03:11Z",
+  "endUtc": "2026-12-11T19:13:03Z",
+  "summary": {
+    "n": 20,
+    "min": 44,
+    "median": 54,
+    "max": 88
+  },
+  "samples": [
+    {
+      "timestamp": "2026-12-11T19:03:13Z",
+      "loadPercent": 46
+    },
+    {
+      "timestamp": "2026-12-11T19:03:45Z",
+      "loadPercent": 82
+    },
+    {
+      "timestamp": "2026-12-11T19:04:16Z",
+      "loadPercent": 76
+    },
+    {
+      "timestamp": "2026-12-11T19:04:47Z",
+      "loadPercent": 63
+    },
+    {
+      "timestamp": "2026-12-11T19:05:18Z",
+      "loadPercent": 63
+    },
+    {
+      "timestamp": "2026-12-11T19:05:49Z",
+      "loadPercent": 47
+    },
+    {
+      "timestamp": "2026-12-11T19:06:20Z",
+      "loadPercent": 65
+    },
+    {
+      "timestamp": "2026-12-11T19:06:51Z",
+      "loadPercent": 54
+    },
+    {
+      "timestamp": "2026-12-11T19:07:22Z",
+      "loadPercent": 46
+    },
+    {
+      "timestamp": "2026-12-11T19:07:53Z",
+      "loadPercent": 46
+    },
+    {
+      "timestamp": "2026-12-11T19:08:24Z",
+      "loadPercent": 52
+    },
+    {
+      "timestamp": "2026-12-11T19:08:56Z",
+      "loadPercent": 88
+    },
+    {
+      "timestamp": "2026-12-11T19:09:27Z",
+      "loadPercent": 65
+    },
+    {
+      "timestamp": "2026-12-11T19:09:58Z",
+      "loadPercent": 60
+    },
+    {
+      "timestamp": "2026-12-11T19:10:29Z",
+      "loadPercent": 62
+    },
+    {
+      "timestamp": "2026-12-11T19:11:00Z",
+      "loadPercent": 52
+    },
+    {
+      "timestamp": "2026-12-11T19:11:31Z",
+      "loadPercent": 44
+    },
+    {
+      "timestamp": "2026-12-11T19:12:02Z",
+      "loadPercent": 47
+    },
+    {
+      "timestamp": "2026-12-11T19:12:33Z",
+      "loadPercent": 63
+    },
+    {
+      "timestamp": "2026-12-11T19:13:04Z",
+      "loadPercent": 49
+    }
+  ]
+}
