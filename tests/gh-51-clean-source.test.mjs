@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-12: baseline source is the clean fixed commit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh51-source-'));
+  const git = (...args) => execFileSync('git', args, {cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  try {
+    git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+    writeFileSync(join(dir, 'input.txt'), 'original');
+    git('add', '.'); git('commit', '-m', 'base');
+    const commit = git('rev-parse', 'HEAD');
+    assert.doesNotThrow(() => benchmark.verifyGh51CleanSource(dir, commit));
+    assert.throws(() => benchmark.verifyGh51CleanSource(dir, 'f'.repeat(40)), /commit/i);
+    writeFileSync(join(dir, 'input.txt'), 'changed');
+    assert.throws(() => benchmark.verifyGh51CleanSource(dir, commit), /clean/i);
+    git('add', 'input.txt');
+    assert.throws(() => benchmark.verifyGh51CleanSource(dir, commit), /clean/i);
+    git('reset', '--hard', commit);
+    writeFileSync(join(dir, 'untracked.txt'), 'extra');
+    assert.throws(() => benchmark.verifyGh51CleanSource(dir, commit), /clean/i);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
