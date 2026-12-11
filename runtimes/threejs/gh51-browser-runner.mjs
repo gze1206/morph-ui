@@ -7,9 +7,12 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {verifyGh51CleanSource} from '../../tools/phase2-benchmark.mjs';
 
-const [browserPath, playwrightPath, output, group, workload = 'wrappers'] = process.argv.slice(2);
+const [browserPath, playwrightPath, output, group, workload = 'wrappers', warmupText = '0', ...extra] = process.argv.slice(2);
+// GH-51 AC-15: a warm series repeats the group's measurement `warmup` times in the same page and records the next one.
+const warmup = /^(0|[1-9][0-9]{0,3})$/.test(warmupText) ? Number(warmupText) : NaN;
 if (!browserPath || !playwrightPath || !output || (group && !['pass-off', 'pass-on', 'manual-optimized'].includes(group)) ||
-    !['wrappers', 'hud', 'inventory-24', 'inventory-100'].includes(workload) || (workload !== 'wrappers' && !group)) throw new Error('Usage: node gh51-browser-runner.mjs <browser> <playwright-core index.mjs> <new output> [pass-off|pass-on|manual-optimized [wrappers|hud|inventory-24|inventory-100]]');
+    !['wrappers', 'hud', 'inventory-24', 'inventory-100'].includes(workload) || (workload !== 'wrappers' && !group) ||
+    !(warmup >= 0 && warmup <= 1000) || (warmup > 0 && !group) || extra.length) throw new Error('Usage: node gh51-browser-runner.mjs <browser> <playwright-core index.mjs> <new output> [pass-off|pass-on|manual-optimized [wrappers|hud|inventory-24|inventory-100 [warm-up count]]]');
 const {chromium} = await import(pathToFileURL(resolve(playwrightPath)));
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const artifactPaths = ['runtimes/threejs/gh51-browser-runner.mjs', 'runtimes/threejs/gh51-runner-support.mjs',
@@ -60,13 +63,16 @@ try {
     browser = await chromium.launch({executablePath: browserPath, headless: true, timeout: 30000, args: ['--use-angle=d3d11']});
     const page = await browser.newPage({deviceScaleFactor: 1});
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
-    const result = workload === 'hud'
+    const measure = async () => workload === 'hud'
       ? await page.evaluate(async group => (await import('/runtimes/threejs/gh51-hud-group.js')).measureHudGroup(group), group)
       : workload.startsWith('inventory-')
         ? await page.evaluate(async ([group, workload]) => (await import('/runtimes/threejs/gh51-inventory-group.js')).measureInventoryGroup(group, workload), [group, workload])
       : await page.evaluate(async group => group
         ? (await import('/runtimes/threejs/gh51-wrapper-group.js')).measureWrapperGroup(group)
         : (await import('/runtimes/threejs/gh51-threejs.js')).measureThreeWorkloads(), group ?? null);
+    for (let i = 0; i < warmup; i++) await measure();
+    const result = await measure();
+    if (group && result && typeof result === 'object') result.warmup = warmup;
     if (group) {
       const after = await provenance();
       if (before.sourceCommit !== after.sourceCommit || before.artifactSha256 !== after.artifactSha256 ||

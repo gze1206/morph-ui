@@ -55,7 +55,7 @@ async function verifyExternal(external) {
 
 // GH-51 AC-12: the plan's fixed section names the clean source commit of the running code, input and external file
 // hashes and the environment record.
-async function checkGh51Fixed(fixed, cwd, plan) {
+export async function checkGh51Fixed(fixed, cwd, plan) {
   if (!fixed || typeof fixed !== 'object' || Array.isArray(fixed) ||
       Object.keys(fixed).some(key => !['source', 'inputs', 'external', 'environment'].includes(key))) throw new Error('Invalid fixed plan section');
   if (!sameFile(cwd, sourceRoot)) throw new Error('Pilot cwd is not the source root of the running code');
@@ -83,14 +83,14 @@ async function checkGh51Fixed(fixed, cwd, plan) {
 }
 
 // A collector reports its own source and browser; they must be the ones the plan fixes.
-function collectorMismatch(fixed, data) {
+export function collectorMismatch(fixed, data) {
   if (data.sourceCommit !== fixed.source.commit || data.sourceClean !== true) return 'collector source does not match the fixed clean commit';
   if (data.browser !== fixed.environment.browser.value) return 'collector browser does not match the fixed environment';
   return null;
 }
 
 // After the groups: the same source, inputs and external files, reported rather than thrown so the block's records are kept.
-async function recheckGh51Fixed(fixed) {
+export async function recheckGh51Fixed(fixed) {
   let source = 'clean', inputs = 'unchanged', external = 'unchanged';
   try { verifyGh51CleanSource(sourceRoot, fixed.source.commit); } catch { source = 'dirty'; }
   try { await verifyGh51FileHashes(sourceRoot, fixed.inputs); } catch { inputs = 'changed'; }
