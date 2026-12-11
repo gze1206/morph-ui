@@ -12,7 +12,7 @@ const replay = JSON.parse(readFileSync(new URL('./fixtures/phase2/replay.json', 
 test('GH-27 AC-2: measured source must match the frozen commit', async () => {
   const {verifySource} = await import('../tools/phase2-benchmark.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'gh27-source-'));
-  const git = (...args) => execFileSync('git', args, {cwd: dir, stdio: 'pipe'}).toString().trim();
+  const git = (...args) => execFileSync('git', args, {cwd: dir, stdio: 'pipe', timeout: 30000}).toString().trim();
   try {
     git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
     mkdirSync(join(dir, 'runtimes')); mkdirSync(join(dir, 'docs'));
