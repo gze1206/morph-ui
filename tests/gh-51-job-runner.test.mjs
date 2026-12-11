@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {existsSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {existsSync, linkSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runGh51Isolated, startGh51Isolated, gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
@@ -152,4 +152,20 @@ test('ADR 0005: paths that normalize to a batch file, streams and non-executable
     assert.equal(result.treeCleanup, 'not-started', file);
   }
   assert.equal(existsSync(marker), false);
+});
+
+// Review round 3: an .exe name that links to a batch file is not run as a batch file.
+test('ADR 0005: an .exe link to a batch file does not run the batch file', {skip: !windows}, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh51-link-'));
+  const marker = join(dir, 'injected.txt');
+  const batch = join(dir, 'e.bat');
+  writeFileSync(batch, `@echo off\r\necho INJECTED> "${marker}"\r\n`);
+  const links = [join(dir, 'hard.exe')];
+  linkSync(batch, links[0]);
+  try { symlinkSync(batch, join(dir, 'soft.exe')); links.push(join(dir, 'soft.exe')); } catch (error) { if (error.code !== 'EPERM') throw error; }
+  for (const file of links) {
+    const result = await runGh51Isolated(gh51JobRunnerPath, {file, args: []}, options);
+    assert.notEqual(result.status, 'ok', file);
+    assert.equal(existsSync(marker), false, file);
+  }
 });
