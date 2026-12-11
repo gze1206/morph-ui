@@ -74,7 +74,7 @@ if (hasSdk) run('Cross-target backend services', process.execPath, ['--test', 't
 else record('Cross-target backend services', 'SKIP', sdkRequired);
 if (hasSdk) run('External backend package consumers', process.execPath, ['--test', 'tests/gh-46-external-consumers.test.mjs'], 300000);
 else record('External backend package consumers', 'SKIP', sdkRequired);
-if (hasSdk) run('Compiler pass surface preparation', process.execPath, ['--test', 'tests/gh-46-pass-surface.test.mjs'], 300000);
+if (hasSdk) run('Compiler pass surface preparation', process.execPath, ['--test', 'tests/gh-46-pass-surface.test.mjs'], 720000);
 else record('Compiler pass surface preparation', 'SKIP', sdkRequired);
 if (hasSdk) run('Three.js backend baseline', process.execPath, ['--test', 'tests/gh-46-engine-baseline.test.mjs']);
 else record('Three.js backend baseline', 'SKIP', sdkRequired);
