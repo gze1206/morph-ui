@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -169,5 +171,21 @@ test('GH-51 AC-18: formal decisions use independent runs, the run interval and t
     const withUnusable = decideGh51FormalCandidates({planBytes: bytes, summaries: [summaries[0], unusable]});
     assert.deepEqual(withUnusable.excludedRuns, [{runId: 'formal-2', reason: 'registration not authenticated'}]);
     assert.ok(withUnusable.decisions.every(x => x.decision === 'defer'));
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+test('GH-51 AC-18: the formal summary CLI prints the run summaries and the decision', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-formal-cli-'));
+  try {
+    const bytes = Buffer.from(JSON.stringify(plan()));
+    await writeFile(join(root, 'plan.json'), bytes);
+    const both = {cold: [{valid: true, frame: good}, {valid: true, frame: good}], warm: [{valid: true, frame: good}, {valid: true, frame: good}]};
+    await writeRun(join(root, 'docs/benchmarks/gh-51/run-1'), bytes, 'formal-1', '2026-01-01T00:00:00.000Z', both);
+    await writeRun(join(root, 'docs/benchmarks/gh-51/run-2'), bytes, 'formal-2', '2026-01-01T01:00:00.000Z', both);
+    const cli = fileURLToPath(new URL('../tools/summarize-gh51-formal.mjs', import.meta.url));
+    const output = JSON.parse(execFileSync(process.execPath, [cli, 'plan.json', 'docs/benchmarks/gh-51/run-1', 'docs/benchmarks/gh-51/run-2/'], {cwd: root, encoding: 'utf8'}));
+    assert.deepEqual(output.summaries.map(x => x.runId), ['formal-1', 'formal-2']);
+    assert.ok(output.summaries[1].files.every(x => x.ref.startsWith('docs/benchmarks/gh-51/run-2/')));
+    assert.ok(output.decision.decisions.every(x => x.decision === 'adopt'));
   } finally { await rm(root, {recursive: true, force: true}); }
 });
