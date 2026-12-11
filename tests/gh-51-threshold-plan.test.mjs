@@ -12,7 +12,7 @@ test('GH-51 AC-11: comparison thresholds require units, direction, denominator a
   const {maxRegression, ...withoutRegression} = primary;
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, primary: withoutRegression}), /regression/i);
   assert.doesNotThrow(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: 2, statistic: 'p50'}}));
-  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create'}), /regression/i);
+  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: withoutRegression}), /regression/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: -1, statistic: 'p50'}}), /regression/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: 2}}), /statistic/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: 2, statistic: 'p95'}}), /statistic/i);

@@ -125,8 +125,8 @@ export function verifyGh51Thresholds(comparison) {
   metric(comparison.primary);
   if (!nonempty(comparison.primary.workload)) throw new Error('Invalid primary workload');
   if (!Number.isFinite(comparison.primary.minimumGain) || comparison.primary.minimumGain < 0) throw new Error('Invalid minimum gain');
+  if (!Number.isFinite(comparison.primary.maxRegression) || comparison.primary.maxRegression < 0) throw new Error('Invalid primary max regression');
   if (comparison.kind === 'contract') {
-    if (!Number.isFinite(comparison.primary.maxRegression) || comparison.primary.maxRegression < 0) throw new Error('Invalid primary max regression');
     if (comparison.primary.statistic !== 'p50') throw new Error('Invalid primary statistic');
   }
   if (!Array.isArray(comparison.guardrails) || !comparison.guardrails.length) throw new Error('Invalid guardrails');
@@ -210,6 +210,7 @@ export function gh51CandidateDecision(plan, runs) {
   const seen = new Set();
   let incomplete = runs.length < plan.requiredRuns;
   let insufficientGain = false;
+  let primaryRegression = false;
   let regression = false;
   let conformanceFailure = false;
   function checkSummary(summary, runId, metric, unit, direction) {
@@ -234,7 +235,10 @@ export function gh51CandidateDecision(plan, runs) {
     if (run.conformant === null) incomplete = true;
     const n = checkSummary(run.primary, runId, comparison.primary.metric, comparison.primary.unit, comparison.primary.direction);
     if (n < plan.validTarget) incomplete = true;
-    else if (!(run.primary.difference.p50 > comparison.primary.noise.value && run.primary.difference.p50 > comparison.primary.minimumGain)) insufficientGain = true;
+    else {
+      if (run.primary.difference.p50 < -comparison.primary.maxRegression) primaryRegression = true;
+      if (!(run.primary.difference.p50 > comparison.primary.noise.value && run.primary.difference.p50 > comparison.primary.minimumGain)) insufficientGain = true;
+    }
     if (!run.guards || Object.keys(run.guards).length !== comparison.guardrails.length) throw new Error('Invalid guard summaries');
     for (const guard of comparison.guardrails) {
       if (!Object.hasOwn(run.guards, guard.metric)) throw new Error('Missing guard summary');
@@ -245,8 +249,12 @@ export function gh51CandidateDecision(plan, runs) {
       else if (summary.difference[guard.statistic] > guard.maxRegression) regression = true;
     }
   }
-  if (conformanceFailure || regression) return result('reject', [conformanceFailure ? 'conformance-failed' : 'guardrail-exceeded']);
-  if (incomplete || insufficientGain) return result('defer', [incomplete ? 'insufficient-evidence' : 'gain-below-threshold']);
+  if (conformanceFailure || primaryRegression || regression) return result('reject', [
+    ...(conformanceFailure ? ['conformance-failed'] : []), ...(primaryRegression ? ['primary-regression'] : []), ...(regression ? ['guardrail-exceeded'] : []),
+  ]);
+  if (incomplete || insufficientGain) return result('defer', [
+    ...(incomplete ? ['insufficient-evidence'] : []), ...(insufficientGain ? ['gain-below-threshold'] : []),
+  ]);
   return result('adopt', ['thresholds-met']);
 }
 
