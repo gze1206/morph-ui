@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {createReadStream, lstatSync, readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export function verifySource(root, commit) {
@@ -27,6 +27,39 @@ export function verifyGh51CleanSource(root, commit) {
   if (git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').length) {
     throw new Error('Source worktree is not clean');
   }
+}
+
+// Checks declared files only; the caller must keep inputs immutable during and after verification.
+export async function verifyGh51FileHashes(root, manifest) {
+  if (!Array.isArray(manifest) || manifest.length === 0) throw new Error('Invalid file manifest');
+  const base = resolve(root);
+  const seen = new Set();
+  const verified = [];
+  for (const entry of manifest) {
+    const path = entry?.path;
+    if (typeof path !== 'string' || path.includes('\\') || path.includes(':') || path.includes('\0') ||
+        path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid file path');
+    if (typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256)) throw new Error('Invalid file hash');
+    const key = process.platform === 'win32' ? path.toLowerCase() : path;
+    if (seen.has(key)) throw new Error('Duplicate file path');
+    seen.add(key);
+    let file = base;
+    try {
+      for (const part of path.split('/')) {
+        file = join(file, part);
+        if (lstatSync(file).isSymbolicLink()) throw new Error('Symbolic link');
+      }
+      if (!lstatSync(file).isFile()) throw new Error('Not a regular file');
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(file)) hash.update(chunk);
+      const actual = hash.digest('hex');
+      if (actual !== entry.sha256) throw new Error('File hash mismatch');
+      verified.push({path, sha256: actual});
+    } catch (error) {
+      throw new Error('File verification failed: ' + path + ': ' + error.message);
+    }
+  }
+  return verified;
 }
 
 export function percentiles(values) {
