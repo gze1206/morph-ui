@@ -4,6 +4,7 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {existsSync, linkSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
 import {runGh51Isolated, startGh51Isolated, gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
 
 const windows = process.platform === 'win32';
@@ -13,7 +14,7 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) 
 const reported = result => JSON.parse(Buffer.from(result.stdoutBase64, 'base64').toString('utf8').trim().split('\n')[0]).pids;
 
 if (windows) {
-  test.before(() => { execFileSync('dotnet', ['build', 'tools/gh51-job-runner', '-c', 'Release', '--disable-build-servers', '-v', 'quiet'], {stdio: 'inherit'}); });
+  test.before(() => { buildGh51JobRunner(); });
 }
 
 // ADR 0005 (GH-51 group isolation): each group runs in its own job and the job drains before the next group.

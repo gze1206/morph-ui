@@ -8,11 +8,11 @@ import {fileURLToPath} from 'node:url';
 import {runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
 import {gh51PilotIsolation, runGh51PilotTreeBlock, runGh51PilotJobBlock} from '../tools/gh51-pilot-process.mjs';
 import {gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
-import {execFileSync} from 'node:child_process';
+import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
 
 const windows = process.platform === 'win32';
 if (windows) {
-  test.before(() => { execFileSync('dotnet', ['build', 'tools/gh51-job-runner', '-c', 'Release', '--disable-build-servers', '-v', 'quiet'], {stdio: 'inherit'}); });
+  test.before(() => { buildGh51JobRunner(); });
 }
 const sha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 

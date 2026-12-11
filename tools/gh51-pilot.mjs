@@ -5,7 +5,7 @@ import {gh51BlockOrder, verifyGh51Registration, writeGh51RawSamples} from './pha
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 
 // This connector is deliberately pilot-only. Registration metadata is not proof of a GitHub record.
-export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output}) {
+export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, isolationProbe = gh51PilotIsolation}) {
   const plan = verifyGh51Registration(planBytes, freeze, start);
   const order = gh51BlockOrder(plan.groups, blockIndex);
   const expectedGroups = ['pass-off', 'pass-on', 'manual-optimized'];
@@ -32,7 +32,7 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   // ADR 0005: Windows groups run in a job; other platforms keep the process-group fallback.
-  const isolation = await gh51PilotIsolation();
+  const isolation = await isolationProbe();
   const runBlock = isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock;
   const processRecords = await runBlock(plan.groups, blockIndex, plan.commands, {cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576});
   const samples = [];
@@ -55,9 +55,14 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
       else samples.push({...sample, status: 'excluded', value, reason: 'pilot sample; not a registered formal measurement'});
     }
   }
+  // ADR 0005: the helper must be the same after the block as before it, or the record may not describe what ran.
+  let isolationAfter;
+  try { isolationAfter = JSON.stringify(await isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
+  catch { isolationAfter = 'unverified'; }
   const blockValid = false; // Pilot samples cannot count toward the formal target.
-  const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded');
-  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, runId, blockIndex, blockValid, processesComplete, isolation, processRecords}) + '\n', {flag: 'wx'});
+  const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded') &&
+    isolationAfter === 'unchanged';
+  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
   await writeGh51RawSamples(output, {planId: start.planId, runId}, samples);
-  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, processRecords, samples};
+  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, processRecords, samples};
 }

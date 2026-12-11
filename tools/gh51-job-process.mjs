@@ -10,7 +10,8 @@ const protocol = 1;
 // The runner has its own limit; this margin only covers a runner that stops responding.
 const runnerGraceMs = 30000;
 
-function validate(runner, command, options) {
+// Throws for a runner path, command or options the helper would not accept; nothing is started.
+export function validateGh51Isolated(runner, command, options) {
   if (typeof runner !== 'string' || !runner || runner.includes('\0')) throw new Error('Invalid job runner path');
   // Batch files run through cmd.exe, whose quoting differs from CommandLineToArgvW, so arguments could
   // become commands. Windows normalizes the path before deciding how to run it, so only a local drive path
@@ -27,7 +28,7 @@ function validate(runner, command, options) {
 
 // Starts one command in its own job. The result never claims cleanup the runner did not confirm.
 export function startGh51Isolated(runner, command, options) {
-  validate(runner, command, options);
+  validateGh51Isolated(runner, command, options);
   const child = spawn('dotnet', [runner, '--timeout-ms', String(options.timeoutMs), '--max-bytes', String(options.maxBytes), '--cwd', options.cwd,
     '--', command.file, ...command.args], {shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
   let pending = '', final = null, processes = [], spawnError = null;
