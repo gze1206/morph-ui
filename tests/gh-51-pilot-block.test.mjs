@@ -28,7 +28,20 @@ test('pilot block runs registered groups in attempt order and preserves failures
     const lines = (await readFile(output, 'utf8')).trimEnd().split('\n').map(JSON.parse);
     assert.equal(lines[0].runId, 'pilot-1');
     assert.deepEqual(lines.slice(1).map(x => x.group), result.order);
+    const evidence = JSON.parse(await readFile(output + '.processes.json', 'utf8'));
+    assert.equal(evidence.pilot, true);
+    assert.deepEqual(evidence.processRecords.map(x => x.status), ['ok', 'ok', 'exit-failed']);
+    assert.equal(evidence.processRecords[2].exitCode, 3);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-1', blockIndex: 1, cwd: root, output}), /exist/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start: {...start, timestamp: freeze.timestamp}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'invalid.jsonl')}), /before/i);
+    await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'formal-1', blockIndex: 0, cwd: root, output: join(root, 'formal.jsonl')}), /pilot plan/i);
+    commands['pass-off'].args = ['-e', 'process.stdout.write("not-json")'];
+    commands['manual-optimized'].args = ['-e', 'process.stdout.write(JSON.stringify({group:"manual-optimized",metrics:{}}))'];
+    const changed = Buffer.from(JSON.stringify({kind: 'pilot', groups, commands, cache: 'cold', metrics: [{name: 'frame-ms', unit: 'ms'}], timeoutMs: 10000}));
+    const changedId = createHash('sha256').update(changed).digest('hex');
+    const malformed = await runGh51PilotBlock({planBytes: changed, freeze: {...freeze, planId: changedId},
+      start: {...start, planId: changedId}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'malformed.jsonl')});
+    assert.deepEqual(malformed.samples.map(x => x.status), ['failed', 'failed', 'missing']);
+    assert.match(malformed.samples[0].reason, /invalid pilot collector output/i);
   } finally { await rm(root, {recursive: true, force: true}); }
 });

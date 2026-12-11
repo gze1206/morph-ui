@@ -57,7 +57,9 @@ try {
           before.fixtureSha256 !== after.fixtureSha256 || before.replaySha256 !== after.replaySha256) throw new Error('Wrapper inputs changed during execution');
       Object.assign(result, after, {sourceClean: before.sourceClean && after.sourceClean});
     }
-    await writeFile(output, JSON.stringify({browser: browser.version(), ...result}, null, 2) + '\n', {flag: 'wx'});
+    const serialized = JSON.stringify({browser: browser.version(), ...result}) + '\n';
+    if (output === '-') process.stdout.write(serialized);
+    else await writeFile(output, serialized, {flag: 'wx'});
   })(), 120000);
 } finally {
   await browser?.close();

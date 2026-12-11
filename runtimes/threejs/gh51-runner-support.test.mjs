@@ -29,5 +29,10 @@ test('wrapper runner records source and fixture fingerprints', async () => {
     for (const key of ['artifactSha256', 'fixtureSha256', 'replaySha256']) assert.match(result[key], /^[a-f0-9]{64}$/);
     assert.match(result.artifactFiles['runtimes/threejs/builder.js'], /^[a-f0-9]{64}$/);
     assert.equal(result.flattenStaticWrappers, false);
+    const streamed = spawnSync(process.execPath, [runner, 'unused', fake, '-', 'pass-off'], {encoding: 'utf8', timeout: 30000});
+    assert.equal(streamed.status, 0, streamed.stderr);
+    const stdout = JSON.parse(streamed.stdout);
+    assert.equal(stdout.group, 'pass-off');
+    assert.equal(stdout.fixtureSha256, result.fixtureSha256);
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
