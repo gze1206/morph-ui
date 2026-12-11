@@ -24,16 +24,20 @@ const comparison = candidate => ({kind: 'pass', baseline: 'pass-off', candidate,
     noise: {value: 0.5, unit: 'ms', method: 'test value'}, maxRegression: 1, statistic: 'p50'}]});
 
 function formalPlan(fake, overrides = {}) {
+  const series = overrides.series ?? [{cache: 'cold', warmup: 0, validTarget: 2, maxAttempts: 4}, {cache: 'warm', warmup: 2, validTarget: 1, maxAttempts: 2}];
   return {kind: 'formal', target: {engine: 'threejs', workload: 'wrappers', stage: 'display'}, groups,
     commands: Object.fromEntries(groups.map(group => [group, {file: process.execPath, args: [runner, 'unused', fake, '-', group]}])),
     metrics: [{name: 'frame-ms', unit: 'ms', direction: 'lower-is-better'}, {name: 'prepare-ms', unit: 'ms', direction: 'lower-is-better'}],
     timeoutMs: 10000,
-    series: [{cache: 'cold', warmup: 0, validTarget: 2, maxAttempts: 4}, {cache: 'warm', warmup: 2, validTarget: 1, maxAttempts: 2}],
+    series,
     validity: gh51FormalValidityRule,
     runs: {count: 2, minIntervalMinutes: 30},
     comparisons: [comparison('pass-on'), comparison('manual-optimized')],
     rationale: {pilot: [{ref: 'docs/benchmarks/gh-51/pilot-2026-12-11.json', sha256: 'd'.repeat(64)}], warmup: 'test warm-up rationale',
       p95: 'test p95 sample size rationale'},
+    decision: {target: {tfm: 'browser-esm', hostRuntime: 'Edge'}, affectedTargets: [{tfm: 'browser-esm', hostRuntime: 'Edge'}],
+      series: Array.isArray(series) && series.length ? [...new Set(series.map(x => x?.cache))] : ['cold']},
+    conformance: {status: 'unverified', evidence: []},
     ...overrides};
 }
 
