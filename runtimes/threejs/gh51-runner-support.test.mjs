@@ -1,8 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withDeadline} from './gh51-runner-support.mjs';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 
 // GH-51 AC-2: a stalled browser operation cannot wait indefinitely.
 test('browser deadline rejects a stalled operation', async () => {
   await assert.rejects(withDeadline(new Promise(() => {}), 10), /timed out/);
+});
+
+// GH-51 AC-4: the runner records actual working-tree inputs, not caller-supplied identities.
+test('wrapper runner records source and fixture fingerprints', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gh51-provenance-'));
+  try {
+    const fake = join(dir, 'playwright.mjs');
+    const output = join(dir, 'result.json');
+    await writeFile(fake, `export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
+      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => ({group, flattenStaticWrappers: false})})})};`);
+    const runner = fileURLToPath(new URL('./gh51-browser-runner.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [runner, 'unused', fake, output, 'pass-off'], {encoding: 'utf8', timeout: 30000});
+    assert.equal(run.status, 0, run.stderr);
+    const result = JSON.parse(await readFile(output, 'utf8'));
+    assert.match(result.sourceCommit, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+    assert.equal(typeof result.sourceClean, 'boolean');
+    for (const key of ['artifactSha256', 'fixtureSha256', 'replaySha256']) assert.match(result[key], /^[a-f0-9]{64}$/);
+    assert.match(result.artifactFiles['runtimes/threejs/builder.js'], /^[a-f0-9]{64}$/);
+    assert.equal(result.flattenStaticWrappers, false);
+  } finally { await rm(dir, {recursive: true, force: true}); }
 });

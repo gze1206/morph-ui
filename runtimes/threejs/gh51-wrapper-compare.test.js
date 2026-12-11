@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareWrapperGroups} from './gh51-wrapper-compare.js';
+
+// GH-51 AC-3 AC-4 AC-9: compare three separately collected observations without claiming unverified semantics.
+test('wrapper comparison rejects differences and defers unchecked semantics', () => {
+  const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
+    fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
+    flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, unverified: ['logical-node-identity', 'focus']});
+  const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
+  assert.equal(compareWrapperGroups(groups).status, 'defer');
+  assert.equal(compareWrapperGroups(groups).checks.frame, true);
+  assert.equal(compareWrapperGroups(groups).checks.events, true);
+  assert.equal(compareWrapperGroups(groups).checks.provenance, true);
+  assert.deepEqual(compareWrapperGroups(groups).unverified, ['focus', 'logical-node-identity']);
+  groups[2].frameSha256 = 'b'.repeat(64);
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  groups[2].frameSha256 = groups[0].frameSha256;
+  groups[2].replayPass = false;
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  delete groups[2].replayPass;
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  groups[2].replayPass = true;
+  groups[2].fixtureSha256 = '0'.repeat(64);
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  groups[2].fixtureSha256 = groups[0].fixtureSha256;
+  groups[1].flattenStaticWrappers = false;
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+  groups[1].flattenStaticWrappers = true;
+  for (const [key, value] of [['sourceCommit', '0'.repeat(40)], ['artifactSha256', '0'.repeat(64)], ['replaySha256', '0'.repeat(64)], ['sourceClean', false]]) {
+    const old = groups[2][key];
+    groups[2][key] = value;
+    assert.equal(compareWrapperGroups(groups).status, 'fail', key);
+    groups[2][key] = old;
+  }
+  assert.throws(() => compareWrapperGroups(groups.slice(0, 2)), /three groups/);
+});

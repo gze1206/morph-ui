@@ -1,0 +1,80 @@
+import * as THREE from './vendor/three.module.min.js';
+import {buildUil} from './builder.js';
+import {buildManualWrappers} from './benchmark-manual.js';
+
+// One group per call. Cross-process scheduling and preregistration belong to the runner.
+export async function measureWrapperGroup(group) {
+  if (!['pass-off', 'pass-on', 'manual-optimized'].includes(group)) throw new Error('Unknown wrapper group');
+  async function read(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`Fixture ${path}: HTTP ${response.status}`);
+    return response.json();
+  }
+  const [doc, replay] = await Promise.all([read('/tests/fixtures/phase2/wrappers.json'), read('/tests/fixtures/phase2/replay.json')]);
+  const steps = replay.sequences.find(x => x.id === 'nested-wrappers').steps;
+  let previous = performance.now(), timerResolutionMs = Infinity;
+  for (let i = 0; i < 10000; i++) {
+    const current = performance.now();
+    if (current > previous) timerResolutionMs = Math.min(timerResolutionMs, current - previous);
+    previous = current;
+  }
+  if (!Number.isFinite(timerResolutionMs)) timerResolutionMs = null;
+  const {width, height} = doc.viewport;
+  const renderer = new THREE.WebGLRenderer({alpha: true, preserveDrawingBuffer: true});
+  renderer.localClippingEnabled = true;
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height);
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(0, width, 0, height, -100, 100);
+  camera.position.z = 10;
+  camera.updateWorldMatrix(true, false);
+  let ui;
+  try {
+    const start = performance.now();
+    ui = group === 'manual-optimized' ? buildManualWrappers() : buildUil(doc, {flattenStaticWrappers: group === 'pass-on', state: {open: true}});
+    scene.add(ui.root);
+    const prepared = performance.now();
+    renderer.render(scene, camera);
+    const gl = renderer.getContext();
+    gl.finish();
+    const firstDraw = performance.now();
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const digest = await crypto.subtle.digest('SHA-256', pixels);
+    const frameSha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+    const hasPixels = pixels.some((value, index) => index % 4 === 3 && value !== 0);
+    const events = [];
+    const state = {open: true};
+    let replayPass = true;
+    for (const step of steps) {
+      if (step.action === 'state') {
+        Object.assign(state, step.patch);
+        ui.updateState(state, Object.keys(step.patch));
+        const visible = ui.getObjectByUilId?.(doc.root.id).visible ?? ui.root.visible;
+        if (visible !== step.expect.bindings[0].value) replayPass = false;
+      } else if (step.action === 'click') {
+        const [x, y] = step.point;
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(x / width * 2 - 1, 1 - y / height * 2), camera);
+        const hit = ui.pickAt ? ui.pickAt(x, y) : ui.pick(ray);
+        const observed = hit ? [hit] : [];
+        events.push({point: step.point, observed});
+        if (JSON.stringify(observed) !== JSON.stringify(step.expect.events)) replayPass = false;
+      }
+    }
+    const visibleAfterHide = ui.getObjectByUilId?.(doc.root.id).visible ?? ui.root.visible;
+    const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared};
+    const belowTimerResolution = Object.fromEntries(Object.entries(metrics).map(([key, value]) =>
+      [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
+    return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+      workload: 'wrappers', frameSha256, hasPixels, events, visibleAfterHide, replayPass,
+      unverified: ['logical-node-identity', 'sibling-order', 'geometry-and-clip', 'asset-fallback', 'focus'],
+      metrics, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
+      rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
+      measurementReady: false,
+      notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture and replay are outside timings.'};
+  } finally {
+    ui?.dispose();
+    renderer.dispose();
+  }
+}

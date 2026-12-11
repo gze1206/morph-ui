@@ -2,6 +2,8 @@ import * as THREE from './vendor/three.module.min.js';
 import {buildUil, mountUil} from './renderer.js';
 import {flatteningFixture} from './flattening.fixture.js';
 import {measureThreeWorkloads} from './gh51-threejs.js';
+import {measureWrapperGroup} from './gh51-wrapper-group.js';
+import {compareWrapperGroups} from './gh51-wrapper-compare.js';
 
 function equal(actual, expected, message) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -728,6 +730,16 @@ async function gh51Collector() {
   equal(result.records.at(-1).missing['frame-ms'], 'not-applicable', 'invalid replacement has no frame');
 }
 
+async function gh51WrapperGroups() {
+  const records = [];
+  // Synthetic provenance tests comparison wiring; the standalone runner records real hashes.
+  const provenance = {sourceCommit: 'a'.repeat(40), sourceClean: true, artifactSha256: 'b'.repeat(64), fixtureSha256: 'c'.repeat(64), replaySha256: 'd'.repeat(64)};
+  for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureWrapperGroup(group), ...provenance});
+  const comparison = compareWrapperGroups(records);
+  equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
+  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true}, 'wrapper frame and replay');
+}
+
 const results = document.querySelector('#results');
 let failed = false;
 for (const [name, run] of [
@@ -743,6 +755,7 @@ for (const [name, run] of [
   ['GH-31 AC-2 resolves common wrapper logical IDs in both modes', phase2WrapperIds],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
   ['GH-51 AC-2 records Three.js workload operations', gh51Collector],
+  ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
 ]) {
   try {
     await run();
