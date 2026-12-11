@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, readFileSync, statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 test('GH-51 AC-1: compiler probe records measured intervals and matching inventory output', () => {
   const output = execFileSync('dotnet', ['run', '--project', 'benchmarks/backend-probe/backend-probe.fsproj', '-c', 'Release', '--', '--compiler-probe'], {encoding: 'utf8', timeout: 120000});
@@ -43,4 +47,30 @@ test('GH-51 AC-1: no warmup marks only the initial sample cold', () => {
   const result = JSON.parse(output.trim().split(/\r?\n/).at(-1));
   assert.deepEqual(result.samples.map(x => x.series), ['cold', 'warm']);
   assert.deepEqual(result.samples.map(x => x.index), [0, 1]);
+});
+
+test('GH-51 AC-1: compiler collector writes the UIL file and records file and bundle sizes', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'gh51-compiler-')), 'out');
+  const output = execFileSync('dotnet', ['run', '--project', 'benchmarks/backend-probe/backend-probe.fsproj', '-c', 'Release', '--', '--compiler-measure', 'inventory-24', '0', '2', '--output-dir', dir], {encoding: 'utf8', timeout: 120000});
+  const result = JSON.parse(output.trim().split(/\r?\n/).at(-1));
+  assert.equal(result.matchesFixture, true);
+  for (const sample of result.samples) {
+    assert.deepEqual(sample.intervals.map(x => x.stage), ['normalize', 'layout', 'lower', 'serialize', 'total', 'write']);
+    const bytes = readFileSync(sample.file.path);
+    assert.equal(sample.file.bytes, bytes.length);
+    assert.equal(sample.file.bytes, sample.outputBytes);
+    assert.equal(sample.file.sha256, createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(sample.file.sha256, sample.outputSha256);
+  }
+  assert.match(result.intermediateFiles, /^none:/);
+  const roles = result.bundle.files.map(x => x.role);
+  assert.equal(roles[0], 'uil');
+  const asset = result.bundle.files.find(x => x.path.endsWith('games/assets/ui/panel-frame-small.png'));
+  assert.equal(asset.role, 'asset');
+  assert.equal(asset.bytes, statSync('games/assets/ui/panel-frame-small.png').size);
+  assert.equal(result.bundle.bytes, result.bundle.files.reduce((n, x) => n + x.bytes, 0));
+  assert.equal(result.bundleBytes, result.bundle.bytes);
+  assert.equal(result.bundle.assetBase, 'runtimes/');
+  assert.match(result.bundle.excluded, /bind\.image/);
+  assert.throws(() => execFileSync('dotnet', ['run', '--project', 'benchmarks/backend-probe/backend-probe.fsproj', '-c', 'Release', '--', '--compiler-measure', 'inventory-24', '0', '1', '--output-dir', dir], {stdio: 'pipe', timeout: 120000}));
 });
