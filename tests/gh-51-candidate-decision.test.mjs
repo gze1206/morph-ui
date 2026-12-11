@@ -9,7 +9,8 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
     thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, minimumGain: 2, maxRegression: 5};
   const guard = {metric: 'allocated-bytes', unit: 'bytes', direction: 'lower-is-better', denominator: 'none',
     thresholdUnit: 'bytes', noise: {value: 1, unit: 'bytes', method: 'pilot'}, maxRegression: 10, statistic: 'p95'};
-  const plan = {planId: 'a'.repeat(64), groups, scope, validTarget: 2, requiredRuns: 2,
+  const target = {tfm: 'net11.0', hostRuntime: '.NET 11.0.1'};
+  const plan = {planId: 'a'.repeat(64), groups, scope, target, validTarget: 2, requiredRuns: 2,
     comparison: {kind: 'code', baseline: 'off', candidate: 'on', primary, guardrails: [guard]}};
   function summary(runId, metric, unit, direction, values) {
     const metricScope = {...scope, metric, unit};
@@ -23,12 +24,17 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
       {groups, baseline: 'off', candidate: 'on', direction, attempts: 2, scope: metricScope}, rows);
   }
   function run(runId, candidateTime = 6, candidateBytes = 105) {
-    return {conformant: true, primary: summary(runId, primary.metric, primary.unit, primary.direction, {off: 10, on: candidateTime}),
+    return {conformant: true, target, evidence: [{ref: 'docs/benchmarks/gh-51/' + runId + '.jsonl', sha256: 'c'.repeat(64)}],
+      primary: summary(runId, primary.metric, primary.unit, primary.direction, {off: 10, on: candidateTime}),
       guards: {'allocated-bytes': summary(runId, guard.metric, guard.unit, 'higher-is-better', {off: 100, on: candidateBytes})}};
   }
   const accepted = benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2')]);
   assert.equal(accepted.decision, 'adopt');
   assert.equal(accepted.provisional, true);
+  assert.deepEqual(accepted.target, target);
+  assert.deepEqual(accepted.evidence, [
+    {runId: 'r1', files: run('r1').evidence}, {runId: 'r2', files: run('r2').evidence},
+  ]);
   assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 9)]).decision, 'defer');
   assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 1000)]).decision, 'reject');
   assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 15)]).decision, 'defer');
@@ -42,6 +48,9 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   const multiple = benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2', 1000, 120), conformant: false}]);
   assert.deepEqual(multiple.reasons, ['conformance-failed', 'primary-regression', 'guardrail-exceeded']);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), run('r1')]), /run/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), target: {...target, tfm: 'netstandard2.1'}}]), /target/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: []}]), /evidence/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: [{ref: '../other', sha256: 'c'.repeat(64)}]}]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), guards: {}}]), /guard/i);
   const relative = {...primary, denominator: 'baseline', zeroDenominator: 'defer', thresholdUnit: '%', noise: {...primary.noise, unit: '%'}};
   assert.deepEqual(benchmark.gh51CandidateDecision({...plan, comparison: {...plan.comparison, primary: relative}}, [run('r1'), run('r2')]).reasons, ['relative-thresholds-not-supported']);
