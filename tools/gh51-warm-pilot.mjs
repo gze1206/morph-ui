@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {percentiles} from './phase2-benchmark.mjs';
+import {percentiles, verifyGh51CleanSource} from './phase2-benchmark.mjs';
 import {gh51BlockProblems, readGh51BlockEvidence} from './gh51-summary.mjs';
 import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh51-public.mjs';
 
@@ -156,6 +157,24 @@ export function summarizeGh51WarmPilot({plan, blocks}) {
   const series = {cold: seriesAt(0), warm: seriesAt(warmup), settled: warmupCandidate === null ? null : seriesAt(warmupCandidate)};
   return {...head, iterations, settle: {tailStart, converged, tail}, series,
     candidates: {warmup: warmupCandidate, validTarget: rules.validTarget, maxAttempts}};
+}
+
+// GH-51 AC-13: the files whose code computes the summary. The plan ID covers the rules' constants; these files carry the
+// calculation, so the summary is made only with their content at the plan's source commit.
+export const gh51WarmPilotSummarizerFiles = Object.freeze(['tools/gh51-warm-pilot.mjs', 'tools/summarize-gh51-warm-pilot.mjs',
+  'tools/gh51-summary.mjs', 'tools/phase2-benchmark.mjs', 'tools/gh51-public.mjs']);
+
+// Checks that `root` is a clean checkout whose summarizer files are byte for byte those of `planCommit` (HEAD may be a
+// later commit, such as the one that adds the plan file). Returns the commit the summary is made at.
+export function verifyGh51WarmPilotSummarizer(root, planCommit) {
+  if (typeof planCommit !== 'string' || !/^[a-f0-9]{40}$/.test(planCommit)) throw new Error('Plan names no source commit');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
+  const git = (...args) => execFileSync('git', args, {cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  const head = git('rev-parse', '--verify', 'HEAD');
+  verifyGh51CleanSource(root, head);
+  try { git('cat-file', '-e', `${planCommit}^{commit}`); } catch { throw new Error('Plan source commit is not in this checkout'); }
+  try { git('diff', '--quiet', planCommit, head, '--', ...gh51WarmPilotSummarizerFiles); } catch { throw new Error('The summary code differs from the plan source commit'); }
+  return {commit: head, planCommit};
 }
 
 // The summary as committed to the public repository: refused if it names a private path, without repeating the path.

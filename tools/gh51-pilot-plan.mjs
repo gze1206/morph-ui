@@ -6,7 +6,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {verifyGh51CleanSource, verifyGh51FileHashes} from './phase2-benchmark.mjs';
 import {gh51CollectorExecutionMode, gh51HostObservation} from './gh51-pilot.mjs';
 import {currentGh51Privacy, describeGh51Findings, gh51PrivatePaths, gh51PublicFindings} from './gh51-public.mjs';
-import {gh51WarmPilotPlanRules} from './gh51-warm-pilot.mjs';
+import {gh51WarmPilotPlanRules, gh51WarmPilotRules} from './gh51-warm-pilot.mjs';
 
 export {gh51PrivatePaths, gh51PublicFindings};
 
@@ -27,6 +27,8 @@ export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, e
   if (!['cold', 'warm'].includes(cache)) throw new Error('Invalid pilot cache');
   if (cache === 'warm' && !(Number.isSafeInteger(warmup) && warmup >= 1 && warmup <= 1000)) throw new Error('A warm pilot needs a warm-up count from 1 to 1000');
   if (cache === 'cold' && warmup !== undefined) throw new Error('A cold pilot takes no warm-up count');
+  // GH-51 AC-13: the warm-up candidate comes from iterations before the tail, so a shorter warm-up could never give one.
+  if (cache === 'warm' && warmup <= gh51WarmPilotRules.tailIterations) throw new Error(`A warm pilot needs more warm-ups than the ${gh51WarmPilotRules.tailIterations}-iteration tail`);
   const groups = ['pass-off', 'pass-on', 'manual-optimized'];
   const environment = Object.fromEntries(environmentFields.map(field => [field, {status: 'unobserved', reason: 'not collected by the pilot plan generator'}]));
   for (const field of ['os', 'cpu', 'runtime']) environment[field] = {status: 'observed', value: host[field]};
