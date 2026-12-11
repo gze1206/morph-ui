@@ -1,0 +1,14 @@
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {runGh51PilotBlock} from './gh51-pilot.mjs';
+
+const [planPath, freezePath, runId, blockText, output] = process.argv.slice(2);
+if (process.argv.length !== 7 || !planPath || !freezePath || !runId || !/^\d+$/.test(blockText ?? '') || !output) {
+  throw new Error('Usage: node tools/run-gh51-pilot.mjs <plan.json> <freeze.json> <pilot-run-id> <block-index> <new-output.jsonl>');
+}
+const planBytes = await readFile(planPath);
+const freeze = JSON.parse(await readFile(freezePath, 'utf8'));
+const start = {planId: createHash('sha256').update(planBytes).digest('hex'), timestamp: new Date().toISOString()};
+const result = await runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex: Number(blockText), cwd: process.cwd(), output});
+console.log(JSON.stringify({pilot: true, blockValid: result.blockValid, processesComplete: result.processesComplete,
+  start, order: result.order, statuses: result.samples.map(sample => sample.status)}));
