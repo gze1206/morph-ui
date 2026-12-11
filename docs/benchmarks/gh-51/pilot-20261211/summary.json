@@ -1,0 +1,1349 @@
+{
+  "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+  "runId": "pilot-20261211",
+  "kind": "pilot",
+  "files": [
+    {
+      "path": "block-0.jsonl",
+      "sha256": "69f4141ec64a35b55880315d999acaf16f613c88b85f5e44220b487845a5e0a7",
+      "processes": {
+        "path": "block-0.jsonl.processes.json",
+        "sha256": "ddb82c5a1742df8061b62357ad3ddd5fc469c70916cef9b98abdedb4909826bb"
+      }
+    },
+    {
+      "path": "block-1.jsonl",
+      "sha256": "aae3c22e86c7e365292889df049bc49674ea061e2c1a7187b20e4660fa47ded4",
+      "processes": {
+        "path": "block-1.jsonl.processes.json",
+        "sha256": "593ea948b6dd5c66a21e15b2fdcee2a33b6f416cc733639a2fb411e59b6f6958"
+      }
+    },
+    {
+      "path": "block-2.jsonl",
+      "sha256": "972cef68bddb12002230c0717114f7b6ffca6f5c57b9e556e02a9c126afb4e63",
+      "processes": {
+        "path": "block-2.jsonl.processes.json",
+        "sha256": "f99854b7e391b5f1d47a344d9a1df91f1ee98b14f41cdd964f5aea3aa02d6d39"
+      }
+    },
+    {
+      "path": "block-3.jsonl",
+      "sha256": "e6cff2862f58bcaf1a830c0e851fd2ddf566f613b4e2d89a3b4442b2aa8787c0",
+      "processes": {
+        "path": "block-3.jsonl.processes.json",
+        "sha256": "65a21640ec5747db192390a31fce2fc1dce27c4a79ad8100abe858d5085b8178"
+      }
+    },
+    {
+      "path": "block-4.jsonl",
+      "sha256": "68ab9e62cb98cbdad88869ddd3c56b35d0b533f97829d0b7f8c523f99c1db8f7",
+      "processes": {
+        "path": "block-4.jsonl.processes.json",
+        "sha256": "f787eb192d4510a13e0c7e8783a957d79a14002c33e7e533cf3748e34f204a41"
+      }
+    },
+    {
+      "path": "block-5.jsonl",
+      "sha256": "c57d5b094550b6c1c5c979e5b44370c83eaad3db33bfc05e8cbb4470ec3aa481",
+      "processes": {
+        "path": "block-5.jsonl.processes.json",
+        "sha256": "24d1d3c10f6bea9a8f1e826660948a7704273289e38ec3d386240f55c5a0e02e"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "block": 0,
+      "path": "block-0.jsonl",
+      "usable": true,
+      "reasons": []
+    },
+    {
+      "block": 1,
+      "path": "block-1.jsonl",
+      "usable": true,
+      "reasons": []
+    },
+    {
+      "block": 2,
+      "path": "block-2.jsonl",
+      "usable": true,
+      "reasons": []
+    },
+    {
+      "block": 3,
+      "path": "block-3.jsonl",
+      "usable": true,
+      "reasons": []
+    },
+    {
+      "block": 4,
+      "path": "block-4.jsonl",
+      "usable": true,
+      "reasons": []
+    },
+    {
+      "block": 5,
+      "path": "block-5.jsonl",
+      "usable": true,
+      "reasons": []
+    }
+  ],
+  "summaries": [
+    {
+      "metric": "prepare-ms",
+      "unit": "ms",
+      "direction": "lower-is-better",
+      "baseline": "pass-off",
+      "candidate": "pass-on",
+      "formal": {
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "prepare-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "excludedCount": 6,
+        "exclusionReasons": [
+          {
+            "block": 0,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          }
+        ],
+        "missingnessBias": "possible",
+        "groups": {
+          "pass-off": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "pass-on": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "manual-optimized": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "difference": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "pilotDescriptive": {
+        "forJudgment": false,
+        "reason": "pilot samples are excluded; descriptive statistics for planning only",
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "prepare-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [],
+        "excludedCount": 0,
+        "exclusionReasons": [],
+        "missingnessBias": "not-assessed",
+        "groups": {
+          "pass-off": {
+            "n": 6,
+            "p50": 262.7800000011921,
+            "p95": 374.809999987483
+          },
+          "pass-on": {
+            "n": 6,
+            "p50": 242.16000001132488,
+            "p95": 398.1899999976158
+          },
+          "manual-optimized": {
+            "n": 6,
+            "p50": 0.6000000089406967,
+            "p95": 0.9699999988079071
+          }
+        },
+        "difference": {
+          "n": 6,
+          "p50": 20.61999998986721,
+          "p95": 267.46000000834465
+        }
+      }
+    },
+    {
+      "metric": "prepare-ms",
+      "unit": "ms",
+      "direction": "lower-is-better",
+      "baseline": "pass-off",
+      "candidate": "manual-optimized",
+      "formal": {
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "prepare-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "excludedCount": 6,
+        "exclusionReasons": [
+          {
+            "block": 0,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          }
+        ],
+        "missingnessBias": "possible",
+        "groups": {
+          "pass-off": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "pass-on": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "manual-optimized": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "difference": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "pilotDescriptive": {
+        "forJudgment": false,
+        "reason": "pilot samples are excluded; descriptive statistics for planning only",
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "prepare-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [],
+        "excludedCount": 0,
+        "exclusionReasons": [],
+        "missingnessBias": "not-assessed",
+        "groups": {
+          "pass-off": {
+            "n": 6,
+            "p50": 262.7800000011921,
+            "p95": 374.809999987483
+          },
+          "pass-on": {
+            "n": 6,
+            "p50": 242.16000001132488,
+            "p95": 398.1899999976158
+          },
+          "manual-optimized": {
+            "n": 6,
+            "p50": 0.6000000089406967,
+            "p95": 0.9699999988079071
+          }
+        },
+        "difference": {
+          "n": 6,
+          "p50": 262.1799999922514,
+          "p95": 374.10499998927116
+        }
+      }
+    },
+    {
+      "metric": "first-draw-ms",
+      "unit": "ms",
+      "direction": "lower-is-better",
+      "baseline": "pass-off",
+      "candidate": "pass-on",
+      "formal": {
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "first-draw-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "excludedCount": 6,
+        "exclusionReasons": [
+          {
+            "block": 0,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          }
+        ],
+        "missingnessBias": "possible",
+        "groups": {
+          "pass-off": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "pass-on": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "manual-optimized": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "difference": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "pilotDescriptive": {
+        "forJudgment": false,
+        "reason": "pilot samples are excluded; descriptive statistics for planning only",
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "first-draw-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [],
+        "excludedCount": 0,
+        "exclusionReasons": [],
+        "missingnessBias": "not-assessed",
+        "groups": {
+          "pass-off": {
+            "n": 6,
+            "p50": 355.04999999701977,
+            "p95": 459.72999998927116
+          },
+          "pass-on": {
+            "n": 6,
+            "p50": 345.68000000715256,
+            "p95": 481.53999999165535
+          },
+          "manual-optimized": {
+            "n": 6,
+            "p50": 26.725000008940697,
+            "p95": 30.54500000178814
+          }
+        },
+        "difference": {
+          "n": 6,
+          "p50": 10.979999989271164,
+          "p95": 259.26500000059605
+        }
+      }
+    },
+    {
+      "metric": "first-draw-ms",
+      "unit": "ms",
+      "direction": "lower-is-better",
+      "baseline": "pass-off",
+      "candidate": "manual-optimized",
+      "formal": {
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "first-draw-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "excludedCount": 6,
+        "exclusionReasons": [
+          {
+            "block": 0,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          }
+        ],
+        "missingnessBias": "possible",
+        "groups": {
+          "pass-off": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "pass-on": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "manual-optimized": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "difference": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "pilotDescriptive": {
+        "forJudgment": false,
+        "reason": "pilot samples are excluded; descriptive statistics for planning only",
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "first-draw-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [],
+        "excludedCount": 0,
+        "exclusionReasons": [],
+        "missingnessBias": "not-assessed",
+        "groups": {
+          "pass-off": {
+            "n": 6,
+            "p50": 355.04999999701977,
+            "p95": 459.72999998927116
+          },
+          "pass-on": {
+            "n": 6,
+            "p50": 345.68000000715256,
+            "p95": 481.53999999165535
+          },
+          "manual-optimized": {
+            "n": 6,
+            "p50": 26.725000008940697,
+            "p95": 30.54500000178814
+          }
+        },
+        "difference": {
+          "n": 6,
+          "p50": 327.0199999958277,
+          "p95": 429.184999987483
+        }
+      }
+    },
+    {
+      "metric": "frame-ms",
+      "unit": "ms",
+      "direction": "lower-is-better",
+      "baseline": "pass-off",
+      "candidate": "pass-on",
+      "formal": {
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "frame-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "excludedCount": 6,
+        "exclusionReasons": [
+          {
+            "block": 0,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          }
+        ],
+        "missingnessBias": "possible",
+        "groups": {
+          "pass-off": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "pass-on": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "manual-optimized": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "difference": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "pilotDescriptive": {
+        "forJudgment": false,
+        "reason": "pilot samples are excluded; descriptive statistics for planning only",
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "frame-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [],
+        "excludedCount": 0,
+        "exclusionReasons": [],
+        "missingnessBias": "not-assessed",
+        "groups": {
+          "pass-off": {
+            "n": 6,
+            "p50": 85.23499999940395,
+            "p95": 99.09000000357628
+          },
+          "pass-on": {
+            "n": 6,
+            "p50": 83.34999999403954,
+            "p95": 103.51999999582767
+          },
+          "manual-optimized": {
+            "n": 6,
+            "p50": 26.089999988675117,
+            "p95": 29.84000000357628
+          }
+        },
+        "difference": {
+          "n": 6,
+          "p50": 1.885000005364418,
+          "p95": 14.489999994635582
+        }
+      }
+    },
+    {
+      "metric": "frame-ms",
+      "unit": "ms",
+      "direction": "lower-is-better",
+      "baseline": "pass-off",
+      "candidate": "manual-optimized",
+      "formal": {
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "frame-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "excludedCount": 6,
+        "exclusionReasons": [
+          {
+            "block": 0,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 0,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 1,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 2,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 3,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 4,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-off",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "pass-on",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          },
+          {
+            "block": 5,
+            "group": "manual-optimized",
+            "status": "excluded",
+            "reason": "pilot sample; not a registered formal measurement"
+          }
+        ],
+        "missingnessBias": "possible",
+        "groups": {
+          "pass-off": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "pass-on": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "manual-optimized": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "difference": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "pilotDescriptive": {
+        "forJudgment": false,
+        "reason": "pilot samples are excluded; descriptive statistics for planning only",
+        "planId": "bbe2a287ed91a659f9df165dabd272b5e248ad40f664f9484fa8c426175678f3",
+        "runId": "pilot-20261211",
+        "scope": {
+          "engine": "threejs",
+          "workload": "wrappers",
+          "stage": "display",
+          "cache": "cold",
+          "metric": "frame-ms",
+          "unit": "ms"
+        },
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "direction": "lower-is-better",
+        "attempts": 6,
+        "excludedBlocks": [],
+        "excludedCount": 0,
+        "exclusionReasons": [],
+        "missingnessBias": "not-assessed",
+        "groups": {
+          "pass-off": {
+            "n": 6,
+            "p50": 85.23499999940395,
+            "p95": 99.09000000357628
+          },
+          "pass-on": {
+            "n": 6,
+            "p50": 83.34999999403954,
+            "p95": 103.51999999582767
+          },
+          "manual-optimized": {
+            "n": 6,
+            "p50": 26.089999988675117,
+            "p95": 29.84000000357628
+          }
+        },
+        "difference": {
+          "n": 6,
+          "p50": 59.145000010728836,
+          "p95": 71.47000001370907
+        }
+      }
+    }
+  ]
+}
