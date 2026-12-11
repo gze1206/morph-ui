@@ -18,6 +18,9 @@ export function compareWrapperGroups(records) {
     replay: records.every(x => x.replayPass === true),
     // prepare-ms is only comparable when every group starts it at the same point.
     intervals: typeof baseline.prepareStart === 'string' && records.every(x => x.prepareStart === baseline.prepareStart),
+    logical: Array.isArray(baseline.logical?.initial) && baseline.logical.initial.length > 0 && Array.isArray(baseline.logical?.hidden) &&
+      baseline.logical.hidden.length === baseline.logical.initial.length && baseline.logical.hidden.every(x => x.visible === false) &&
+      records.every(x => JSON.stringify(x.logical) === JSON.stringify(baseline.logical)),
   };
   const unverified = [...new Set(records.flatMap(x => x.unverified ?? ['unspecified']))].sort();
   return {checks, unverified, status: Object.values(checks).every(Boolean) ? (unverified.length ? 'defer' : 'pass') : 'fail'};

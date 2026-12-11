@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {buildUil} from './builder.js';
 import {buildManualWrappers} from './benchmark-manual.js';
+import {logicalSnapshot} from './gh51-wrapper-logical.js';
 
 // One group per call. Cross-process scheduling and preregistration belong to the runner.
 export async function measureWrapperGroup(group) {
@@ -43,6 +44,7 @@ export async function measureWrapperGroup(group) {
     const digest = await crypto.subtle.digest('SHA-256', pixels);
     const frameSha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
     const hasPixels = pixels.some((value, index) => index % 4 === 3 && value !== 0);
+    const logical = {initial: logicalSnapshot(ui.root)};
     const events = [];
     const state = {open: true};
     let replayPass = true;
@@ -62,17 +64,18 @@ export async function measureWrapperGroup(group) {
         if (JSON.stringify(observed) !== JSON.stringify(step.expect.events)) replayPass = false;
       }
     }
+    logical.hidden = logicalSnapshot(ui.root);
     const visibleAfterHide = ui.getObjectByUilId?.(doc.root.id).visible ?? ui.root.visible;
     const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared};
     const belowTimerResolution = Object.fromEntries(Object.entries(metrics).map(([key, value]) =>
       [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
-      engine: 'threejs', workload: 'wrappers', stage: 'display', prepareStart: 'object-build', frameSha256, hasPixels, events, visibleAfterHide, replayPass,
-      unverified: ['logical-node-identity', 'sibling-order', 'geometry-and-clip', 'asset-fallback', 'focus'],
+      engine: 'threejs', workload: 'wrappers', stage: 'display', prepareStart: 'object-build', frameSha256, hasPixels, events, visibleAfterHide, replayPass, logical,
+      unverified: ['non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order', 'non-drawn-wrapper-geometry-and-clip', 'asset-fallback', 'focus'],
       metrics, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
       measurementReady: false,
-      notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture and replay are outside timings.'};
+      notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture, logical snapshots and replay are outside timings. Logical snapshots cover meshes tagged with a UIL ID and non-zero opacity; builder text labels and transparent wrappers are not in them.'};
   } finally {
     ui?.dispose();
     renderer.dispose();

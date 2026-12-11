@@ -9,13 +9,14 @@ const buttons = [
 export function buildManualWrappers() {
   const root = new THREE.Group();
   const geometry = new THREE.PlaneGeometry(1, 1);
-  for (const [order, {left, top, right, bottom, color, opacity}] of buttons.entries()) {
+  for (const [order, {left, top, right, bottom, color, opacity, name}] of buttons.entries()) {
     const material = new THREE.MeshBasicMaterial({color, opacity, transparent: true, depthTest: false,
       depthWrite: false, side: THREE.DoubleSide});
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set((left + right) / 2, (top + bottom) / 2, 0);
     mesh.scale.set(right - left, bottom - top, 1);
     mesh.renderOrder = order;
+    mesh.userData.uilId = `example/outer/inner/${name}`;
     root.add(mesh);
   }
   return {
