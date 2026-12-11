@@ -175,7 +175,14 @@ export async function runGh51ProbeBlock(groups, blockIndex, commands, options) {
   });
   async function run(spec) {
     return await new Promise(resolveResult => {
-      const child = spawn(spec.file, spec.args, {cwd: options.cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe']});
+      let child;
+      try {
+        child = spawn(spec.file, spec.args, {cwd: options.cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe']});
+      } catch (error) {
+        resolveResult({probe: true, group: spec.group, status: 'spawn-error', exitCode: null, signal: null,
+          errorCode: error.code ?? 'unknown', stdoutBase64: '', stderrBase64: ''});
+        return;
+      }
       const chunks = {stdout: [], stderr: []};
       const lengths = {stdout: 0, stderr: 0};
       let forced = null;
@@ -190,7 +197,7 @@ export async function runGh51ProbeBlock(groups, blockIndex, commands, options) {
       child.on('error', error => { errorCode = error.code ?? 'unknown'; if (!forced) forced = 'spawn-error'; });
       child.on('close', (exitCode, signal) => {
         clearTimeout(timer);
-        resolveResult({group: spec.group, status: forced ?? (exitCode === 0 ? 'ok' : 'exit-failed'), exitCode, signal,
+        resolveResult({probe: true, group: spec.group, status: forced ?? (exitCode === 0 ? 'ok' : 'exit-failed'), exitCode, signal,
           errorCode, stdoutBase64: Buffer.concat(chunks.stdout).toString('base64'), stderrBase64: Buffer.concat(chunks.stderr).toString('base64')});
       });
     });
