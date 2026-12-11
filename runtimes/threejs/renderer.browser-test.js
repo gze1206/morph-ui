@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {buildUil, mountUil} from './renderer.js';
 import {flatteningFixture} from './flattening.fixture.js';
+import {measureThreeWorkloads} from './gh51-threejs.js';
 
 function equal(actual, expected, message) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -713,6 +714,20 @@ async function flatteningMountedInput() {
   equal(await log(true), baseline, 'optimized click and focus log');
 }
 
+async function gh51Collector() {
+  const result = await measureThreeWorkloads();
+  equal(result.measurementReady, false, 'asset completion is not yet verified');
+  equal(result.records.map(record => record.workload),
+    ['inventory-24', 'inventory-100', 'hud-update', 'hud-update', 'replace-valid', 'replace-invalid'], 'workload sequence');
+  equal(result.records.slice(-2).map(record => record.accepted), [true, false], 'replacement outcomes');
+  equal(result.records[0].initialState.sortLabel, 'Name', 'inventory 24 replay state');
+  equal(result.records[1].initialState.sortLabel, 'Quantity', 'inventory 100 replay state');
+  for (const record of result.records.slice(0, -1)) {
+    if (!Number.isFinite(record.metrics['frame-ms']) || record.metrics.nodes < 1) throw new Error('missing frame or node observation');
+  }
+  equal(result.records.at(-1).missing['frame-ms'], 'not-applicable', 'invalid replacement has no frame');
+}
+
 const results = document.querySelector('#results');
 let failed = false;
 for (const [name, run] of [
@@ -727,6 +742,7 @@ for (const [name, run] of [
   ['GH-10 AC-3 preserves WebGL pixels and compares manual flattening', flatteningPixels],
   ['GH-31 AC-2 resolves common wrapper logical IDs in both modes', phase2WrapperIds],
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
+  ['GH-51 AC-2 records Three.js workload operations', gh51Collector],
 ]) {
   try {
     await run();
