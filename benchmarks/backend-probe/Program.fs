@@ -136,7 +136,7 @@ let compilerProbe () =
 
 // Raw in-process samples only; registration, process alternation and persistence
 // are supplied by the measurement runner, not by this collector.
-let compilerMeasure fixtureName warmupCount sampleCount =
+let compilerMeasure fixtureName warmupCount sampleCount (outputDir: string option) =
     let count, columns, fixturePath =
         match fixtureName with
         | "inventory-24" -> 24, 6, "tests/fixtures/inventory/24-6.json"
@@ -147,6 +147,14 @@ let compilerMeasure fixtureName warmupCount sampleCount =
     let popup = InventoryPanel.panel context Inventory.sortOptions
     let root = Morph.Core.UI.columnPanel 0. [popup] |> Morph.Core.UI.sizing (Morph.Core.Fixed context.Width) (Morph.Core.Fixed context.Height) |> Morph.Core.UI.justify Morph.Core.Center |> Morph.Core.UI.align Morph.Core.CrossCenter
     let expected = System.IO.File.ReadAllBytes(fixturePath)
+    let slash (path: string) = path.Replace(System.IO.Path.DirectorySeparatorChar, '/')
+    let sha256 (bytes: byte[]) = System.Security.Cryptography.SHA256.HashData(bytes) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
+    let dir =
+        outputDir |> Option.map (fun path ->
+            let full = System.IO.Path.GetFullPath(path)
+            if System.IO.Directory.Exists(full) || System.IO.File.Exists(full) then failwithf "Output directory must be new: %s" full
+            System.IO.Directory.CreateDirectory(full) |> ignore
+            full)
     let run index series =
         let intervals = ResizeArray<_>()
         let sample stage action =
@@ -162,22 +170,62 @@ let compilerMeasure fixtureName warmupCount sampleCount =
         let document = sample "lower" (fun () -> Morph.Core.SemanticIr.lowerToUilV1 semantic)
         let separate = sample "serialize" (fun () -> Morph.Core.Json.serialize document)
         let complete = sample "total" (fun () -> Morph.Core.UI.document "inventory" context.Width context.Height root |> Morph.Core.UI.json)
+        // The write stage encodes the complete output as UTF-8 and creates a new file; it does not flush to disk.
+        let file =
+            dir |> Option.map (fun dir ->
+                let path = System.IO.Path.Combine(dir, sprintf "%s-%s-%d.uil.json" fixtureName series (abs index))
+                sample "write" (fun () ->
+                    let encoded = System.Text.Encoding.UTF8.GetBytes(complete)
+                    use stream = new System.IO.FileStream(path, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write)
+                    stream.Write(encoded, 0, encoded.Length))
+                path)
         let bytes = System.Text.Encoding.UTF8.GetBytes(complete)
-        let hash = System.Security.Cryptography.SHA256.HashData(bytes) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
-        {| index = index; series = series; intervals = intervals.ToArray(); outputBytes = bytes.Length; outputSha256 = hash; matchesFixture = bytes = expected && separate = complete |}
-    for _ = 1 to warmupCount do run (-1) "warmup" |> ignore
+        let hash = sha256 bytes
+        let fileRecord =
+            file |> Option.map (fun path -> let written = System.IO.File.ReadAllBytes(path) in box {| path = slash path; bytes = written.Length; sha256 = sha256 written |}) |> Option.toObj
+        {| index = index; series = series; intervals = intervals.ToArray(); outputBytes = bytes.Length; outputSha256 = hash; file = fileRecord; matchesFixture = bytes = expected && separate = complete |}
+    for warmup = 1 to warmupCount do run (-warmup) "warmup" |> ignore
     let samples = Array.init sampleCount (fun index -> run index (if warmupCount = 0 && index = 0 then "cold" else "warm"))
+    // Deployment bundle: the written UIL file plus static style.image assets resolved like the runtimes (assetBase runtimes/).
+    let bundle =
+        dir |> Option.map (fun dir ->
+            let uil = System.IO.Path.Combine(dir, sprintf "%s-%s-0.uil.json" fixtureName samples[0].series)
+            let images = ResizeArray<string>()
+            let rec walk (node: System.Text.Json.Nodes.JsonNode) =
+                match node with
+                | null -> ()
+                | node ->
+                    match node["style"] with
+                    | null -> ()
+                    | style ->
+                        match style["image"] with
+                        | null -> ()
+                        | image -> let value = image.GetValue<string>() in if not (images.Contains value) then images.Add value
+                    match node["children"] with
+                    | null -> ()
+                    | children -> for child in children.AsArray() do walk child
+            walk (System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(uil))["root"])
+            let entry role (path: string) = let bytes = System.IO.File.ReadAllBytes(path) in {| role = role; path = slash path; bytes = bytes.Length; sha256 = sha256 bytes |}
+            let files =
+                [| yield entry "uil" uil
+                   for image in images -> entry "asset" (System.IO.Path.GetFullPath(System.IO.Path.Combine("runtimes", image))) |]
+            {| files = files; bytes = files |> Array.sumBy (fun f -> f.bytes); assetBase = "runtimes/"
+               excluded = "bind.image targets depend on host state and are not in the bundle; assets are copied as is without conversion" |})
     let core = typeof<Morph.Core.Node>.Assembly
     let configuration = (core.GetCustomAttributes(typeof<System.Reflection.AssemblyConfigurationAttribute>, false)[0] :?> System.Reflection.AssemblyConfigurationAttribute).Configuration
     let coreTargetFramework = (core.GetCustomAttributes(typeof<System.Runtime.Versioning.TargetFrameworkAttribute>, false)[0] :?> System.Runtime.Versioning.TargetFrameworkAttribute).FrameworkName
-    let result = {| fixture = fixtureName; warmupCount = warmupCount; configuration = configuration; coreTargetFramework = coreTargetFramework; runtimeVersion = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription; debuggerAttached = Debugger.IsAttached; stopwatchFrequency = Stopwatch.Frequency; samples = samples; matchesFixture = samples |> Array.forall (fun s -> s.matchesFixture); overlapping = true; externalProcessesIncluded = false; assetConversionIncluded = false; bundleBytes = Nullable<int>() |}
+    let result = {| fixture = fixtureName; warmupCount = warmupCount; configuration = configuration; coreTargetFramework = coreTargetFramework; runtimeVersion = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription; debuggerAttached = Debugger.IsAttached; stopwatchFrequency = Stopwatch.Frequency; samples = samples; matchesFixture = samples |> Array.forall (fun s -> s.matchesFixture); overlapping = true; externalProcessesIncluded = false; assetConversionIncluded = false
+                    intermediateFiles = "none: normalize, layout, lower and serialize keep their results in memory; only the write stage creates a file"
+                    bundle = (bundle |> Option.map box |> Option.toObj)
+                    bundleBytes = (match bundle with Some b -> Nullable<int>(b.bytes) | None -> Nullable<int>()) |}
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
     0
 
 [<EntryPoint>]
 let main args =
     if args = [| "--compiler-probe" |] then compilerProbe ()
-    elif args.Length = 4 && args[0] = "--compiler-measure" then compilerMeasure args[1] (Int32.Parse args[2]) (Int32.Parse args[3])
+    elif args.Length = 4 && args[0] = "--compiler-measure" then compilerMeasure args[1] (Int32.Parse args[2]) (Int32.Parse args[3]) None
+    elif args.Length = 6 && args[0] = "--compiler-measure" && args[4] = "--output-dir" then compilerMeasure args[1] (Int32.Parse args[2]) (Int32.Parse args[3]) (Some args[5])
     elif args = [| "--conformance" |] then conformance ()
     elif args = [| "--services-conformance" |] then serviceConformance ()
     elif args = [| "--engine-baseline" |] then engineBaseline ()
