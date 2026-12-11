@@ -2,7 +2,7 @@ import {lstat, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gh51BlockOrder, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
-import {runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
+import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 
 // This connector is deliberately pilot-only. Registration metadata is not proof of a GitHub record.
 export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output}) {
@@ -31,8 +31,10 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
     try { await lstat(path); throw new Error('Pilot output already exists'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  const processRecords = await runGh51PilotTreeBlock(plan.groups, blockIndex, plan.commands,
-    {cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576});
+  // ADR 0005: Windows groups run in a job; other platforms keep the process-group fallback.
+  const isolation = await gh51PilotIsolation();
+  const runBlock = isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock;
+  const processRecords = await runBlock(plan.groups, blockIndex, plan.commands, {cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576});
   const samples = [];
   for (const [position, processRecord] of processRecords.entries()) {
     let data, failure;
@@ -55,7 +57,7 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   }
   const blockValid = false; // Pilot samples cannot count toward the formal target.
   const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded');
-  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, runId, blockIndex, blockValid, processesComplete, processRecords}) + '\n', {flag: 'wx'});
+  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, runId, blockIndex, blockValid, processesComplete, isolation, processRecords}) + '\n', {flag: 'wx'});
   await writeGh51RawSamples(output, {planId: start.planId, runId}, samples);
-  return {pilot: true, blockValid, processesComplete, order, processOutput, processRecords, samples};
+  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, processRecords, samples};
 }
