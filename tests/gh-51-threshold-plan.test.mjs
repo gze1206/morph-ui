@@ -4,11 +4,13 @@ import * as benchmark from '../tools/phase2-benchmark.mjs';
 
 test('GH-51 AC-11: comparison thresholds require units, direction, denominator and noise method', () => {
   const primary = {workload: 'hud', metric: 'update-cpu-ms', unit: 'ms', direction: 'lower-is-better',
-    denominator: 'baseline', zeroDenominator: 'defer', thresholdUnit: '%', noise: {value: 1, unit: '%', method: 'pilot repeated baseline'}, minimumGain: 3};
+    denominator: 'baseline', zeroDenominator: 'defer', thresholdUnit: '%', noise: {value: 1, unit: '%', method: 'pilot repeated baseline'}, minimumGain: 3, maxRegression: 2};
   const guard = {metric: 'allocated-bytes', unit: 'bytes', direction: 'lower-is-better',
     denominator: 'none', thresholdUnit: 'bytes', noise: {value: 8, unit: 'bytes', method: 'counter resolution'}, maxRegression: 64, statistic: 'p95'};
   const comparison = {kind: 'pass', baseline: 'off', candidate: 'on', primary, guardrails: [guard]};
   assert.doesNotThrow(() => benchmark.verifyGh51Thresholds(comparison));
+  const {maxRegression, ...withoutRegression} = primary;
+  assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, primary: withoutRegression}), /regression/i);
   assert.doesNotThrow(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: 2, statistic: 'p50'}}));
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create'}), /regression/i);
   assert.throws(() => benchmark.verifyGh51Thresholds({...comparison, kind: 'contract', stage: 'create', primary: {...primary, maxRegression: -1, statistic: 'p50'}}), /regression/i);

@@ -6,7 +6,7 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   const groups = ['off', 'on'];
   const scope = {engine: 'memory', workload: 'hud', stage: 'state', cache: 'warm', metric: 'update-cpu-ms', unit: 'ms'};
   const primary = {workload: 'hud', metric: 'update-cpu-ms', unit: 'ms', direction: 'lower-is-better', denominator: 'none',
-    thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, minimumGain: 2};
+    thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, minimumGain: 2, maxRegression: 5};
   const guard = {metric: 'allocated-bytes', unit: 'bytes', direction: 'lower-is-better', denominator: 'none',
     thresholdUnit: 'bytes', noise: {value: 1, unit: 'bytes', method: 'pilot'}, maxRegression: 10, statistic: 'p95'};
   const plan = {planId: 'a'.repeat(64), groups, scope, validTarget: 2, requiredRuns: 2,
@@ -30,6 +30,8 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   assert.equal(accepted.decision, 'adopt');
   assert.equal(accepted.provisional, true);
   assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 9)]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 1000)]).decision, 'reject');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 15)]).decision, 'defer');
   assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 8)]).decision, 'defer');
   assert.equal(benchmark.gh51CandidateDecision({...plan, validTarget: 3}, [run('r1'), run('r2')]).decision, 'defer');
   assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 6, 120)]).decision, 'reject');
