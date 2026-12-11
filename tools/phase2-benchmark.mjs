@@ -24,7 +24,7 @@ export function percentiles(values) {
 // These helpers only produce a schedule and evaluate preclassified validity flags.
 export function gh51BlockOrder(groups, blockIndex) {
   if (!Array.isArray(groups) || ![2, 3].includes(groups.length) ||
-      groups.some(group => typeof group !== 'string' || !group.trim()) || new Set(groups).size !== groups.length) {
+      groups.some(group => typeof group !== 'string' || !group.trim() || group !== group.trim()) || new Set(groups).size !== groups.length) {
     throw new Error('Invalid groups');
   }
   if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) throw new Error('Invalid block index');
@@ -46,6 +46,12 @@ export function gh51BlockProgress(plan, validity) {
   }
   if (valid >= plan.validTarget) return 'complete';
   return validity.length >= plan.maxAttempts ? 'defer' : 'continue';
+}
+
+// The next index counts attempts, including invalid blocks, not valid samples.
+export function gh51NextBlockOrder(groups, plan, validity) {
+  if (gh51BlockProgress(plan, validity) !== 'continue') throw new Error('Cannot schedule after stop');
+  return gh51BlockOrder(groups, validity.length);
 }
 
 export function verifyEvidence(planBytes, freeze, run) {
