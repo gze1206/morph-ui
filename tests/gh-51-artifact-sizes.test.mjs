@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-1: artifact sizes count the same bytes whose hashes are checked', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gh51-sizes-'));
+  try {
+    const stage = Buffer.from('한글\n');
+    const bundle = Buffer.from([0, 1, 2, 255]);
+    writeFileSync(join(root, 'stage.json'), stage);
+    writeFileSync(join(root, 'bundle.bin'), bundle);
+    const entry = (path, kind, bytes) => ({path, kind, sha256: createHash('sha256').update(bytes).digest('hex')});
+    const manifest = [entry('stage.json', 'stage', stage), entry('bundle.bin', 'bundle', bundle)];
+    assert.deepEqual(await benchmark.gh51ArtifactSizes(root, manifest), [
+      {...manifest[0], bytes: stage.length}, {...manifest[1], bytes: bundle.length},
+    ]);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [{...manifest[0], kind: 'unknown'}]), /kind/i);
+    writeFileSync(join(root, 'stage.json'), 'different');
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, manifest), /hash mismatch/i);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
