@@ -66,6 +66,16 @@ test('ADR 0005: a missing executable is a spawn error', {skip: !windows}, async 
   assert.equal(result.treeCleanup, 'not-started');
 });
 
+// CI temp directories can be 8.3 short names (RUNNER~1); the path check must not expand or reject them.
+test('ADR 0005: an executable path given by its short name is accepted', {skip: !windows}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh51-long-directory-name-'));
+  const short = execFileSync('cmd', ['/d', '/c', `for %I in ("${dir}") do @echo %~sI`], {encoding: 'utf8', windowsVerbatimArguments: true}).trim();
+  if (!short.includes('~')) { t.skip('8.3 names are disabled on this volume'); return; }
+  const result = await runGh51Isolated(gh51JobRunnerPath, {file: join(short, 'none.exe'), args: []}, options);
+  assert.equal(result.status, 'spawn-error');
+  assert.equal(result.treeCleanup, 'not-started');
+});
+
 test('ADR 0005: closing the controller pipe terminates the job', {skip: !windows}, async () => {
   const run = startGh51Isolated(gh51JobRunnerPath, child('hang'), {...options, timeoutMs: 60000});
   const pids = await run.waitForProcesses(2);
