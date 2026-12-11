@@ -810,8 +810,8 @@ async function gh51ManualHudObservesScene() {
 async function gh51InventoryGroups() {
   const provenance = {sourceCommit: 'a'.repeat(40), sourceClean: true, artifactSha256: 'b'.repeat(64), fixtureSha256: 'c'.repeat(64), replaySha256: 'd'.repeat(64)};
   for (const [workload, frames, events, assets] of [
-    ['inventory-24', 2, 1, {expected: 2, loaded: 2, failed: 0, expectedFailed: 0}],
-    ['inventory-100', 1, 2, {expected: 2, loaded: 1, failed: 1, expectedFailed: 1}]]) {
+    ['inventory-24', 2, 1, {expected: 2, loaded: 2, failed: 0, expectedFailed: 0, failedPaths: [], expectedFailedPaths: []}],
+    ['inventory-100', 1, 2, {expected: 2, loaded: 1, failed: 1, expectedFailed: 1, failedPaths: ['/runtimes/uil-fixture-missing.png'], expectedFailedPaths: ['/runtimes/uil-fixture-missing.png']}]]) {
     const records = [];
     for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureInventoryGroup(group, workload), ...provenance});
     const comparison = compareInventoryGroups(records);

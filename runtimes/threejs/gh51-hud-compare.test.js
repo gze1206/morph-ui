@@ -49,14 +49,31 @@ test('GH-51 AC-3: inventory comparison accepts the same expected image failure i
   const {compareInventoryGroups} = await import('./gh51-hud-compare.js');
   const inventory = group => ({...record(group), workload: 'inventory-100', frames: [{step: 'first-display', sha256: 'a'.repeat(64), hasPixels: true}],
     events: [{point: [415, 292], observed: [{id: 'slot', event: 'inventory.select.0'}]}, {point: [415, 656], observed: []}],
-    assets: {expected: 2, loaded: 1, failed: 1, expectedFailed: 1}});
+    assets: {expected: 2, loaded: 1, failed: 1, expectedFailed: 1, failedPaths: ['/m.png'], expectedFailedPaths: ['/m.png']}});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(inventory);
   assert.equal(compareInventoryGroups(groups).checks.assets, true);
-  groups[2].assets = {expected: 2, loaded: 0, failed: 2, expectedFailed: 1};
+  groups[2].assets = {expected: 2, loaded: 0, failed: 2, expectedFailed: 1, failedPaths: ['/m.png', '/n.png'], expectedFailedPaths: ['/m.png']};
   assert.equal(compareInventoryGroups(groups).checks.assets, false);
   groups[2].assets = {expected: 2, loaded: 1, failed: 1, expectedFailed: 0};
   assert.equal(compareInventoryGroups(groups).checks.assets, false);
-  groups[2].assets = {expected: 2, loaded: 1, failed: 1, expectedFailed: 1};
+  groups[2].assets = {expected: 2, loaded: 1, failed: 1, expectedFailed: 1, failedPaths: ['/m.png'], expectedFailedPaths: ['/m.png']};
   groups[2].workload = 'inventory-24';
   assert.equal(compareInventoryGroups(groups).status, 'fail');
+});
+
+// Review round 1: an intended missing image that loads and another image that fails keep the same failure count.
+test('GH-51 AC-3: inventory comparison matches failed image paths, not only their count', async () => {
+  const {compareInventoryGroups} = await import('./gh51-hud-compare.js');
+  const missing = '/games/assets/icons/missing.png';
+  const inventory = group => ({...record(group), workload: 'inventory-100', frames: [{step: 'first-display', sha256: 'a'.repeat(64), hasPixels: true}],
+    events: [{point: [415, 292], observed: [{id: 'slot', event: 'inventory.select.0'}]}, {point: [415, 656], observed: []}],
+    assets: {expected: 2, loaded: 1, failed: 1, expectedFailed: 1, failedPaths: [missing], expectedFailedPaths: [missing]}});
+  const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(inventory);
+  assert.equal(compareInventoryGroups(groups).checks.assets, true);
+  groups[1].assets = {...groups[1].assets, failedPaths: ['/games/assets/ui/panel-frame-small.png']};
+  assert.equal(compareInventoryGroups(groups).checks.assets, false, 'a different image failed');
+  groups[1].assets = {...groups[1].assets, failedPaths: [missing], expectedFailedPaths: ['/games/assets/icons/other.png']};
+  assert.equal(compareInventoryGroups(groups).checks.assets, false, 'groups expect different failures');
+  groups[1].assets = {expected: 2, loaded: 1, failed: 1, expectedFailed: 1};
+  assert.equal(compareInventoryGroups(groups).checks.assets, false, 'failed paths are not recorded');
 });
