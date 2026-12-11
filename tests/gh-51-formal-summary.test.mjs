@@ -308,6 +308,17 @@ test('GH-51 AC-18: the formal summary CLI prints the run summaries and the decis
 // the decision applies the cap.
 const capped = () => [comparison('pass-on'), comparison('manual-optimized')];
 
+// GH-51 AC-13: the two warm pilots whose results set the warm-up policy (pilot-20261212w, pilot-20261212w60) were seen
+// before the rules; their values, including the iteration-60 values of the second, cannot be the formal plan's basis.
+test('GH-51 AC-13: a formal plan cannot cite the warm pilots seen before the warm-up policy', () => {
+  const cite = ref => plan({rationale: {pilot: [{ref, sha256: 'd'.repeat(64)}], warmup: 'test', p95: 'test'}});
+  assert.doesNotThrow(() => verifyGh51FormalPlan(cite('docs/benchmarks/gh-51/pilot-20261213w/warm-summary.json')));
+  for (const ref of ['docs/benchmarks/gh-51/pilot-20261212w/warm-summary.json', 'docs/benchmarks/gh-51/pilot-20261212w60/warm-summary.json',
+    'docs/benchmarks/gh-51/pilot-20261212w60/block-0.jsonl', 'docs/benchmarks/gh-51/pilot-2026-12-12-warm.json', 'docs/benchmarks/gh-51/pilot-2026-12-12-warm60.json']) {
+    assert.throws(() => verifyGh51FormalPlan(cite(ref)), /pilot/i, ref);
+  }
+});
+
 test('GH-51 AC-11: a formal plan states the side cost of every comparison', () => {
   assert.doesNotThrow(() => verifyGh51FormalPlan(plan({comparisons: capped()})));
   const without = ({sideCost: _, ...rest}) => rest;

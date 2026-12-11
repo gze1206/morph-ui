@@ -334,6 +334,8 @@ test('GH-51 AC-13: a policy warm-up count gives the candidate values at that ite
   }))}));
   const drifting = summarize(drift, {warmup: 30, rules: {...searchRules, warmupPolicy: 30}});
   assert.deepEqual([drifting.settle.converged, drifting.settle.gating, drifting.candidates.warmup, drifting.series.settled.iteration], [false, false, 30, 30]);
+  // The first settled iteration is found even when the tail drifts: the frame stays within 0.05 x 11 of the tail p50 from 12.
+  assert.equal(drifting.settle.firstSettled, 12);
   // A settled run reports the first settled iteration as a diagnostic beside the policy count.
   const settled = summarize(blocks(), {rules: policy});
   assert.deepEqual([settled.candidates.warmup, settled.settle.firstSettled, settled.settle.converged], [3, 1, true]);
