@@ -57,8 +57,14 @@ export async function measureThreeWorkloads() {
     if (!response.ok) throw new Error(`Fixture ${path}: HTTP ${response.status}`);
     return response.json();
   }
-  const [inventory24, inventory100, hud, replacement, replay] = await Promise.all([
-    read('/tests/fixtures/inventory/24-6.json'), read('/tests/fixtures/inventory/100-10.json'),
+  // Recorded first displays read their fixture inside prepare-ms; no-store keeps every read on the local server.
+  const firstDisplayPaths = {'inventory-24': '/tests/fixtures/inventory/24-6.json', 'inventory-100': '/tests/fixtures/inventory/100-10.json'};
+  async function readFirstDisplay(workload) {
+    const response = await fetch(firstDisplayPaths[workload], {cache: 'no-store'});
+    if (!response.ok) throw new Error(`Fixture ${workload}: HTTP ${response.status}`);
+    return response.text();
+  }
+  const [hud, replacement, replay] = await Promise.all([
     read('/tests/fixtures/uil-v1/hud.json'), read('/tests/fixtures/uil-v1/replacement.json'),
     read('/tests/fixtures/phase2/replay.json'),
   ]);
@@ -80,13 +86,13 @@ export async function measureThreeWorkloads() {
   if (!Number.isFinite(timerResolutionMs)) timerResolutionMs = null;
   const tracker = trackAssetLoads(THREE.TextureLoader.prototype, 10000);
   try {
-    const records = await collectThreeWorkloads({docs: {inventory24, inventory100, hud, ...replacement}, hudPatches,
+    const records = await collectThreeWorkloads({docs: {hud, ...replacement}, readFirstDisplay, hudPatches,
       initialStates: {inventory24: initialState('inventory-24-first-display'), inventory100: initialState('inventory-100-first-display')},
       replacementState, timerResolutionMs, makeHost: (initial, workload) => makeHost(initial, tracker, workload,
         workload === 'inventory-100' ? inventory100Missing : workload === 'replacement' ? [{id: 'missing', path: replacement.expected.missingArt}] : [])});
     return {measurementReady: false, crossOriginIsolated: globalThis.crossOriginIsolated, timerResolutionMs, records,
       rendererOptions: {antialias: true, alpha: true, preserveDrawingBuffer: false}, execution: 'same page, sequential',
       assetReadiness: 'loads settled; required asset and fallback correctness remain unverified',
-      notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup, input wiring and fixture fetch are excluded.'};
+      notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup and input wiring are excluded; inventory prepare-ms includes a no-store fixture read and JSON parse, HUD and replacement fixtures are read beforehand.'};
   } finally { tracker.restore(); }
 }

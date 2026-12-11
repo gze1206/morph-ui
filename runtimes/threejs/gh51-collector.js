@@ -1,23 +1,30 @@
-// The caller supplies already loaded fixture documents and a host implementation.
+// The caller supplies a reader for the recorded first displays, already loaded
+// HUD and replacement documents, and a host implementation.
 // This collects individual operations; it does not register a measurement plan.
-export async function collectThreeWorkloads({docs, initialStates = {}, timerResolutionMs, hudPatches, replacementState, makeHost, now = () => performance.now()}) {
+export async function collectThreeWorkloads({docs, readFirstDisplay, initialStates = {}, timerResolutionMs, hudPatches, replacementState, makeHost, now = () => performance.now()}) {
   const records = [];
   const elapsed = action => { const start = now(); const value = action(); return {value, ms: now() - start}; };
-  const first = async (host, doc) => {
+  const first = async (host, source) => {
     const start = now();
+    const loaded = typeof source === 'function';
+    const text = loaded ? await source() : null;
+    const read = now();
+    const doc = loaded ? JSON.parse(text) : source;
+    const parsed = now();
     host.prepare(doc);
     const waitStart = now();
     const assetSettlement = await host.waitForAssets();
     const prepared = now();
     const frame = elapsed(() => host.draw());
     const firstDraw = now() - start;
-    return {metrics: {'prepare-ms': prepared - start, 'asset-wait-ms': prepared - waitStart, 'first-draw-ms': firstDraw, 'frame-ms': frame.ms, ...host.counts()}, assetSettlement};
+    const input = loaded ? {'read-ms': read - start, 'parse-ms': parsed - read} : {};
+    return {metrics: {'prepare-ms': prepared - start, ...input, 'build-ms': waitStart - parsed, 'asset-wait-ms': prepared - waitStart, 'first-draw-ms': firstDraw, 'frame-ms': frame.ms, ...host.counts()}, assetSettlement};
   };
   const settle = async host => { const start = now(); const assetSettlement = await host.waitForAssets(); return {assetSettlement, waitMs: now() - start}; };
   const missing = {'allocated-bytes': 'browser allocation is not exposed by this collector', 'peak-memory-bytes': 'browser peak memory is not exposed by this collector'};
-  for (const [workload, doc, initial] of [['inventory-24', docs.inventory24, initialStates.inventory24], ['inventory-100', docs.inventory100, initialStates.inventory100]]) {
+  for (const [workload, initial] of [['inventory-24', initialStates.inventory24], ['inventory-100', initialStates.inventory100]]) {
     const host = makeHost(initial ?? {}, workload);
-    try { records.push({workload, initialState: initial ?? {}, ...await first(host, doc), missing: {...missing}}); }
+    try { records.push({workload, initialState: initial ?? {}, ...await first(host, () => readFirstDisplay(workload)), missing: {...missing}}); }
     finally { host.dispose(); }
   }
   {

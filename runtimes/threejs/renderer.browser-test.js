@@ -729,6 +729,11 @@ async function gh51Collector() {
     if (!Number.isFinite(record.metrics['frame-ms']) || record.metrics.nodes < 1) throw new Error('missing frame or node observation');
     equal(record.assetSettlement.pending, 0, `${record.workload} assets settled`);
   }
+  for (const record of result.records.slice(0, 2)) {
+    const m = record.metrics;
+    if (!['read-ms', 'parse-ms', 'build-ms', 'asset-wait-ms'].every(key => Number.isFinite(m[key]))) throw new Error(`${record.workload} missing input intervals`);
+    if (m['prepare-ms'] + 1e-6 < m['read-ms'] + m['parse-ms'] + m['build-ms'] + m['asset-wait-ms']) throw new Error(`${record.workload} prepare excludes input read`);
+  }
   const hud = result.records.filter(record => record.workload === 'hud-update');
   equal(hud.map(record => record.assetSettlement.failures), [0, 0], 'HUD failures exclude earlier workload');
   const inventory100 = result.records.find(record => record.workload === 'inventory-100');
