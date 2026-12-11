@@ -35,8 +35,9 @@ function plan(overrides = {}) {
 }
 
 // Writes a run directory as runGh51FormalRun leaves it. `attempts` lists, per series, each attempt's validity and the
-// frame-ms value per group (prepare-ms is 1 for every group).
-async function writeRun(dir, planBytes, runId, startTime, attempts, runExtra = {}) {
+// frame-ms value per group (prepare-ms is 1 for every group). Every attempt ends five minutes after the start.
+async function writeRun(dir, planBytes, runId, startTime, attempts, runExtra = {}, {ready = true} = {}) {
+  const endedAt = new Date(Date.parse(startTime) + 5 * 60000).toISOString();
   const planId = createHash('sha256').update(planBytes).digest('hex');
   await mkdir(dir, {recursive: true});
   await writeFile(join(dir, 'run.json'), JSON.stringify({runId, start: {planId, timestamp: startTime}, registration: {authenticated: true},
@@ -52,7 +53,8 @@ async function writeRun(dir, planBytes, runId, startTime, attempts, runExtra = {
       const output = join(dir, `${cache}-${attempt}.jsonl`);
       await writeGh51RawSamples(output, {planId, runId}, samples);
       await writeFile(output + '.processes.json', JSON.stringify({formal: true, series: cache, warmup: cache === 'cold' ? 0 : 2, attempt, order,
-        blockValid: valid, invalidReasons: valid ? [] : ['test'], validity: gh51FormalValidityRule, processRecords: [], publicCheck: {applied: true, findings: 0}}) + '\n');
+        blockValid: valid, invalidReasons: valid ? [] : ['test'], validity: gh51FormalValidityRule, processRecords: [], endedAt,
+        collectors: order.map(group => ({group, measurementReady: ready, unverified: []})), publicCheck: {applied: true, findings: 0}}) + '\n');
     }
   }
   return planId;
@@ -85,6 +87,7 @@ test('GH-51 AC-17: a formal run summary reports each series with the registered 
     assert.equal(summary.planId, planId);
     assert.equal(summary.runId, 'formal-1');
     assert.equal(summary.usable, true);
+    assert.equal(summary.end, '2026-01-01T00:05:00.000Z');
     assert.deepEqual(summary.series.map(x => [x.cache, x.status, x.attempts, x.valid]), [['cold', 'complete', 3, 2], ['warm', 'complete', 2, 2]]);
     assert.equal(summary.files.length, 10);
     assert.ok(summary.files.every(x => x.ref.startsWith('docs/benchmarks/gh-51/run-1/') && /^[0-9a-f]{64}$/.test(x.sha256)));
@@ -115,6 +118,19 @@ test('GH-51 AC-17: a formal run summary reports each series with the registered 
     const result = await summarizeGh51FormalRun({planBytes: bytes, runDir: unauthenticated, runRef: 'docs/benchmarks/gh-51/run-3'});
     assert.equal(result.usable, false);
     assert.match(result.problems.join(';'), /registration/);
+    // A stopped run, a collector that is not ready for measurement and a lock left behind keep the run out of a decision.
+    const stopped = join(root, 'run-4');
+    await writeRun(stopped, bytes, 'formal-4', '2026-01-01T00:00:00.000Z', {cold: [{valid: true, frame: good}, {valid: true, frame: good}]});
+    await writeFile(join(stopped, 'run.stopped.json'), JSON.stringify({reason: 'process cleanup not confirmed', series: 'cold', attempt: 1}) + '\n');
+    await writeFile(join(stopped, 'run.lock'), '{}\n');
+    const stoppedProblems = (await summarizeGh51FormalRun({planBytes: bytes, runDir: stopped, runRef: 'docs/benchmarks/gh-51/run-4'})).problems.join(';');
+    assert.match(stoppedProblems, /stopped: process cleanup not confirmed/);
+    assert.match(stoppedProblems, /lock/);
+    const unready = join(root, 'run-5');
+    await writeRun(unready, bytes, 'formal-5', '2026-01-01T00:00:00.000Z', {cold: [{valid: true, frame: good}, {valid: true, frame: good}]}, {}, {ready: false});
+    const unreadySummary = await summarizeGh51FormalRun({planBytes: bytes, runDir: unready, runRef: 'docs/benchmarks/gh-51/run-5'});
+    assert.equal(unreadySummary.usable, false);
+    assert.match(unreadySummary.problems.join(';'), /measurementReady/);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
@@ -135,11 +151,11 @@ test('GH-51 AC-18: formal decisions use independent runs, the run interval and t
     assert.deepEqual(decisions.decisions.map(x => [x.series, x.candidate, x.decision]),
       [['cold', 'pass-on', 'adopt'], ['cold', 'manual-optimized', 'adopt'], ['warm', 'pass-on', 'adopt'], ['warm', 'manual-optimized', 'adopt']]);
     assert.deepEqual(decisions.decisions[0].runs, ['formal-1', 'formal-2']);
-    // Run 3 started ten minutes after run 2 (the plan requires 30): only two runs are counted, run 3 is listed as excluded.
+    // Run 3 started five minutes after run 2 ended (the plan requires 30): only two runs are counted, run 3 is excluded.
     const spaced = decideGh51FormalCandidates({planBytes: bytes, summaries: [summaries[0], summaries[2]]});
     assert.ok(spaced.decisions.every(x => x.decision === 'adopt'));
     const crowded = decideGh51FormalCandidates({planBytes: bytes, summaries});
-    assert.deepEqual(crowded.excludedRuns, [{runId: 'formal-3', reason: 'started 10 minutes after formal-2; the plan requires 30'}]);
+    assert.deepEqual(crowded.excludedRuns, [{runId: 'formal-3', reason: 'started 5 minutes after formal-2 ended; the plan requires 30'}]);
     assert.ok(crowded.decisions.every(x => x.decision === 'adopt'));
     const onlyCrowded = decideGh51FormalCandidates({planBytes: bytes, summaries: [summaries[1], summaries[2]]});
     assert.ok(onlyCrowded.decisions.every(x => x.decision === 'defer' && x.reasons.includes('insufficient-evidence')));
