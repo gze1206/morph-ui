@@ -204,11 +204,56 @@ export function gh51CandidateDecision(plan, runs) {
   const scopeFields = ['engine', 'workload', 'stage', 'cache', 'metric', 'unit'];
   if (!plan.scope || scopeFields.some(field => typeof plan.scope[field] !== 'string' || !plan.scope[field].trim()) ||
       plan.scope.workload !== comparison.primary.workload || plan.scope.metric !== comparison.primary.metric || plan.scope.unit !== comparison.primary.unit) throw new Error('Invalid decision scope');
-  const result = (decision, reasons) => ({provisional: true, planId: plan.planId, decision, reasons});
+  const validTarget = target => target && ['tfm', 'hostRuntime'].every(field => typeof target[field] === 'string' && target[field].trim() && target[field] === target[field].trim()) &&
+    Object.keys(target).every(field => ['tfm', 'hostRuntime'].includes(field));
+  const targetKey = target => JSON.stringify([target.tfm, target.hostRuntime]);
+  if (!validTarget(plan.target) || !Array.isArray(plan.affectedTargets) || !plan.affectedTargets.length ||
+      plan.affectedTargets.some(target => !validTarget(target))) throw new Error('Invalid decision target');
+  const targetKeys = plan.affectedTargets.map(targetKey);
+  if (new Set(targetKeys).size !== targetKeys.length || !targetKeys.includes(targetKey(plan.target))) throw new Error('Invalid affected targets');
+  const evidence = [];
+  const evidenceRefs = new Set();
+  const evidenceHashes = new Map();
+  const seen = new Set();
+  for (const run of runs) {
+    const runId = run?.primary?.runId;
+    if (typeof runId !== 'string' || !runId.trim() || seen.has(runId)) throw new Error('Invalid or duplicate run');
+    seen.add(runId);
+    if (!validTarget(run.target) || run.target.tfm !== plan.target.tfm || run.target.hostRuntime !== plan.target.hostRuntime) throw new Error('Run target mismatch');
+    if (!Array.isArray(run.evidence) || !run.evidence.length) throw new Error('Missing run evidence');
+    const files = run.evidence.map(file => {
+      if (!file || typeof file.ref !== 'string' || !/^[0-9a-f]{64}$/.test(file.sha256 ?? '') ||
+          Object.keys(file).some(key => !['ref', 'sha256'].includes(key))) throw new Error('Invalid evidence');
+      let validRef = false;
+      let normalizedRef = file.ref;
+      if (file.ref.startsWith('https://')) {
+        try {
+          const url = new URL(file.ref);
+          validRef = url.protocol === 'https:' && !url.username && !url.password;
+          url.search = ''; url.hash = '';
+          normalizedRef = url.href;
+        } catch { /* invalid URL */ }
+      } else {
+        const parts = file.ref.split('/');
+        validRef = file.ref.startsWith('docs/benchmarks/gh-51/') && parts.every(part => part && part !== '.' && part !== '..' && /^[A-Za-z0-9._-]+$/.test(part)) && file.ref.endsWith('.jsonl');
+        if (process.platform === 'win32') normalizedRef = file.ref.toLowerCase();
+      }
+      if (!validRef || evidenceRefs.has(normalizedRef) || (evidenceHashes.has(file.sha256) && evidenceHashes.get(file.sha256) !== runId)) throw new Error('Invalid or duplicate evidence');
+      evidenceRefs.add(normalizedRef);
+      evidenceHashes.set(file.sha256, runId);
+      return {ref: file.ref, sha256: file.sha256};
+    });
+    evidence.push({runId, files});
+  }
+  const measuredTargets = runs.length ? [{tfm: plan.target.tfm, hostRuntime: plan.target.hostRuntime}] : [];
+  const unmeasuredTargets = plan.affectedTargets.filter(target => !measuredTargets.some(measured => targetKey(measured) === targetKey(target)))
+    .map(target => ({tfm: target.tfm, hostRuntime: target.hostRuntime, decision: 'not-adopted'}));
+  const result = (decision, reasons) => ({provisional: true, planId: plan.planId,
+    target: {tfm: plan.target.tfm, hostRuntime: plan.target.hostRuntime}, measuredTargets, unmeasuredTargets, evidence, decision,
+    reasons: unmeasuredTargets.length ? [...reasons, 'unmeasured-targets'] : reasons});
   if (comparison.kind === 'contract') return result('defer', ['contract-comparison-not-supported']);
   if ([comparison.primary, ...comparison.guardrails].some(item => item.denominator !== 'none')) return result('defer', ['relative-thresholds-not-supported']);
-  const seen = new Set();
-  let incomplete = runs.length < plan.requiredRuns;
+  let incomplete = runs.length < plan.requiredRuns || unmeasuredTargets.length > 0;
   let insufficientGain = false;
   let primaryRegression = false;
   let regression = false;
@@ -228,8 +273,6 @@ export function gh51CandidateDecision(plan, runs) {
   }
   for (const run of runs) {
     const runId = run?.primary?.runId;
-    if (typeof runId !== 'string' || !runId.trim() || seen.has(runId)) throw new Error('Invalid or duplicate run');
-    seen.add(runId);
     if (![true, false, null].includes(run.conformant)) throw new Error('Invalid conformance');
     if (run.conformant === false) conformanceFailure = true;
     if (run.conformant === null) incomplete = true;
