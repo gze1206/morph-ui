@@ -193,6 +193,63 @@ export function gh51PairedSummary(header, config, samples) {
     missingnessBias: excludedBlocks.length ? 'possible' : 'not-assessed', groups: summaries, difference};
 }
 
+// Applies thresholds to supplied summaries only. It does not authenticate evidence or approve a change.
+export function gh51CandidateDecision(plan, runs) {
+  if (!plan || !/^[0-9a-f]{64}$/.test(plan.planId ?? '') || !Number.isSafeInteger(plan.validTarget) || plan.validTarget < 1 ||
+      !Number.isSafeInteger(plan.requiredRuns) || plan.requiredRuns < 2 || !Array.isArray(runs) || runs.length > plan.requiredRuns) throw new Error('Invalid decision plan');
+  const comparison = plan.comparison;
+  verifyGh51Thresholds(comparison);
+  gh51BlockOrder(plan.groups, 0);
+  if (!plan.groups.includes(comparison.baseline) || !plan.groups.includes(comparison.candidate)) throw new Error('Invalid decision groups');
+  const scopeFields = ['engine', 'workload', 'stage', 'cache', 'metric', 'unit'];
+  if (!plan.scope || scopeFields.some(field => typeof plan.scope[field] !== 'string' || !plan.scope[field].trim()) ||
+      plan.scope.workload !== comparison.primary.workload || plan.scope.metric !== comparison.primary.metric || plan.scope.unit !== comparison.primary.unit) throw new Error('Invalid decision scope');
+  const result = (decision, reasons) => ({provisional: true, planId: plan.planId, decision, reasons});
+  if (comparison.kind === 'contract') return result('defer', ['contract-comparison-not-supported']);
+  if ([comparison.primary, ...comparison.guardrails].some(item => item.denominator !== 'none')) return result('defer', ['relative-thresholds-not-supported']);
+  const seen = new Set();
+  let incomplete = runs.length < plan.requiredRuns;
+  let insufficientGain = false;
+  let regression = false;
+  let conformanceFailure = false;
+  function checkSummary(summary, runId, metric, unit, direction) {
+    if (!summary || summary.planId !== plan.planId || summary.runId !== runId || summary.baseline !== comparison.baseline ||
+        summary.candidate !== comparison.candidate || summary.direction !== direction ||
+        scopeFields.some(field => summary.scope?.[field] !== (field === 'metric' ? metric : field === 'unit' ? unit : plan.scope[field])) ||
+        !summary.groups || Object.keys(summary.groups).length !== plan.groups.length || plan.groups.some(group => !Object.hasOwn(summary.groups, group))) throw new Error('Invalid summary scope');
+    const stats = [summary.difference, ...plan.groups.map(group => summary.groups[group])];
+    const n = summary.difference?.n;
+    if (!Number.isSafeInteger(n) || n < 0 || !Number.isSafeInteger(summary.attempts) || summary.attempts < n ||
+        !Array.isArray(summary.excludedBlocks) || summary.excludedBlocks.length !== summary.attempts - n ||
+        stats.some(stat => !stat || stat.n !== n || (n === 0 ? stat.p50 !== null || stat.p95 !== null :
+          !Number.isFinite(stat.p50) || !Number.isFinite(stat.p95) || stat.p50 > stat.p95))) throw new Error('Invalid summary statistics');
+    return n;
+  }
+  for (const run of runs) {
+    const runId = run?.primary?.runId;
+    if (typeof runId !== 'string' || !runId.trim() || seen.has(runId)) throw new Error('Invalid or duplicate run');
+    seen.add(runId);
+    if (![true, false, null].includes(run.conformant)) throw new Error('Invalid conformance');
+    if (run.conformant === false) conformanceFailure = true;
+    if (run.conformant === null) incomplete = true;
+    const n = checkSummary(run.primary, runId, comparison.primary.metric, comparison.primary.unit, comparison.primary.direction);
+    if (n < plan.validTarget) incomplete = true;
+    else if (!(run.primary.difference.p50 > comparison.primary.noise.value && run.primary.difference.p50 > comparison.primary.minimumGain)) insufficientGain = true;
+    if (!run.guards || Object.keys(run.guards).length !== comparison.guardrails.length) throw new Error('Invalid guard summaries');
+    for (const guard of comparison.guardrails) {
+      if (!Object.hasOwn(run.guards, guard.metric)) throw new Error('Missing guard summary');
+      const direction = guard.direction === 'lower-is-better' ? 'higher-is-better' : 'lower-is-better';
+      const summary = run.guards[guard.metric];
+      const guardN = checkSummary(summary, runId, guard.metric, guard.unit, direction);
+      if (guardN < plan.validTarget) incomplete = true;
+      else if (summary.difference[guard.statistic] > guard.maxRegression) regression = true;
+    }
+  }
+  if (conformanceFailure || regression) return result('reject', [conformanceFailure ? 'conformance-failed' : 'guardrail-exceeded']);
+  if (incomplete || insufficientGain) return result('defer', [incomplete ? 'insufficient-evidence' : 'gain-below-threshold']);
+  return result('adopt', ['thresholds-met']);
+}
+
 const gh51EnvironmentFields = [
   'os', 'cpu', 'gpu', 'driver', 'sdk', 'runtime', 'executionMode', 'tfm',
   'engine', 'browser', 'renderer', 'buildMode', 'resolution', 'dpr', 'font', 'vsync',
