@@ -20,7 +20,13 @@ import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh
 //   validTarget paired differences; robust SD is 1.4826 x the median absolute deviation of the pilot's differences.
 // - gainShare (policy): the minimum gain is at least this share of the baseline p50.
 // - guardShare (policy): a guardrail may regress by this share of the baseline p50 of that metric (or the noise boundary).
-// - warm-up: the first iteration from 1, before the tail, from which every group's p50 of every judged metric stays within
+// - warmupPolicy (policy): the warm-up count. The candidate values are those of this iteration (the settled series), and
+//   the plan must reach it. It was set to 60 on 2026-12-12 after two pilots (pilot-20261212w, 30 warm-ups, and
+//   pilot-20261212w60, 60 warm-ups) found no count by the search below: each time a different group and metric drifted
+//   over the limit, so the limit reads as narrower than the sampling noise of the tail halves. With warmupPolicy the
+//   search and the tail check below are diagnostics only (settle.firstSettled, settle.converged; settle.gating false).
+//   Rules without warmupPolicy (plans registered before) use the search as the count, gated by the tail.
+// - warm-up search: the first iteration from 1, before the tail, from which every group's p50 of every judged metric stays within
 //   max(floorMs, warmupShare x tail p50) of the tail p50; the tail is the last tailIterations iterations (iteration 0
 //   excluded). The tail must not drift: the p50 of its second half may differ from the p50 of its first half by at most
 //   max(trendFloorMs, trendShare x that tolerance). warmupShare and trendShare are policy values. trendFloorMs is two
@@ -33,7 +39,7 @@ import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh
 export const gh51WarmPilotRules = Object.freeze({
   primary: 'frame-ms',
   guards: Object.freeze([Object.freeze({metric: 'prepare-ms', statistic: 'p50'}), Object.freeze({metric: 'first-draw-ms', statistic: 'p95'})]),
-  validTarget: 30, floorMs: 0.01, gainShare: 0.05, guardShare: 0.10, warmupShare: 0.05, trendShare: 0.25, trendFloorMs: 0.01, tailIterations: 10,
+  validTarget: 30, floorMs: 0.01, gainShare: 0.05, guardShare: 0.10, warmupPolicy: 60, warmupShare: 0.05, trendShare: 0.25, trendFloorMs: 0.01, tailIterations: 10,
   sideCostCapMs: 16.7, maxAttemptsFloor: 48, attemptMargin: 1.25,
 });
 // The rules as they appear in a plan.
@@ -73,6 +79,10 @@ export function summarizeGh51WarmPilot({plan, blocks}) {
   const {groups, warmup, rules} = plan;
   if (!rules || typeof rules !== 'object') throw new Error('Warm pilot plan has no registered rules');
   if (!Number.isSafeInteger(warmup) || warmup < 1) throw new Error('Warm pilot plan has no warm-up count');
+  const policy = rules.warmupPolicy;
+  if (policy !== undefined && !(Number.isSafeInteger(policy) && policy >= 1 && policy <= warmup)) {
+    throw new Error(`Warm pilot plan does not reach its policy warm-up count ${policy}`);
+  }
   const attempts = plan.summary?.attempts;
   if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error('Warm pilot plan has no block count');
   if (!Array.isArray(blocks) || !blocks.length) throw new Error('Warm pilot has no block records');
@@ -116,11 +126,15 @@ export function summarizeGh51WarmPilot({plan, blocks}) {
     return [metric, {p50, tolerance, drift, limit, steady: drift <= limit}];
   }))]));
   const converged = groups.every(group => judged.every(metric => tail[group][metric].steady));
-  let warmupCandidate = null;
-  for (let from = 1; converged && from < tailStart && warmupCandidate === null; from++) {
+  // The first iteration before the tail from which every value stays near the tail p50, whether or not the tail drifts.
+  let firstSettled = null;
+  for (let from = 1; from < tailStart && firstSettled === null; from++) {
     if (groups.every(group => judged.every(metric => iterations[group][metric].slice(from)
-      .every(stat => Math.abs(stat.p50 - tail[group][metric].p50) <= tail[group][metric].tolerance)))) warmupCandidate = from;
+      .every(stat => Math.abs(stat.p50 - tail[group][metric].p50) <= tail[group][metric].tolerance)))) firstSettled = from;
   }
+  // A policy count is the candidate whatever the tail does; without one the search is the candidate, gated by the tail.
+  const gating = policy === undefined;
+  const warmupCandidate = gating ? (converged ? firstSettled : null) : policy;
 
   const noise = differences => ceil3(Math.max(rules.floorMs, 2 * 1.2533 * (robustSd(differences) ?? 0) / Math.sqrt(rules.validTarget)));
   const seriesAt = iteration => {
@@ -161,7 +175,7 @@ export function summarizeGh51WarmPilot({plan, blocks}) {
     return {iteration, comparisons, sideCost};
   };
   const series = {cold: seriesAt(0), warm: seriesAt(warmup), settled: warmupCandidate === null ? null : seriesAt(warmupCandidate)};
-  return {...head, iterations, settle: {tailStart, converged, tail}, series,
+  return {...head, iterations, settle: {tailStart, converged, tail, firstSettled, gating}, series,
     candidates: {warmup: warmupCandidate, validTarget: rules.validTarget, maxAttempts}};
 }
 

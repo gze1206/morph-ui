@@ -27,8 +27,11 @@ export function buildGh51PilotPlan({commit, node, browser, playwright, inputs, e
   if (!['cold', 'warm'].includes(cache)) throw new Error('Invalid pilot cache');
   if (cache === 'warm' && !(Number.isSafeInteger(warmup) && warmup >= 1 && warmup <= 1000)) throw new Error('A warm pilot needs a warm-up count from 1 to 1000');
   if (cache === 'cold' && warmup !== undefined) throw new Error('A cold pilot takes no warm-up count');
-  // GH-51 AC-13: the warm-up candidate comes from iterations before the tail, so a shorter warm-up could never give one.
+  // GH-51 AC-13: the tail diagnostics need iterations before the tail. Plans with the policy warm-up count (60) already
+  // meet this; the check stays for rules with a shorter policy.
   if (cache === 'warm' && warmup <= gh51WarmPilotRules.tailIterations) throw new Error(`A warm pilot needs more warm-ups than the ${gh51WarmPilotRules.tailIterations}-iteration tail`);
+  // GH-51 AC-13: the candidate values are those of the policy warm-up count, so the pilot must reach it.
+  if (cache === 'warm' && warmup < gh51WarmPilotRules.warmupPolicy) throw new Error(`A warm pilot needs at least the policy ${gh51WarmPilotRules.warmupPolicy} warm-ups`);
   const groups = ['pass-off', 'pass-on', 'manual-optimized'];
   const environment = Object.fromEntries(environmentFields.map(field => [field, {status: 'unobserved', reason: 'not collected by the pilot plan generator'}]));
   for (const field of ['os', 'cpu', 'runtime']) environment[field] = {status: 'observed', value: host[field]};
