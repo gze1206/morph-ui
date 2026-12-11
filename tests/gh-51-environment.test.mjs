@@ -8,15 +8,24 @@ test('GH-51 AC-12: environment record requires explicit observations or reasons'
     'frameLimit', 'backgroundLoad', 'processCache', 'engineCache', 'osFileCache',
     'tieredCompilation', 'tieredPgo', 'readyToRun', 'gcMode', 'concurrentGc',
     'powerPlan', 'cpuClock', 'turbo', 'processPriority', 'affinity', 'unityBackend',
-    'profiler', 'debugger', 'counterScope'];
+    'profiler', 'debugger', 'counterScope', 'tools'];
   const record = Object.fromEntries(names.map(name => [name, {status: 'observed', value: 'recorded'}]));
   record.gpu = {status: 'unobserved', reason: 'not available'};
   record.unityBackend = {status: 'not-applicable', reason: 'non-Unity host'};
+  record.profiler = {status: 'observed', value: 'not-attached'};
+  record.debugger = {status: 'observed', value: 'not-attached'};
   assert.deepEqual(benchmark.gh51EnvironmentGaps(record), ['gpu']);
-  const missing = {...record};
-  delete missing.runtime;
-  assert.throws(() => benchmark.gh51EnvironmentGaps(missing), /runtime/i);
+  for (const name of names) {
+    const missing = {...record};
+    delete missing[name];
+    assert.throws(() => benchmark.gh51EnvironmentGaps(missing), new RegExp(name, 'i'));
+  }
   assert.throws(() => benchmark.gh51EnvironmentGaps({...record, gpu: {status: 'unobserved', reason: ' '}}), /gpu/i);
   assert.throws(() => benchmark.gh51EnvironmentGaps({...record, cpu: {status: 'observed', value: ''}}), /cpu/i);
   assert.throws(() => benchmark.gh51EnvironmentGaps({...record, sdk: {status: 'unknown'}}), /sdk/i);
+  assert.throws(() => benchmark.gh51EnvironmentGaps({...record, profiler: {status: 'unobserved', reason: 'unknown'}}), /profiler/i);
+  assert.throws(() => benchmark.gh51EnvironmentGaps({...record, profiler: {status: 'observed', value: 'attached'}}), /profiler/i);
+  assert.throws(() => benchmark.gh51EnvironmentGaps({...record, debugger: {status: 'not-applicable', reason: 'unknown'}}), /debugger/i);
+  assert.throws(() => benchmark.gh51EnvironmentGaps({...record, gpu: {status: 'unobserved', reason: 'missing', value: 'GPU'}}), /gpu/i);
+  assert.throws(() => benchmark.gh51EnvironmentGaps({...record, cpu: {status: 'observed', value: 'CPU', reason: 'other'}}), /cpu/i);
 });
