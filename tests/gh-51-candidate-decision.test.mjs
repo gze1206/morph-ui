@@ -49,8 +49,13 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   assert.deepEqual(multiple.reasons, ['conformance-failed', 'primary-regression', 'guardrail-exceeded']);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), run('r1')]), /run/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), target: {...target, tfm: 'netstandard2.1'}}]), /target/i);
+  assert.throws(() => benchmark.gh51CandidateDecision({...plan, target: undefined}, [run('r1')]), /target/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: []}]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: [{ref: '../other', sha256: 'c'.repeat(64)}]}]), /evidence/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), evidence: run('r1').evidence}]), /evidence/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [{...run('r1'), evidence: [{ref: 'https://user:pass@example.com/raw', sha256: 'c'.repeat(64)}]}]), /evidence/i);
+  const split = {...run('r1'), evidence: [...run('r1').evidence, {ref: 'https://example.com/immutable/raw-2', sha256: 'd'.repeat(64)}]};
+  assert.equal(benchmark.gh51CandidateDecision(plan, [split, run('r2')]).evidence[0].files.length, 2);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), {...run('r2'), guards: {}}]), /guard/i);
   const relative = {...primary, denominator: 'baseline', zeroDenominator: 'defer', thresholdUnit: '%', noise: {...primary.noise, unit: '%'}};
   assert.deepEqual(benchmark.gh51CandidateDecision({...plan, comparison: {...plan.comparison, primary: relative}}, [run('r1'), run('r2')]).reasons, ['relative-thresholds-not-supported']);
