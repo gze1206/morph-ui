@@ -315,16 +315,16 @@ test('GH-51 AC-3: the formal summary reports the candidate side cost of valid at
   const root = await mkdtemp(join(tmpdir(), 'gh51-formal-side-'));
   try {
     const bytes = Buffer.from(JSON.stringify(plan({comparisons: capped()})));
-    // Cold: attempt 1 is invalid and its value is not used; attempt 2 reports a negative read, which is not a value.
+    // Cold: attempt 1 is invalid and its value is not used. Warm: attempt 0 reports a negative read, which is not a value.
     const run = await writeRun(root, 'run-1', {bytes, runId: 'formal-1', start: '2026-01-01T01:00:00.000Z',
-      attempts: {cold: [{frame: good, read: {'pass-on': 3}}, {frame: good, valid: false, read: {'pass-on': 50}}, {frame: good, read: {'pass-on': -5}},
-        {frame: good, read: {'pass-on': 5}}], warm: [{frame: good}, {frame: good}]}});
+      attempts: {cold: [{frame: good, read: {'pass-on': 3}}, {frame: good, valid: false, read: {'pass-on': 50}}, {frame: good, read: {'pass-on': 5}}],
+        warm: [{frame: good, read: {'pass-on': -5}}, {frame: good}]}});
     const summary = await summarize(bytes, run);
     const cold = summary.comparisons.find(x => x.series === 'cold' && x.candidate === 'pass-on');
     // read-ms + parse-ms (1): 4 and 6.
     assert.deepEqual(cold.sideCost, {runId: 'formal-1', group: 'pass-on', metric: 'read-parse-ms', unit: 'ms', stats: {n: 2, p50: 4, p95: 6}});
     const warm = summary.comparisons.find(x => x.series === 'warm' && x.candidate === 'pass-on');
-    assert.deepEqual(warm.sideCost.stats, {n: 2, p50: 2, p95: 2});
+    assert.deepEqual(warm.sideCost.stats, {n: 1, p50: 2, p95: 2});
     // A comparison without a cap carries no side cost.
     assert.equal(Object.hasOwn(summary.comparisons.find(x => x.candidate === 'manual-optimized'), 'sideCost'), false);
   } finally { await rm(root, {recursive: true, force: true}); }
@@ -335,19 +335,26 @@ test('GH-51 AC-18: formal decisions reject a candidate over its side-cost cap an
   try {
     const bytes = Buffer.from(JSON.stringify(plan({comparisons: capped()})));
     let made = 0;
-    const decide = async (coldRead, warmRead) => {
+    const write = async (coldRead, warmRead) => {
       const summaries = [];
       for (const [index, start] of ['2026-01-01T01:00:00.000Z', '2026-01-01T02:00:00.000Z'].entries()) {
         const attempts = {cold: [{frame: good, read: coldRead}, {frame: good, read: coldRead}], warm: [{frame: good, read: warmRead}, {frame: good, read: warmRead}]};
         summaries.push(await summarize(bytes, await writeRun(root, `run-${made++}`, {bytes, runId: `formal-${index + 1}`, start, attempts})));
       }
-      return Object.fromEntries(decideGh51FormalCandidates({planBytes: bytes, summaries}).decisions.map(x => [`${x.series} ${x.candidate}`, [x.decision, x.reasons]]));
+      return summaries;
     };
-    const within = await decide({'pass-on': 15.7}, {'pass-on': 1});
-    assert.deepEqual(within['cold pass-on'], ['adopt', ['thresholds-met']]);
-    const over = await decide({'pass-on': 20}, {'pass-on': -5});
+    const decide = summaries => Object.fromEntries(decideGh51FormalCandidates({planBytes: bytes, summaries}).decisions
+      .map(x => [`${x.series} ${x.candidate}`, [x.decision, x.reasons]]));
+    // read-ms + parse-ms: 16.7 is at the cap, 21 is over it.
+    const within = await write({'pass-on': 15.7}, {'pass-on': 1});
+    assert.deepEqual(decide(within)['cold pass-on'], ['adopt', ['thresholds-met']]);
+    const over = decide(await write({'pass-on': 20}, {'pass-on': 1}));
     assert.deepEqual(over['cold pass-on'], ['reject', ['side-cost-exceeded']]);
-    assert.deepEqual(over['warm pass-on'], ['defer', ['side-cost-unmeasured']]);
+    assert.deepEqual(over['warm pass-on'], ['adopt', ['thresholds-met']]);
     assert.deepEqual(over['cold manual-optimized'], ['adopt', ['thresholds-met']]);
+    // A ready MorphUI collector always reports its input cost, so a summary without the side cost is one made without it:
+    // the decision defers.
+    const without = within.map(summary => ({...summary, comparisons: summary.comparisons.map(({sideCost: _, ...row}) => row)}));
+    assert.deepEqual(decide(without)['warm pass-on'], ['defer', ['side-cost-unmeasured']]);
   } finally { await rm(root, {recursive: true, force: true}); }
 });

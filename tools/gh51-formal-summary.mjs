@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {lstat, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {classifyGh51FormalAttempt, gh51FormalValidityRule, verifyGh51FormalPlan} from './gh51-formal.mjs';
+import {classifyGh51FormalAttempt, gh51FormalValidityRule, gh51SideCostMetric, verifyGh51FormalPlan} from './gh51-formal.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
-import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, readGh51RawSamples} from './phase2-benchmark.mjs';
+import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, percentiles, readGh51RawSamples} from './phase2-benchmark.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const exists = async path => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
@@ -13,6 +13,16 @@ const canonical = value => JSON.stringify(value, (key, item) => item && typeof i
   Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
 const validRef = ref => typeof ref === 'string' && ref.startsWith('docs/benchmarks/gh-51/') &&
   ref.split('/').every(part => part && part !== '.' && part !== '..' && /^[A-Za-z0-9._-]+$/.test(part));
+
+// GH-51 AC-3: a group's read-ms + parse-ms in one attempt's process records, or null when the collector did not report
+// both as finite non-negative numbers.
+function sideCostValue(evidence, group) {
+  const record = evidence.processRecords?.find(item => item?.group === group);
+  let metrics;
+  try { metrics = JSON.parse(Buffer.from(record.stdoutBase64, 'base64').toString('utf8')).metrics; } catch { return null; }
+  const [read, parse] = [metrics?.['read-ms'], metrics?.['parse-ms']];
+  return [read, parse].every(value => Number.isFinite(value) && value >= 0) ? read + parse : null;
+}
 
 function readPlan(planBytes) {
   if (!(planBytes instanceof Uint8Array)) throw new TypeError('Plan must be exact bytes');
@@ -115,6 +125,7 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
   for (const series of plan.series) {
     const validity = [];
     const samples = [];
+    const sideValues = Object.fromEntries(plan.groups.map(group => [group, []]));
     for (let attempt = 0; ; attempt++) {
       const name = `${series.cache}-${attempt}`;
       const output = join(runDir, name + '.jsonl'), processes = output + '.processes.json';
@@ -138,6 +149,9 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
       }
       validity.push(evidence.blockValid);
       samples.push(...raw.samples);
+      if (evidence.blockValid) {
+        for (const group of plan.groups) { const side = sideCostValue(evidence, group); if (side !== null) sideValues[group].push(side); }
+      }
       files.push({ref: `${runRef}/${name}.jsonl`, sha256: sha256(rawBytes)}, {ref: `${runRef}/${name}.jsonl.processes.json`, sha256: sha256(evidenceBytes)});
     }
     let status = 'not-started';
@@ -153,7 +167,10 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
     for (const comparison of plan.comparisons) {
       comparisons.push({series: series.cache, baseline: comparison.baseline, candidate: comparison.candidate, criteria: comparison,
         primary: summary(comparison.primary, comparison.primary.direction, comparison),
-        guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)]))});
+        guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)])),
+        // GH-51 AC-3: the registered side cost of the candidate over the valid attempts that report it.
+        ...(comparison.sideCost ? {sideCost: {runId, group: comparison.sideCost.group, metric: gh51SideCostMetric, unit: 'ms',
+          stats: percentiles(sideValues[comparison.sideCost.group])}} : {})});
     }
   }
   for (const [key, names] of notReady) problems.push(`valid attempts not ready for measurement: ${key} in ${names.join(', ')}`);
@@ -202,7 +219,8 @@ export function decideGh51FormalCandidates({planBytes, summaries}) {
         const row = summary.comparisons?.find(item => item.series === series.cache && item.baseline === comparison.baseline && item.candidate === comparison.candidate);
         if (!row) throw new Error(`Run ${summary.runId} has no summary for ${series.cache} ${comparison.candidate}`);
         const evidence = (summary.files ?? []).filter(file => new RegExp(`/${series.cache}-\\d+\\.jsonl$`).test(file.ref)).map(({ref, sha256: hash}) => ({ref, sha256: hash}));
-        return {conformant, target: plan.decision.target, evidence, primary: row.primary, guards: row.guards};
+        return {conformant, target: plan.decision.target, evidence, primary: row.primary, guards: row.guards,
+          ...(comparison.sideCost ? {sideCost: row.sideCost ?? null} : {})};
       });
       const result = gh51CandidateDecision({planId, validTarget: series.validTarget, requiredRuns: plan.runs.count, comparison, groups: plan.groups,
         scope: {...plan.target, cache: series.cache, metric: comparison.primary.metric, unit: comparison.primary.unit},

@@ -21,6 +21,9 @@ import {compareWrapperGroups} from '../runtimes/threejs/gh51-wrapper-compare.js'
 // - every registered metric is a finite, non-negative number;
 // - after the groups, the isolation record and (with a fixed section) the source, inputs and external files are unchanged.
 export const gh51FormalValidityRule = 'gh51-formal-v1';
+// GH-51 AC-3: read-ms + parse-ms of a collector output, the MorphUI groups' input read and parse. The manual group has no
+// input and reports neither.
+export const gh51SideCostMetric = 'read-parse-ms';
 
 const expectedGroups = ['pass-off', 'pass-on', 'manual-optimized'];
 const runnerPath = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
@@ -72,6 +75,9 @@ export function verifyGh51FormalPlan(plan) {
       const metric = metrics.get(item.metric);
       if (!metric || metric.unit !== item.unit || metric.direction !== item.direction) throw new Error(`Formal comparison metric is not registered: ${item.metric}`);
     }
+    // GH-51 AC-3: the one side cost the summary can report is a MorphUI candidate's input read and parse.
+    if (comparison.sideCost && (comparison.sideCost.metric !== gh51SideCostMetric || comparison.sideCost.unit !== 'ms' ||
+        comparison.sideCost.group === 'manual-optimized')) throw new Error('Invalid formal side cost cap');
   }
   // GH-51 AC-13: the pilot evidence the warm-ups and the p95 sample size were chosen from, and the reasoning for each.
   const rationale = plan.rationale;

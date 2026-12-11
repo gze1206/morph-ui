@@ -265,6 +265,7 @@ CLI의 마지막 인자로 이번 호출에서 시작할 시도 수를 정하면
   - 간격이 `runs.minIntervalMinutes`보다 짧은 실행
 - `decision.series`의 계열마다, 등록된 비교마다 `gh51CandidateDecision`으로 판정한다. 적합성은 계획에 등록된 상태를 쓴다(`passed` → 통과, `failed` → 거부, `unverified` → 보류).
 - 센 실행이 `runs.count`보다 적거나(빠진 실행 포함), 유효 시도가 `validTarget`보다 적으면 보류(`insufficient-evidence`)다.
+- 비교에 부수 비용 상한(`sideCost`)을 등록할 수 있다. 정식 계획에서 지표는 `read-parse-ms`(단위 ms)만, 군은 MorphUI 후보(`pass-on` 등 수작업 군이 아닌 군)만 받는다. 실행 요약은 계열마다 유효 시도에서 후보 군 수집기 출력의 `read-ms + parse-ms`(둘 다 유한한 0 이상일 때)를 모아 비교 행의 `sideCost`에 n·p50·p95로 남긴다. 판정은 이 값을 상한과 대조한다(초과는 `side-cost-exceeded`로 거부, 요약이 없거나 n이 목표에 못 미치면 `side-cost-unmeasured`로 보류). 준비된 래퍼 시도에서는 MorphUI 수집기가 이 두 값을 반드시 내므로(`inputCost` 검사), 등록된 유효성 규칙(`gh51-formal-v1`)과 원시 표본 형식은 바꾸지 않는다.
 - 적합성 근거 파일(`conformance.evidence`)은 계획 검사에서 경로와 해시 형식만 본다. 판정은 그 파일을 읽거나 해시를 확인하지 않는다.
 - 결과의 `files`에 센 실행마다 모든 파일(`run.json`, 시도 파일, 증거)과 해시를 남긴다.
 
