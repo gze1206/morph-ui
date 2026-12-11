@@ -30,7 +30,7 @@ const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 // GH-51 AC-11 AC-13 AC-15: what a formal plan must register before it runs.
 export function verifyGh51FormalPlan(plan) {
   if (!isObject(plan) || plan.kind !== 'formal') throw new Error('Invalid formal plan kind');
-  if (!onlyKeys(plan, ['kind', 'target', 'groups', 'commands', 'metrics', 'timeoutMs', 'series', 'validity', 'runs', 'comparisons', 'rationale', 'fixed'])) throw new Error('Invalid formal plan fields');
+  if (!onlyKeys(plan, ['kind', 'target', 'groups', 'commands', 'metrics', 'timeoutMs', 'series', 'validity', 'runs', 'comparisons', 'rationale', 'decision', 'conformance', 'fixed'])) throw new Error('Invalid formal plan fields');
   if (!onlyKeys(plan.target, ['engine', 'workload', 'stage']) || plan.target.engine !== 'threejs' ||
       !['wrappers', 'hud', 'inventory-24', 'inventory-100'].includes(plan.target.workload) || plan.target.stage !== 'display') throw new Error('Invalid formal target');
   if (!Array.isArray(plan.groups) || plan.groups.length !== 3 || expectedGroups.some(group => !plan.groups.includes(group))) throw new Error('Invalid formal groups');
@@ -74,6 +74,21 @@ export function verifyGh51FormalPlan(plan) {
   if (!onlyKeys(rationale, ['pilot', 'warmup', 'p95']) || !Array.isArray(rationale.pilot) || !rationale.pilot.length ||
       rationale.pilot.some(item => !onlyKeys(item, ['ref', 'sha256']) || !nonempty(item.ref) || !/^[0-9a-f]{64}$/.test(item.sha256 ?? '')) ||
       !nonempty(rationale.warmup) || !nonempty(rationale.p95)) throw new Error('Invalid formal rationale');
+  // GH-51 AC-18: the decision names the TFM and host runtime the runs measure, every target the change affects, and the
+  // series that are judged (each separately).
+  const decisionTarget = value => onlyKeys(value, ['tfm', 'hostRuntime']) &&
+    ['tfm', 'hostRuntime'].every(field => typeof value[field] === 'string' && value[field].trim() && value[field] === value[field].trim());
+  const decision = plan.decision;
+  if (!onlyKeys(decision, ['target', 'affectedTargets', 'series']) || !decisionTarget(decision.target) || !Array.isArray(decision.affectedTargets) ||
+      !decision.affectedTargets.length || decision.affectedTargets.some(value => !decisionTarget(value)) ||
+      !decision.affectedTargets.some(value => value.tfm === decision.target.tfm && value.hostRuntime === decision.target.hostRuntime) ||
+      !Array.isArray(decision.series) || !decision.series.length || new Set(decision.series).size !== decision.series.length ||
+      decision.series.some(cache => !plan.series.some(series => series.cache === cache))) throw new Error('Invalid formal decision');
+  // Conformance is checked before the run and registered: passed (with its evidence), failed or unverified.
+  const conformance = plan.conformance;
+  if (!onlyKeys(conformance, ['status', 'evidence']) || !['passed', 'failed', 'unverified'].includes(conformance.status) || !Array.isArray(conformance.evidence) ||
+      (conformance.status === 'passed' && !conformance.evidence.length) || conformance.evidence.some(item => !onlyKeys(item, ['ref', 'sha256']) ||
+        typeof item.ref !== 'string' || !item.ref.trim() || !/^[0-9a-f]{64}$/.test(item.sha256 ?? ''))) throw new Error('Invalid formal conformance');
   return plan;
 }
 
