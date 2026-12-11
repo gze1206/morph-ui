@@ -30,5 +30,15 @@ test('GH-51 AC-16 AC-17: read one hash-bound raw file and reject mismatched evid
     const noNewline = bytes.subarray(0, -1);
     writeFileSync(join(root, 'incomplete.jsonl'), noNewline);
     await assert.rejects(benchmark.readGh51RawSamples(join(root, 'incomplete.jsonl'), {...header, sha256: createHash('sha256').update(noNewline).digest('hex')}), /json/i);
+    for (const [name, data] of [
+      ['duplicate', Buffer.from(bytes.toString('utf8').replace('"value":1', '"value":99,"value":1'))],
+      ['crlf', Buffer.from(bytes.toString('utf8').replaceAll('\n', '\r\n'))],
+      ['bom', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes])],
+    ]) {
+      const changed = join(root, name + '.jsonl');
+      writeFileSync(changed, data);
+      await assert.rejects(benchmark.readGh51RawSamples(changed, {...header, sha256: createHash('sha256').update(data).digest('hex')}), /canonical/i);
+    }
+    await assert.rejects(benchmark.readGh51RawSamples(path, {...header, planId: 'b'.repeat(64), sha256}), /header/i);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
