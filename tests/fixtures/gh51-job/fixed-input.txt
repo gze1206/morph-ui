@@ -1,0 +1,1 @@
+GH-51 fixed plan input fixture.
