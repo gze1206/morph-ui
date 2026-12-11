@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {buildUil} from './builder.js';
 import {buildManualWrappers} from './benchmark-manual.js';
-import {logicalSnapshot} from './gh51-wrapper-logical.js';
+import {assetReferences, logicalSnapshot, wrapperSnapshot} from './gh51-wrapper-logical.js';
 
 // One group per call. Cross-process scheduling and preregistration belong to the runner.
 export async function measureWrapperGroup(group) {
@@ -54,6 +54,8 @@ export async function measureWrapperGroup(group) {
     const frameSha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
     const hasPixels = pixels.some((value, index) => index % 4 === 3 && value !== 0);
     const logical = {initial: logicalSnapshot(ui.root)};
+    // Lookup materializes folded wrappers, so it runs after the frame is captured and outside every timing.
+    const wrappersInitial = wrapperSnapshot(ui, doc);
     const events = [];
     const state = {open: true};
     let replayPass = true;
@@ -74,23 +76,32 @@ export async function measureWrapperGroup(group) {
       }
     }
     logical.hidden = logicalSnapshot(ui.root);
+    logical.wrappers = wrappersInitial && {initial: wrappersInitial, hidden: wrapperSnapshot(ui, doc)};
+    // The runner's focus probe places this canvas between two host controls; without the probe there is no slot.
+    document.getElementById('gh51-canvas-slot')?.replaceChildren(renderer.domElement);
     const visibleAfterHide = ui.getObjectByUilId?.(doc.root.id).visible ?? ui.root.visible;
     const manual = group === 'manual-optimized';
     const input = manual ? {} : {'read-ms': received - readStart, 'parse-ms': parsed - received};
     // Not applicable, not missing: the manual path has no UIL input. The collector process still reads the fixture for
     // the viewport and root ID before the timed interval, but the manual path does not consume it.
     const reason = 'manual path has no UIL input; MorphUI input read and parse are reported separately';
-    const notApplicable = manual ? {'read-ms': reason, 'parse-ms': reason} : {};
+    const references = assetReferences(doc);
+    const notApplicable = {...(manual ? {'read-ms': reason, 'parse-ms': reason} : {}),
+      ...(references.length ? {} : {'asset-fallback': 'the wrapper fixture references no image, so no asset loads or falls back'})};
+    // Focus is checked by the runner (Tab between host controls around the canvas), which removes it from this list.
+    const unverified = [...(references.length ? ['asset-fallback'] : []), 'focus'];
     const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared, ...input};
     const belowTimerResolution = Object.fromEntries(Object.entries(metrics).map(([key, value]) =>
       [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
       engine: 'threejs', workload: 'wrappers', stage: 'display', prepareStart: 'object-build', frameSha256, hasPixels, events, visibleAfterHide, replayPass, logical,
-      unverified: ['non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order', 'non-drawn-wrapper-geometry-and-clip', 'asset-fallback', 'focus'],
+      assets: {references}, unverified,
+      // GH-51 AC-6: the manual path builds only the drawn buttons and offers no UIL lookup for the wrappers.
+      featureDifferences: manual ? ['non-drawn-wrapper-lookup'] : [],
       metrics, notApplicable, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
-      measurementReady: false,
-      notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture, logical snapshots and replay are outside timings. Logical snapshots cover meshes tagged with a UIL ID and non-zero opacity; builder text labels and transparent wrappers are not in them.'};
+      measurementReady: unverified.length === 0,
+      notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture, logical snapshots and replay are outside timings. Logical snapshots cover meshes tagged with a UIL ID and non-zero opacity; builder text labels are not in them. The MorphUI groups also look up every UIL node by ID (wrappers included); the manual group has no such lookup.'};
   } finally {
     ui?.dispose();
     renderer.dispose();

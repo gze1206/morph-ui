@@ -53,7 +53,8 @@ async function writeFake(root, control) {
     const process_ = existsSync(${JSON.stringify(counter)}) ? Number(readFileSync(${JSON.stringify(counter)}, 'utf8')) : 0;
     writeFileSync(${JSON.stringify(counter)}, String(process_ + 1));
     export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
-      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => {
+      newPage: async () => ({goto: async () => {}, focus: async () => {}, keyboard: {press: async () => {}}, evaluate: async (_, group) => {
+        if (typeof group === 'string' && group.startsWith('focus:')) return {'focus:active': null, 'focus:attached': false}[group] ?? null;
         appendFileSync(${JSON.stringify(calls)}, process_ + ' ' + group + '\\n');
         if ((control.fail ?? []).includes(process_)) throw new Error('simulated failure');
         return {engine: 'threejs', workload: 'wrappers', stage: 'display', group, replayPass: true, hasPixels: true,

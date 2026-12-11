@@ -41,7 +41,8 @@ test('GH-51 AC-12: a fixed pilot plan checks the running source, inputs, tools a
     await writeFile(browser, 'not a browser');
     const writeFake = mutate => writeFile(fake, `import {appendFileSync} from 'node:fs';
       export const chromium = {launch: async () => ({version: () => 'fake-browser 1.0', close: async () => {},
-      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => {
+      newPage: async () => ({goto: async () => {}, focus: async () => {}, keyboard: {press: async () => {}}, evaluate: async (_, group) => {
+        if (typeof group === 'string' && group.startsWith('focus:')) return {'focus:active': null, 'focus:attached': false}[group] ?? null;
         if (${JSON.stringify(mutate)} && group === 'manual-optimized') appendFileSync(${JSON.stringify(join(repo, inputPath))}, 'changed\\n');
         return {engine: 'threejs', workload: 'wrappers', stage: 'display', group, metrics: {'frame-ms': 2.5}};
       }})})};`);

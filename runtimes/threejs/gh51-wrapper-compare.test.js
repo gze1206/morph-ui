@@ -10,13 +10,13 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
     frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
     metrics: group === 'manual-optimized' ? {} : {'read-ms': 1, 'parse-ms': 1},
     notApplicable: group === 'manual-optimized' ? {'read-ms': 'no input', 'parse-ms': 'no input'} : {},
-    logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}]}, unverified: ['logical-node-identity', 'focus']});
+    logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}]}, unverified: ['logical-node-identity', 'focus', 'asset-fallback', 'non-drawn-wrapper-identity']});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
   assert.equal(compareWrapperGroups(groups).status, 'defer');
   assert.equal(compareWrapperGroups(groups).checks.frame, true);
   assert.equal(compareWrapperGroups(groups).checks.events, true);
   assert.equal(compareWrapperGroups(groups).checks.provenance, true);
-  assert.deepEqual(compareWrapperGroups(groups).unverified, ['focus', 'logical-node-identity']);
+  assert.deepEqual(compareWrapperGroups(groups).unverified, ['asset-fallback', 'focus', 'logical-node-identity', 'non-drawn-wrapper-identity']);
   groups[2].frameSha256 = 'b'.repeat(64);
   assert.equal(compareWrapperGroups(groups).status, 'fail');
   groups[2].frameSha256 = groups[0].frameSha256;

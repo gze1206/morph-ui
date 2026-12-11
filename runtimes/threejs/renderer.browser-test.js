@@ -763,9 +763,13 @@ async function gh51WrapperGroups() {
   for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureWrapperGroup(group), ...provenance});
   const comparison = compareWrapperGroups(records);
   equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
-  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true, intervals: true, inputCost: true, logical: true}, 'wrapper frame, replay and logical snapshot');
+  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true, intervals: true, inputCost: true, logical: true,
+    wrappers: true, focus: true, assets: true}, 'wrapper frame, replay, logical snapshot, wrapper lookup and assets');
   equal(records.map(record => record.prepareStart), ['object-build', 'object-build', 'object-build'], 'wrapper prepare start');
-  equal(comparison.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-geometry-and-clip', 'non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order'], 'remaining wrapper semantics');
+  // Focus needs the runner's Tab probe; without it the collector leaves focus unverified.
+  equal(comparison.unverified, ['focus'], 'remaining wrapper semantics');
+  equal(records.map(record => record.featureDifferences), [[], [], ['non-drawn-wrapper-lookup']], 'manual group has no wrapper lookup');
+  equal(records.map(record => record.logical.wrappers?.initial.length ?? null), [5, 5, null], 'every UIL node looked up in the MorphUI groups');
 }
 
 async function gh51HudGroups() {
