@@ -24,11 +24,13 @@ test('GH-51 AC-16: raw samples preserve failures and cannot overwrite prior reco
     await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...failed, reason: ''}]), /reason/i);
     await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...sample, position: 1}]), /order/i);
     await assert.rejects(benchmark.writeGh51RawSamples(invalid, header, [{...sample, status: 'ok', reason: 'unexpected'}]), /reason/i);
+    await assert.rejects(benchmark.writeGh51RawSamples(invalid, {...header, planId: 'invalid'}, [sample]), /header/i);
     const excluded = {...sample, status: 'excluded', reason: 'predeclared condition'};
     const rejectedFrame = {...failed, metric: 'frame-ms', status: 'not-applicable', reason: 'rejected replacement'};
-    await benchmark.writeGh51RawSamples(invalid, header, [excluded, rejectedFrame]);
+    const missing = {...failed, status: 'missing', cache: 'cold', reason: 'missing\nprocess output'};
+    await benchmark.writeGh51RawSamples(invalid, header, [excluded, rejectedFrame, missing]);
     const preserved = readFileSync(invalid, 'utf8').trimEnd().split('\n').map(JSON.parse);
-    assert.deepEqual(preserved.slice(1), [{type: 'sample', ...excluded}, {type: 'sample', ...rejectedFrame}]);
+    assert.deepEqual(preserved.slice(1), [{type: 'sample', ...excluded}, {type: 'sample', ...rejectedFrame}, {type: 'sample', ...missing}]);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 

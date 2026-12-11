@@ -234,7 +234,6 @@ export async function writeGh51RawSamples(output, header, samples) {
     } else {
       if (!nonempty(sample.reason)) throw new Error('Invalid sample reason');
       if (sample.value !== null && !(sample.status === 'excluded' && Number.isFinite(sample.value))) throw new Error('Invalid sample value');
-      if (sample.status === 'not-applicable' && sample.metric !== 'frame-ms') throw new Error('Invalid not-applicable metric');
     }
     const line = JSON.stringify({type: 'sample', ...sample});
     size += Buffer.byteLength(line, 'utf8') + 1;
