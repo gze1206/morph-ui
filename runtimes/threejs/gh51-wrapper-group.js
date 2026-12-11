@@ -71,7 +71,7 @@ export async function measureWrapperGroup(group) {
       [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
       engine: 'threejs', workload: 'wrappers', stage: 'display', prepareStart: 'object-build', frameSha256, hasPixels, events, visibleAfterHide, replayPass, logical,
-      unverified: ['non-drawn-wrapper-identity', 'asset-fallback', 'focus'],
+      unverified: ['non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order', 'non-drawn-wrapper-geometry-and-clip', 'asset-fallback', 'focus'],
       metrics, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
       measurementReady: false,

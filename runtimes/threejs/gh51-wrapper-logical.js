@@ -20,9 +20,19 @@ function visibleFrom(object, root) {
 }
 
 // Coordinates are root-local. Only meshes with a UIL ID and non-zero opacity count as drawn.
+// Geometry comes from each mesh's own position and scale, so tagged meshes must be direct children
+// of the root, and draw order comes from renderOrder alone, so drawn meshes must not tie.
 export function logicalSnapshot(root) {
-  const drawn = root.children.filter(mesh => mesh.userData?.uilId && mesh.material?.opacity > 0)
-    .sort((a, b) => a.renderOrder - b.renderOrder);
+  const drawn = [];
+  root.traverse(object => {
+    if (object === root || !object.userData?.uilId || !(object.material?.opacity > 0)) return;
+    if (object.parent !== root) throw new Error(`Tagged mesh ${object.userData.uilId} is not a direct child of the root`);
+    drawn.push(object);
+  });
+  drawn.sort((a, b) => a.renderOrder - b.renderOrder);
+  for (let i = 1; i < drawn.length; i++) {
+    if (drawn[i].renderOrder === drawn[i - 1].renderOrder) throw new Error(`Drawn meshes share render order ${drawn[i].renderOrder}`);
+  }
   return drawn.map((mesh, order) => {
     const clip = clipBounds(mesh.material.clippingPlanes);
     const halfX = mesh.scale.x / 2, halfY = mesh.scale.y / 2;

@@ -761,7 +761,7 @@ async function gh51WrapperGroups() {
   equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
   equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true, intervals: true, logical: true}, 'wrapper frame, replay and logical snapshot');
   equal(records.map(record => record.prepareStart), ['object-build', 'object-build', 'object-build'], 'wrapper prepare start');
-  equal(comparison.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-identity'], 'remaining wrapper semantics');
+  equal(comparison.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-geometry-and-clip', 'non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order'], 'remaining wrapper semantics');
 }
 
 async function gh51AssetFallback() {

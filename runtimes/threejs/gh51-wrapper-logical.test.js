@@ -85,5 +85,7 @@ test('GH-51 AC-9: logical snapshot rejects nested tagged meshes and tied render 
     holder.add(ui.root.children[1]);
     ui.root.add(holder);
     assert.throws(() => logicalSnapshot(ui.root), /direct child/);
+    ui.root.add(holder.children[0]);
+    ui.root.remove(holder);
   } finally { ui.dispose(); }
 });
