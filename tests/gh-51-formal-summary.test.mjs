@@ -19,7 +19,7 @@ const threshold = (metric, extra) => ({metric, unit: 'ms', direction: 'lower-is-
   noise: {value: 0.5, unit: 'ms', method: 'test value'}, ...extra});
 // GH-51 AC-3 AC-11: every comparison states its side cost: a cap on a MorphUI candidate's input read and parse, or not
 // applicable for the manual group, which reads no input.
-const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7, method: 'one 60 Hz frame; policy value, not set from data'};
+const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7, cache: 'cold', method: 'one 60 Hz frame; policy value, not set from data'};
 const noInput = {status: 'not-applicable', reason: 'the manual group reads no input'};
 const comparison = candidate => ({kind: 'pass', baseline: 'pass-off', candidate,
   sideCost: candidate === 'manual-optimized' ? noInput : {...sideCost, group: candidate},
@@ -318,7 +318,17 @@ test('GH-51 AC-11: a formal plan states the side cost of every comparison', () =
     [{...comparison('pass-on'), sideCost: noInput}],
     [{...comparison('manual-optimized'), sideCost: {...sideCost, group: 'manual-optimized'}}],
     [{...comparison('pass-on'), sideCost: {...sideCost, metric: 'read-ms'}}],
+    [{...comparison('pass-on'), sideCost: {...sideCost, unit: 's'}}],
+    // The cap and its statistic are the registered rule (p50 within 16.7 ms), not values chosen after seeing data, and
+    // the side cost is the first-display cost, so it is judged on the cold series.
+    [{...comparison('pass-on'), sideCost: {...sideCost, cap: 20}}],
+    [{...comparison('pass-on'), sideCost: {...sideCost, statistic: 'p95'}}],
+    [{...comparison('pass-on'), sideCost: {...sideCost, cache: 'warm'}}],
+    [{...comparison('pass-on'), sideCost: (({cache: _cache, ...rest}) => rest)(sideCost)}],
   ]) assert.throws(() => verifyGh51FormalPlan(plan({comparisons})), /side cost/i, JSON.stringify(comparisons.map(x => x.sideCost)));
+  // A plan without a cold series has nowhere to measure the side cost.
+  assert.throws(() => verifyGh51FormalPlan(plan({comparisons: capped(), series: [{cache: 'warm', warmup: 2, validTarget: 2, maxAttempts: 3}],
+    decision: {target: decisionTarget, affectedTargets: [decisionTarget], series: ['warm']}})), /side cost/i);
 });
 
 test('GH-51 AC-3: the formal summary reports the candidate side cost of valid attempts', async () => {
@@ -334,8 +344,9 @@ test('GH-51 AC-3: the formal summary reports the candidate side cost of valid at
     // read-ms + parse-ms (1): 4 and 6.
     assert.deepEqual(cold.sideCost, {planId: summary.planId, runId: 'formal-1', scope: {...target, cache: 'cold'}, group: 'pass-on', metric: 'read-parse-ms',
       unit: 'ms', stats: {n: 2, p50: 4, p95: 6}});
+    // The side cost is judged on the cold series, so the warm row carries the cold values; warm reads are not used.
     const warm = summary.comparisons.find(x => x.series === 'warm' && x.candidate === 'pass-on');
-    assert.deepEqual(warm.sideCost.stats, {n: 1, p50: 2, p95: 2});
+    assert.deepEqual(warm.sideCost, cold.sideCost);
     // A comparison whose side cost is not applicable carries none.
     assert.equal(Object.hasOwn(summary.comparisons.find(x => x.candidate === 'manual-optimized'), 'sideCost'), false);
   } finally { await rm(root, {recursive: true, force: true}); }
@@ -359,10 +370,18 @@ test('GH-51 AC-18: formal decisions reject a candidate over its side-cost cap an
     // read-ms + parse-ms: 16.7 is at the cap, 21 is over it.
     const within = await write({'pass-on': 15.7}, {'pass-on': 1});
     assert.deepEqual(decide(within)['cold pass-on'], ['adopt', ['thresholds-met']]);
+    // The warm decision judges the side cost on the cold series: a cold value over the cap rejects it, and a warm value
+    // over the cap does not.
     const over = decide(await write({'pass-on': 20}, {'pass-on': 1}));
     assert.deepEqual(over['cold pass-on'], ['reject', ['side-cost-exceeded']]);
-    assert.deepEqual(over['warm pass-on'], ['adopt', ['thresholds-met']]);
+    assert.deepEqual(over['warm pass-on'], ['reject', ['side-cost-exceeded']]);
     assert.deepEqual(over['cold manual-optimized'], ['adopt', ['thresholds-met']]);
+    const warmOver = decide(await write({'pass-on': 1}, {'pass-on': 20}));
+    assert.deepEqual(warmOver['warm pass-on'], ['adopt', ['thresholds-met']]);
+    // A summary that gives a side cost to a comparison without a cap is refused.
+    const extra = within.map(summary => ({...summary, comparisons: summary.comparisons.map(row =>
+      row.candidate === 'manual-optimized' ? {...row, sideCost: summary.comparisons.find(x => x.candidate === 'pass-on').sideCost} : row)}));
+    assert.throws(() => decide(extra), /side cost/i);
     // A ready MorphUI collector always reports its input cost, so a summary without the side cost is one made without it:
     // the decision defers.
     const without = within.map(summary => ({...summary, comparisons: summary.comparisons.map(({sideCost: _, ...row}) => row)}));

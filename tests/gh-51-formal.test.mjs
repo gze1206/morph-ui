@@ -20,7 +20,7 @@ const groups = ['pass-off', 'pass-on', 'manual-optimized'];
 const runner = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
 // GH-51 AC-3 AC-11: every comparison states its side cost: a cap on a MorphUI candidate's input read and parse, or not
 // applicable for the manual group, which reads no input.
-const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7, method: 'one 60 Hz frame; policy value, not set from data'};
+const sideCost = {metric: 'read-parse-ms', unit: 'ms', group: 'pass-on', statistic: 'p50', cap: 16.7, cache: 'cold', method: 'one 60 Hz frame; policy value, not set from data'};
 const noInput = {status: 'not-applicable', reason: 'the manual group reads no input'};
 const comparison = candidate => ({kind: 'pass', baseline: 'pass-off', candidate,
   sideCost: candidate === 'manual-optimized' ? noInput : {...sideCost, group: candidate},
