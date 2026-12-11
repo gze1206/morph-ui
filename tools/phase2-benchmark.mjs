@@ -15,6 +15,20 @@ export function verifySource(root, commit) {
   } catch (error) { throw new Error(`Benchmark source differs from frozen commit: ${error.message}`); }
 }
 
+// Checks tracked and untracked Git state, not ignored build inputs or changes after this check.
+export function verifyGh51CleanSource(root, commit) {
+  if (typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('Invalid source commit');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
+  const git = (...args) => execFileSync('git', args, {cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+  const head = git('rev-parse', '--verify', 'HEAD').trim();
+  if (head !== commit) throw new Error('Source commit does not match HEAD');
+  const flags = git('ls-files', '-v', '-z').split('\0').filter(Boolean);
+  if (flags.some(entry => entry[0] === 'S' || /^[a-z]$/.test(entry[0]))) throw new Error('Source index flags hide changes');
+  if (git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').length) {
+    throw new Error('Source worktree is not clean');
+  }
+}
+
 export function percentiles(values) {
   const sorted = values.toSorted((a, b) => a - b);
   const at = p => sorted[Math.ceil(p * sorted.length) - 1] ?? null;
