@@ -4,6 +4,7 @@ import {flatteningFixture} from './flattening.fixture.js';
 import {measureThreeWorkloads} from './gh51-threejs.js';
 import {measureWrapperGroup} from './gh51-wrapper-group.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
+import {trackAssetLoads} from './gh51-asset-tracker.js';
 
 function equal(actual, expected, message) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -726,7 +727,21 @@ async function gh51Collector() {
   equal(result.records[1].initialState.sortLabel, 'Quantity', 'inventory 100 replay state');
   for (const record of result.records.slice(0, -1)) {
     if (!Number.isFinite(record.metrics['frame-ms']) || record.metrics.nodes < 1) throw new Error('missing frame or node observation');
+    equal(record.assetSettlement.pending, 0, `${record.workload} assets settled`);
   }
+  const hud = result.records.filter(record => record.workload === 'hud-update');
+  equal(hud.map(record => record.assetSettlement.failures), [0, 0], 'HUD failures exclude earlier workload');
+  const inventory100 = result.records.find(record => record.workload === 'inventory-100');
+  equal(inventory100.assetSettlement.failures, 1, 'inventory intentional missing image');
+  equal(inventory100.assetSettlement.unexpectedFailures, 0, 'inventory expected missing image is identified');
+  equal(inventory100.assetSettlement.diagnostics.every(item => item.expected), true, 'inventory diagnostics match replay');
+  const replacement = result.records.find(record => record.workload === 'replace-valid');
+  const art = replacement.assetSettlement.outcomes.filter(item => item.url.endsWith('/games/assets/ui/button.png'));
+  equal(art.some(item => item.status === 'loaded'), true, 'replacement required image loaded');
+  equal(art.filter(item => item.status === 'failed').length, 0, 'replacement required image failures');
+  equal(replacement.assetSettlement.diagnostics.filter(item => item.id === 'art'), [], 'replacement required image diagnostics');
+  equal(replacement.assetSettlement.failures, 1, 'replacement intentional missing image');
+  equal(replacement.assetSettlement.unexpectedFailures, 0, 'replacement expected missing image is identified');
   equal(result.records.at(-1).missing['frame-ms'], 'not-applicable', 'invalid replacement has no frame');
 }
 
@@ -738,6 +753,27 @@ async function gh51WrapperGroups() {
   const comparison = compareWrapperGroups(records);
   equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
   equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true}, 'wrapper frame and replay');
+}
+
+async function gh51AssetFallback() {
+  const tracker = trackAssetLoads(THREE.TextureLoader.prototype, 10000);
+  let fallbackLoaded = false;
+  try {
+    const loader = new THREE.TextureLoader();
+    loader.load('/tests/fixtures/missing-gh51-asset.png', () => {}, undefined, () => {
+      loader.load('/games/assets/ui/button.png', texture => { fallbackLoaded = true; texture.dispose(); });
+    });
+    const result = await tracker.wait();
+    equal(fallbackLoaded, true, 'fallback load completed');
+    equal(result.pending, 0, 'fallback has no pending requests');
+    equal(result.failures, 1, 'fallback tracked after original failure');
+  } finally { tracker.restore(); }
+}
+
+async function gh51ReplacementAsset() {
+  const result = await measureThreeWorkloads();
+  const replacement = result.records.find(record => record.workload === 'replace-valid');
+  equal(replacement.assetSettlement.diagnostics.filter(item => item.id === 'art'), [], 'replacement required image loads without errors');
 }
 
 const results = document.querySelector('#results');
@@ -756,6 +792,8 @@ for (const [name, run] of [
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
   ['GH-51 AC-2 records Three.js workload operations', gh51Collector],
   ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
+  ['GH-51 AC-2 waits for failed asset fallback', gh51AssetFallback],
+  ['GH-51 AC-2 resolves replacement required image', gh51ReplacementAsset],
 ]) {
   try {
     await run();

@@ -2,17 +2,25 @@ import * as THREE from './vendor/three.module.min.js';
 import {buildUil} from './builder.js';
 import {validateUil} from './uil-loader.js';
 import {collectThreeWorkloads} from './gh51-collector.js';
+import {trackAssetLoads} from './gh51-asset-tracker.js';
+import {assetBaseForWorkload, createAssetScope} from './gh51-asset-scope.js';
 
-function makeHost(initial = {}) {
+function makeHost(initial = {}, tracker, workload, expectedMissing) {
   const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
   renderer.localClippingEnabled = true;
   renderer.setPixelRatio(1);
   document.body.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const state = {...initial};
+  const diagnostics = [];
+  const assetBase = assetBaseForWorkload(workload);
+  const expected = expectedMissing.map(item => ({id: item.id, url: new URL(item.path, new URL(assetBase, document.baseURI)).href}));
+  const waitForAssets = createAssetScope(tracker, diagnostics, expected);
   let ui, camera;
   function install(doc) {
-    const next = buildUil(doc, {state, assetBase: '/runtimes/'});
+    const next = buildUil(doc, {state, assetBase, onDiagnostic: diagnostic => {
+      if (diagnostic.kind === 'image') diagnostics.push({id: diagnostic.id, url: String(diagnostic.url)});
+    }});
     const nextCamera = new THREE.OrthographicCamera(0, doc.viewport.width, 0, doc.viewport.height, -100, 100);
     nextCamera.position.z = 10;
     renderer.setSize(doc.viewport.width, doc.viewport.height);
@@ -23,6 +31,7 @@ function makeHost(initial = {}) {
   }
   return {
     prepare(doc) { install(doc); },
+    waitForAssets,
     update(patch) { Object.assign(state, patch); ui.updateState(state, Object.keys(patch)); },
     replace(doc) {
       try { validateUil(doc); } catch (error) { return {accepted: false, reason: String(error.message)}; }
@@ -55,6 +64,9 @@ export async function measureThreeWorkloads() {
   ]);
   const sequence = id => replay.sequences.find(x => x.id === id).steps;
   const initialState = id => sequence(id).find(x => x.action === 'state').patch;
+  const inventory100Step = sequence('inventory-100-first-display').find(x => x.action === 'state');
+  const inventory100Missing = inventory100Step.expect.bindings.filter(x => x.field === 'image' && x.value === null)
+    .map(x => ({id: x.id, path: inventory100Step.patch.slotIcon0}));
   const hudPatches = sequence('hud-updates').filter(x => x.action === 'state').map(x => x.patch);
   const beforeReplace = sequence('document-replacement');
   const replacementState = Object.assign({}, ...beforeReplace.slice(0, beforeReplace.findIndex(x => x.action === 'replace'))
@@ -66,11 +78,15 @@ export async function measureThreeWorkloads() {
     previous = current;
   }
   if (!Number.isFinite(timerResolutionMs)) timerResolutionMs = null;
-  const records = await collectThreeWorkloads({docs: {inventory24, inventory100, hud, ...replacement}, hudPatches,
-    initialStates: {inventory24: initialState('inventory-24-first-display'), inventory100: initialState('inventory-100-first-display')},
-    replacementState, timerResolutionMs, makeHost});
-  return {measurementReady: false, crossOriginIsolated: globalThis.crossOriginIsolated, timerResolutionMs, records,
-    rendererOptions: {antialias: true, alpha: true, preserveDrawingBuffer: false}, execution: 'same page, sequential',
-    assetReadiness: 'unverified: asynchronous image completion is not awaited',
-    notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup, input wiring, fetch and image completion are excluded.'};
+  const tracker = trackAssetLoads(THREE.TextureLoader.prototype, 10000);
+  try {
+    const records = await collectThreeWorkloads({docs: {inventory24, inventory100, hud, ...replacement}, hudPatches,
+      initialStates: {inventory24: initialState('inventory-24-first-display'), inventory100: initialState('inventory-100-first-display')},
+      replacementState, timerResolutionMs, makeHost: (initial, workload) => makeHost(initial, tracker, workload,
+        workload === 'inventory-100' ? inventory100Missing : workload === 'replacement' ? [{id: 'missing', path: replacement.expected.missingArt}] : [])});
+    return {measurementReady: false, crossOriginIsolated: globalThis.crossOriginIsolated, timerResolutionMs, records,
+      rendererOptions: {antialias: true, alpha: true, preserveDrawingBuffer: false}, execution: 'same page, sequential',
+      assetReadiness: 'loads settled; required asset and fallback correctness remain unverified',
+      notes: 'frame-ms includes WebGL finish, not compositing or presentation; host setup, input wiring and fixture fetch are excluded.'};
+  } finally { tracker.restore(); }
 }

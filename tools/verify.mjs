@@ -59,7 +59,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backe
   else record(project, 'SKIP', sdkRequired);
 }
 
-run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs', 'runtimes/threejs/gh51-collector.test.js', 'runtimes/threejs/gh51-runner-support.test.mjs', 'runtimes/threejs/gh51-wrapper-compare.test.js']);
+run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs', 'runtimes/threejs/gh51-collector.test.js', 'runtimes/threejs/gh51-asset-tracker.test.js', 'runtimes/threejs/gh51-asset-scope.test.js', 'runtimes/threejs/gh51-runner-support.test.mjs', 'runtimes/threejs/gh51-wrapper-compare.test.js']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
 run('Canvas backend prototype', process.execPath, ['--test', 'runtimes/canvas/backend.test.mjs', 'runtimes/canvas/diagnostics.test.mjs', 'runtimes/canvas/text-contract.test.mjs']);
 run('Canvas resource ownership', process.execPath, ['--test', 'runtimes/canvas/resources.test.mjs', 'runtimes/canvas/resource-contract.test.mjs']);
