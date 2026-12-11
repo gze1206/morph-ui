@@ -134,9 +134,47 @@ let compilerProbe () =
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
     0
 
+// Raw in-process samples only; registration, process alternation and persistence
+// are supplied by the measurement runner, not by this collector.
+let compilerMeasure fixtureName warmupCount sampleCount =
+    let count, columns, fixturePath =
+        match fixtureName with
+        | "inventory-24" -> 24, 6, "tests/fixtures/inventory/24-6.json"
+        | "inventory-100" -> 100, 10, "tests/fixtures/inventory/100-10.json"
+        | _ -> invalidArg "fixtureName" "Unknown inventory fixture."
+    if warmupCount < 0 || sampleCount < 1 then invalidArg "sampleCount" "Invalid iteration counts."
+    let context = InventoryComponents.viewport InventoryTheme.slotSize columns count 1280. 720. (List.length Inventory.sortOptions)
+    let popup = InventoryPanel.panel context Inventory.sortOptions
+    let root = Morph.Core.UI.columnPanel 0. [popup] |> Morph.Core.UI.sizing (Morph.Core.Fixed context.Width) (Morph.Core.Fixed context.Height) |> Morph.Core.UI.justify Morph.Core.Center |> Morph.Core.UI.align Morph.Core.CrossCenter
+    let expected = System.IO.File.ReadAllBytes(fixturePath)
+    let run () =
+        let intervals = ResizeArray<_>()
+        let sample stage action =
+            let beforeBytes = GC.GetAllocatedBytesForCurrentThread()
+            let beforeTicks = Stopwatch.GetTimestamp()
+            let result = action ()
+            let elapsedTicks = Stopwatch.GetTimestamp() - beforeTicks
+            let allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes
+            intervals.Add({| stage = stage; elapsedTicks = elapsedTicks; allocatedBytes = allocatedBytes |})
+            result
+        let semantic = sample "normalize" (fun () -> Morph.Core.SemanticIr.normalize "inventory" context.Width context.Height root)
+        sample "layout" (fun () -> Morph.Core.LayoutCombinators.resolve context.Width context.Height root) |> ignore
+        let document = sample "lower" (fun () -> Morph.Core.SemanticIr.lowerToUilV1 semantic)
+        let separate = sample "serialize" (fun () -> Morph.Core.Json.serialize document)
+        let complete = sample "total" (fun () -> Morph.Core.UI.document "inventory" context.Width context.Height root |> Morph.Core.UI.json)
+        let bytes = System.Text.Encoding.UTF8.GetBytes(complete)
+        let hash = System.Security.Cryptography.SHA256.HashData(bytes) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
+        {| intervals = intervals.ToArray(); outputBytes = bytes.Length; outputSha256 = hash; matchesFixture = bytes = expected && separate = complete |}
+    for _ = 1 to warmupCount do run () |> ignore
+    let samples = Array.init sampleCount (fun _ -> run ())
+    let result = {| fixture = fixtureName; warmupCount = warmupCount; stopwatchFrequency = Stopwatch.Frequency; samples = samples; matchesFixture = samples |> Array.forall (fun s -> s.matchesFixture); overlapping = true; externalProcessesIncluded = false; assetConversionIncluded = false; bundleBytes = Nullable<int>() |}
+    printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
+    0
+
 [<EntryPoint>]
 let main args =
     if args = [| "--compiler-probe" |] then compilerProbe ()
+    elif args.Length = 4 && args[0] = "--compiler-measure" then compilerMeasure args[1] (Int32.Parse args[2]) (Int32.Parse args[3])
     elif args = [| "--conformance" |] then conformance ()
     elif args = [| "--services-conformance" |] then serviceConformance ()
     elif args = [| "--engine-baseline" |] then engineBaseline ()
