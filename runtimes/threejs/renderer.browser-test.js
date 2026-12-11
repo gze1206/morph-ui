@@ -4,6 +4,8 @@ import {flatteningFixture} from './flattening.fixture.js';
 import {measureThreeWorkloads} from './gh51-threejs.js';
 import {measureWrapperGroup} from './gh51-wrapper-group.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
+import {measureHudGroup} from './gh51-hud-group.js';
+import {compareHudGroups} from './gh51-hud-compare.js';
 import {trackAssetLoads} from './gh51-asset-tracker.js';
 
 function equal(actual, expected, message) {
@@ -764,6 +766,21 @@ async function gh51WrapperGroups() {
   equal(comparison.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-geometry-and-clip', 'non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order'], 'remaining wrapper semantics');
 }
 
+async function gh51HudGroups() {
+  const records = [];
+  // Synthetic provenance tests comparison wiring; the standalone runner records real hashes.
+  const provenance = {sourceCommit: 'a'.repeat(40), sourceClean: true, artifactSha256: 'b'.repeat(64), fixtureSha256: 'c'.repeat(64), replaySha256: 'd'.repeat(64)};
+  for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureHudGroup(group), ...provenance});
+  const comparison = compareHudGroups(records);
+  equal(comparison.checks, {provenance: true, frames: true, events: true, replay: true, assets: true, intervals: true, inputCost: true}, 'HUD frames, replay and assets');
+  equal(comparison.status, 'defer', 'unchecked HUD semantics keep comparison deferred');
+  equal(records.map(record => record.frames.length), [3, 3, 3], 'first display and two state steps');
+  equal(records.map(record => record.updates.length), [2, 2, 2], 'two timed state updates');
+  equal(records.map(record => record.assets), Array(3).fill({expected: 6, loaded: 6, failed: 0}), 'HUD assets settle');
+  const manual = records.find(record => record.group === 'manual-optimized');
+  equal(manual.metrics.draws < records[0].metrics.draws, true, 'manual path skips transparent wrapper draws');
+}
+
 async function gh51AssetFallback() {
   const tracker = trackAssetLoads(THREE.TextureLoader.prototype, 10000);
   let fallbackLoaded = false;
@@ -801,6 +818,7 @@ for (const [name, run] of [
   ['GH-10 AC-2 preserves mounted event and host focus logs', flatteningMountedInput],
   ['GH-51 AC-2 records Three.js workload operations', gh51Collector],
   ['GH-51 AC-3 AC-4 AC-9 compares wrapper groups', gh51WrapperGroups],
+  ['GH-51 AC-3 AC-4 AC-9 compares HUD groups', gh51HudGroups],
   ['GH-51 AC-2 waits for failed asset fallback', gh51AssetFallback],
   ['GH-51 AC-2 resolves replacement required image', gh51ReplacementAsset],
 ]) {
