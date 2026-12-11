@@ -52,3 +52,21 @@ test('GH-51 AC-9: wrapper comparison rejects groups whose prepare-ms starts diff
   delete groups[0].prepareStart;
   assert.equal(compareWrapperGroups(groups).checks.intervals, false);
 });
+
+test('GH-51 AC-3: MorphUI groups report input read and parse; the manual group excludes them with a reason', () => {
+  const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
+    fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
+    flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
+    metrics: group === 'manual-optimized' ? {'prepare-ms': 1} : {'prepare-ms': 1, 'read-ms': 0.5, 'parse-ms': 0.1},
+    missing: group === 'manual-optimized' ? {'read-ms': 'not-applicable: manual path has no UIL input', 'parse-ms': 'not-applicable: manual path has no UIL input'} : {},
+    unverified: ['focus']});
+  const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
+  assert.equal(compareWrapperGroups(groups).checks.inputCost, true);
+  groups[2].missing = {};
+  assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
+  groups[2].missing = record('manual-optimized').missing;
+  delete groups[0].metrics['read-ms'];
+  assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
+  assert.equal(compareWrapperGroups(groups).status, 'fail');
+});
