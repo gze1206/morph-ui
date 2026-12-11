@@ -21,6 +21,29 @@ export function percentiles(values) {
   return {n: sorted.length, p50: at(0.5), p95: at(0.95)};
 }
 
+const gh51EnvironmentFields = [
+  'os', 'cpu', 'gpu', 'driver', 'sdk', 'runtime', 'executionMode', 'tfm',
+  'engine', 'browser', 'renderer', 'buildMode', 'resolution', 'dpr', 'font', 'vsync',
+  'frameLimit', 'backgroundLoad', 'processCache', 'engineCache', 'osFileCache',
+  'tieredCompilation', 'tieredPgo', 'readyToRun', 'gcMode', 'concurrentGc',
+  'powerPlan', 'cpuClock', 'turbo', 'processPriority', 'affinity', 'unityBackend',
+  'profiler', 'debugger', 'counterScope',
+];
+
+// Only validates the record; actual values and applicability require independent verification.
+export function gh51EnvironmentGaps(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Invalid environment record');
+  const gaps = [];
+  for (const field of gh51EnvironmentFields) {
+    const item = Object.hasOwn(record, field) ? record[field] : null;
+    const property = item?.status === 'observed' ? 'value' : 'reason';
+    if (!item || !['observed', 'unobserved', 'not-applicable'].includes(item.status) ||
+        typeof item[property] !== 'string' || !item[property].trim()) throw new Error('Invalid environment field: ' + field);
+    if (item.status === 'unobserved') gaps.push(field);
+  }
+  return gaps;
+}
+
 // These helpers only produce a schedule and evaluate preclassified validity flags.
 export function gh51BlockOrder(groups, blockIndex) {
   if (!Array.isArray(groups) || ![2, 3].includes(groups.length) ||
