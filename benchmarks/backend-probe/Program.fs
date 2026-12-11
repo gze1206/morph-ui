@@ -108,9 +108,36 @@ let unityBaseline () =
         [| node.X; node.Y; node.Width; node.Height |]
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize({| button = geometry "example/open"; counter = geometry "example/counter" |}))
     0
+// A measurement wiring probe, not a registered benchmark or performance result.
+let compilerProbe () =
+    let context = InventoryComponents.viewport InventoryTheme.slotSize 6 24 1280. 720. (List.length Inventory.sortOptions)
+    let popup = InventoryPanel.panel context Inventory.sortOptions
+    let root = Morph.Core.UI.columnPanel 0. [popup] |> Morph.Core.UI.sizing (Morph.Core.Fixed context.Width) (Morph.Core.Fixed context.Height) |> Morph.Core.UI.justify Morph.Core.Center |> Morph.Core.UI.align Morph.Core.CrossCenter
+    let intervals = ResizeArray<_>()
+    let sample stage action =
+        let beforeBytes = GC.GetAllocatedBytesForCurrentThread()
+        let beforeTicks = Stopwatch.GetTimestamp()
+        let result = action ()
+        let elapsed = Stopwatch.GetTimestamp() - beforeTicks
+        let allocated = GC.GetAllocatedBytesForCurrentThread() - beforeBytes
+        intervals.Add({| stage = stage; elapsedTicks = elapsed; allocatedBytes = allocated |})
+        result
+    let semantic = sample "normalize" (fun () -> Morph.Core.SemanticIr.normalize "inventory" context.Width context.Height root)
+    // This standalone layout and lower overlap conceptually; no subtraction is valid.
+    sample "layout" (fun () -> Morph.Core.LayoutCombinators.resolve context.Width context.Height root) |> ignore
+    let document = sample "lower" (fun () -> Morph.Core.SemanticIr.lowerToUilV1 semantic)
+    let json = sample "serialize" (fun () -> Morph.Core.Json.serialize document)
+    let complete = sample "total" (fun () -> Morph.Core.UI.document "inventory" context.Width context.Height root |> Morph.Core.UI.json)
+    let fixture = System.IO.File.ReadAllText("tests/fixtures/inventory/24-6.json")
+    let matches = System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(complete), System.Text.Json.Nodes.JsonNode.Parse(fixture)) && json = complete
+    let result = {| fixture = "inventory-24"; matchesFixture = matches; overlapping = true; intervals = intervals; outputBytes = System.Text.Encoding.UTF8.GetByteCount(complete) |}
+    printfn "%s" (System.Text.Json.JsonSerializer.Serialize(result))
+    0
+
 [<EntryPoint>]
 let main args =
-    if args = [| "--conformance" |] then conformance ()
+    if args = [| "--compiler-probe" |] then compilerProbe ()
+    elif args = [| "--conformance" |] then conformance ()
     elif args = [| "--services-conformance" |] then serviceConformance ()
     elif args = [| "--engine-baseline" |] then engineBaseline ()
     elif args = [| "--unity-baseline" |] then unityBaseline ()
