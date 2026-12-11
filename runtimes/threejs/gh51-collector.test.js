@@ -7,9 +7,10 @@ test('collector records inventory, HUD replay and replacement operations', async
   const calls = [];
   const makeHost = () => ({
     prepare(doc) { calls.push(['prepare', doc.id]); },
-    draw() { calls.push(['draw']); return {nodes: 4, draws: 2}; },
+    draw() { calls.push(['draw']); },
+    counts() { return {nodes: 4, draws: 2}; },
     update(patch) { calls.push(['update', patch.hp]); },
-    replace(doc) { calls.push(['replace', doc.id]); if (doc.id === 'invalid') throw new Error('invalid'); },
+    replace(doc) { calls.push(['replace', doc.id]); return doc.id === 'invalid' ? {accepted: false, reason: 'invalid'} : {accepted: true}; },
     dispose() { calls.push(['dispose']); },
   });
   let tick = 0;

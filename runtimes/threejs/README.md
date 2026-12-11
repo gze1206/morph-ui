@@ -59,3 +59,11 @@ ui.dispose();
 Playwright Core로 실제 WebGL과 Tab 입력을 자동 검증하는 명령과 실행 결과는 [2단계 Three.js 검증 기록](../../docs/phase2-threejs-validation.md)에 있다.
 
 Three.js 0.170.0을 `vendor`에 포함하며 라이선스는 `vendor/LICENSE`에 있다.
+
+## GH-51 Three.js 수집기
+
+`node runtimes/threejs/gh51-browser-runner.mjs <브라우저 실행 파일> <playwright-core index.mjs> <새 출력 파일>`은 실제 WebGL 렌더러로 공통 inventory 24·100, HUD 상태 변경 두 단계, 유효·무효 교체를 실행한다. HUD 패치는 공통 `phase2/replay.json`에서 읽고 교체는 공통 `uil-v1/replacement.json`을 사용한다. 기존 파일은 덮어쓰지 않는다. 이 명령은 실행 연결을 확인하는 단계이며 사전 등록·군 교대·원시 표본 보관을 수행하지 않는다.
+
+`prepare-ms`는 UIL 트리 구성부터 장면 설치까지이며 호스트 생성과 fixture 로딩은 제외한다. `first-draw-ms`는 준비 시작부터 첫 `renderer.render` 및 WebGL `finish` 완료까지다. `update-cpu-ms`는 상태 변경 또는 교체 호출을 감싸며 `frame-ms`는 별도 `render`와 `finish` 시간이다. 무효 교체는 렌더링하지 않아 프레임 시간이 해당 없다. `nodes`는 Three.js 객체 수이며 UIL 노드 수와 같다고 가정하지 않는다. `draws`는 마지막 프레임의 렌더 호출 수다. 브라우저 관리 할당과 최대 메모리는 이 수집기에서 관측하지 못한다.
+
+비동기 이미지 완료를 기다리지 않으므로 이 수집기는 본 측정 준비 상태가 아니다. 미완료 에셋과 폴백의 완료 신호, 시각·이벤트 적합성, 수작업 대조 경로, 사전 등록과 독립 프로세스 실행을 확인한 후 본 측정에 사용한다. 짧은 브라우저 실행은 기능 확인이며 성능 결과가 아니다.
