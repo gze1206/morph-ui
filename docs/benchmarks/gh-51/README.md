@@ -50,13 +50,23 @@
 
 `gh51CandidateDecision(plan, runs)`는 전달받은 독립 실행별 짝별 요약과 절대 단위 임계값을 대조해 잠정 `adopt`, `defer`, `reject`를 계산한다. 기준 지표는 모든 실행의 p50 이득이 잡음과 최소 이득을 넘어야 하고, 감시 지표는 퇴행 방향 차이의 사전 지정 통계량을 상한과 비교한다. 각 실행의 표본 수가 목표에 못 미치면 보류하며 적합성 실패나 충분한 표본의 기준·감시 지표 상한 초과는 기각한다. 상한과 같은 퇴행은 기각하지 않는다. 계획은 영향받는 TFM·실제 호스트 런타임의 전체 목록을 선언하고, 이 함수는 전달된 실행이 있는 대상과 나머지를 결과에 나눈다. 다른 대상이 미측정이면 채택을 보류하고 그 대상을 `not-adopted`로 남긴다. 현재 한 호출은 한 대상만 대조하므로 여러 대상의 결과를 모아 최종 판정하는 기능은 없다. 실행별 원시 증거 참조와 SHA-256도 결과에 연결한다. 참조는 저장소의 `docs/benchmarks/gh-51/` JSONL 경로나 HTTPS 링크이며 분할 기록은 여러 참조로 나열한다. 중복 확인은 URL의 호스트 표기를 정규화하고 질의와 프래그먼트를 제외하므로 같은 경로의 서로 다른 질의도 중복으로 처리한다. 서로 다른 실행의 동일 SHA-256도 거부한다. 계약 경로 비교와 상대 임계값은 이 함수에서 보류한다. 영향 대상 목록의 완전성, 참조의 존재·불변성·해시 일치, TFM과 실제 호스트의 진위, 전달된 계획·요약·적합성 값의 출처, 사전 등록과 독립성은 인증하지 않으므로 반환값은 실제 성능 증거나 승인 판정이 아니다. 별도 검증 전까지 채택하지 않는다.
 
-`summarizeGh51Run({planBytes, runId, files})`(`tools/gh51-summary.mjs`)는 한 실행의 블록 파일들로 AC-17 요약을 만든다. 계획의 `summary` 절에는 계획한 시도 수(`attempts`)와 비교 목록(`comparisons`: `baseline`, `candidate`, `direction`)을 둔다. 함수는 다음 순서로 동작한다.
+`summarizeGh51Run({planBytes, runId, files})`(`tools/gh51-summary.mjs`)는 한 실행의 블록 파일로 AC-17의 일부(짝별 기술 통계: 유효 표본 수, `ceil(p × n)`번째 p50·p95, 쌍별 차이)를 계산한다. 사전 등록한 잡음·이득·퇴행 기준의 기록은 하지 않는다.
+
+계획에는 다음을 둔다.
+
+- `summary` 절: 계획한 시도 수(`attempts`)와 비교 목록(`comparisons`: `baseline`, `candidate`)
+- 지표마다 방향(`metrics[].direction`: `lower-is-better` 또는 `higher-is-better`): 방향은 지표에 속하므로 비교에 두면 거부한다. 지표마다 개선이 양수가 되게 차이를 계산한다.
+
+`files`의 각 항목은 블록 원시 파일(`path`, `sha256`)과 짝인 프로세스 증거(`processes`: `path`, `sha256`)다. 함수는 다음 순서로 동작한다.
 
 - 계획 바이트의 SHA-256을 계획 ID로 계산한다.
-- 블록 파일마다 `readGh51RawSamples`로 해시와 계획 ID·실행 ID 헤더를 확인하고 표본을 합친다. 같은 경로나 같은 해시의 파일을 두 번 넘기면 거부한다.
+- 원시 파일은 `readGh51RawSamples`로 해시와 계획 ID·실행 ID 헤더를 확인한다. 프로세스 증거는 해시와 계획 ID·실행 ID·블록 번호를 확인한다. 같은 경로나 같은 해시를 두 번 넘기면 거부한다.
+- 프로세스 증거가 온전하지 않은 블록의 표본은 `block evidence: <사유>`로 제외한다. 온전하다는 것은 `processesComplete`가 true이고, `isolationAfter`가 `unchanged`이며, `fixed.after`가 모두 `clean`·`unchanged`이고, `registration.authenticated`가 true라는 뜻이다. 결과의 `blocks`에 블록별 사용 여부와 사유가 남는다.
 - 계획의 지표와 비교마다 `gh51PairedSummary`를 계산해 `formal`에 넣는다.
 
-예비 표본은 `excluded`이므로 `formal`에는 들어가지 않는다. 예비 계획이면 제외 표본의 값을 값으로 읽은 `pilotDescriptive`를 더하고 `forJudgment: false`로 표시한다. 이 값은 잡음 경계·예열·유효 목표를 정하는 참고용이며 판정에 쓰지 않는다. `node tools/summarize-gh51-run.mjs <plan.json> <run-id> <block.jsonl>...`는 파일 해시를 그 자리에서 계산해 요약과 함께 출력한다. 그래서 출력된 해시가 실행 증거에 남은 파일의 해시와 같은지는 검토자가 확인한다. 이 함수는 사전 등록 인증, 블록 파일의 완전성(빠진 블록은 `formal`에서 누락으로 제외된다), 임계값 판정(`gh51CandidateDecision`)을 하지 않는다.
+예비 표본은 `excluded`이므로 `formal`에는 들어가지 않는다. 예비 계획이면 `pilotDescriptive`를 더하고 `forJudgment: false`로 표시한다. 여기서는 예비 사유(`pilot sample; not a registered formal measurement`)로 제외된 값만 값으로 읽고, 다른 사유로 제외된 값과 온전하지 않은 블록은 계속 제외한다. 이 값은 잡음 경계·예열·유효 목표를 정하는 참고용이며 판정에 쓰지 않는다.
+
+`node tools/summarize-gh51-run.mjs <plan.json> <run-id> <manifest.json>`의 매니페스트는 위 `files` 배열이다. 기대 해시는 실행 때 남긴 값을 적는다. 이 함수는 등록 인증을 다시 하지 않는다(증거의 `registration.authenticated`만 본다). 빠진 블록은 `formal`에서 누락으로 제외되며, 임계값 판정(`gh51CandidateDecision`)은 하지 않는다.
 
 ## 예비 블록 연결
 
