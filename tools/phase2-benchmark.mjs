@@ -355,8 +355,9 @@ export async function readGh51RawSamples(path, expected) {
   }
   if (hash.digest('hex') !== expected.sha256) throw new Error('Raw file hash mismatch');
   let records;
+  const rawBytes = Buffer.concat(chunks);
   try {
-    const text = new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks));
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(rawBytes);
     if (!text.endsWith('\n')) throw new Error('Missing final newline');
     records = text.slice(0, -1).split('\n').map(line => JSON.parse(line));
   } catch { throw new Error('Invalid raw JSONL'); }
@@ -367,7 +368,7 @@ export async function readGh51RawSamples(path, expected) {
     const {type, ...sample} = record;
     return sample;
   });
-  encodeGh51RawSamples(header, samples);
+  if (!encodeGh51RawSamples(header, samples).equals(rawBytes)) throw new Error('Non-canonical raw JSONL');
   return {header, samples};
 }
 
