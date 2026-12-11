@@ -120,11 +120,13 @@ HUD 실행에서 `fixtureSha256`은 HUD 문서와 이미지 여섯 개의 개별
 수작업 경로의 최적화와 제외 비용은 다음과 같다.
 
 - 칸마다 있는 빈 테두리와 타일은 종류별 인스턴스 메시 하나로 그린다(그리기 호출 두 번). 두 사각형은 불투명하고 칸끼리 겹치지 않아, 종류별로 묶어 그려도 칸 순서대로 그린 것과 픽셀이 같다.
-- 잘린 격자 뷰포트 밖에 완전히 있는 칸은 인스턴스와 이미지 자리를 만들지 않는다. 클릭은 뷰포트 사각형으로 판정한다.
+- 잘린 격자 뷰포트 밖에 완전히 있는 칸은 인스턴스와 이미지 자리를 만들지 않는다. 클릭은 뷰포트 사각형으로 판정한다. 이 생략은 UIL v1에 스크롤 상태가 없어 그 칸이 어떤 상태에서도 보이지 않는다는 전제에 기댄다. MorphUI 군은 빌더 기본값으로 실행하며, 빌더의 텍스트 전용 컬링 옵션(`cullTextOutsideViewport`)도 켜지 않는다.
 - 투명 래퍼, 빈 텍스트, 이미지가 없는 아이콘·등급 테두리에는 메시를 만들지 않는다. 투명 사각형은 HUD처럼 `forceSinglePass`로 한 번만 그린다(`transparentPasses`).
 - 아이콘·등급 테두리 아틀라스나 배칭은 하지 않는다. 그래서 칸 이미지는 이미지마다 그리기 호출이 하나씩 남는다.
 - 팝업 배치는 화면 1280×720에서 inventory 구성 규칙(48px 테두리 여백, 최소 너비 438px, 격자 뷰포트 최대 높이 382px)을 손으로 옮긴 값이다. 두 fixture 밖의 크기는 다루지 않는다.
 
-`prepare-ms`는 객체 구성부터 시작한 이미지 로드가 모두 로드 또는 실패로 끝날 때까지다. inventory 100의 첫 상태는 없는 파일(`uil-fixture-missing.png`)을 가리킨다. 그래서 세 군 모두 이 실패 하나를 `assets.expectedFailed`로 기록하고, `compareInventoryGroups`는 이 수만큼의 실패만 허용한다. 비교 항목은 HUD 비교와 같고, 작업 이름(`workload`)이 같은지도 확인한다. 텍스트와 이미지 바인딩은 빌더에서 읽을 수 없고 논리 스냅숏도 없다. 그래서 `text-binding-read`, `image-binding-read`, `logical-structure`, `asset-fallback`, `focus`가 미확인이고 결과는 `defer`다.
+`prepare-ms`는 객체 구성부터 시작한 이미지 로드가 모두 로드 또는 실패로 끝날 때까지다. inventory 100의 첫 상태는 없는 파일(`uil-fixture-missing.png`)을 가리킨다. 그래서 세 군 모두 이 실패를 `assets.expectedFailed`(수)와 `assets.expectedFailedPaths`(해석한 URL 경로)로 기록한다. 실제로 실패한 경로는 `assets.failedPaths`에 남는다. `compareInventoryGroups`는 실패한 경로 목록이 예상 경로 목록과 같을 때만 통과한다. 그래서 의도한 누락 파일이 로드되고 다른 이미지가 실패하면 수가 같아도 실패한다. 상태 갱신 단계에서 시작한 이미지 로드는 세지도 기다리지도 않는다. 지금 재생의 갱신은 아이콘을 지우는 것뿐이라 영향이 없지만, 갱신이 새 이미지를 지정하면 프레임이 로드 전 상태를 잡고 수작업 군에서는 컬링한 칸의 갱신이 생략된다. 비교 항목은 HUD 비교와 같고, 작업 이름(`workload`)이 같은지도 확인한다. 텍스트와 이미지 바인딩은 빌더에서 읽을 수 없고 논리 스냅숏도 없다. 그래서 `text-binding-read`, `image-binding-read`, `logical-structure`, `asset-fallback`, `focus`가 미확인이고(아래 `filled-inventory`도 미확인이다) 결과는 `defer`다.
+
+측정 상태는 사실상 빈 inventory다. 두 재생의 첫 상태는 아이콘 하나(`slotIcon0`)만 지정하고, 나머지 칸은 빈 테두리와 타일이다. 수작업 군과 MorphUI 군의 차이(inventory 100에서 노드 620 대 13, 그리기 호출 1238 대 12 정도)는 대부분 빈 칸 사각형의 인스턴싱과 뷰포트 밖 칸 생략에서 나온다. 아이콘이 채워진 inventory에서는 아틀라스·배칭을 하지 않은 칸 이미지가 칸마다 그리기 호출을 더하므로 차이의 크기가 달라질 수 있다. 이 결과는 빈 inventory 기준이며 채워진 inventory로 일반화하지 않는다. 채워진 상태는 지금 비교로 잴 수도 없다. 수작업 군은 컬링한 칸의 이미지를 로드하지 않아 군마다 `assets.expected`가 달라지고 `assets` 검사가 실패한다. 그래서 inventory 기록의 미확인 목록에 `filled-inventory`를 둔다. 대표 부하로 채워진 inventory를 쓰려면 채워진 상태 재생과, 보이지 않는 칸의 이미지를 비교에서 다루는 규칙을 먼저 정해야 한다.
 
 inventory 실행에서 `fixtureSha256`은 문서와 첫 표시가 불러오는 이미지(패널 테두리, inventory 24는 `sword.png`)의 개별 SHA-256을 묶은 해시다.

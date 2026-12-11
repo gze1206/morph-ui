@@ -25,7 +25,9 @@ export function manualInventoryLayout(count) {
   const {columns} = variants[count];
   const rows = Math.ceil(count / columns);
   const viewport = {width: columns * pitch, height: Math.min(rows * pitch, maxViewportHeight)};
-  // 48 px frame padding on each side and a 438 px minimum width that fits the detail row.
+  // Hand-copied from the inventory fixtures' popup rules at 1280x720 (frames are compared, so a drift fails):
+  // 48 px frame padding on each side, a 438 px minimum width that fits the detail row, the grid viewport 251 px
+  // below the popup top (title, sort row, direction and detail rows) and 55 px of bottom frame below it.
   const popup = {width: Math.max(viewport.width + 96, 438), height: 251 + viewport.height + 55};
   popup.x = (screen.width - popup.width) / 2;
   popup.y = (screen.height - popup.height) / 2;
