@@ -85,3 +85,47 @@ test('GH-51 AC-3: MorphUI groups report input read and parse; the manual group e
   assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
   assert.equal(compareWrapperGroups(groups).status, 'fail');
 });
+
+// GH-51 AC-6 AC-9: wrapper lookup (pass-off against pass-on), focus and asset applicability are each either checked or
+// left unverified. The manual group's missing wrapper lookup is a recorded feature difference.
+test('GH-51 AC-9: wrapper lookup, focus and assets are checked when recorded and deferred otherwise', () => {
+  const wrapper = visible => [{id: 'example', parent: null, order: 0, rect: [3, 4, 33, 34], clip: null, visible, opacity: 0}];
+  const record = group => ({group, sourceCommit: 'c'.repeat(40), sourceClean: true, artifactSha256: 'd'.repeat(64),
+    fixtureSha256: 'e'.repeat(64), replaySha256: 'f'.repeat(64),
+    flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
+    frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
+    metrics: group === 'manual-optimized' ? {} : {'read-ms': 1, 'parse-ms': 1},
+    notApplicable: group === 'manual-optimized' ? {'read-ms': 'no input', 'parse-ms': 'no input', 'asset-fallback': 'no assets'} : {'asset-fallback': 'no assets'},
+    assets: {references: []},
+    logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}],
+      wrappers: group === 'manual-optimized' ? null : {initial: wrapper(true), hidden: wrapper(false)}},
+    featureDifferences: group === 'manual-optimized' ? ['non-drawn-wrapper-lookup'] : [],
+    focus: {forward: 'gh51-after', backward: 'gh51-before', canvasAttached: true},
+    unverified: []});
+  const groups = () => ['pass-off', 'pass-on', 'manual-optimized'].map(record);
+  const all = groups();
+  assert.deepEqual([all].map(x => compareWrapperGroups(x)).map(x => [x.checks.wrappers, x.checks.focus, x.checks.assets, x.status]), [[true, true, true, 'pass']]);
+  const cases = [
+    x => { x[1].logical.wrappers.initial[0].rect = [3, 4, 34, 34]; },
+    x => { x[1].logical.wrappers.hidden = x[1].logical.wrappers.initial; x[0].logical.wrappers.hidden = x[0].logical.wrappers.initial; },
+    x => { x[2].featureDifferences = []; },
+    x => { x[2].logical.wrappers = x[0].logical.wrappers; x[2].featureDifferences = []; delete x[2].logical.wrappers; },
+    x => { x[0].focus.forward = 'gh51-canvas'; },
+    x => { x[2].focus = {...x[2].focus, canvasAttached: false}; },
+    x => { x[1].assets.references = ['games/assets/ui/gold.png']; },
+    x => { delete x[1].notApplicable['asset-fallback']; },
+  ];
+  for (const [index, change] of cases.entries()) {
+    const changed = groups();
+    change(changed);
+    assert.equal(compareWrapperGroups(changed).status, 'fail', String(index));
+  }
+  // Not recorded at all: each item must be listed as unverified, and the comparison defers.
+  const bare = groups().map(x => { const {focus, assets, featureDifferences, ...rest} = x;
+    return {...rest, logical: {initial: x.logical.initial, hidden: x.logical.hidden}, notApplicable: Object.fromEntries(Object.entries(x.notApplicable).filter(([k]) => k !== 'asset-fallback'))}; });
+  assert.equal(compareWrapperGroups(bare).status, 'fail');
+  for (const x of bare) x.unverified = ['asset-fallback', 'focus', 'non-drawn-wrapper-identity'];
+  const deferred = compareWrapperGroups(bare);
+  assert.equal(deferred.status, 'defer');
+  assert.deepEqual(deferred.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-identity']);
+});

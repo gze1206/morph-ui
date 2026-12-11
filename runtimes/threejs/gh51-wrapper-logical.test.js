@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {buildUil} from './builder.js';
 import {Group} from './vendor/three.module.min.js';
 import {buildManualWrappers} from './benchmark-manual.js';
-import {logicalSnapshot} from './gh51-wrapper-logical.js';
+import {assetReferences, logicalSnapshot, wrapperSnapshot} from './gh51-wrapper-logical.js';
 import {compareWrapperGroups} from './gh51-wrapper-compare.js';
 
 // Button labels draw through a 2D canvas; a stub keeps the builder runnable without a browser.
@@ -88,4 +88,39 @@ test('GH-51 AC-9: logical snapshot rejects nested tagged meshes and tied render 
     ui.root.add(holder.children[0]);
     ui.root.remove(holder);
   } finally { ui.dispose(); }
+});
+
+// GH-51 AC-9: every UIL node, drawn or not, looked up by ID in the two MorphUI groups. Static wrappers that pass-on
+// folds are materialized on lookup and must keep their identity, paint slot, geometry, clip and visibility.
+test('GH-51 AC-9: pass-off and pass-on keep every wrapper identity, order, geometry, clip and visibility', () => {
+  const [off, on] = withCanvasStub(() => [buildUil(doc(), {state: {open: true}}), buildUil(doc(), {state: {open: true}, flattenStaticWrappers: true})]);
+  try {
+    const initial = [off, on].map(ui => wrapperSnapshot(ui, doc()));
+    assert.deepEqual(initial[0].map(x => x.id), ['example', 'example/outer', 'example/outer/inner', 'example/outer/inner/lower', 'example/outer/inner/upper']);
+    assert.deepEqual(initial[0].map(x => x.parent), [null, 'example', 'example/outer', 'example/outer/inner', 'example/outer/inner']);
+    assert.ok(initial[0].every((x, i, all) => i === 0 || x.order > all[i - 1].order));
+    assert.deepEqual(initial[0][1].rect, [2.5, 9, 3.5, 10]);
+    assert.deepEqual(initial[0][3].clip, [3, 4, 33, 34]);
+    assert.equal(initial[0][0].clip, null);
+    assert.deepEqual(initial[1], initial[0]);
+    for (const ui of [off, on]) ui.updateState({open: false}, ['open']);
+    const hidden = [off, on].map(ui => wrapperSnapshot(ui, doc()));
+    assert.ok(hidden[0].every(x => x.visible === false));
+    assert.deepEqual(hidden[1], hidden[0]);
+  } finally { off.dispose(); on.dispose(); }
+  // A moved wrapper changes the snapshot.
+  const moved = doc();
+  moved.root.children[0].layout.x += 1;
+  const [a, b] = withCanvasStub(() => [buildUil(doc(), {state: {open: true}}), buildUil(moved, {state: {open: true}, flattenStaticWrappers: true})]);
+  try { assert.notDeepEqual(wrapperSnapshot(b, moved)[1], wrapperSnapshot(a, doc())[1]); } finally { a.dispose(); b.dispose(); }
+  // The manual group offers no UIL lookup: that is a recorded feature difference, not a snapshot.
+  const manual = buildManualWrappers();
+  try { assert.equal(wrapperSnapshot(manual, doc()), null); } finally { manual.dispose(); }
+});
+
+// GH-51 AC-9: asset and fallback comparison applies only to documents that reference images.
+test('GH-51 AC-9: the wrapper fixture references no assets; the HUD fixture does', () => {
+  assert.deepEqual(assetReferences(doc()), []);
+  const hud = JSON.parse(readFileSync(new URL('../../tests/fixtures/uil-v1/hud.json', import.meta.url), 'utf8'));
+  assert.ok(assetReferences(hud).length > 0);
 });
