@@ -37,3 +37,26 @@
 타임아웃이나 출력 상한에 도달하면 Windows에서 `taskkill /T /F`, POSIX에서 별도 프로세스 그룹 종료를 시도한다. 종료가 확인되지 않거나 프로세스가 실패하고 트리 상태를 확인할 수 없으면 뒤 군을 실행하지 않는다. 종료 상태와 확인 실패 사유는 프로세스 기록에 남긴다. 종료가 확인되지 않은 경우 다음 블록을 실행하기 전에 잔존 프로세스를 별도로 확인한다. 예비 블록의 `blockValid`는 항상 false이므로 정식 목표에 산입하지 않는다. 정상 종료는 수집기가 브라우저를 닫은 뒤 종료한다는 계약에 의존한다.
 
 전달한 GitHub 링크와 시각의 진위, 계획과 실제 호스트 환경의 일치, 적합성, 워밍업, 유효 표본 목표와 반복 중단은 이 연결에서 확인하지 않는다. 정식 실행기, 계획 등록 원본 확인, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.
+
+## Windows Job 격리 실행
+
+[ADR 0005](../../decisions/0005-benchmark-process-isolation.md)에 따라 `tools/gh51-job-runner`는 명령 하나를 전용 Windows Job에서 실행한다. `tools/gh51-job-process.mjs`의 `runGh51Isolated(gh51JobRunnerPath, {file, args}, {cwd, timeoutMs, maxBytes})`가 이 보조기를 호출한다. 보조기는 `dotnet build tools/gh51-job-runner -c Release`로 빌드하고 PATH의 `dotnet`으로 `Gh51JobRunner.dll`을 실행한다. 따라서 PATH의 `dotnet`에 .NET 11 런타임이 있어야 한다. 프레임워크 의존 apphost(`Gh51JobRunner.exe`)는 런타임을 `DOTNET_ROOT`나 기본 설치 위치에서 찾는다. 이 호스트에서는 기본 위치에 11.0 런타임이 없어 실행되지 않았기 때문에 쓰지 않는다. Native AOT는 네이티브 링커 도구가 필요해 택하지 않았다. 저장소 내부 측정 도구이며 공개 API가 아니다.
+
+실행 파일은 로컬 드라이브의 `.exe` 파일만 받으며, 응용 프로그램 이름으로 직접 넘기므로 검색 경로를 쓰지 않는다. 배치 파일(`.bat`·`.cmd`)은 `cmd.exe`가 실행하는데, `cmd.exe`는 인자 인용 규칙이 달라 인자가 명령으로 해석될 수 있다. Windows는 실행 방식을 정하기 전에 경로를 정규화한다(끝의 점·공백, `.`·`..` 요소, `/` 구분자). 그래서 `e.bat\.`처럼 문자열 확장자 검사를 피하는 경로도 배치 파일로 실행된다. 래퍼와 보조기는 이미 정규화된 경로(구분자는 `\`뿐이고, 빈 요소, `.`·`..` 요소, 점·공백으로 끝나는 요소가 없는 경로)만 받고, 확장자는 `.exe`만 허용한다. 드라이브 뒤의 `:`(대체 데이터 스트림 표기), `\\?\`·UNC 경로, 제어 문자도 거부한다(`Invalid job command`, `usage-error`). 검사는 문자열만 보며, 8.3 짧은 이름(`RUNNER~1`)은 정상 경로로 받는다. 짧은 이름의 확장자도 `.exe`여야 한다. 보조기는 검사한 문자열을 그대로 `CreateProcessW`에 넘긴다. `cmd.exe`나 PowerShell 같은 해석기를 실행 파일로 직접 지정하면 인자가 명령으로 해석될 수 있으며, 이때 인자의 안전성은 호출자 책임이다. 보조기는 알 수 없는 옵션, 짝이 없는 토큰, 범위를 벗어난 값(`--timeout-ms` 1–600000, `--max-bytes` 1–16777216)도 `usage-error`로 거부한다.
+
+보조기는 Job에 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`만 설정하고 breakaway를 허용하지 않는다. 자식은 `PROC_THREAD_ATTRIBUTE_JOB_LIST`로 생성 시점에 Job에 넣고, 생성 직후 `IsProcessInJob`으로 소속을 확인한다. 소속이 확인되지 않으면 자식을 종료하고 `isolation-failed`를 반환한다. 상속 핸들은 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`로 표준 입력(NUL)과 두 출력 파이프에 한정한다. 실행 중에는 25ms마다 조회한 Job의 프로세스 ID를 `processes` 사건으로 내보내고, 끝나면 `result` 한 줄을 낸다. 조회 사이에 시작하고 끝난 프로세스는 ID 목록에 없을 수 있다. 결과의 `totalProcesses`(Job 회계 정보의 누적 수)와 `processIds` 길이를 비교하면 누락 여부를 알 수 있다. 프로토콜 버전은 1이다.
+
+- 정상 종료: 루트가 끝난 뒤 최대 2초 동안 Job이 스스로 비기를 기다린다. 그 뒤에도 남은 프로세스는 `lingeringTerminated`로 세고 Job을 종료한다. 이때 종료 코드가 0이어도 상태는 `ok`가 아니라 `ok-lingering`이다. 수집기가 연 프로세스를 닫고 끝난다는 계약을 어긴 군이므로 정식 실행기는 이 군을 유효 표본으로 보지 않는다. 루트가 끝난 직후 콘솔 호스트가 잠깐 남는 경우가 있어 유예를 둔다.
+- 시간 상한(`timeout`), 출력 상한(`output-limit`, 스트림별 `maxBytes`에서 자름), 제어 파이프 닫힘(`controller-closed`)이면 Job 전체를 종료한다.
+- 모든 경우에 Job 회계 정보의 `ActiveProcesses`가 10초 안에 0이 되면 `treeCleanup: confirmed`, 아니면 `unverified`다. `confirmed`는 Job에 속한 프로세스가 모두 끝났다는 뜻일 뿐이다. 자식이 WMI, 서비스, COM 서버, 작업 스케줄러처럼 다른 프로세스를 거쳐 만든 프로세스는 Job 밖에 있어 확인 대상이 아니다. 검수에서 WMI로 만든 프로세스가 `confirmed` 뒤에도 살아 있는 것을 확인했다. 브라우저 업데이트나 충돌 보고처럼 브로커를 거쳐 뜨는 프로세스가 여기에 해당할 수 있다. 정식 실행기에서 군 사이에 이름·명령줄 기반 잔존 확인을 보조로 둘지는 후속 결정이다.
+- 자식을 만든 뒤 보조기 내부 조회가 실패하면 Job 종료와 배출 확인을 시도하고 `runner-error`를 반환한다. `treeCleanup`은 배출이 확인되면 `confirmed`, 아니면 `unverified`이며 `not-started`로 쓰지 않는다. 루트가 Job 밖에 있으면(`isolation-failed`) 루트를 종료하지만 후손을 셀 수 없어 `unverified`다.
+- 보조기 자체가 죽으면 마지막 Job 핸들이 닫혀 Windows가 Job의 프로세스를 종료한다. 이때 결과 줄이 없으므로 Node 래퍼는 `runner-failed`와 `treeCleanup: unverified`를 반환한다. Node 래퍼의 감시 상한은 `timeoutMs`에 30초를 더한 값이다.
+- 실행 파일을 찾지 못하면 `spawn-error`와 Win32 오류 코드를 반환하고 `treeCleanup`은 `not-started`다.
+
+2026-12-11 설계 검증에서 확인한 사항은 다음과 같다.
+
+- Windows 11 Pro 10.0.26300에서 보조기 자신이 이미 상위 Job 안에 있었다(`runnerInJob: true`). 중첩 Job 생성과 자식 소속 지정은 성공했다. Windows 10 미만에서는 시작하지 않고 `isolation-unsupported`를 반환한다.
+- Edge 158 headless를 띄우는 Three.js 래퍼 수집기를 보조기로 실행했다. 정상 종료에서는 21개, 2.5초 타임아웃에서는 17개 프로세스가 Job에 들어갔고, 두 경우 모두 Job이 0으로 비었다. 별도로 명령줄을 조회한 결과 실행 뒤 headless Edge는 남지 않았다. 이 조회는 Job 배출 확인과 다른 보조 확인이다. Chromium 샌드박스의 자체 Job과도 충돌하지 않았다.
+- 제어 프로세스를 강제 종료한 시험에서 실행 중이던 headless Edge 8개와 수집기가 모두 종료됐다.
+
+정책·백신에 의한 실행 차단, 다른 Windows 버전과 상위 Job 제한, 출력 상한 외의 자원 제한은 확인하지 않았다. 예비 실행기(`runGh51PilotTreeBlock`)는 기존처럼 `taskkill`과 보수적 중단을 유지한다. 정식 실행기 연결, 군별 보조기·dll 해시 기록, POSIX 프로세스 그룹 변경은 후속 작업이다. 이 보조기는 프로세스 정리만 맡으며 측정값의 타당성을 보장하지 않는다.
