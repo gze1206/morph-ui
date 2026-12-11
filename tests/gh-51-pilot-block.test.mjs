@@ -6,7 +6,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
-import {runGh51PilotTreeBlock} from '../tools/gh51-pilot-process.mjs';
+import {runGh51PilotTreeBlock, runGh51PilotJobBlock} from '../tools/gh51-pilot-process.mjs';
+import {gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
+import {execFileSync} from 'node:child_process';
+
+const windows = process.platform === 'win32';
+if (windows) {
+  test.before(() => { execFileSync('dotnet', ['build', 'tools/gh51-job-runner', '-c', 'Release', '--disable-build-servers', '-v', 'quiet'], {stdio: 'inherit'}); });
+}
+const sha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 
 // GH-51 AC-14 AC-15 AC-16: registered metadata, process order and excluded pilot samples stay connected.
 test('pilot block runs registered groups in attempt order and preserves failures', async () => {
@@ -46,6 +54,15 @@ test('pilot block runs registered groups in attempt order and preserves failures
     assert.equal(evidence.processesComplete, false);
     assert.deepEqual(evidence.processRecords.map(x => x.status), ['ok', 'ok', 'exit-failed']);
     assert.notEqual(evidence.processRecords[2].exitCode, 0);
+    // ADR 0005: on Windows every group runs in its own job and the evidence names the helper that ran it.
+    if (windows) {
+      assert.equal(evidence.isolation.method, 'windows-job');
+      assert.equal(evidence.isolation.runnerSha256, await sha256(gh51JobRunnerPath));
+      assert.equal(evidence.isolation.wrapperSha256, await sha256(fileURLToPath(new URL('../tools/gh51-job-process.mjs', import.meta.url))));
+      assert.deepEqual(evidence.processRecords.map(x => [x.childInJob, x.treeCleanup]), Array(3).fill([true, 'confirmed']));
+    } else {
+      assert.equal(evidence.isolation.method, 'process-tree');
+    }
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-1', blockIndex: 1, cwd: root, output}), /exist/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start: {...start, timestamp: freeze.timestamp}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'invalid.jsonl')}), /before/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'formal-1', blockIndex: 0, cwd: root, output: join(root, 'formal.jsonl')}), /pilot plan/i);
@@ -114,4 +131,22 @@ test('GH-51 AC-15: unverified failure prevents later groups from starting', asyn
     {cwd: process.cwd(), timeoutMs: 10000, maxBytes: 1024});
   assert.deepEqual(records.map(x => x.status), ['exit-failed', 'not-run', 'not-run']);
   assert.equal(records[1].errorCode, 'prior-tree-unverified');
+});
+
+// ADR 0005: a timed-out group's job is drained before the next group starts, and a failure with confirmed cleanup does not stop the block.
+test('ADR 0005: job block drains a timed-out group and keeps running after a confirmed failure', {skip: !windows, timeout: 60000}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'gh51-job-block-'));
+  const pidFile = join(root, 'child.pid');
+  try {
+    const parent = `const {spawn}=require('node:child_process'); const fs=require('node:fs'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid)); setInterval(()=>{},1000);`;
+    const ok = {file: process.execPath, args: ['-e', 'process.stdout.write("ok")']};
+    const records = await runGh51PilotJobBlock(['a', 'b', 'c'], 0, {a: {file: process.execPath, args: ['-e', parent]}, b: {file: process.execPath, args: ['-e', 'process.exit(3)']}, c: ok},
+      {cwd: root, timeoutMs: 2500, maxBytes: 1024});
+    assert.deepEqual(records.map(x => x.group), ['a', 'b', 'c']);
+    assert.deepEqual(records.map(x => x.status), ['timeout', 'exit-failed', 'ok']);
+    assert.deepEqual(records.map(x => x.treeCleanup), ['confirmed', 'confirmed', 'confirmed']);
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    assert.equal(Buffer.from(records[2].stdoutBase64, 'base64').toString('utf8'), 'ok');
+  } finally { await rm(root, {recursive: true, force: true}); }
 });
