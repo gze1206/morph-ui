@@ -11,6 +11,8 @@ test('GH-51 AC-15: block order alternates or cycles all permutations', () => {
   assert.deepEqual(benchmark.gh51BlockOrder(['a', 'b', 'c'], 6), orders[0]);
   assert.throws(() => benchmark.gh51BlockOrder(['a', 'a'], 0), /groups/i);
   assert.throws(() => benchmark.gh51BlockOrder(['a', 'b'], -1), /block/i);
+  assert.throws(() => benchmark.gh51BlockOrder(['a'], 0), /groups/i);
+  assert.throws(() => benchmark.gh51BlockOrder(['a', 'b'], 1.5), /block/i);
 });
 
 test('GH-51 AC-13: stop on valid target or defer at maximum attempts', () => {
@@ -22,4 +24,5 @@ test('GH-51 AC-13: stop on valid target or defer at maximum attempts', () => {
   assert.throws(() => benchmark.gh51BlockProgress(plan, [true, true, false]), /after stop/i);
   assert.throws(() => benchmark.gh51BlockProgress(plan, [true, {value: 7}]), /validity/i);
   assert.throws(() => benchmark.gh51BlockProgress({validTarget: 4, maxAttempts: 3}, []), /plan/i);
+  assert.throws(() => benchmark.gh51BlockProgress(plan, [false, false, false, true]), /after stop/i);
 });
