@@ -61,12 +61,22 @@ test('GH-51 AC-18: candidate needs every independent run to meet gain and guardr
   assert.equal(partial.decision, 'defer');
   assert.deepEqual(partial.unmeasuredTargets, [{...otherTarget, decision: 'not-adopted'}]);
   assert.ok(partial.reasons.includes('unmeasured-targets'));
+  const none = benchmark.gh51CandidateDecision(plan, []);
+  assert.deepEqual(none.measuredTargets, []);
+  assert.deepEqual(none.unmeasuredTargets, [{...target, decision: 'not-adopted'}]);
+  assert.throws(() => benchmark.gh51CandidateDecision({...plan, affectedTargets: []}, [run('r1')]), /target/i);
+  assert.throws(() => benchmark.gh51CandidateDecision({...plan, affectedTargets: [otherTarget]}, [run('r1')]), /target/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [{...run('r1'), target: {...target, renderer: 'other'}}]), /target/i);
   const first = run('r1');
   const second = run('r2');
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [first, {...second, evidence: [{...second.evidence[0], sha256: first.evidence[0].sha256}]}]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [
     {...first, evidence: [{ref: 'https://example.com/a', sha256: first.evidence[0].sha256}]},
     {...second, evidence: [{ref: 'https://EXAMPLE.com/a#part', sha256: second.evidence[0].sha256}]},
+  ]), /evidence/i);
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [
+    {...first, evidence: [{ref: 'https://example.com/a?v=1', sha256: first.evidence[0].sha256}]},
+    {...second, evidence: [{ref: 'https://example.com/a?v=2', sha256: second.evidence[0].sha256}]},
   ]), /evidence/i);
   assert.throws(() => benchmark.gh51CandidateDecision(plan, [{...run('r1'), evidence: [{ref: 'https://user:pass@example.com/raw', sha256: 'c'.repeat(64)}]}]), /evidence/i);
   const split = {...run('r1'), evidence: [...run('r1').evidence, {ref: 'https://example.com/immutable/raw-2', sha256: 'd'.repeat(64)}]};
