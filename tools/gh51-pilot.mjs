@@ -1,13 +1,80 @@
-import {lstat, writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {lstat, readFile, writeFile} from 'node:fs/promises';
+import {isAbsolute, resolve} from 'node:path';
+import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {gh51BlockOrder, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
+import {cpus, arch, release, type} from 'node:os';
+import {gh51BlockOrder, gh51EnvironmentGaps, verifyGh51CleanSource, verifyGh51FileHashes, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 
+// Host facts the runner can read itself. A fixed plan must record them as observed, with these exact strings.
+export function gh51HostObservation() {
+  return {os: `${type()} ${release()} ${arch()}`, cpu: cpus()[0]?.model?.trim() || 'unknown', runtime: `node ${process.version}`};
+}
+
+// The repository the running pilot code comes from: the collector, this module and the job wrapper all live here.
+const sourceRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const sameFile = (a, b) => process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
+const fileSha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
+
+// Files outside the repository that the commands run (node, browser, Playwright), fixed by absolute path and SHA-256.
+async function verifyExternal(external) {
+  if (!Array.isArray(external) || !external.length) throw new Error('Invalid external files');
+  for (const entry of external) {
+    if (typeof entry?.path !== 'string' || !isAbsolute(entry.path) || !/^[0-9a-f]{64}$/.test(entry.sha256 ?? '') ||
+        Object.keys(entry).some(key => key !== 'path' && key !== 'sha256')) throw new Error('Invalid external file entry');
+    let actual;
+    try { actual = await fileSha256(entry.path); } catch (error) { throw new Error(`External file is not readable: ${error.message}`); }
+    if (actual !== entry.sha256) throw new Error(`External file hash mismatch: ${entry.path}`);
+  }
+  return external.map(({path, sha256}) => ({path, sha256}));
+}
+
+// GH-51 AC-12: the plan's fixed section names the clean source commit of the running code, input and external file
+// hashes and the environment record.
+async function checkGh51Fixed(fixed, cwd, plan) {
+  if (!fixed || typeof fixed !== 'object' || Array.isArray(fixed) ||
+      Object.keys(fixed).some(key => !['source', 'inputs', 'external', 'environment'].includes(key))) throw new Error('Invalid fixed plan section');
+  if (!sameFile(cwd, sourceRoot)) throw new Error('Pilot cwd is not the source root of the running code');
+  verifyGh51CleanSource(sourceRoot, fixed.source?.commit);
+  const inputs = await verifyGh51FileHashes(sourceRoot, fixed.inputs);
+  const external = await verifyExternal(fixed.external);
+  for (const group of plan.groups) {
+    const command = plan.commands[group];
+    for (const file of [command.file, command.args[1], command.args[2]]) {
+      if (!external.some(entry => sameFile(entry.path, file))) throw new Error(`External files do not cover ${group} command file ${file}`);
+    }
+  }
+  const environmentGaps = gh51EnvironmentGaps(fixed.environment);
+  const host = gh51HostObservation();
+  for (const field of [...Object.keys(host), 'browser']) {
+    if (fixed.environment[field].status !== 'observed') throw new Error(`Environment field must be observed: ${field}`);
+  }
+  for (const field of Object.keys(host)) {
+    if (fixed.environment[field].value !== host[field]) throw new Error(`Environment does not match plan: ${field}`);
+  }
+  return {applied: true, source: {root: sourceRoot, commit: fixed.source.commit, clean: true}, inputs, external, host, environmentGaps};
+}
+
+// A collector reports its own source and browser; they must be the ones the plan fixes.
+function collectorMismatch(fixed, data) {
+  if (data.sourceCommit !== fixed.source.commit || data.sourceClean !== true) return 'collector source does not match the fixed clean commit';
+  if (data.browser !== fixed.environment.browser.value) return 'collector browser does not match the fixed environment';
+  return null;
+}
+
+// After the groups: the same source, inputs and external files, reported rather than thrown so the block's records are kept.
+async function recheckGh51Fixed(fixed) {
+  let source = 'clean', inputs = 'unchanged', external = 'unchanged';
+  try { verifyGh51CleanSource(sourceRoot, fixed.source.commit); } catch { source = 'dirty'; }
+  try { await verifyGh51FileHashes(sourceRoot, fixed.inputs); } catch { inputs = 'changed'; }
+  try { await verifyExternal(fixed.external); } catch { external = 'changed'; }
+  return {source, inputs, external};
+}
+
 // This connector is deliberately pilot-only. Registration metadata alone is not proof of a GitHub record: pass the
 // evidence from authenticateGh51Registration as `registration`; without it the block records authenticated: false.
-export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, isolationProbe = gh51PilotIsolation}) {
+export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, requireFixed = false, isolationProbe = gh51PilotIsolation}) {
   const plan = verifyGh51Registration(planBytes, freeze, start);
   if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, start, registration);
   const registrationRecord = registration ? {authenticated: true, ...registration} : {authenticated: false};
@@ -35,6 +102,8 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
     try { await lstat(path); throw new Error('Pilot output already exists'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  if (requireFixed && !plan.fixed) throw new Error('Pilot plan has no fixed section');
+  const fixed = plan.fixed ? await checkGh51Fixed(plan.fixed, cwd, plan) : {applied: false};
   // ADR 0005: Windows groups run in a job; other platforms keep the process-group fallback.
   const isolation = await isolationProbe();
   const runBlock = isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock;
@@ -49,6 +118,7 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
         if (data.group !== processRecord.group || data.engine !== plan.target.engine || data.workload !== plan.target.workload ||
             data.stage !== plan.target.stage || !data.metrics || typeof data.metrics !== 'object') throw new Error('target, group or metrics mismatch');
       } catch { failure = 'invalid pilot collector output'; }
+      if (!failure && plan.fixed) failure = collectorMismatch(plan.fixed, data);
     }
     for (const metric of plan.metrics) {
       const value = data?.metrics?.[metric.name];
@@ -63,10 +133,11 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   let isolationAfter;
   try { isolationAfter = JSON.stringify(await isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
   catch { isolationAfter = 'unverified'; }
+  if (fixed.applied) fixed.after = await recheckGh51Fixed(plan.fixed);
   const blockValid = false; // Pilot samples cannot count toward the formal target.
   const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded') &&
-    isolationAfter === 'unchanged';
-  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
+    isolationAfter === 'unchanged' && (!fixed.applied || (fixed.after.source === 'clean' && fixed.after.inputs === 'unchanged' && fixed.after.external === 'unchanged'));
+  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, fixed, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
   await writeGh51RawSamples(output, {planId: start.planId, runId}, samples);
-  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, processRecords, samples};
+  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, fixed, processRecords, samples};
 }
