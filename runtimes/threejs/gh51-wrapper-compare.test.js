@@ -9,7 +9,7 @@ test('wrapper comparison rejects differences and defers unchecked semantics', ()
     flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
     frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
     metrics: group === 'manual-optimized' ? {} : {'read-ms': 1, 'parse-ms': 1},
-    missing: group === 'manual-optimized' ? {'read-ms': 'not-applicable: no input', 'parse-ms': 'not-applicable: no input'} : {},
+    notApplicable: group === 'manual-optimized' ? {'read-ms': 'no input', 'parse-ms': 'no input'} : {},
     logical: {initial: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: true, color: 'ff0000', opacity: 1}], hidden: [{id: 'lower', order: 0, rect: [0, 0, 1, 1], visible: false, color: 'ff0000', opacity: 1}]}, unverified: ['logical-node-identity', 'focus']});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
   assert.equal(compareWrapperGroups(groups).status, 'defer');
@@ -61,13 +61,26 @@ test('GH-51 AC-3: MorphUI groups report input read and parse; the manual group e
     flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
     frameSha256: 'a'.repeat(64), hasPixels: true, replayPass: true, events: [{id: 'lower', event: 'click'}], visibleAfterHide: false, prepareStart: 'object-build',
     metrics: group === 'manual-optimized' ? {'prepare-ms': 1} : {'prepare-ms': 1, 'read-ms': 0.5, 'parse-ms': 0.1},
-    missing: group === 'manual-optimized' ? {'read-ms': 'not-applicable: manual path has no UIL input', 'parse-ms': 'not-applicable: manual path has no UIL input'} : {},
+    notApplicable: group === 'manual-optimized' ? {'read-ms': 'manual path has no UIL input', 'parse-ms': 'manual path has no UIL input'} : {},
     unverified: ['focus']});
   const groups = ['pass-off', 'pass-on', 'manual-optimized'].map(record);
-  assert.equal(compareWrapperGroups(groups).checks.inputCost, true);
-  groups[2].missing = {};
+  const result = compareWrapperGroups(groups);
+  assert.equal(result.checks.inputCost, true);
+  // Reading is excluded from the compared interval; the MorphUI groups' read and parse are side costs reported with the result.
+  assert.deepEqual(result.inputCosts, {
+    'pass-off': {'read-ms': 0.5, 'parse-ms': 0.1, 'prepare-with-input-ms': 1.6},
+    'pass-on': {'read-ms': 0.5, 'parse-ms': 0.1, 'prepare-with-input-ms': 1.6},
+    'manual-optimized': {'read-ms': null, 'parse-ms': null, 'prepare-with-input-ms': 1, notApplicable: ['read-ms', 'parse-ms']}});
+  groups[2].notApplicable = {};
   assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
-  groups[2].missing = record('manual-optimized').missing;
+  // Not applicable is not a missing sample.
+  groups[2].missing = {'read-ms': 'manual path has no UIL input', 'parse-ms': 'manual path has no UIL input'};
+  assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
+  delete groups[2].missing;
+  groups[2].notApplicable = record('manual-optimized').notApplicable;
+  groups[1].metrics['read-ms'] = -0.1;
+  assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
+  groups[1].metrics['read-ms'] = 0.5;
   delete groups[0].metrics['read-ms'];
   assert.equal(compareWrapperGroups(groups).checks.inputCost, false);
   assert.equal(compareWrapperGroups(groups).status, 'fail');
