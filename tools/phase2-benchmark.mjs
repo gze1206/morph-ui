@@ -30,7 +30,7 @@ export function verifyGh51CleanSource(root, commit) {
 }
 
 // Checks declared files only; the caller must keep inputs immutable during and after verification.
-export async function verifyGh51FileHashes(root, manifest) {
+async function inspectGh51Files(root, manifest) {
   if (!Array.isArray(manifest) || manifest.length === 0) throw new Error('Invalid file manifest');
   const base = resolve(root);
   const seen = new Set();
@@ -51,15 +51,48 @@ export async function verifyGh51FileHashes(root, manifest) {
       }
       if (!lstatSync(file).isFile()) throw new Error('Not a regular file');
       const hash = createHash('sha256');
-      for await (const chunk of createReadStream(file)) hash.update(chunk);
+      let bytes = 0;
+      for await (const chunk of createReadStream(file)) {
+        bytes += chunk.length;
+        if (!Number.isSafeInteger(bytes)) throw new Error('File size exceeds safe integer range');
+        hash.update(chunk);
+      }
       const actual = hash.digest('hex');
       if (actual !== entry.sha256) throw new Error('File hash mismatch');
-      verified.push({path, sha256: actual});
+      verified.push({path, sha256: actual, bytes});
     } catch (error) {
       throw new Error('File verification failed: ' + path + ': ' + error.message);
     }
   }
   return verified;
+}
+
+export async function verifyGh51FileHashes(root, manifest) {
+  return (await inspectGh51Files(root, manifest)).map(({path, sha256}) => ({path, sha256}));
+}
+
+export async function gh51ArtifactSizes(root, manifest) {
+  if (!Array.isArray(manifest) || !manifest.length) throw new Error('Invalid artifact manifest');
+  const unique = new Map();
+  const roles = new Set();
+  const entries = [];
+  for (const entry of manifest) {
+    if (!['stage', 'bundle'].includes(entry?.kind)) throw new Error('Invalid artifact kind');
+    if (entry.kind === 'stage' && (typeof entry.stage !== 'string' || !entry.stage.trim())) throw new Error('Invalid artifact stage');
+    if (entry.kind === 'bundle' && Object.hasOwn(entry, 'stage')) throw new Error('Invalid artifact stage');
+    if (Object.keys(entry).some(key => !['path', 'sha256', 'kind', ...(entry.kind === 'stage' ? ['stage'] : [])].includes(key))) throw new Error('Invalid artifact field');
+    if (typeof entry.path !== 'string') throw new Error('Invalid file path');
+    const key = process.platform === 'win32' ? entry.path.toLowerCase() : entry.path;
+    const role = key + '\0' + entry.kind;
+    if (roles.has(role)) throw new Error('Duplicate artifact role');
+    roles.add(role);
+    if (unique.has(key) && unique.get(key).sha256 !== entry.sha256) throw new Error('Conflicting file hash');
+    if (!unique.has(key)) unique.set(key, {path: entry.path, sha256: entry.sha256});
+    entries.push({path: entry.path, sha256: entry.sha256, kind: entry.kind, ...(entry.kind === 'stage' ? {stage: entry.stage} : {})});
+  }
+  const files = await inspectGh51Files(root, [...unique.values()]);
+  const sizes = new Map(files.map(file => [process.platform === 'win32' ? file.path.toLowerCase() : file.path, file.bytes]));
+  return entries.map(entry => ({...entry, bytes: sizes.get(process.platform === 'win32' ? entry.path.toLowerCase() : entry.path)}));
 }
 
 export function percentiles(values) {
