@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-14: registration binds plan bytes, commit and UTC start order', () => {
+  const bytes = Buffer.from('{"fixture":"inventory-24"}\n');
+  const planId = createHash('sha256').update(bytes).digest('hex');
+  const commit = 'a'.repeat(40);
+  const freeze = {planId, commit, planUrl: 'https://github.com/gze1206/morph-ui/blob/' + commit + '/docs/benchmarks/gh-51/plan.json',
+    recordUrl: 'https://github.com/gze1206/morph-ui/pull/123#issuecomment-456', timestamp: '2026-12-11T00:00:00Z'};
+  const start = {planId, timestamp: '2026-12-11T00:00:01Z'};
+  assert.deepEqual(benchmark.verifyGh51Registration(bytes, freeze, start), {fixture: 'inventory-24'});
+  assert.throws(() => benchmark.verifyGh51Registration(Buffer.concat([bytes, Buffer.from(' ')]), freeze, start), /plan ID/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, planUrl: freeze.planUrl.replace(commit, 'main')}, start), /plan URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, recordUrl: ''}, start), /record URL/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: freeze.timestamp}), /before/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: '2026-12-11T09:00:01+09:00'}), /UTC/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, planId: '0'.repeat(64)}), /plan ID/i);
+});
