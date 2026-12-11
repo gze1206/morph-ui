@@ -14,11 +14,13 @@ test('GH-51 AC-1: artifact sizes count the same bytes whose hashes are checked',
     writeFileSync(join(root, 'stage.json'), stage);
     writeFileSync(join(root, 'bundle.bin'), bundle);
     const entry = (path, kind, bytes) => ({path, kind, sha256: createHash('sha256').update(bytes).digest('hex')});
-    const manifest = [entry('stage.json', 'stage', stage), entry('bundle.bin', 'bundle', bundle)];
+    const manifest = [{...entry('stage.json', 'stage', stage), stage: 'serialize'}, entry('bundle.bin', 'bundle', bundle)];
     assert.deepEqual(await benchmark.gh51ArtifactSizes(root, manifest), [
       {...manifest[0], bytes: stage.length}, {...manifest[1], bytes: bundle.length},
     ]);
     await assert.rejects(benchmark.gh51ArtifactSizes(root, [{...manifest[0], kind: 'unknown'}]), /kind/i);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [{...manifest[0], stage: ''}]), /stage/i);
+    await assert.rejects(benchmark.gh51ArtifactSizes(root, [{...manifest[1], stage: 'serialize'}]), /stage/i);
     writeFileSync(join(root, 'stage.json'), 'different');
     await assert.rejects(benchmark.gh51ArtifactSizes(root, manifest), /hash mismatch/i);
   } finally { rmSync(root, {recursive: true, force: true}); }
