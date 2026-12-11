@@ -42,6 +42,22 @@ async function provenance() {
   const replaySha256 = hash(await readFile(resolve(root, replayPath)));
   return {sourceCommit, sourceClean, artifactFiles, artifactSha256: hash(JSON.stringify(artifactFiles)), fixtureFiles, fixtureSha256, replaySha256};
 }
+// Runs in the page. Setup puts two host controls around an empty slot for the collector's canvas; the other modes read
+// the focused element and whether a canvas sits in the slot.
+function focusStep(mode) {
+  if (mode === 'focus:setup') {
+    document.body.replaceChildren(...[['button', 'gh51-before'], ['div', 'gh51-canvas-slot'], ['button', 'gh51-after']].map(([tag, id]) => {
+      const element = document.createElement(tag);
+      element.id = id;
+      if (tag === 'button') element.textContent = id;
+      return element;
+    }));
+    return null;
+  }
+  if (mode === 'focus:attached') return document.querySelector('#gh51-canvas-slot > canvas') !== null;
+  const active = document.activeElement;
+  return active?.id || active?.tagName?.toLowerCase() || null;
+}
 const mime = {'.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png'};
 const server = createServer(async (request, response) => {
   response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -70,9 +86,26 @@ try {
       : await page.evaluate(async group => group
         ? (await import('/runtimes/threejs/gh51-wrapper-group.js')).measureWrapperGroup(group)
         : (await import('/runtimes/threejs/gh51-threejs.js')).measureThreeWorkloads(), group ?? null);
+    // GH-51 AC-9: for a wrapper group the collector puts its canvas between two host controls; Tab must pass over it. This is
+    // host focus pass-through only (hostFocus): it does not change the collector's unverified list or its readiness.
+    const focusProbe = group && workload === 'wrappers';
+    if (focusProbe) await page.evaluate(focusStep, 'focus:setup');
     for (let i = 0; i < warmup; i++) await measure();
     const result = await measure();
     if (group && result && typeof result === 'object') result.warmup = warmup;
+    if (focusProbe && result && typeof result === 'object') {
+      try {
+        await page.focus('#gh51-before');
+        await page.keyboard.press('Tab');
+        const forward = await page.evaluate(focusStep, 'focus:active');
+        await page.keyboard.press('Shift+Tab');
+        const backward = await page.evaluate(focusStep, 'focus:active');
+        result.hostFocus = {forward, backward, canvasAttached: await page.evaluate(focusStep, 'focus:attached')};
+      } catch {
+        // A short code: a browser message can name local paths, which would withhold the attempt's records.
+        result.hostFocus = {error: 'probe-failed'};
+      }
+    }
     if (group) {
       const after = await provenance();
       if (before.sourceCommit !== after.sourceCommit || before.artifactSha256 !== after.artifactSha256 ||

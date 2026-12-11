@@ -7,7 +7,8 @@ import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {gh51FormalValidityRule, runGh51FormalRun, verifyGh51FormalPlan} from '../tools/gh51-formal.mjs';
+import {classifyGh51FormalAttempt, gh51FormalValidityRule, runGh51FormalRun, verifyGh51FormalPlan} from '../tools/gh51-formal.mjs';
+import {passingWrapperRecord} from './gh-51-wrapper-record.mjs';
 import {gh51BlockOrder, gh51PairedSummary, readGh51RawSamples} from '../tools/phase2-benchmark.mjs';
 import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
 
@@ -53,7 +54,8 @@ async function writeFake(root, control) {
     const process_ = existsSync(${JSON.stringify(counter)}) ? Number(readFileSync(${JSON.stringify(counter)}, 'utf8')) : 0;
     writeFileSync(${JSON.stringify(counter)}, String(process_ + 1));
     export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
-      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => {
+      newPage: async () => ({goto: async () => {}, focus: async () => {}, keyboard: {press: async () => {}}, evaluate: async (_, group) => {
+        if (typeof group === 'string' && group.startsWith('focus:')) return {'focus:active': null, 'focus:attached': false}[group] ?? null;
         appendFileSync(${JSON.stringify(calls)}, process_ + ' ' + group + '\\n');
         if ((control.fail ?? []).includes(process_)) throw new Error('simulated failure');
         return {engine: 'threejs', workload: 'wrappers', stage: 'display', group, replayPass: true, hasPixels: true,
@@ -384,6 +386,37 @@ test('GH-51 AC-16: attempt evidence records the collector readiness and the end 
       [['pass-off', false, ['focus']], ['pass-on', false, ['focus']], ['manual-optimized', false, ['focus']]]);
     assert.match(first.endedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// GH-51 AC-9 AC-16: a wrappers attempt is ready for measurement only when compareWrapperGroups passes on its three
+// collector outputs; the collectors alone leave the cross-group wrapper items unverified. Readiness is recorded apart from
+// validity: an attempt can be valid and not ready.
+test('GH-51 AC-16: a wrappers attempt is ready only when the comparison of its three outputs passes', () => {
+  const plan = formalPlan('C:\\fake.mjs', {series: [{cache: 'cold', warmup: 0, validTarget: 2, maxAttempts: 3}]});
+  const classify = change => classifyGh51FormalAttempt(plan, plan.series[0], 0, {isolation: {method: 'windows-job', runnerSha256: 'e'.repeat(64)},
+    isolationAfter: 'unchanged', fixedAfter: null, processRecords: gh51BlockOrder(groups, 0).map(group => ({group, status: 'ok', exitCode: 0, stderrBase64: '',
+      treeCleanup: 'confirmed', stdoutBase64: Buffer.from(JSON.stringify({...passingWrapperRecord(group), warmup: 0, ...change(group)})).toString('base64')}))});
+  const ready = classify(() => ({}));
+  assert.equal(ready.blockValid, true);
+  assert.deepEqual(ready.readiness, {method: 'compareWrapperGroups', ready: true, status: 'pass', unverified: []});
+  assert.ok(ready.collectors.every(x => x.measurementReady === false));
+  for (const [change, status] of [
+    [group => group === 'pass-on' ? {hostFocus: undefined} : {}, 'fail'],
+    [() => ({hostFocus: undefined}), 'defer'],
+    [group => group === 'pass-off' ? {featureDifferences: [{feature: 'non-drawn-wrapper-lookup', status: 'unsupported'}]} : {}, 'fail'],
+    [group => group === 'pass-on' ? {logical: {...passingWrapperRecord('pass-on').logical, wrappers: null}} : {}, 'fail'],
+  ]) {
+    const result = classify(change);
+    assert.equal(result.blockValid, true);
+    assert.equal(result.readiness.ready, false);
+    assert.equal(result.readiness.status, status);
+  }
+  // An invalid attempt is never ready.
+  const invalid = classify(group => group === 'pass-on' ? {frameSha256: 'b'.repeat(64)} : {});
+  assert.deepEqual([invalid.blockValid, invalid.readiness.ready], [false, false]);
+  // Outputs the comparison cannot read leave the attempt not ready, with the comparison recorded as an error.
+  const broken = classify(group => group === 'pass-on' ? {group: 'pass-on', logical: {wrappers: {initial: 1}}} : {});
+  assert.equal(broken.readiness.ready, false);
 });
 
 // GH-51 AC-13: a run can stop after a number of attempts and resume; an attempt that started but left no result counts as

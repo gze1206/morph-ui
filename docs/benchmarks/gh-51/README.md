@@ -196,7 +196,7 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 - 시도마다 다음 세 파일
   - `<계열>-<k>.started.json`: 시작 표식. 시도 번호, 계열, 예열 수, 순열 순서, UTC
   - `<계열>-<k>.jsonl`: 원시 표본
-  - `<계열>-<k>.jsonl.processes.json`: 증거. 유효 여부와 이유, 격리 기록, 고정 재확인, 수집기별 준비 상태(`collectors`: `measurementReady`·`unverified`), 프로세스 기록, 끝난 시각(`endedAt`)
+  - `<계열>-<k>.jsonl.processes.json`: 증거. 유효 여부와 이유, 격리 기록, 고정 재확인, 수집기별 준비 상태(`collectors`: `measurementReady`·`unverified`), 시도의 준비 여부(`readiness`: 방법, 준비 여부, 비교 결과, 남은 미검증 항목), 프로세스 기록, 끝난 시각(`endedAt`)
 - `run.stopped.json`: 실행을 멈춘 경우에만
 - `run.lock`: 호출이 진행 중인 동안만
 
@@ -231,7 +231,7 @@ CLI의 마지막 인자로 이번 호출에서 시작할 시도 수를 정하면
   - 둘 중 하나가 없다.
   - 증거의 계열·시도·예열 수·순열 순서·유효성 규칙이 맞지 않는다.
   - 유효 시도에 `ok`가 아닌 표본이 있거나, 무효 시도에 `ok` 표본이 있다.
-  - 증거의 처리 기록(`processRecords`, 격리, 격리 재확인, 고정 파일 재확인)에 `gh51-formal-v1`을 다시 적용한 결과가 기록된 유효성, 무효 사유, 수집기 준비 상태, 멈춤 사유, 표본과 다르다. 증거와 표본을 함께 고쳐도 처리 기록과 맞지 않으면 거부된다.
+  - 증거의 처리 기록(`processRecords`, 격리, 격리 재확인, 고정 파일 재확인)에 `gh51-formal-v1`을 다시 적용한 결과가 기록된 유효성, 무효 사유, 수집기 준비 상태, 시도의 준비 여부, 멈춤 사유, 표본과 다르다. 증거와 표본을 함께 고쳐도 처리 기록과 맞지 않으면 거부된다.
   - 중단 시도(`interrupted`)나 공개 검사로 기록을 버린 시도(`withheld`)가 처리 기록을 갖거나, 유효하거나, 값이 있는 표본을 갖는다.
 - 계열별로 유효 시도 수, ceil(p×n) 방식의 p50·p95, 짝 차이를 `gh51PairedSummary`로 낸다. 등록된 비교마다 기준 지표는 그 방향으로, 감시 지표는 방향을 뒤집어(낮을수록 좋은 지표는 후보 − 기준) 요약한다. 등록 기준(`criteria`)도 함께 남긴다.
 - 파일 목록(`files`)에 `run.json`, 있으면 `run.stopped.json`, 시도 파일과 증거의 저장소 경로와 SHA-256을 남긴다. 시작 표식(`.started.json`)과 잠금은 넣지 않는다.
@@ -246,7 +246,7 @@ CLI의 마지막 인자로 이번 호출에서 시작할 시도 수를 정하면
   - 끝나지 않은 계열이 있다.
   - 결과 없이 시작 표식만 남은 시도가 있다.
   - 끝 시각(`endedAt`)이 없는 시도가 있다.
-  - 유효 시도의 수집기 가운데 다시 계산한 `measurementReady`가 `true`가 아닌 것이 있다. 수집기가 준비 상태가 되기 전에는 채택 판정이 나오지 않는다.
+  - 다시 계산한 준비 여부(`readiness.ready`)가 `true`가 아닌 유효 시도가 있다. wrappers는 시도의 세 출력에 대한 `compareWrapperGroups`가 `pass`여야 하고, 다른 작업은 모든 수집기의 `measurementReady`가 `true`여야 한다(아래 "Three.js wrappers 적합성 항목"). 준비되기 전에는 채택 판정이 나오지 않는다.
 
 `decideGh51FormalCandidates`는 실행 요약 여러 개로 판정한다.
 
@@ -261,6 +261,33 @@ CLI의 마지막 인자로 이번 호출에서 시작할 시도 수를 정하면
 - 결과의 `files`에 센 실행마다 모든 파일(`run.json`, 시도 파일, 증거)과 해시를 남긴다.
 
 판정 함수는 받은 요약을 그대로 믿는다. 판정에 쓰는 요약은 공개된 실행 파일로 `summarizeGh51FormalRun`을 다시 실행해 얻는다.
+
+## Three.js wrappers 적합성 항목
+
+wrappers 세 군의 AC-9 비교(`compareWrapperGroups`)는 항목마다 검사 값을 낸다. `true`는 확인해서 통과했다는 뜻이고, `false`는 실패다. `null`은 어느 군도 기록하지 않아 확인하지 않았다는 뜻이다. 이때 모든 군이 그 항목을 `unverified`에 남겨야 하며, 남기지 않으면 실패다. 일부 군만 기록해도 실패다. 비교는 모든 검사가 `true`이고 남은 미검증 항목이 없을 때만 `pass`다. 실패가 없어도 `null`이나 미검증 항목이 있으면 `defer`다.
+
+- 그려지는 노드: ID, 그리기 순서, 클립을 적용한 좌표, 가시성, 색, 불투명도(초기와 숨김 뒤). 세 군이 같아야 한다.
+- 그려지지 않는 래퍼(`wrappers`)
+  - pass-off와 pass-on은 문서의 모든 UIL 노드를 ID로 조회해 부모, 그리기 순서, 좌표, 클립, 가시성, 불투명도를 남긴다. 두 군의 기록이 같아야 한다.
+  - pass-on이 접은 래퍼는 조회할 때 투명 메시로 만들어진다(GH-10). 그래서 조회는 재생과 숨김 스냅숏이 끝난 뒤, 모든 시간 구간 밖에서 한다. 측정한 장면은 조회로 바뀌지 않는다. 초기 상태의 조회는 같은 군을 새로 만든 트리(그리지 않음)에서 한다.
+  - 조회는 모든 노드가 루트의 직계 자식이라고 가정한다. 아니면 수집기가 실패하고, 그 시도는 무효가 된다.
+  - 래퍼 식별, 형제 순서, 좌표·클립(`non-drawn-wrapper-identity`, `non-drawn-wrapper-sibling-order`, `non-drawn-wrapper-geometry-and-clip`)은 두 군의 기록을 비교해야 확인된다. 한 수집기는 이 세 항목을 확인할 수 없으므로 모든 군이 `unverified`에 남긴다. 비교의 `wrappers` 검사가 통과해야만 비교 결과의 `unverified`에서 세 항목이 빠진다.
+- 수작업 군의 래퍼 조회: 수작업 경로는 그려지는 버튼만 만들고 UIL 조회를 제공하지 않는다. 이는 미지원 기능으로 기록한다(`featureDifferences: [{feature: "non-drawn-wrapper-lookup", status: "unsupported"}]`, AC-6). 조회 구조가 없으니 수작업 군은 그만큼 비용이 덜 든다. 이는 수작업 군의 제외 비용([phase2-benchmark.md](../../phase2-benchmark.md))에 해당한다. 수작업 군은 그려지는 노드, 이벤트, 화면으로 비교한다. 조회 코드를 더하면 측정 대상이 바뀌므로 수작업 경로에는 더하지 않는다. MorphUI 군에 이 기능 차이가 있으면 실패다.
+- 에셋·폴백: wrappers fixture는 이미지를 참조하지 않는다. 수집기는 문서에서 이미지 참조(`style.image`, `bind.image`)를 찾아 `assets.references`에 남긴다. 참조가 없으면 `notApplicable["asset-fallback"]`에 사유를 적고, 있으면 `asset-fallback`을 `unverified`에 남긴다.
+- 포커스(`focus`): 수집기는 트리를 장면에 직접 설치하며 `mountUil`의 입력·포커스 연결을 쓰지 않는다. 그래서 측정 경로에서는 해당 없음이며, 모든 군이 `notApplicable.focus`에 사유를 적는다. MorphUI 포커스 동작은 런타임 계약 시험(GH-10 AC-2, `mountUil`)이 확인한다.
+- 호스트 포커스 통과(`hostFocus`)
+  - 실행기는 wrappers 군이면 측정 전에 페이지에 호스트 버튼 두 개와 그 사이의 빈 칸을 만든다. 수집기는 측정 뒤 자기 캔버스를 그 칸에 넣는다.
+  - 실행기는 앞 버튼에서 Tab을 눌러 뒤 버튼으로, Shift+Tab을 눌러 앞 버튼으로 가는지 기록한다. 실패하면 `{error: "probe-failed"}`를 남긴다. 브라우저 오류 메시지는 로컬 경로를 담을 수 있어 남기지 않는다.
+  - 이 확인은 캔버스가 호스트 페이지의 Tab 순서에 끼어들지 않는다는 것만 보여 준다. MorphUI 포커스 의미는 확인하지 않으며, 수집기의 `unverified`와 `measurementReady`도 바꾸지 않는다.
+  - 실행기 없이 수집기만 부르면 이 검사는 `null`이고 비교는 `defer`다.
+
+수집기의 `measurementReady`는 그 수집기 혼자 확인할 수 없는 항목이 없을 때만 `true`다. wrappers 수집기는 래퍼 세 항목 때문에 항상 `false`다. 정식 실행에서는 시도의 준비 여부(`readiness`)를 따로 판정한다. wrappers는 시도의 세 출력으로 `compareWrapperGroups`를 실행해 `pass`여야 하고, 다른 작업은 모든 수집기의 `measurementReady`가 `true`여야 한다. 정식 요약은 준비되지 않은 유효 시도가 있는 실행을 쓰지 않는다(위 "정식 요약과 판정").
+
+확인하지 않은 것은 다음과 같다.
+
+- 실행기 호스트 포커스 확인을 실제 Edge에서 실행한 결과: 단위 시험은 가짜 브라우저를 쓴다. 예열 포함 예비 실행에서 처음 확인한다.
+- 준비 판정의 기록(AC-23): 근거와 시각을 정식 계획 등록 전에 기록한다.
+- 래퍼 조회를 재생 뒤로 옮긴 영향은 브라우저 시험(`renderer.browser-test.js`)으로만 확인했다. node 시험은 수집기를 실행하지 않는다.
 
 ## Windows Job 격리 실행
 

@@ -762,10 +762,16 @@ async function gh51WrapperGroups() {
   const provenance = {sourceCommit: 'a'.repeat(40), sourceClean: true, artifactSha256: 'b'.repeat(64), fixtureSha256: 'c'.repeat(64), replaySha256: 'd'.repeat(64)};
   for (const group of ['pass-off', 'pass-on', 'manual-optimized']) records.push({...await measureWrapperGroup(group), ...provenance});
   const comparison = compareWrapperGroups(records);
-  equal(comparison.status, 'defer', 'unchecked semantics keep comparison deferred');
-  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true, intervals: true, inputCost: true, logical: true}, 'wrapper frame, replay and logical snapshot');
+  // Without the runner there is no host focus probe (null, not checked), so the comparison defers.
+  equal(comparison.status, 'defer', 'unchecked host focus keeps comparison deferred');
+  equal(comparison.checks, {provenance: true, frame: true, events: true, hidden: true, replay: true, intervals: true, inputCost: true, logical: true,
+    wrappers: true, focus: true, hostFocus: null, assets: true}, 'wrapper frame, replay, logical snapshot, wrapper lookup and assets');
   equal(records.map(record => record.prepareStart), ['object-build', 'object-build', 'object-build'], 'wrapper prepare start');
-  equal(comparison.unverified, ['asset-fallback', 'focus', 'non-drawn-wrapper-geometry-and-clip', 'non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order'], 'remaining wrapper semantics');
+  // Each collector alone leaves the wrapper items unverified; the passing wrapper check clears them.
+  equal(records.map(record => [record.unverified.length, record.measurementReady]), [[3, false], [3, false], [3, false]], 'collectors alone are not ready');
+  equal(comparison.unverified, [], 'wrapper items cleared by the comparison');
+  equal(records.map(record => record.featureDifferences), [[], [], [{feature: 'non-drawn-wrapper-lookup', status: 'unsupported'}]], 'manual group has no wrapper lookup');
+  equal(records.map(record => record.logical.wrappers?.initial.length ?? null), [5, 5, null], 'every UIL node looked up in the MorphUI groups');
 }
 
 async function gh51HudGroups() {

@@ -26,7 +26,8 @@ test('pilot block runs registered groups in attempt order and preserves failures
     const fake = join(root, 'fake-playwright.mjs');
     const runner = fileURLToPath(new URL('../runtimes/threejs/gh51-browser-runner.mjs', import.meta.url));
     const writeFake = async mode => writeFile(fake, `export const chromium = {launch: async () => ({version: () => 'fake', close: async () => {},
-      newPage: async () => ({goto: async () => {}, evaluate: async (_, group) => {
+      newPage: async () => ({goto: async () => {}, focus: async () => {}, keyboard: {press: async () => {}}, evaluate: async (_, group) => {
+        if (typeof group === 'string' && group.startsWith('focus:')) return {'focus:active': null, 'focus:attached': false}[group] ?? null;
         if (${JSON.stringify(mode)} === 'normal' && group === 'pass-on') throw new Error('simulated failure');
         if (${JSON.stringify(mode)} === 'malformed' && group === 'pass-off') return 'wrong-output';
         return {engine: ${JSON.stringify(mode)} === 'mismatch' && group === 'pass-off' ? 'other' : 'threejs', workload:'wrappers', stage:'display', group,

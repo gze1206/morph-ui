@@ -8,6 +8,7 @@ import {gh51JobRunnerPath, validateGh51Isolated} from './gh51-job-process.mjs';
 import {checkGh51Fixed, collectorMismatch, gh51CollectorEnvironment, recheckGh51Fixed} from './gh51-pilot.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh51-public.mjs';
+import {compareWrapperGroups} from '../runtimes/threejs/gh51-wrapper-compare.js';
 
 // The mechanical validity rule a formal plan registers by name. An attempt is valid only if all of these hold; metric
 // values are checked for being finite and non-negative, never compared:
@@ -170,7 +171,26 @@ export function classifyGh51FormalAttempt(plan, series, attempt, {processRecords
   const collectors = outputs.map(({record, data}) => ({group: record.group, measurementReady: typeof data?.measurementReady === 'boolean' ? data.measurementReady : null,
     unverified: Array.isArray(data?.unverified) ? data.unverified : null}));
   const stop = cleanupStop ? 'process cleanup not confirmed' : environmentChanged ? 'fixed source, inputs or external files changed' : null;
-  return {order, blockValid, invalidReasons, samples, collectors, stop};
+  return {order, blockValid, invalidReasons, samples, collectors, readiness: attemptReadiness(plan, outputs, collectors, blockValid), stop};
+}
+
+// GH-51 AC-9 AC-16: whether a valid attempt's outputs may be used for measurement. Readiness is kept apart from validity
+// (gh51-formal-v1 does not change). For wrappers, some conformance items (the wrapper identity, sibling order, geometry
+// and clip) are confirmed only by comparing groups, so compareWrapperGroups runs on the attempt's three outputs and must
+// pass. For the other workloads every collector must report measurementReady true on its own. An invalid attempt is
+// never ready.
+function attemptReadiness(plan, outputs, collectors, blockValid) {
+  if (plan.target.workload === 'wrappers') {
+    let status = 'not-compared', unverified = [];
+    if (outputs.every(x => x.data)) {
+      try { ({status, unverified} = compareWrapperGroups(outputs.map(x => x.data))); }
+      catch { status = 'error'; }
+    }
+    return {method: 'compareWrapperGroups', ready: blockValid && status === 'pass', status, unverified};
+  }
+  const ready = collectors.every(x => x.measurementReady === true);
+  return {method: 'collectors', ready: blockValid && ready, status: ready ? 'pass' : 'defer',
+    unverified: [...new Set(collectors.flatMap(x => x.unverified ?? ['unspecified']))].sort()};
 }
 
 // One attempt of one series: every group once in the attempt's permutation order.
@@ -181,9 +201,9 @@ async function runAttempt(plan, series, attempt, context, isolation) {
   try { isolationAfter = JSON.stringify(await context.isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
   catch { isolationAfter = 'unverified'; }
   const fixedAfter = plan.fixed ? await context.fixedProbe.recheck(plan.fixed) : null;
-  const {order, blockValid, invalidReasons, samples, collectors, stop} = classifyGh51FormalAttempt(plan, series, attempt, {processRecords, isolation, isolationAfter, fixedAfter});
+  const {order, blockValid, invalidReasons, samples, collectors, readiness, stop} = classifyGh51FormalAttempt(plan, series, attempt, {processRecords, isolation, isolationAfter, fixedAfter});
   return {evidence: {formal: true, series: series.cache, warmup: series.warmup, attempt, order, blockValid, invalidReasons,
-    validity: plan.validity, isolation, isolationAfter, fixedAfter, collectors, processRecords, endedAt: context.now()}, samples, stop};
+    validity: plan.validity, isolation, isolationAfter, fixedAfter, collectors, readiness, processRecords, endedAt: context.now()}, samples, stop};
 }
 
 // An attempt without results: recorded as interrupted and invalid, never run again. Its groups are missing.

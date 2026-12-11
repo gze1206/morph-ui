@@ -40,7 +40,11 @@ export function inputCostSummary(records) {
   }));
 }
 
-export function verdict(checks, records) {
-  const unverified = [...new Set(records.flatMap(x => x.unverified ?? ['unspecified']))].sort();
-  return {unverified, status: Object.values(checks).every(Boolean) ? (unverified.length ? 'defer' : 'pass') : 'fail'};
+// A check is true (checked and passed), null (not checked: nothing recorded) or anything else (failed). The comparison
+// passes only when every check is true and nothing is left unverified; `cleared` items were confirmed by a passing check.
+export function verdict(checks, records, cleared = []) {
+  const unverified = [...new Set(records.flatMap(x => x.unverified ?? ['unspecified']))].filter(item => !cleared.includes(item)).sort();
+  const values = Object.values(checks);
+  const status = values.some(value => value !== true && value !== null) ? 'fail' : values.includes(null) || unverified.length ? 'defer' : 'pass';
+  return {unverified, status};
 }

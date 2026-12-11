@@ -10,6 +10,7 @@ import {decideGh51FormalCandidates, summarizeGh51FormalRun} from '../tools/gh51-
 import {gh51FormalValidityRule, runGh51FormalRun, verifyGh51FormalPlan} from '../tools/gh51-formal.mjs';
 import {authenticateGh51Registration} from '../tools/gh51-registration.mjs';
 import {gh51BlockOrder, readGh51RawSamples, writeGh51RawSamples} from '../tools/phase2-benchmark.mjs';
+import {passingWrapperRecord} from './gh-51-wrapper-record.mjs';
 
 const groups = ['pass-off', 'pass-on', 'manual-optimized'];
 const target = {engine: 'threejs', workload: 'wrappers', stage: 'display'};
@@ -69,9 +70,11 @@ async function writeRun(root, name, {bytes, freeze = freezeFor(bytes), runId, st
   const blockRunner = async (blockGroups, attempt, commands) => gh51BlockOrder(blockGroups, attempt).map(group => {
     const warmup = Number(commands[group].args.at(-1));
     const spec = attempts[warmup === 0 ? 'cold' : 'warm'][attempt];
-    const data = {browser: 'fake', ...target, group, replayPass: true, hasPixels: true, warmup, sourceCommit: 'c'.repeat(40), sourceClean: true,
-      frameSha256: spec.valid === false && group === 'pass-on' ? 'b'.repeat(64) : 'a'.repeat(64),
-      metrics: {'frame-ms': spec.frame[group], 'prepare-ms': spec.prepare?.[group] ?? 1}, measurementReady: ready, unverified: []};
+    const base = passingWrapperRecord(group);
+    // Not ready: the host focus probe saw Shift+Tab stop on the canvas slot, so the comparison fails.
+    const data = {...base, warmup, frameSha256: spec.valid === false && group === 'pass-on' ? 'b'.repeat(64) : 'a'.repeat(64),
+      metrics: {...base.metrics, 'frame-ms': spec.frame[group], 'prepare-ms': spec.prepare?.[group] ?? 1},
+      ...(ready ? {} : {hostFocus: {...base.hostFocus, backward: 'gh51-canvas-slot'}})};
     return {group, status: 'ok', exitCode: 0, stdoutBase64: Buffer.from(JSON.stringify(data)).toString('base64'), stderrBase64: '', treeCleanup: 'confirmed'};
   });
   await runGh51FormalRun({planBytes: bytes, freeze, runId, cwd: root, outputDir, registration: registered ? await authenticate(bytes, freeze, begin) : null,
@@ -215,7 +218,7 @@ test('GH-51 AC-14: a run is unusable without verified registration, fixed files,
     const noEnd = await make('noend');
     await editJson(join(noEnd.dir, 'cold-0.jsonl.processes.json'), evidence => { delete evidence.endedAt; });
     assert.match(await problems(noEnd), /no end time/);
-    assert.match(await problems(await make('unready', {ready: false})), /measurementReady/);
+    assert.match(await problems(await make('unready', {ready: false})), /not ready for measurement: compareWrapperGroups fail/);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
