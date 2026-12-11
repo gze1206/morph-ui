@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import * as runner from '../tools/phase2-benchmark.mjs';
 
 test('GH-51 AC-15 AC-16: probe runs each group in attempt order and keeps failures', async () => {
@@ -14,6 +17,23 @@ test('GH-51 AC-15 AC-16: probe runs each group in attempt order and keeps failur
   assert.equal(Buffer.from(result[0].stderrBase64, 'base64').toString(), 'group-b');
   assert.equal(result[1].status, 'ok');
   assert.equal(Buffer.from(result[1].stdoutBase64, 'base64').toString(), 'group-a');
+});
+
+test('GH-51 AC-16: synchronous spawn failure preserves preceding group', async t => {
+  if (process.platform !== 'win32') { t.skip('Windows command scripts exercise synchronous spawn failure'); return; }
+  const dir = mkdtempSync(join(tmpdir(), 'gh51-spawn-'));
+  try {
+    const script = join(dir, 'test.cmd');
+    writeFileSync(script, '@exit /b 0\r\n');
+    const commands = {a: {file: process.execPath, args: ['-e', "process.stdout.write('ok')"]}, b: {file: script, args: []}};
+    const result = await runner.runGh51ProbeBlock(['a', 'b'], 0, commands, {cwd: dir, timeoutMs: 10000, maxBytes: 1024});
+    assert.equal(result[0].status, 'ok');
+    assert.equal(Buffer.from(result[0].stdoutBase64, 'base64').toString(), 'ok');
+    assert.equal(result[1].status, 'spawn-error');
+    assert.equal(result[1].errorCode, 'EINVAL');
+    assert.equal(result[0].probe, true);
+    assert.equal(result[1].probe, true);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
 test('GH-51 AC-16: probe records a bounded output failure', async () => {
