@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-12: declared input and build file hashes must match bytes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gh51-files-'));
+  try {
+    mkdirSync(join(root, 'build'));
+    writeFileSync(join(root, 'build', 'output.bin'), Buffer.from([0, 1, 2, 255]));
+    const hash = createHash('sha256').update(Buffer.from([0, 1, 2, 255])).digest('hex');
+    const manifest = [{path: 'build/output.bin', sha256: hash}];
+    assert.deepEqual(await benchmark.verifyGh51FileHashes(root, manifest), manifest);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], sha256: '0'.repeat(64)}]), /hash/i);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: '../outside'}]), /path/i);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, [{...manifest[0], path: 'missing.bin'}]), /file/i);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, [manifest[0], manifest[0]]), /duplicate/i);
+    await assert.rejects(benchmark.verifyGh51FileHashes(root, []), /manifest/i);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
