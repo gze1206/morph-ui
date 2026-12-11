@@ -18,6 +18,10 @@ export function compareWrapperGroups(records) {
     replay: records.every(x => x.replayPass === true),
     // prepare-ms is only comparable when every group starts it at the same point.
     intervals: typeof baseline.prepareStart === 'string' && records.every(x => x.prepareStart === baseline.prepareStart),
+    // Input read and parse belong to the MorphUI groups only; the manual group must state why it has none.
+    inputCost: records.every(x => x.group === 'manual-optimized'
+      ? ['read-ms', 'parse-ms'].every(key => x.metrics?.[key] === undefined && typeof x.missing?.[key] === 'string' && x.missing[key].startsWith('not-applicable'))
+      : ['read-ms', 'parse-ms'].every(key => Number.isFinite(x.metrics?.[key]))),
     logical: Array.isArray(baseline.logical?.initial) && baseline.logical.initial.length > 0 && Array.isArray(baseline.logical?.hidden) &&
       baseline.logical.hidden.length === baseline.logical.initial.length && baseline.logical.hidden.every(x => x.visible === false) &&
       records.every(x => JSON.stringify(x.logical) === JSON.stringify(baseline.logical)),
