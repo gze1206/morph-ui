@@ -77,15 +77,17 @@ export async function measureWrapperGroup(group) {
     const visibleAfterHide = ui.getObjectByUilId?.(doc.root.id).visible ?? ui.root.visible;
     const manual = group === 'manual-optimized';
     const input = manual ? {} : {'read-ms': received - readStart, 'parse-ms': parsed - received};
-    const excluded = 'not-applicable: manual path has no UIL input; MorphUI input read and parse are reported separately';
-    const missing = manual ? {'read-ms': excluded, 'parse-ms': excluded} : {};
+    // Not applicable, not missing: the manual path has no UIL input. The collector process still reads the fixture for
+    // the viewport and root ID before the timed interval, but the manual path does not consume it.
+    const reason = 'manual path has no UIL input; MorphUI input read and parse are reported separately';
+    const notApplicable = manual ? {'read-ms': reason, 'parse-ms': reason} : {};
     const metrics = {'prepare-ms': prepared - start, 'first-draw-ms': firstDraw - start, 'frame-ms': firstDraw - prepared, ...input};
     const belowTimerResolution = Object.fromEntries(Object.entries(metrics).map(([key, value]) =>
       [key, timerResolutionMs == null ? null : value < timerResolutionMs]));
     return {group, flattenStaticWrappers: group === 'manual-optimized' ? null : group === 'pass-on',
       engine: 'threejs', workload: 'wrappers', stage: 'display', prepareStart: 'object-build', frameSha256, hasPixels, events, visibleAfterHide, replayPass, logical,
       unverified: ['non-drawn-wrapper-identity', 'non-drawn-wrapper-sibling-order', 'non-drawn-wrapper-geometry-and-clip', 'asset-fallback', 'focus'],
-      metrics, missing, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
+      metrics, notApplicable, timerResolutionMs, belowTimerResolution, crossOriginIsolated: globalThis.crossOriginIsolated,
       rendererOptions: {alpha: true, antialias: false, preserveDrawingBuffer: true, pixelRatio: 1},
       measurementReady: false,
       notes: 'Common fixture and replay; manual path shares one geometry, uses separate materials and direct hit tests. Frame capture, logical snapshots and replay are outside timings. Logical snapshots cover meshes tagged with a UIL ID and non-zero opacity; builder text labels and transparent wrappers are not in them.'};
