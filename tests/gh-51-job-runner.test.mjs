@@ -122,3 +122,24 @@ test('ADR 0005: the result reports the job total so missed process IDs are visib
   assert.ok(Number.isInteger(result.totalProcesses));
   assert.ok(result.totalProcesses >= result.processIds.length);
 });
+
+// Review round 2: Windows normalizes the path before it decides how to run it, so a check on the raw string is bypassed.
+test('ADR 0005: paths that normalize to a batch file, streams and non-executables are rejected', {skip: !windows}, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh51-normalize-'));
+  const marker = join(dir, 'injected.txt');
+  writeFileSync(join(dir, 'e.bat'), '@echo off\r\necho %*\r\n');
+  writeFileSync(join(dir, 'e.txt'), 'text');
+  const injection = `x" & echo INJECTED> "${marker}" & rem`;
+  const raw = String.raw;
+  const files = [raw`e.bat\.`, 'e.bat/.', raw`e.bat\x\..`, raw`e.bat\.\.`, 'e.bat::$DATA', 'e.exe:s', 'e.txt', 'e.com', 'e', raw`x\..\e.exe`, 'e.exe.', 'e.exe ']
+    .map(name => `${dir}\\${name}`)
+    .concat([`\\\\?\\${dir}\\e.bat`, raw`\\localhost\C$\e.exe`, `${dir.replaceAll('\\', '/')}/e.exe`]);
+  for (const file of files) {
+    await assert.rejects(runGh51Isolated(gh51JobRunnerPath, {file, args: [injection]}, options), /Invalid job command/, file);
+    const direct = spawnSync('dotnet', [gh51JobRunnerPath, '--timeout-ms', '5000', '--max-bytes', '1024', '--cwd', dir, '--', file, injection], {encoding: 'utf8', input: ''}).stdout;
+    const result = JSON.parse(direct.trim().split('\n').at(-1));
+    assert.equal(result.status, 'usage-error', file);
+    assert.equal(result.treeCleanup, 'not-started', file);
+  }
+  assert.equal(existsSync(marker), false);
+});
