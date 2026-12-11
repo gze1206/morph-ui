@@ -83,21 +83,39 @@
 
 각 군의 수집기는 자기 저장소의 `sourceCommit`·`sourceClean`과 브라우저 버전을 보고한다. 이 값이 고정 커밋·깨끗함·`environment.browser`와 다르면 그 군은 실패 표본이다. 군을 모두 실행한 뒤 소스·입력·외부 파일을 다시 확인해 `fixed.after`(`clean`/`dirty`, `unchanged`/`changed`)에 남기고, 하나라도 바뀌었으면 `processesComplete`를 `false`로 둔다. 증거의 `fixed.source.root`에는 저장소 루트의 절대 경로가 남는다. 출력 파일은 작업 트리 밖에 둔다. 작업 트리 안에 쓰면 다음 블록의 깨끗한 소스 확인이 실패한다. `run-gh51-pilot.mjs`는 `fixed` 절이 없는 계획을 거부한다. `runGh51PilotBlock`을 직접 호출할 때 `fixed` 절이 없으면 `fixed: {applied: false}`가 남는다(기본값 `requireFixed: false`).
 
-`NODE_OPTIONS`(`--import`, `--require`)나 `NODE_PATH`는 저장소 밖 코드를 모든 수집기에서 실행하게 할 수 있다. 그래서 블록은 다음과 같이 노드 환경을 다룬다(`gh51CollectorEnvironment`).
-
-- 실행기 환경에 `NODE_OPTIONS`나 `NODE_PATH`가 있으면 군을 시작하지 않는다. 이 변수는 실행기 자신에게도 이미 적용됐기 때문이다.
-- 군은 `NODE_`로 시작하는 변수를 모두 지운 환경으로 실행한다. Windows Job 경로와 프로세스 그룹 경로가 같다.
-- 증거의 `node`에 지운 변수 이름(`removed`)과 실행기의 노드 옵션(`execArgv`)을 남긴다. 수집기는 `spawn`으로 따로 시작하므로 실행기의 노드 옵션을 물려받지 않는다.
-- `run-gh51-pilot.mjs`는 노드 옵션이 있으면 시작하지 않는다. 함수를 직접 부를 때는 거부하지 않고 기록만 한다(시험 실행기가 자기 옵션을 넘기기 때문이다).
-
-`NODE_` 밖의 변수(`PATH`, 브라우저와 Playwright가 읽는 변수 등)는 그대로 물려준다.
-
 확인하지 않는 것은 다음과 같다.
 
 - 환경 기록의 나머지 값(GPU, 드라이버 등)이 실제와 같은지
 - 입력 목록이 측정에 쓰이는 파일을 빠짐없이 포함하는지
 - 빌드 산출물 크기(`gh51ArtifactSizes`): 예비 연결은 수집기 소스를 그대로 실행하며 번들을 만들지 않는다. 정식 실행 계획에서 다시 정한다.
 - 외부 파일이 불러오는 다른 파일(브라우저의 DLL, Playwright의 다른 모듈): 브라우저는 실행 파일 해시와 수집기가 보고하는 버전으로만 식별한다. 정식 실행 계획에서는 Playwright 패키지 디렉터리 전체의 해시나 `package.json` 버전, 브라우저 설치 디렉터리의 버전 기록 가운데 무엇으로 묶을지 정한다.
+
+환경 변수는 저장소 밖 코드를 수집기나 Job 보조기 안에서 실행하게 할 수 있다. 예를 들어 `NODE_OPTIONS`(`--import`, `--require`)와 `NODE_PATH`는 node에, `DOTNET_STARTUP_HOOKS`와 `CORECLR_*`(프로파일러)는 .NET 보조기에, `OPENSSL_CONF`는 node의 OpenSSL에 코드를 넣는다. 그래서 블록은 다음과 같이 환경을 다룬다(`gh51CollectorEnvironment`).
+
+- 실행기 환경에 `NODE_OPTIONS`나 `NODE_PATH`가 있으면 군을 시작하지 않는다. 이 변수는 실행기 자신에게도 이미 적용됐기 때문이다.
+- 군과 보조기는 허용 목록(`gh51CollectorAllowedVariables`)의 변수만 받는다. 목록은 `ComSpec`, `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `NUMBER_OF_PROCESSORS`, `OS`, `PATH`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`, `SystemDrive`, `SystemRoot`, `TEMP`, `TMP`, `TMPDIR`, `USERDOMAIN`, `USERNAME`, `USERPROFILE`, `windir`이다. 이름은 대소문자를 가리지 않는다. Windows Job 경로와 프로세스 그룹 경로가 같다.
+- 사용자 위치 변수 여섯 개(`HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `USERDOMAIN`, `USERNAME`, `USERPROFILE`)는 Windows의 libuv가 node가 시작하는 모든 프로세스에 더한다. 빼도 다시 생기므로 목록에 두고 기록한다.
+- 고정 계획의 `environment.executionMode`는 이 목록을 적은 `gh51CollectorExecutionMode`여야 한다.
+- 증거의 `node`에는 넘긴 변수 이름(`passed`), 지운 변수 이름(`removed`), 실행기의 노드 옵션(`execArgv`)을 남긴다. 값은 남기지 않는다. 수집기는 `spawn`으로 따로 시작하므로 실행기의 노드 옵션을 물려받지 않는다.
+- `run-gh51-pilot.mjs`는 노드 옵션이 있으면 시작하지 않는다. 함수를 직접 부를 때는 거부하지 않고 기록만 한다. 시험 실행기가 자기 옵션을 넘기기 때문이다. 이때 `processesComplete`는 노드 옵션과 무관하므로, 직접 호출한 증거는 `node.execArgv`가 비었는지 따로 확인한다.
+
+허용 목록의 `PATH`와 사용자 프로필 아래의 설정 파일(예: 전역 Git 설정)은 확인하지 않는다. `PATH`의 디렉터리에서 DLL이 읽힐 수 있으므로 등록 실행에서는 중립 디렉터리를 맨 앞에 둔다.
+
+저장소가 공개이므로 계획, 블록 증거, 요약은 로컬 사용자 이름과 홈 경로를 담으면 안 된다. `gh51PublicFindings`(`tools/gh51-public.mjs`)는 다음을 찾는다.
+
+- 홈 디렉터리: 원문, JSON 이스케이프, `/` 구분자 표기
+- 사용자 이름: 경로 조각으로 쓰인 경우와, 4자 이상이면 단어로 쓰인 경우(`<이름>-work`, `<이름>-PC`)
+- 사용자별 디렉터리: Windows 드라이브의 `Users` 아래, Linux의 `home` 아래, macOS의 `Users` 아래 경로
+
+검사 전에 JSON 유니코드 이스케이프(`\u005c`)와 퍼센트 인코딩(`%5C`)을 풀어 함께 본다. 필드 이름과 상관없이 base64로 읽히는 16자 이상의 문자열 값을 풀어 UTF-8과 UTF-16LE로 다시 검사한다. JSON 이스케이프 줄바꿈이 든 값도 포함한다.
+
+다음 세 곳이 이 검사를 자동으로 한다. 오류 문구는 찾은 종류와 개수만 적고 경로는 적지 않는다.
+
+- 생성기(`buildGh51PilotPlan`): 비공개 경로가 있으면 계획을 만들지 않는다.
+- 블록(`publicCheck: true`, `run-gh51-pilot.mjs`는 늘 켠다): 증거와 표본을 쓰기 직전에 검사하고, 찾으면 아무 파일도 쓰지 않는다. 증거에는 `publicCheck`가 남는다.
+- 요약 CLI: 찾으면 출력하지 않는다.
+
+`run-gh51-pilot.mjs`는 Windows에서 `TEMP`·`TMP`가 사용자 프로필 밖일 때만 시작한다. Edge와 Playwright가 임시 프로필을 여기에 만들고, 그 경로가 오류 출력에 섞이기 때문이다. 사용자 이름이 없는 경로(`/root`, macOS의 `/private/var/folders/…`)와 그 밖의 인코딩은 찾지 못한다. 그래서 커밋 전에는 `check-gh51-public.mjs`로 다시 검사하고 내용을 확인한다.
 
 Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`)로 실행한다. 다음 군은 앞 군의 Job이 비었음을 확인한 뒤에 시작한다. 보조기가 배출을 확인하지 못한 경우(`unverified`)에만 뒤 군을 실행하지 않는다. 배출이 확인된 실패·타임아웃 뒤에는 남은 프로세스가 없으므로 블록을 계속한다. 첫 군을 시작하기 전에 모든 군의 명령을 보조기 규칙으로 검사한다. 증거 파일의 `isolation`에는 다음을 남긴다.
 
@@ -120,14 +138,15 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 | `C:\gh51\playwright-core` | Playwright core 패키지 사본 |
 | `C:\gh51\dotnet` | 보조기를 실행할 .NET 호스트와 런타임 사본. PATH 맨 앞에 둔다. |
 | `C:\gh51\out\<run-id>` | 블록 출력. 작업 트리 밖이다. |
+| `C:\gh51\tmp` | 실행기의 `TEMP`·`TMP`. 브라우저 임시 프로필이 여기에 생긴다. |
 
 브라우저는 설치 위치(`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`)를 그대로 쓴다.
 
 1. 등록 인증, 고정 절, 요약이 main에 들어간 뒤 main HEAD를 P로 둔다. `C:\gh51\src`를 P로 맞춘다.
 2. `C:\gh51\src`에서 `C:\gh51\node\node.exe tools/make-gh51-pilot-plan.mjs <node> <브라우저> <playwright index.mjs> <작업 트리 밖 계획 파일>`로 계획을 만든다. 생성기는 깨끗한 HEAD, 입력·외부 파일 해시, node·브라우저·Playwright 버전, 호스트 OS·CPU를 기록하고 비공개 경로가 있으면 실패한다.
 3. 계획 파일을 P의 자식 커밋 C(`docs/benchmarks/gh-51/pilot-<날짜>.json`)로 새 브랜치에 올리고 PR을 연다. 계획은 자기 커밋 해시를 담을 수 없으므로 소스는 P, 등록 blob은 C다.
-4. 그 PR에 `계획 ID: <ID>` 한 줄과 `계획: <C의 blob 링크>` 한 줄로 댓글을 단다. 댓글의 `created_at`으로 `freeze.json`(`planId`, `commit: C`, `planUrl`, `recordUrl`, `timestamp`)을 만든다. 이 단계와 다음 단계는 코디네이터에게 알린 뒤에 한다.
-5. `C:\gh51\src`에서 블록 0~5를 차례로 `node tools/run-gh51-pilot.mjs <계획> <freeze.json> pilot-<id> <블록> C:\gh51\out\<run-id>\block-<블록>.jsonl`로 실행한다. 블록마다 군을 시작하기 전에 등록을 인증하고, 소스·입력·외부 파일·환경을 확인한다.
+4. 그 PR에 `계획 ID: <ID>` 한 줄과 `계획: <C의 blob 링크>` 한 줄로 댓글을 단다. 댓글은 저장소 권한이 있는 계정(`author_association`이 `OWNER`·`MEMBER`·`COLLABORATOR`)으로 단다. 봇이나 다른 계정의 댓글은 인증에서 거부된다. 댓글의 `created_at`으로 `freeze.json`(`planId`, `commit: C`, `planUrl`, `recordUrl`, `timestamp`)을 만든다. 이 단계와 다음 단계는 코디네이터에게 알린 뒤에 한다.
+5. `TEMP`·`TMP`를 `C:\gh51\tmp`로, PATH 맨 앞을 `C:\gh51\dotnet`으로 둔 셸의 `C:\gh51\src`에서 블록 0~5를 차례로 `node tools/run-gh51-pilot.mjs <계획> <freeze.json> pilot-<id> <블록> C:\gh51\out\<run-id>\block-<블록>.jsonl`로 실행한다. 블록마다 군을 시작하기 전에 등록을 인증하고, 소스·입력·외부 파일·환경을 확인한다.
 6. `tools/summarize-gh51-run.mjs`로 요약한다. 블록 파일·프로세스 증거·요약을 `tools/check-gh51-public.mjs`로 검사한 뒤 같은 PR에 증거로 커밋한다. 검사에 걸리면 커밋하지 않는다.
 
 ## Windows Job 격리 실행
