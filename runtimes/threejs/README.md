@@ -78,7 +78,7 @@ inventory 첫 상태와 교체 전 상태는 공통 재생에서 가져온다. H
 
 ## GH-51 래퍼 수작업 대조
 
-`gh51-browser-runner.mjs`의 마지막 선택 인자에 `pass-off`, `pass-on`, `manual-optimized` 중 하나를 주면 공통 래퍼 fixture의 해당 군만 새 브라우저 프로세스에서 실행한다. 두 패스 군은 같은 `buildUil` 코드에서 `flattenStaticWrappers`만 달리하고 수작업 군은 독립 Three.js 경로를 쓴다. 수작업 경로는 두 사각형이 하나의 지오메트리를 공유하고 각각의 머티리얼을 사용하며 클릭은 직접 좌표로 판정한다. 이 fixture에는 이미지 에셋과 텍스트가 없다. 각 군은 같은 뷰포트·초기 가시 상태와 공통 클릭·상태 재생을 사용한다.
+`gh51-browser-runner.mjs`의 넷째 인자에 `pass-off`, `pass-on`, `manual-optimized` 중 하나를 주면 공통 래퍼 fixture의 해당 군만 새 브라우저 프로세스에서 실행한다. 두 패스 군은 같은 `buildUil` 코드에서 `flattenStaticWrappers`만 달리하고 수작업 군은 독립 Three.js 경로를 쓴다. 수작업 경로는 두 사각형이 하나의 지오메트리를 공유하고 각각의 머티리얼을 사용하며 클릭은 직접 좌표로 판정한다. 이 fixture에는 이미지 에셋과 텍스트가 없다. 각 군은 같은 뷰포트·초기 가시 상태와 공통 클릭·상태 재생을 사용한다.
 
 래퍼 군의 `prepare-ms`는 fixture를 읽은 뒤 `buildUil` 또는 수작업 구성 호출부터 재며 `prepareStart: 'object-build'`를 남긴다. 같은 이름이라도 inventory 수집기의 `prepare-ms`와 구간이 다르므로 두 수집기의 값을 서로 비교하지 않는다. `compareWrapperGroups`의 `intervals` 검사는 세 군의 시작점이 같지 않으면 실패한다. 수작업 경로는 UIL 입력을 쓰지 않는다. 그래서 이 수집기는 군 간 비교에 객체 구성부터의 구간을 쓰고, 두 MorphUI 군의 fixture 읽기(`cache: 'no-store'`, 본문 수신과 UTF-8 디코드)와 JSON 역직렬화를 `read-ms`, `parse-ms`로 따로 기록한다. 이 두 값은 `prepare-ms`에 들어가지 않는다. 수작업 군은 두 지표를 `notApplicable`에 이유와 함께 남긴다. 이는 누락(`missing`)이 아니며, 원시 표본으로 옮길 때 `status: 'not-applicable'`과 그 이유가 된다. 수작업 군의 수집기 프로세스도 뷰포트와 루트 ID를 얻으려고 fixture를 읽지만, 계측 구간 전에 끝나고 수작업 경로는 그 문서를 쓰지 않는다.
 
@@ -93,3 +93,22 @@ inventory 첫 상태와 교체 전 상태는 공통 재생에서 가져온다. H
 각 군은 첫 프레임 직후와 재생 끝의 숨김 상태에서 논리 스냅숏을 남긴다. 스냅숏은 UIL ID가 붙고 불투명도가 0보다 큰 메시만 담으며, 노드 ID, 그리기 순서, 클립을 적용한 루트 기준 사각형, 조상까지 따진 가시성, 색과 불투명도를 기록한다. 수작업 군은 같은 UIL ID를 메시에 붙여 대응을 밝힌다. `compareWrapperGroups`의 `logical` 검사는 세 군의 스냅숏이 같고, 숨김 스냅숏이 첫 스냅숏과 같은 수의 노드를 모두 숨김으로 담아야 통과한다. 스냅숏은 각 메시의 위치·크기로 사각형을 계산하므로 태그된 메시가 루트의 직계 자식이 아니면 거부한다. 그리기 순서는 `renderOrder`만으로 정하므로 값이 같은 메시도 거부한다. 세 군끼리의 일치만 보며 fixture 기대 좌표와의 대조는 단위 테스트에만 있다.
 
 투명한 래퍼(`example`, `example/outer`, `example/outer/inner`)는 스냅숏에 없다. 그래서 그리지 않는 래퍼의 ID 대응, 형제 순서, 좌표·클립 범위는 직접 비교하지 않는다. 래퍼 클립은 그려지는 사각형에 반영된 만큼만 간접 확인된다. UIL ID가 없는 메시(빌더의 텍스트 라벨, 수작업 군이 더 그리는 메시)도 스냅숏에 없으며 픽셀 해시로만 확인한다. 이 fixture에는 에셋이 없고 직접 장면 설치라 포커스 연결도 없다. 그래서 `non-drawn-wrapper-identity`, `non-drawn-wrapper-sibling-order`, `non-drawn-wrapper-geometry-and-clip`, `asset-fallback`, `focus`가 미검증으로 남고 결과는 `defer`다. 공통 조건과 별도 프로세스 실행만으로 전체 AC-9 적합성을 주장하지 않는다. inventory·HUD의 독립 수작업 경로, 사전 등록과 블록별 교대도 후속 작업이며 `measurementReady`는 false다. 짧은 기능 검사는 성능 결과가 아니다.
+
+### HUD 세 군
+
+`gh51-browser-runner.mjs`의 다섯째 인자에 `hud`를 주면(예: `... <출력> manual-optimized hud`) 공통 HUD fixture(`tests/fixtures/uil-v1/hud.json`)의 해당 군을 새 브라우저 프로세스에서 실행한다. 다섯째 인자를 생략하면 래퍼 군이다. `pass-off`와 `pass-on`은 같은 `buildUil` 코드에서 `flattenStaticWrappers`만 달리하고, `manual-optimized`는 `benchmark-manual-hud.js`의 독립 Three.js 경로를 쓴다. 세 군은 같은 이미지 여섯 개, 같은 뷰포트(1920×1080), 빈 초기 상태, 공통 재생 `hud-updates`, 같은 완료 조건(모든 이미지가 로드 또는 실패)을 쓴다.
+
+수작업 경로의 최적화와 제외 비용은 다음과 같다.
+
+- 색 사각형과 텍스트는 단위 사각형 지오메트리 하나를 공유한다. 투명한 래퍼와 빈 텍스트에는 메시를 만들지 않는다.
+- 이미지는 한 번씩 로드한다. 나인 슬라이스 꼭짓점은 한 번 계산하고, 체력 바 너비가 바뀌면 그 지오메트리의 위치 버퍼만 고쳐 쓴다.
+- 텍스트 캔버스는 문자열이 바뀔 때만 다시 그린다. 클릭은 버튼 사각형으로 직접 판정한다.
+- Three.js는 투명한 양면 메시를 뒷면·앞면 두 번 그린다. 평면 사각형은 어느 쪽으로 그려도 같은 픽셀을 덮으므로 수작업 경로는 `forceSinglePass`로 한 번만 그린다. 그래서 `draws`는 MorphUI 군이 메시마다 2, 수작업 군이 1이다. 기록의 `transparentPasses`가 이 값을 남긴다. 두 군의 `draws` 차이 가운데 절반가량은 이 렌더러 설정 차이이며 구조 최적화의 효과가 아니다. 성능을 해석할 때 이 교란 요인을 따로 본다.
+- 텍스처 아틀라스, 지오메트리 병합, 인스턴싱은 하지 않는다. 이미지마다 그리기 호출이 하나씩 남는다.
+- UIL 문서를 읽지 않으므로 `read-ms`·`parse-ms`는 `notApplicable`이다. 읽기 구간 규칙은 래퍼 군과 같다.
+
+`prepare-ms`는 객체 구성 호출부터 모든 이미지가 끝날 때까지이며 `build-ms`와 `asset-wait-ms`로 나눈다(`prepareStart: 'object-build'`). 첫 프레임 뒤 재생의 상태 단계마다 `update-cpu-ms`(상태 반영 호출)와 `frame-ms`(그리기와 WebGL `finish`)를 `updates`에 남긴다. 클릭 판정, 픽셀 읽기, 바인딩 확인은 시간 구간 밖이다. `nodes`와 `draws`는 첫 프레임의 장면 객체 수와 그리기 호출 수다.
+
+`compareHudGroups`는 다음을 확인한다. 군별 출처(래퍼 군과 같은 규칙), 첫 프레임과 상태 단계마다의 픽셀 해시가 세 군에서 같음, 클릭 사건, 재생의 너비·가시성 바인딩, 이미지 완료 수와 실패 0, 시작점, 입력 비용 기록이다. 결과에는 래퍼 비교와 같은 `inputCosts`가 붙는다. 재생의 너비·가시성 확인은 두 경로 모두 장면 객체에서 값을 읽는다. 빌더 군은 배경 메시의 너비와 가시성, 수작업 군은 체력 바 위치 버퍼와 버튼 메시의 가시성을 읽는다. 빌더는 텍스트 바인딩 값을 직접 읽는 수단이 없어 `text-binding-read`를 미확인으로 남긴다. 그린 텍스트는 세 군의 프레임 해시가 같은지로만 확인한다. HUD에는 래퍼 비교 같은 논리 스냅숏이 없다. 노드 ID 대응, 형제·그리기 순서, 좌표·클립 범위는 픽셀 해시로만 간접 확인하므로 `logical-structure`도 미확인이다. 폴백 이미지(`asset-fallback`)와 포커스도 미확인이므로 비교 결과는 `defer`다. 공통 재생은 `gold`·`stage`를 바꾸지 않으므로, 수작업 경로의 이 두 갱신은 별도 브라우저 시험이 확인한다.
+
+HUD 실행에서 `fixtureSha256`은 HUD 문서와 이미지 여섯 개의 개별 SHA-256(`fixtureFiles`)을 묶은 해시다. 같은 페이지에서 세 군을 차례로 실행하는 브라우저 테스트에서는 뒤 군이 이미지를 브라우저 캐시에서 받을 수 있다. 실행기는 군마다 새 브라우저를 띄운다.
