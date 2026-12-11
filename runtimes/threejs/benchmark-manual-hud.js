@@ -4,7 +4,8 @@ import * as THREE from './vendor/three.module.min.js';
 // replay and completion condition as the MorphUI groups, without a UIL document. Optimizations:
 // - one shared unit quad for color and text meshes, and no meshes for transparent wrappers or empty text;
 // - each image loaded once; nine-slice vertices computed once, and only the health fill's positions rewritten;
-// - text canvases redrawn only when their text changes; clicks tested against the button rectangle.
+// - text canvases redrawn only when their text changes; clicks tested against the button rectangle;
+// - one draw pass per transparent quad instead of Three.js's two-pass double-sided default.
 // Not done: texture atlas, merged geometry or instancing, so every image is still its own draw call.
 const asset = name => `/games/assets/ui/${name}.png`;
 const images = [
@@ -28,8 +29,10 @@ const paint = ['image:portrait', 'image:frame', 'image:fill', 'label:hp', 'panel
 const buttonRect = [1520, 856, 1880, 1056];
 const fillWidth = 345;
 
+// Three.js draws transparent double-sided meshes in two passes (back, then front). A flat quad covers the same pixels
+// in either pass, so one pass suffices.
 function material(options) {
-  return new THREE.MeshBasicMaterial({transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, ...options});
+  return new THREE.MeshBasicMaterial({transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, ...options});
 }
 
 // Same axis rule as the UIL runtimes: shrink both slices when they exceed the source or the target size.
