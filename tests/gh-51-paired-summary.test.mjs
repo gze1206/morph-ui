@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-17: paired summary excludes incomplete blocks and reports nearest-rank percentiles', () => {
+  const header = {planId: 'a'.repeat(64), runId: 'run-1'};
+  const groups = ['off', 'on', 'manual'];
+  const config = {groups, baseline: 'off', candidate: 'on', direction: 'lower-is-better', attempts: 3};
+  const rows = [];
+  for (let block = 0; block < 3; block++) {
+    const order = benchmark.gh51BlockOrder(groups, block);
+    for (const [position, group] of order.entries()) {
+      const values = {off: [10, 11, 8], on: [7, 9, 6], manual: [5, 5, 4]};
+      rows.push({engine: 'test', workload: 'hud', stage: 'state-1', group, block, position, order,
+        cache: 'warm', metric: 'update-cpu-ms', unit: 'ms', status: 'ok', value: values[group][block]});
+    }
+  }
+  rows.splice(rows.findIndex(row => row.block === 1 && row.group === 'manual'), 1);
+  const result = benchmark.gh51PairedSummary(header, config, rows);
+  assert.deepEqual(result.excludedBlocks, [1]);
+  assert.deepEqual(result.groups.off, {n: 2, p50: 8, p95: 10});
+  assert.deepEqual(result.groups.on, {n: 2, p50: 6, p95: 7});
+  assert.deepEqual(result.difference, {n: 2, p50: 2, p95: 3});
+  assert.equal(result.runId, 'run-1');
+  assert.throws(() => benchmark.gh51PairedSummary(header, config, [...rows, {...rows[0]}]), /duplicate/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, config, [...rows, {...rows[0], workload: 'other', block: 1}]), /scope/i);
+  assert.throws(() => benchmark.gh51PairedSummary(header, {...config, direction: 'unknown'}, rows), /direction/i);
+});
