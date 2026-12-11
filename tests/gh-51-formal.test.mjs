@@ -5,6 +5,7 @@ import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {gh51FormalValidityRule, runGh51FormalRun, verifyGh51FormalPlan} from '../tools/gh51-formal.mjs';
 import {gh51PairedSummary, readGh51RawSamples} from '../tools/phase2-benchmark.mjs';
 import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
@@ -192,4 +193,8 @@ test('GH-51 AC-12: a formal run without a fixed section is refused when fixed is
   const plan = formalPlan('C:\\fake.mjs');
   const {bytes, freeze} = registration(plan);
   await assert.rejects(runGh51FormalRun({planBytes: bytes, freeze, runId: 'formal-1', cwd: tmpdir(), outputDir: join(tmpdir(), 'gh51-unused'), requireFixed: true}), /fixed/i);
+  // The CLI always requires the fixed section, checks the public paths and refuses node options.
+  const cli = spawnSync(process.execPath, ['--no-warnings', fileURLToPath(new URL('../tools/run-gh51-formal.mjs', import.meta.url))], {encoding: 'utf8'});
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /node options/i);
 });

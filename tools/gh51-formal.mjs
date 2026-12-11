@@ -137,9 +137,10 @@ function interruptedAttempt(plan, series, attempt) {
 // GH-51 AC-13 AC-14 AC-15 AC-16: runs or resumes one registered formal run in `outputDir`. Each series (cold, then warm)
 // runs attempts in permutation order until gh51BlockProgress says complete or defer, deciding validity only with the
 // registered rule. `attemptLimit` caps the attempts this invocation starts, so a run can stop and resume. The run's start
-// (plan ID and UTC time) is written once, before the first attempt, and kept on resume.
+// (plan ID and UTC time; `start` when given, as the CLI authenticates with it first) is written once, before the first
+// attempt, and kept on resume.
 export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir, registration = null, requireFixed = false, publicCheck = false,
-  privacy = currentGh51Privacy(), isolationProbe = gh51PilotIsolation, attemptLimit = Infinity, now = () => new Date().toISOString()}) {
+  privacy = currentGh51Privacy(), isolationProbe = gh51PilotIsolation, attemptLimit = Infinity, start = null, now = () => new Date().toISOString()}) {
   if (typeof runId !== 'string' || !/^formal-[A-Za-z0-9._-]+$/.test(runId)) throw new Error('Invalid formal run ID');
   const planId = createHash('sha256').update(planBytes).digest('hex');
   const runFile = join(outputDir, 'run.json');
@@ -148,7 +149,7 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
     run = await readJson(runFile);
     if (run.runId !== runId) throw new Error('Output directory belongs to another run');
     if (run.start?.planId !== planId) throw new Error('Output directory belongs to another plan');
-  } else run = {runId, start: {planId, timestamp: now()}};
+  } else run = {runId, start: start ?? {planId, timestamp: now()}};
   const plan = verifyGh51FormalPlan(verifyGh51Registration(planBytes, freeze, run.start));
   if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, run.start, registration);
   if (requireFixed && !plan.fixed) throw new Error('Formal plan has no fixed section');
