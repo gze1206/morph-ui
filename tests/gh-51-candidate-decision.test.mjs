@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as benchmark from '../tools/phase2-benchmark.mjs';
+
+test('GH-51 AC-18: candidate needs every independent run to meet gain and guardrail', () => {
+  const groups = ['off', 'on'];
+  const scope = {engine: 'memory', workload: 'hud', stage: 'state', cache: 'warm', metric: 'update-cpu-ms', unit: 'ms'};
+  const primary = {workload: 'hud', metric: 'update-cpu-ms', unit: 'ms', direction: 'lower-is-better', denominator: 'none',
+    thresholdUnit: 'ms', noise: {value: 1, unit: 'ms', method: 'pilot'}, minimumGain: 2};
+  const guard = {metric: 'allocated-bytes', unit: 'bytes', direction: 'lower-is-better', denominator: 'none',
+    thresholdUnit: 'bytes', noise: {value: 1, unit: 'bytes', method: 'pilot'}, maxRegression: 10, statistic: 'p95'};
+  const plan = {planId: 'a'.repeat(64), groups, scope, validTarget: 2, requiredRuns: 2,
+    comparison: {kind: 'code', baseline: 'off', candidate: 'on', primary, guardrails: [guard]}};
+  function summary(runId, metric, unit, direction, values) {
+    const metricScope = {...scope, metric, unit};
+    const rows = [];
+    for (let block = 0; block < 2; block++) {
+      const order = benchmark.gh51BlockOrder(groups, block);
+      for (const [position, group] of order.entries()) rows.push({...metricScope, group, block, position, order,
+        status: 'ok', value: values[group]});
+    }
+    return benchmark.gh51PairedSummary({planId: plan.planId, runId},
+      {groups, baseline: 'off', candidate: 'on', direction, attempts: 2, scope: metricScope}, rows);
+  }
+  function run(runId, candidateTime = 6, candidateBytes = 105) {
+    return {conformant: true, primary: summary(runId, primary.metric, primary.unit, primary.direction, {off: 10, on: candidateTime}),
+      guards: {'allocated-bytes': summary(runId, guard.metric, guard.unit, 'higher-is-better', {off: 100, on: candidateBytes})}};
+  }
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2')]).decision, 'adopt');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 9)]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1'), run('r2', 6, 120)]).decision, 'reject');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [run('r1')]).decision, 'defer');
+  assert.equal(benchmark.gh51CandidateDecision(plan, [{...run('r1'), conformant: false}, run('r2')]).decision, 'reject');
+  assert.throws(() => benchmark.gh51CandidateDecision(plan, [run('r1'), run('r1')]), /run/i);
+});
