@@ -23,19 +23,19 @@ const planOptions = {commit: 'a'.repeat(40), node: 'C:\\gh51\\node\\node.exe', b
 
 // GH-51 AC-15: a warm pilot registers its warm-up count; each collector command names the workload and that count.
 test('GH-51 AC-15: the pilot plan builder registers a warm series with its warm-up count', () => {
-  const plan = JSON.parse(buildGh51PilotPlan({...planOptions, cache: 'warm', warmup: 30, attempts: 30}).toString('utf8'));
-  assert.deepEqual([plan.kind, plan.cache, plan.warmup, plan.summary.attempts], ['pilot', 'warm', 30, 30]);
-  // A warm pilot needs warm-ups before its tail (gh51WarmPilotRules.tailIterations, 10), or no warm-up candidate can come.
-  assert.doesNotThrow(() => buildGh51PilotPlan({...planOptions, cache: 'warm', warmup: 11, attempts: 6}));
+  const plan = JSON.parse(buildGh51PilotPlan({...planOptions, cache: 'warm', warmup: 60, attempts: 30}).toString('utf8'));
+  assert.deepEqual([plan.kind, plan.cache, plan.warmup, plan.summary.attempts], ['pilot', 'warm', 60, 30]);
+  // A warm pilot must reach the policy warm-up count (gh51WarmPilotRules.warmupPolicy, 60), the iteration it reports.
+  assert.doesNotThrow(() => buildGh51PilotPlan({...planOptions, cache: 'warm', warmup: 61, attempts: 6}));
   // The rules that turn the pilot into candidate values are part of the plan, so the plan ID covers them.
   assert.deepEqual(plan.rules, JSON.parse(JSON.stringify(gh51WarmPilotRules)));
   for (const group of groups) {
-    assert.deepEqual(plan.commands[group].args, ['runtimes/threejs/gh51-browser-runner.mjs', planOptions.browser, planOptions.playwright, '-', group, 'wrappers', '30']);
+    assert.deepEqual(plan.commands[group].args, ['runtimes/threejs/gh51-browser-runner.mjs', planOptions.browser, planOptions.playwright, '-', group, 'wrappers', '60']);
   }
   // The cold plan keeps its form: no warm-up field and five arguments.
   const cold = JSON.parse(buildGh51PilotPlan(planOptions).toString('utf8'));
   assert.deepEqual([cold.cache, Object.hasOwn(cold, 'warmup'), Object.hasOwn(cold, 'rules'), cold.commands['pass-on'].args.length], ['cold', false, false, 5]);
-  for (const options of [{cache: 'warm'}, {cache: 'warm', warmup: 0}, {cache: 'warm', warmup: 1001}, {cache: 'warm', warmup: 10}, {cache: 'warm', warmup: 2.5}, {cache: 'cold', warmup: 3}, {cache: 'hot'}]) {
+  for (const options of [{cache: 'warm'}, {cache: 'warm', warmup: 0}, {cache: 'warm', warmup: 1001}, {cache: 'warm', warmup: 10}, {cache: 'warm', warmup: 59}, {cache: 'warm', warmup: 2.5}, {cache: 'cold', warmup: 3}, {cache: 'hot'}]) {
     assert.throws(() => buildGh51PilotPlan({...planOptions, ...options}), /warm-up|cache/, JSON.stringify(options));
   }
 });
@@ -121,7 +121,9 @@ function blocks(options = {}) {
     warmupTrace: Array.from({length: warmup}, (_, i) => output(group, i, block, {...options, warmup})), metrics: output(group, warmup, block, {...options, warmup})}]))}));
 }
 const comparisons = [{baseline: 'pass-off', candidate: 'pass-on'}, {baseline: 'pass-off', candidate: 'manual-optimized'}];
-const rules = {...gh51WarmPilotRules, tailIterations: 2};
+// Rules without a policy warm-up count search for the count, as the rules of plans registered before the policy count did.
+const {warmupPolicy: _policy, ...searchRules} = gh51WarmPilotRules;
+const rules = {...searchRules, tailIterations: 2};
 const plan = {groups, warmup: 4, rules, summary: {attempts: 6, comparisons}};
 const summarize = (input, planOverride = {}) => summarizeGh51WarmPilot({plan: {...plan, ...planOverride}, blocks: input});
 
@@ -190,7 +192,7 @@ test('GH-51 AC-13: the warm-up rule refuses a late, relapsing or drifting series
     const at = i => ({'frame-ms': 10 + 0.04 * i, 'prepare-ms': 3, 'first-draw-ms': 13 + 0.04 * i, 'read-ms': 1, 'parse-ms': 0.5});
     return [group, {group, warmup: 30, warmupTrace: Array.from({length: 30}, (_, i) => at(i)), metrics: at(30)}];
   }))}));
-  const drifting = summarize(drift, {warmup: 30, rules: gh51WarmPilotRules});
+  const drifting = summarize(drift, {warmup: 30, rules: searchRules});
   assert.deepEqual([drifting.candidates.warmup, drifting.settle.converged], [null, false]);
   // A value near zero settles within the floor even though its share of the tail is tiny.
   const tiny = blocks();
@@ -315,6 +317,32 @@ test('GH-51 AC-13: the drift limit never falls below the registered timer floor'
   const {trendFloorMs: _, ...before} = rules;
   const old = summarize(small(0.0078125), {rules: before});
   assert.deepEqual([old.settle.tail['pass-on']['prepare-ms'].limit, old.settle.converged, old.candidates.warmup], [0.0025, false, null]);
+});
+
+// GH-51 AC-13: the warm-up count is a policy value (warmupPolicy, 60). The pilot reports the candidate values at that
+// iteration; the tail drift and the first settled iteration are diagnostics and do not withhold the count.
+test('GH-51 AC-13: a policy warm-up count gives the candidate values at that iteration whatever the tail does', () => {
+  assert.equal(gh51WarmPilotRules.warmupPolicy, 60);
+  const policy = {...rules, warmupPolicy: 3};
+  // Values settle only at the tail start, so the search finds no count; the policy count still gives the values.
+  const late = summarize(blocks({slow: 3}), {rules: policy});
+  assert.deepEqual([late.candidates.warmup, late.series.settled.iteration, late.settle.gating, late.settle.firstSettled], [3, 3, false, null]);
+  // A drifting tail is reported, not used as a gate.
+  const drift = Array.from({length: 6}, (_, block) => ({block, problems: [], outputs: Object.fromEntries(groups.map(group => {
+    const at = i => ({'frame-ms': 10 + 0.04 * i, 'prepare-ms': 3, 'first-draw-ms': 13 + 0.04 * i, 'read-ms': 1, 'parse-ms': 0.5});
+    return [group, {group, warmup: 30, warmupTrace: Array.from({length: 30}, (_, i) => at(i)), metrics: at(30)}];
+  }))}));
+  const drifting = summarize(drift, {warmup: 30, rules: {...searchRules, warmupPolicy: 30}});
+  assert.deepEqual([drifting.settle.converged, drifting.settle.gating, drifting.candidates.warmup, drifting.series.settled.iteration], [false, false, 30, 30]);
+  // A settled run reports the first settled iteration as a diagnostic beside the policy count.
+  const settled = summarize(blocks(), {rules: policy});
+  assert.deepEqual([settled.candidates.warmup, settled.settle.firstSettled, settled.settle.converged], [3, 1, true]);
+  // Rules without a policy count keep the search, gated by the tail.
+  const searched = summarize(blocks({slow: 3}));
+  assert.deepEqual([searched.candidates.warmup, searched.settle.gating, searched.series.settled], [null, true, null]);
+  assert.equal(summarize(blocks()).candidates.warmup, 1);
+  // A plan whose warm-ups do not reach the policy count cannot report it.
+  for (const bad of [5, 0, 2.5]) assert.throws(() => summarize(blocks(), {rules: {...rules, warmupPolicy: bad}}), /policy/i, String(bad));
 });
 
 // GH-51 AC-13: the summary code that applies the rules must be the code of the plan's source commit, in a clean checkout.
