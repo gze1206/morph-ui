@@ -2,7 +2,7 @@ import {lstat, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {gh51BlockOrder, gh51BlockProgress, verifyGh51Registration, verifyGh51Thresholds, writeGh51RawSamples} from './phase2-benchmark.mjs';
+import {gh51BlockOrder, gh51BlockProgress, gh51SideCostCap, verifyGh51Registration, verifyGh51Thresholds, writeGh51RawSamples} from './phase2-benchmark.mjs';
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 import {gh51JobRunnerPath, validateGh51Isolated} from './gh51-job-process.mjs';
 import {checkGh51Fixed, collectorMismatch, gh51CollectorEnvironment, recheckGh51Fixed} from './gh51-pilot.mjs';
@@ -75,9 +75,12 @@ export function verifyGh51FormalPlan(plan) {
       const metric = metrics.get(item.metric);
       if (!metric || metric.unit !== item.unit || metric.direction !== item.direction) throw new Error(`Formal comparison metric is not registered: ${item.metric}`);
     }
-    // GH-51 AC-3: the one side cost the summary can report is a MorphUI candidate's input read and parse.
-    if (comparison.sideCost && (comparison.sideCost.metric !== gh51SideCostMetric || comparison.sideCost.unit !== 'ms' ||
-        comparison.sideCost.group === 'manual-optimized')) throw new Error('Invalid formal side cost cap');
+    // GH-51 AC-3 AC-11: every comparison states its side cost. A MorphUI candidate reads input, so it registers a cap on
+    // the one side cost the summary can report, its input read and parse; the manual group reads none, so its side cost
+    // is not applicable.
+    const cap = gh51SideCostCap(comparison);
+    if (!Object.hasOwn(comparison, 'sideCost') || (comparison.candidate === 'manual-optimized' ? cap !== null :
+        !cap || cap.metric !== gh51SideCostMetric || cap.unit !== 'ms')) throw new Error('Invalid formal side cost cap');
   }
   // GH-51 AC-13: the pilot evidence the warm-ups and the p95 sample size were chosen from, and the reasoning for each.
   const rationale = plan.rationale;

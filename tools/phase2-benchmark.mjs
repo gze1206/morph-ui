@@ -139,14 +139,23 @@ export function verifyGh51Thresholds(comparison) {
     if (!Number.isFinite(guard.maxRegression) || guard.maxRegression < 0) throw new Error('Invalid max regression');
     if (!['p50', 'p95'].includes(guard.statistic)) throw new Error('Invalid guardrail statistic');
   }
-  // GH-51 AC-3: an optional absolute cap on a side cost the candidate group pays (for MorphUI groups, input read and
-  // parse). It is judged on the candidate's own values, not on a paired difference.
+  // GH-51 AC-3 AC-11: an absolute cap on a side cost the candidate group pays (for MorphUI groups, input read and parse),
+  // judged on the candidate's own values, not on a paired difference, with how the cap was set (`method`). A comparison
+  // whose candidate has no such cost states that instead: {status: 'not-applicable', reason}.
   if (Object.hasOwn(comparison, 'sideCost')) {
     const cap = comparison.sideCost;
-    if (!cap || typeof cap !== 'object' || Object.keys(cap).some(key => !['metric', 'unit', 'group', 'statistic', 'cap'].includes(key)) ||
+    const keys = cap && typeof cap === 'object' ? Object.keys(cap) : [];
+    const notApplicable = cap?.status === 'not-applicable' && keys.every(key => ['status', 'reason'].includes(key)) && nonempty(cap.reason);
+    if (!notApplicable && (!cap || typeof cap !== 'object' || keys.some(key => !['metric', 'unit', 'group', 'statistic', 'cap', 'method'].includes(key)) ||
         !nonempty(cap.metric) || !nonempty(cap.unit) || names.has(cap.metric) || cap.group !== comparison.candidate ||
-        !['p50', 'p95'].includes(cap.statistic) || !Number.isFinite(cap.cap) || cap.cap < 0) throw new Error('Invalid side cost cap');
+        !['p50', 'p95'].includes(cap.statistic) || !Number.isFinite(cap.cap) || cap.cap < 0 || !nonempty(cap.method))) throw new Error('Invalid side cost cap');
   }
+}
+
+// The registered side-cost cap of a comparison, or null when there is none or it is stated as not applicable.
+export function gh51SideCostCap(comparison) {
+  const cap = comparison?.sideCost;
+  return cap && cap.status !== 'not-applicable' ? cap : null;
 }
 
 // Summarizes one caller-supplied run and scope; registration and run provenance are separate checks.
@@ -303,15 +312,20 @@ export function gh51CandidateDecision(plan, runs) {
     }
     // GH-51 AC-3 AC-18: a run over the side-cost cap rejects; a run without the measurement, or with fewer values than the
     // valid target, defers.
-    const cap = comparison.sideCost;
+    // The summary must name the plan, the run and the judged scope (engine, workload, stage, cache), and cannot count more
+    // values than the run's attempts.
+    const cap = gh51SideCostCap(comparison);
     if (!cap) {
       if (Object.hasOwn(run, 'sideCost')) throw new Error('Side cost measured without a registered cap');
     } else if (!run.sideCost) sideCostUnmeasured = true;
     else {
       const side = run.sideCost;
       const stats = side.stats;
-      if (side.runId !== runId || side.group !== cap.group || side.metric !== cap.metric || side.unit !== cap.unit ||
-          !stats || !Number.isSafeInteger(stats.n) || stats.n < 0 ||
+      const scopeFields = ['engine', 'workload', 'stage', 'cache'];
+      if (side.planId !== plan.planId || side.runId !== runId || !side.scope || Object.keys(side.scope).length !== scopeFields.length ||
+          scopeFields.some(field => side.scope[field] !== plan.scope[field]) ||
+          side.group !== cap.group || side.metric !== cap.metric || side.unit !== cap.unit ||
+          !stats || !Number.isSafeInteger(stats.n) || stats.n < 0 || stats.n > run.primary.attempts ||
           (stats.n === 0 ? stats.p50 !== null || stats.p95 !== null : !Number.isFinite(stats.p50) || !Number.isFinite(stats.p95) || stats.p50 > stats.p95)) {
         throw new Error('Invalid side cost summary');
       }

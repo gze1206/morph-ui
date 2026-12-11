@@ -3,7 +3,7 @@ import {lstat, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {classifyGh51FormalAttempt, gh51FormalValidityRule, gh51SideCostMetric, verifyGh51FormalPlan} from './gh51-formal.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
-import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, percentiles, readGh51RawSamples} from './phase2-benchmark.mjs';
+import {gh51BlockOrder, gh51BlockProgress, gh51CandidateDecision, gh51PairedSummary, gh51SideCostCap, percentiles, readGh51RawSamples} from './phase2-benchmark.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const exists = async path => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
@@ -169,8 +169,8 @@ export async function summarizeGh51FormalRun({planBytes, freeze, runDir, runRef}
         primary: summary(comparison.primary, comparison.primary.direction, comparison),
         guards: Object.fromEntries(comparison.guardrails.map(guard => [guard.metric, summary(guard, flip(guard.direction), comparison)])),
         // GH-51 AC-3: the registered side cost of the candidate over the valid attempts that report it.
-        ...(comparison.sideCost ? {sideCost: {runId, group: comparison.sideCost.group, metric: gh51SideCostMetric, unit: 'ms',
-          stats: percentiles(sideValues[comparison.sideCost.group])}} : {})});
+        ...(gh51SideCostCap(comparison) ? {sideCost: {planId, runId, scope: {...plan.target, cache: series.cache}, group: comparison.sideCost.group,
+          metric: gh51SideCostMetric, unit: 'ms', stats: percentiles(sideValues[comparison.sideCost.group])}} : {})});
     }
   }
   for (const [key, names] of notReady) problems.push(`valid attempts not ready for measurement: ${key} in ${names.join(', ')}`);
@@ -220,7 +220,7 @@ export function decideGh51FormalCandidates({planBytes, summaries}) {
         if (!row) throw new Error(`Run ${summary.runId} has no summary for ${series.cache} ${comparison.candidate}`);
         const evidence = (summary.files ?? []).filter(file => new RegExp(`/${series.cache}-\\d+\\.jsonl$`).test(file.ref)).map(({ref, sha256: hash}) => ({ref, sha256: hash}));
         return {conformant, target: plan.decision.target, evidence, primary: row.primary, guards: row.guards,
-          ...(comparison.sideCost ? {sideCost: row.sideCost ?? null} : {})};
+          ...(gh51SideCostCap(comparison) ? {sideCost: row.sideCost ?? null} : {})};
       });
       const result = gh51CandidateDecision({planId, validTarget: series.validTarget, requiredRuns: plan.runs.count, comparison, groups: plan.groups,
         scope: {...plan.target, cache: series.cache, metric: comparison.primary.metric, unit: comparison.primary.unit},
