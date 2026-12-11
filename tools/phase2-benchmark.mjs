@@ -30,6 +30,34 @@ export function verifyEvidence(planBytes, freeze, run) {
   return JSON.parse(planBytes);
 }
 
+// Checks supplied metadata only; the reviewer must verify the original GitHub record and blob.
+export function verifyGh51Registration(planBytes, freeze, start) {
+  if (!(planBytes instanceof Uint8Array)) throw new TypeError('Plan must be exact bytes');
+  const planId = createHash('sha256').update(planBytes).digest('hex');
+  if (freeze?.planId !== planId || start?.planId !== planId) throw new Error('Benchmark plan ID does not match');
+  if (!/^[0-9a-f]{40}$/.test(freeze.commit ?? '')) throw new Error('Invalid plan commit');
+  let planUrl;
+  let recordUrl;
+  try { planUrl = new URL(freeze.planUrl); } catch { throw new Error('Invalid plan URL'); }
+  try { recordUrl = new URL(freeze.recordUrl); } catch { throw new Error('Invalid record URL'); }
+  if (planUrl.origin !== 'https://github.com' || planUrl.search || planUrl.hash ||
+      !planUrl.pathname.startsWith('/gze1206/morph-ui/blob/' + freeze.commit + '/docs/benchmarks/gh-51/')) {
+    throw new Error('Invalid plan URL');
+  }
+  if (recordUrl.origin !== 'https://github.com' || recordUrl.search ||
+      !/^\/gze1206\/morph-ui\/pull\/[1-9][0-9]*$/.test(recordUrl.pathname) ||
+      !/^#issuecomment-[1-9][0-9]*$/.test(recordUrl.hash)) throw new Error('Invalid record URL');
+  function utc(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) throw new Error('Invalid UTC timestamp');
+    const time = Date.parse(value);
+    const canonical = value.includes('.') ? value : value.replace(/Z$/, '.000Z');
+    if (!Number.isFinite(time) || new Date(time).toISOString() !== canonical) throw new Error('Invalid UTC timestamp');
+    return time;
+  }
+  if (!(utc(freeze.timestamp) < utc(start.timestamp))) throw new Error('The plan must be frozen before the run starts');
+  return JSON.parse(Buffer.from(planBytes).toString('utf8'));
+}
+
 export function summarize(planBytes, freeze, run, workload) {
   const fullPlan = verifyEvidence(planBytes, freeze, run);
   const plan = workload ? fullPlan.workloads[workload] : fullPlan;

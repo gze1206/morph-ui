@@ -16,5 +16,7 @@ test('GH-51 AC-14: registration binds plan bytes, commit and UTC start order', (
   assert.throws(() => benchmark.verifyGh51Registration(bytes, {...freeze, recordUrl: ''}, start), /record URL/i);
   assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: freeze.timestamp}), /before/i);
   assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: '2026-12-11T09:00:01+09:00'}), /UTC/i);
+  assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: '2026-02-30T00:00:00Z'}), /UTC/i);
+  assert.deepEqual(benchmark.verifyGh51Registration(bytes, freeze, {...start, timestamp: '2026-12-11T00:00:00.001Z'}), {fixture: 'inventory-24'});
   assert.throws(() => benchmark.verifyGh51Registration(bytes, freeze, {...start, planId: '0'.repeat(64)}), /plan ID/i);
 });
