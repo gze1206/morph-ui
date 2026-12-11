@@ -30,7 +30,7 @@ const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 // GH-51 AC-11 AC-13 AC-15: what a formal plan must register before it runs.
 export function verifyGh51FormalPlan(plan) {
   if (!isObject(plan) || plan.kind !== 'formal') throw new Error('Invalid formal plan kind');
-  if (!onlyKeys(plan, ['kind', 'target', 'groups', 'commands', 'metrics', 'timeoutMs', 'series', 'validity', 'runs', 'comparisons', 'rationale', 'fixed'])) throw new Error('Invalid formal plan fields');
+  if (!onlyKeys(plan, ['kind', 'target', 'groups', 'commands', 'metrics', 'timeoutMs', 'series', 'validity', 'runs', 'comparisons', 'rationale', 'decision', 'conformance', 'fixed'])) throw new Error('Invalid formal plan fields');
   if (!onlyKeys(plan.target, ['engine', 'workload', 'stage']) || plan.target.engine !== 'threejs' ||
       !['wrappers', 'hud', 'inventory-24', 'inventory-100'].includes(plan.target.workload) || plan.target.stage !== 'display') throw new Error('Invalid formal target');
   if (!Array.isArray(plan.groups) || plan.groups.length !== 3 || expectedGroups.some(group => !plan.groups.includes(group))) throw new Error('Invalid formal groups');
@@ -56,8 +56,11 @@ export function verifyGh51FormalPlan(plan) {
     if (series.maxAttempts > 10000) throw new Error('Invalid formal series');
   }
   if (plan.validity !== gh51FormalValidityRule) throw new Error('Invalid formal validity rule');
-  if (!onlyKeys(plan.runs, ['count', 'minIntervalMinutes']) || !Number.isSafeInteger(plan.runs.count) || plan.runs.count < 2 ||
-      !Number.isFinite(plan.runs.minIntervalMinutes) || plan.runs.minIntervalMinutes < 0) throw new Error('Invalid formal runs');
+  // GH-51 AC-18: the plan names each independent run, so a decision can tell a run left out from one never made.
+  if (!onlyKeys(plan.runs, ['count', 'minIntervalMinutes', 'ids']) || !Number.isSafeInteger(plan.runs.count) || plan.runs.count < 2 ||
+      !Number.isFinite(plan.runs.minIntervalMinutes) || plan.runs.minIntervalMinutes < 0 || !Array.isArray(plan.runs.ids) ||
+      plan.runs.ids.length !== plan.runs.count || new Set(plan.runs.ids).size !== plan.runs.ids.length ||
+      plan.runs.ids.some(id => typeof id !== 'string' || !/^formal-[A-Za-z0-9._-]+$/.test(id))) throw new Error('Invalid formal runs');
   if (!Array.isArray(plan.comparisons) || !plan.comparisons.length) throw new Error('Invalid formal comparisons');
   const metrics = new Map(plan.metrics.map(metric => [metric.name, metric]));
   for (const comparison of plan.comparisons) {
@@ -74,6 +77,21 @@ export function verifyGh51FormalPlan(plan) {
   if (!onlyKeys(rationale, ['pilot', 'warmup', 'p95']) || !Array.isArray(rationale.pilot) || !rationale.pilot.length ||
       rationale.pilot.some(item => !onlyKeys(item, ['ref', 'sha256']) || !nonempty(item.ref) || !/^[0-9a-f]{64}$/.test(item.sha256 ?? '')) ||
       !nonempty(rationale.warmup) || !nonempty(rationale.p95)) throw new Error('Invalid formal rationale');
+  // GH-51 AC-18: the decision names the TFM and host runtime the runs measure, every target the change affects, and the
+  // series that are judged (each separately).
+  const decisionTarget = value => onlyKeys(value, ['tfm', 'hostRuntime']) &&
+    ['tfm', 'hostRuntime'].every(field => typeof value[field] === 'string' && value[field].trim() && value[field] === value[field].trim());
+  const decision = plan.decision;
+  if (!onlyKeys(decision, ['target', 'affectedTargets', 'series']) || !decisionTarget(decision.target) || !Array.isArray(decision.affectedTargets) ||
+      !decision.affectedTargets.length || decision.affectedTargets.some(value => !decisionTarget(value)) ||
+      !decision.affectedTargets.some(value => value.tfm === decision.target.tfm && value.hostRuntime === decision.target.hostRuntime) ||
+      !Array.isArray(decision.series) || !decision.series.length || new Set(decision.series).size !== decision.series.length ||
+      decision.series.some(cache => !plan.series.some(series => series.cache === cache))) throw new Error('Invalid formal decision');
+  // Conformance is checked before the run and registered: passed (with its evidence), failed or unverified.
+  const conformance = plan.conformance;
+  if (!onlyKeys(conformance, ['status', 'evidence']) || !['passed', 'failed', 'unverified'].includes(conformance.status) || !Array.isArray(conformance.evidence) ||
+      (conformance.status === 'passed' && !conformance.evidence.length) || conformance.evidence.some(item => !onlyKeys(item, ['ref', 'sha256']) ||
+        typeof item.ref !== 'string' || !item.ref.trim() || !/^[0-9a-f]{64}$/.test(item.sha256 ?? ''))) throw new Error('Invalid formal conformance');
   return plan;
 }
 
@@ -88,11 +106,14 @@ function cleanupUnconfirmed(record, isolation) {
   return record.status === 'exit-failed';
 }
 
-// One attempt of one series: every group once in the attempt's permutation order.
-async function runAttempt(plan, series, attempt, context, isolation) {
+// GH-51 AC-13 AC-16: applies gh51-formal-v1 to one attempt's records. Pure: the runner calls it after the groups ran, and the
+// summary calls it again on the evidence to confirm the recorded validity, samples and collector readiness. The process
+// records must be the groups in the attempt's permutation order.
+export function classifyGh51FormalAttempt(plan, series, attempt, {processRecords, isolation, isolationAfter, fixedAfter}) {
   const order = gh51BlockOrder(plan.groups, attempt);
-  const runBlock = context.blockRunner ?? (isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock);
-  const processRecords = await runBlock(plan.groups, attempt, context.commands(series), {cwd: context.cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576, env: context.node.env});
+  if (!Array.isArray(processRecords) || processRecords.length !== order.length || processRecords.some((record, i) => record?.group !== order[i])) {
+    throw new Error('Process records do not follow the attempt order');
+  }
   const invalidReasons = [];
   let cleanupStop = false;
   const outputs = processRecords.map(record => {
@@ -129,12 +150,9 @@ async function runAttempt(plan, series, attempt, context, isolation) {
   });
   const frames = new Set(outputs.filter(x => x.data).map(x => x.data.frameSha256));
   if (outputs.every(x => x.data) && (frames.size !== 1 || ![...frames].every(x => /^[0-9a-f]{64}$/.test(x ?? '')))) invalidReasons.push('frame differs between groups');
-  let isolationAfter;
-  try { isolationAfter = JSON.stringify(await context.isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
-  catch { isolationAfter = 'unverified'; }
   if (isolationAfter !== 'unchanged') invalidReasons.push(`isolation ${isolationAfter}`);
-  const fixedAfter = plan.fixed ? await context.fixedProbe.recheck(plan.fixed) : null;
-  const environmentChanged = fixedAfter && (fixedAfter.source !== 'clean' || fixedAfter.inputs !== 'unchanged' || fixedAfter.external !== 'unchanged');
+  const environmentChanged = Boolean(fixedAfter) && (fixedAfter.source !== 'clean' || fixedAfter.inputs !== 'unchanged' || fixedAfter.external !== 'unchanged');
+  if (plan.fixed && !fixedAfter) invalidReasons.push('fixed files not rechecked');
   if (environmentChanged) invalidReasons.push('fixed source, inputs or external files changed');
   const blockValid = invalidReasons.length === 0;
   const samples = [];
@@ -152,6 +170,18 @@ async function runAttempt(plan, series, attempt, context, isolation) {
   const collectors = outputs.map(({record, data}) => ({group: record.group, measurementReady: typeof data?.measurementReady === 'boolean' ? data.measurementReady : null,
     unverified: Array.isArray(data?.unverified) ? data.unverified : null}));
   const stop = cleanupStop ? 'process cleanup not confirmed' : environmentChanged ? 'fixed source, inputs or external files changed' : null;
+  return {order, blockValid, invalidReasons, samples, collectors, stop};
+}
+
+// One attempt of one series: every group once in the attempt's permutation order.
+async function runAttempt(plan, series, attempt, context, isolation) {
+  const runBlock = context.blockRunner ?? (isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock);
+  const processRecords = await runBlock(plan.groups, attempt, context.commands(series), {cwd: context.cwd, timeoutMs: plan.timeoutMs, maxBytes: 1048576, env: context.node.env});
+  let isolationAfter;
+  try { isolationAfter = JSON.stringify(await context.isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
+  catch { isolationAfter = 'unverified'; }
+  const fixedAfter = plan.fixed ? await context.fixedProbe.recheck(plan.fixed) : null;
+  const {order, blockValid, invalidReasons, samples, collectors, stop} = classifyGh51FormalAttempt(plan, series, attempt, {processRecords, isolation, isolationAfter, fixedAfter});
   return {evidence: {formal: true, series: series.cache, warmup: series.warmup, attempt, order, blockValid, invalidReasons,
     validity: plan.validity, isolation, isolationAfter, fixedAfter, collectors, processRecords, endedAt: context.now()}, samples, stop};
 }
@@ -196,6 +226,7 @@ export async function runGh51FormalRun({planBytes, freeze, runId, cwd, outputDir
     if (run.start?.planId !== planId) throw new Error('Output directory belongs to another plan');
   } else run = {runId, start: start ?? {planId, timestamp: now()}};
   const plan = verifyGh51FormalPlan(verifyGh51Registration(planBytes, freeze, run.start));
+  if (!plan.runs.ids.includes(runId)) throw new Error(`Run ${runId} is not registered in the plan`);
   if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, run.start, registration);
   if (requireFixed && !plan.fixed) throw new Error('Formal plan has no fixed section');
   for (const group of plan.groups) {
