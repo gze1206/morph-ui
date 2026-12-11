@@ -6,24 +6,33 @@ import {cpus, arch, release, type} from 'node:os';
 import {gh51BlockOrder, gh51EnvironmentGaps, verifyGh51CleanSource, verifyGh51FileHashes, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
+import {currentGh51Privacy, describeGh51Findings, gh51PublicFindings} from './gh51-public.mjs';
 
 // Host facts the runner can read itself. A fixed plan must record them as observed, with these exact strings.
 export function gh51HostObservation() {
   return {os: `${type()} ${release()} ${arch()}`, cpu: cpus()[0]?.model?.trim() || 'unknown', runtime: `node ${process.version}`};
 }
 
-// The execution mode a fixed plan registers: the block enforces it with gh51CollectorEnvironment.
-export const gh51CollectorExecutionMode = 'node without options; NODE_* variables removed from the collector environment';
+// The only variables the job helper and the collectors receive (names compared without case). Many others load code:
+// NODE_OPTIONS and NODE_PATH, DOTNET_STARTUP_HOOKS and CORECLR_* in the .NET job helper, OPENSSL_CONF in node. On Windows
+// libuv adds HOMEDRIVE, HOMEPATH, LOGONSERVER, USERDOMAIN, USERNAME and USERPROFILE to every environment node spawns with,
+// so they are listed rather than left to appear unrecorded.
+export const gh51CollectorAllowedVariables = ['ComSpec', 'HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'NUMBER_OF_PROCESSORS', 'OS', 'PATH',
+  'PATHEXT', 'PROCESSOR_ARCHITECTURE', 'SystemDrive', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'windir'];
 
-// NODE_* variables can load code from outside the repository into every collector. A runner whose environment sets
-// NODE_OPTIONS or NODE_PATH is refused (they already apply to the runner); every other NODE_* variable is removed from the
-// environment the groups run with. The record names what was removed and the runner's own node options, which spawned
-// collectors do not inherit; the pilot CLI refuses those.
+// The execution mode a fixed plan registers: the block enforces it with gh51CollectorEnvironment.
+export const gh51CollectorExecutionMode = `node without options; collector environment limited to ${gh51CollectorAllowedVariables.join(', ')}`;
+
+// A runner whose environment sets NODE_OPTIONS or NODE_PATH is refused (they already apply to the runner). The groups run
+// with the allow-listed variables only. The record names the variables passed and removed (names only, never values) and
+// the runner's own node options, which spawned collectors do not inherit; the pilot CLI refuses those.
 export function gh51CollectorEnvironment(env = process.env, execArgv = process.execArgv) {
   const refused = Object.keys(env).filter(key => /^node_(options|path)$/i.test(key));
   if (refused.length) throw new Error(`Pilot runner environment sets ${refused.map(key => key.toUpperCase()).join(', ')}`);
-  const removed = Object.keys(env).filter(key => /^node_/i.test(key)).sort();
-  return {env: Object.fromEntries(Object.entries(env).filter(([key]) => !removed.includes(key))), record: {execArgv: [...execArgv], removed}};
+  const allowed = new Set(gh51CollectorAllowedVariables.map(name => name.toLowerCase()));
+  const passed = Object.keys(env).filter(key => allowed.has(key.toLowerCase())).sort();
+  const removed = Object.keys(env).filter(key => !allowed.has(key.toLowerCase())).sort();
+  return {env: Object.fromEntries(passed.map(key => [key, env[key]])), record: {execArgv: [...execArgv], passed, removed}};
 }
 
 // The repository the running pilot code comes from: the collector, this module and the job wrapper all live here.
@@ -91,7 +100,8 @@ async function recheckGh51Fixed(fixed) {
 
 // This connector is deliberately pilot-only. Registration metadata alone is not proof of a GitHub record: pass the
 // evidence from authenticateGh51Registration as `registration`; without it the block records authenticated: false.
-export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, requireFixed = false, isolationProbe = gh51PilotIsolation}) {
+export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, requireFixed = false, isolationProbe = gh51PilotIsolation,
+  publicCheck = false, privacy = currentGh51Privacy()}) {
   const plan = verifyGh51Registration(planBytes, freeze, start);
   if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, start, registration);
   const registrationRecord = registration ? {authenticated: true, ...registration} : {authenticated: false};
@@ -155,7 +165,14 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   const blockValid = false; // Pilot samples cannot count toward the formal target.
   const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded') &&
     isolationAfter === 'unchanged' && (!fixed.applied || (fixed.after.source === 'clean' && fixed.after.inputs === 'unchanged' && fixed.after.external === 'unchanged'));
-  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, fixed, node: node.record, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
+  // The repository is public. With publicCheck (the CLI always sets it) nothing is written if the evidence or the samples
+  // name a private path, decoded forms included; the error names kinds only.
+  const evidence = {pilot: true, freeze, start, registration: registrationRecord, fixed, node: node.record, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, publicCheck: publicCheck ? {applied: true, findings: 0} : {applied: false}, processRecords};
+  if (publicCheck) {
+    const findings = [...gh51PublicFindings(JSON.stringify(evidence), privacy), ...gh51PublicFindings(JSON.stringify({planId: start.planId, runId, samples}), privacy)];
+    if (findings.length) throw new Error(`Pilot evidence names a private path (${describeGh51Findings(findings)}); nothing was written`);
+  }
+  await writeFile(processOutput, JSON.stringify(evidence) + '\n', {flag: 'wx'});
   await writeGh51RawSamples(output, {planId: start.planId, runId}, samples);
   return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, fixed, processRecords, samples};
 }

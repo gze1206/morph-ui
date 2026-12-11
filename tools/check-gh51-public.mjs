@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {gh51PublicFindings} from './gh51-pilot-plan.mjs';
+import {gh51PublicFindings} from './gh51-public.mjs';
 
 // Checks plan and evidence files before they are committed to the public repository.
 const files = process.argv.slice(2);
