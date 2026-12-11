@@ -6,3 +6,7 @@
 
 `node --test tests/gh-46-services-cross-target.test.mjs`는 텍스트 정책, 리소스 해제, 버전 진단과 인메모리 산출물을 두 타깃 어셈블리에서 비교한다.
 표준 타깃의 오류·취소·수명주기 사례는 `dotnet test tests/Morph.Backend.Standard.Tests`로 .NET 11 호스트에서 실행하며, 테스트가 실제 `netstandard2.1` 어셈블리를 불러왔는지도 확인한다.
+
+## 컴파일 계측 연결 확인
+
+`dotnet run --project benchmarks/backend-probe/backend-probe.fsproj -c Release -- --compiler-probe`는 inventory 24 생성의 정규화, 독립 layout, UIL 변환, 직렬화 및 전체 경로의 경과 틱과 현재 스레드 할당 바이트를 한 번씩 기록하고 결과를 공통 fixture와 비교한다. layout과 변환·전체 구간은 겹치므로 서로 빼지 않는다. 출력 크기는 UTF-8 바이트이며 계측 주파수·환경, 예열, 반복, 사전 등록과 에셋 변환·배포 번들 크기 계측은 아직 없다. 이 출력은 계측 연결 확인용이며 GH-51 AC-1의 완료나 성능 판정이 아니다.

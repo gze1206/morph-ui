@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.fs" />
+    <ProjectReference Include="../../demo/inventory/inventory.fsproj" />
     <ProjectReference Include="../../src/Morph.Core/Morph.Core.fsproj" SetTargetFramework="TargetFramework=$(CoreTarget)" />
   </ItemGroup>
 </Project>
