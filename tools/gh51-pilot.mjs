@@ -1,13 +1,43 @@
 import {lstat, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {gh51BlockOrder, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
+import {cpus, arch, release, type} from 'node:os';
+import {gh51BlockOrder, gh51EnvironmentGaps, verifyGh51CleanSource, verifyGh51FileHashes, verifyGh51Registration, writeGh51RawSamples} from './phase2-benchmark.mjs';
 import {gh51PilotIsolation, runGh51PilotJobBlock, runGh51PilotTreeBlock} from './gh51-pilot-process.mjs';
 import {verifyGh51RegistrationEvidence} from './gh51-registration.mjs';
 
+// Host facts the runner can read itself. A fixed plan that records them as observed must match these strings.
+export function gh51HostObservation() {
+  return {os: `${type()} ${release()} ${arch()}`, cpu: cpus()[0]?.model?.trim() || 'unknown'};
+}
+
+// GH-51 AC-12: the plan's fixed section names the clean source commit, the input hashes and the environment record.
+async function checkGh51Fixed(fixed, cwd) {
+  if (!fixed || typeof fixed !== 'object' || Array.isArray(fixed) || Object.keys(fixed).some(key => !['source', 'inputs', 'environment'].includes(key))) {
+    throw new Error('Invalid fixed plan section');
+  }
+  verifyGh51CleanSource(cwd, fixed.source?.commit);
+  const inputs = await verifyGh51FileHashes(cwd, fixed.inputs);
+  const environmentGaps = gh51EnvironmentGaps(fixed.environment);
+  const host = gh51HostObservation();
+  for (const field of Object.keys(host)) {
+    const item = fixed.environment[field];
+    if (item.status === 'observed' && item.value !== host[field]) throw new Error(`Environment does not match plan: ${field}`);
+  }
+  return {applied: true, source: {commit: fixed.source.commit, clean: true}, inputs, host, environmentGaps};
+}
+
+// After the groups: the same source and inputs, reported rather than thrown so the block's records are kept.
+async function recheckGh51Fixed(fixed, cwd) {
+  let source = 'clean', inputs = 'unchanged';
+  try { verifyGh51CleanSource(cwd, fixed.source.commit); } catch { source = 'dirty'; }
+  try { await verifyGh51FileHashes(cwd, fixed.inputs); } catch { inputs = 'changed'; }
+  return {source, inputs};
+}
+
 // This connector is deliberately pilot-only. Registration metadata alone is not proof of a GitHub record: pass the
 // evidence from authenticateGh51Registration as `registration`; without it the block records authenticated: false.
-export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, isolationProbe = gh51PilotIsolation}) {
+export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex, cwd, output, registration = null, requireFixed = false, isolationProbe = gh51PilotIsolation}) {
   const plan = verifyGh51Registration(planBytes, freeze, start);
   if (registration) await verifyGh51RegistrationEvidence(planBytes, freeze, start, registration);
   const registrationRecord = registration ? {authenticated: true, ...registration} : {authenticated: false};
@@ -35,6 +65,8 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
     try { await lstat(path); throw new Error('Pilot output already exists'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  if (requireFixed && !plan.fixed) throw new Error('Pilot plan has no fixed section');
+  const fixed = plan.fixed ? await checkGh51Fixed(plan.fixed, cwd) : {applied: false};
   // ADR 0005: Windows groups run in a job; other platforms keep the process-group fallback.
   const isolation = await isolationProbe();
   const runBlock = isolation.method === 'windows-job' ? runGh51PilotJobBlock : runGh51PilotTreeBlock;
@@ -63,10 +95,11 @@ export async function runGh51PilotBlock({planBytes, freeze, start, runId, blockI
   let isolationAfter;
   try { isolationAfter = JSON.stringify(await isolationProbe()) === JSON.stringify(isolation) ? 'unchanged' : 'changed'; }
   catch { isolationAfter = 'unverified'; }
+  if (fixed.applied) fixed.after = await recheckGh51Fixed(plan.fixed, cwd);
   const blockValid = false; // Pilot samples cannot count toward the formal target.
   const processesComplete = processRecords.every(record => record.status === 'ok') && samples.every(sample => sample.status === 'excluded') &&
-    isolationAfter === 'unchanged';
-  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
+    isolationAfter === 'unchanged' && (!fixed.applied || (fixed.after.source === 'clean' && fixed.after.inputs === 'unchanged'));
+  await writeFile(processOutput, JSON.stringify({pilot: true, freeze, start, registration: registrationRecord, fixed, runId, blockIndex, blockValid, processesComplete, isolation, isolationAfter, processRecords}) + '\n', {flag: 'wx'});
   await writeGh51RawSamples(output, {planId: start.planId, runId}, samples);
-  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, processRecords, samples};
+  return {pilot: true, blockValid, processesComplete, order, processOutput, isolation, isolationAfter, fixed, processRecords, samples};
 }

@@ -12,6 +12,6 @@ const freeze = JSON.parse(await readFile(freezePath, 'utf8'));
 const start = {planId: createHash('sha256').update(planBytes).digest('hex'), timestamp: new Date().toISOString()};
 // GitHub must confirm the registration before any group starts.
 const {evidence: registration} = await authenticateGh51Registration(planBytes, freeze, start);
-const result = await runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex: Number(blockText), cwd: process.cwd(), output, registration});
+const result = await runGh51PilotBlock({planBytes, freeze, start, runId, blockIndex: Number(blockText), cwd: process.cwd(), output, registration, requireFixed: true});
 console.log(JSON.stringify({pilot: true, blockValid: result.blockValid, processesComplete: result.processesComplete,
   start, order: result.order, statuses: result.samples.map(sample => sample.status)}));
