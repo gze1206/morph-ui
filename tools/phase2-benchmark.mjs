@@ -40,11 +40,12 @@ export function verifyGh51Registration(planBytes, freeze, start) {
   let recordUrl;
   try { planUrl = new URL(freeze.planUrl); } catch { throw new Error('Invalid plan URL'); }
   try { recordUrl = new URL(freeze.recordUrl); } catch { throw new Error('Invalid record URL'); }
-  if (planUrl.origin !== 'https://github.com' || planUrl.search || planUrl.hash ||
-      !planUrl.pathname.startsWith('/gze1206/morph-ui/blob/' + freeze.commit + '/docs/benchmarks/gh-51/')) {
+  const planPrefix = '/gze1206/morph-ui/blob/' + freeze.commit + '/docs/benchmarks/gh-51/';
+  if (planUrl.origin !== 'https://github.com' || planUrl.username || planUrl.password || planUrl.search || planUrl.hash ||
+      !planUrl.pathname.startsWith(planPrefix) || !/^[A-Za-z0-9._-]+\.json$/.test(planUrl.pathname.slice(planPrefix.length))) {
     throw new Error('Invalid plan URL');
   }
-  if (recordUrl.origin !== 'https://github.com' || recordUrl.search ||
+  if (recordUrl.origin !== 'https://github.com' || recordUrl.username || recordUrl.password || recordUrl.search ||
       !/^\/gze1206\/morph-ui\/pull\/[1-9][0-9]*$/.test(recordUrl.pathname) ||
       !/^#issuecomment-[1-9][0-9]*$/.test(recordUrl.hash)) throw new Error('Invalid record URL');
   function utc(value) {
