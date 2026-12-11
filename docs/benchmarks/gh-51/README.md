@@ -2,7 +2,29 @@
 
 `verifyGh51Registration(planBytes, freeze, start)`는 계획의 원본 바이트에서 SHA-256을 계산하고 전달받은 계획 ID, 고정 커밋의 계획 링크, PR 댓글 링크 및 UTC 등록·시작 순서가 서로 맞는지 검사한다. `freeze`에는 `planId`, `commit`, `planUrl`, `recordUrl`, `timestamp`를, `start`에는 `planId`와 `timestamp`를 전달한다. 계획 파일과 원시 표본을 만들거나 등록하는 기능은 아직 없다.
 
-이 함수는 전달된 메타데이터의 형식과 일관성만 검사한다. GitHub의 댓글 원본, 실제 생성 시각과 고정 커밋의 파일 바이트를 가져오거나 진위를 확인하지 않으므로 검토자가 해당 원본과 비교해야 한다. 측정 계약의 나머지 사전 등록 항목과 실행 기록 검증도 후속 작업이다.
+이 함수는 전달된 메타데이터의 형식과 일관성만 검사한다. GitHub 원본과의 대조는 아래 `authenticateGh51Registration`이 맡는다. 측정 계약의 나머지 사전 등록 항목과 실행 기록 검증은 후속 작업이다.
+
+`authenticateGh51Registration(planBytes, freeze, start)`(`tools/gh51-registration.mjs`)는 `verifyGh51Registration`을 통과한 등록을 `gh api`로 GitHub 원본과 대조한다.
+
+- 고정 커밋의 계획 파일 blob 바이트는 SHA-256이 계획 ID와 같아야 한다.
+- 기록 URL의 댓글은 같은 PR에 속해야 한다(`html_url`, `issue_url`, 댓글 ID).
+- 댓글 작성자의 `author_association`은 `OWNER`, `MEMBER`, `COLLABORATOR` 중 하나여야 한다. 공개 저장소라 누구나 댓글을 쓸 수 있기 때문이다.
+- 본문에는 64자 16진수 문자열과 GitHub blob 링크가 각각 정확히 하나 있어야 하고, 그 둘이 계획 ID와 계획 URL이어야 한다. 등록 댓글은 `계획 ID: <ID>` 한 줄과 `계획: <blob 링크>` 한 줄로 쓴다.
+- 작성 시각(`created_at`)이 `freeze.timestamp`와 같고 수정 시각(`updated_at`)이 작성 시각과 같아야 한다. 수정된 댓글은 등록 뒤 본문이 바뀌었을 수 있어 거부한다.
+
+결과의 `evidence`에는 다음이 들어간다.
+
+- 계획·blob 해시
+- 댓글 ID, 작성자와 `authorAssociation`, 시각, 본문 해시
+- GitHub 응답 원문
+
+`verifyGh51RegistrationEvidence(planBytes, freeze, start, evidence)`는 증거에 든 응답 원문으로 인증을 다시 하고, 결과가 증거와 정확히 같을 때만 통과한다. 그래서 일부 필드만 맞춘 증거나 인증 뒤에 고친 증거는 거부된다.
+
+`gh` 인증과 네트워크가 필요하다. 확인하지 않는 것은 다음과 같다.
+
+- GitHub 시각이 실제 시각과 맞는지
+- 같은 초 안의 수정: `updated_at`은 초 단위라 작성 직후 같은 초에 고친 댓글은 구별하지 못한다. GraphQL의 `lastEditedAt`은 보지 않는다.
+- 고정 커밋이 저장소 이력(main)에 들어 있는지: `contents?ref=`는 병합되지 않은 PR 커밋도 읽는다. 계획 ID가 바이트를 묶으므로 계획 내용은 바뀌지 않지만, 커밋이 저장소 이력에 남는지는 검토자가 확인한다.
 
 계획 ID는 고정 커밋의 blob 바이트로 계산한다. 이 디렉터리의 JSON 파일은 checkout에서도 LF를 유지한다. `verifyGh51Registration`은 기존 `verifyEvidence`보다 엄격한 UTC·링크 형식을 요구한다.
 
@@ -32,7 +54,7 @@
 
 `node tools/run-gh51-pilot.mjs <plan.json> <freeze.json> <pilot-run-id> <block-index> <new-output.jsonl>`은 예비 실행 전용이다. 계획 원본은 `kind: "pilot"`, `cache: "cold"`, `target: {"engine":"threejs","workload":"wrappers","stage":"display"}`, 세 `groups`, 각 군의 `commands`(`file`, `args`), `metrics`(`name`, `unit: "ms"`)와 `timeoutMs`를 포함한다. run ID는 `pilot-`로 시작한다. 명령은 현재 Node 실행 파일로 `runtimes/threejs/gh51-browser-runner.mjs <browser> <playwright-core index.mjs> - <group>`을 실행하며 브라우저와 Playwright 경로가 모든 군에서 같아야 한다. 수집기 출력의 대상·군도 계획과 대조한다. `-`는 파일 대신 JSON을 표준 출력으로 전달한다. `cold`는 새 프로세스·브라우저로 시작한다는 뜻이며 OS 파일 캐시 초기화를 보장하지 않는다.
 
-계획 바이트와 전달받은 등록 메타데이터의 형식·시간 순서를 확인하고 시도 번호에 따른 세 군을 차례로 실행한다. 수집값은 모두 `excluded`와 예비 실행 사유로만 기록하고 프로세스 실패나 누락도 보존한다. `<new-output.jsonl>.processes.json`에는 군별 종료 상태와 제한된 표준 출력·오류를 남기며 두 출력은 기존 파일을 덮어쓰지 않는다. 한 블록의 프로세스가 모두 끝난 뒤에 기록하므로 중간에 실행기 자체가 중단되면 해당 블록이 남지 않을 수 있다.
+계획 바이트와 전달받은 등록 메타데이터의 형식·시간 순서를 확인하고, `authenticateGh51Registration`으로 GitHub 원본을 대조한 뒤 시도 번호에 따른 세 군을 차례로 실행한다. 대조에 실패하면 어떤 군도 시작하지 않는다. 대조 결과는 증거 파일의 `registration`에 `authenticated: true`와 함께 남는다. `runGh51PilotBlock`은 넘겨받은 결과를 `verifyGh51RegistrationEvidence`로 다시 확인한 뒤에만 이렇게 기록한다. 직접 호출하며 대조 결과를 넘기지 않으면 `authenticated: false`가 남는다. 수집값은 모두 `excluded`와 예비 실행 사유로만 기록하고 프로세스 실패나 누락도 보존한다. `<new-output.jsonl>.processes.json`에는 군별 종료 상태와 제한된 표준 출력·오류를 남기며 두 출력은 기존 파일을 덮어쓰지 않는다. 한 블록의 프로세스가 모두 끝난 뒤에 기록하므로 중간에 실행기 자체가 중단되면 해당 블록이 남지 않을 수 있다.
 
 Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`)로 실행한다. 다음 군은 앞 군의 Job이 비었음을 확인한 뒤에 시작한다. 보조기가 배출을 확인하지 못한 경우(`unverified`)에만 뒤 군을 실행하지 않는다. 배출이 확인된 실패·타임아웃 뒤에는 남은 프로세스가 없으므로 블록을 계속한다. 첫 군을 시작하기 전에 모든 군의 명령을 보조기 규칙으로 검사한다. 증거 파일의 `isolation`에는 다음을 남긴다.
 
@@ -42,7 +64,7 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 
 블록이 끝나면 같은 기록을 다시 계산해 `isolationAfter`(`unchanged`, `changed`, `unverified`)에 남긴다. `unchanged`가 아니면 블록을 완료로 보지 않는다(`processesComplete: false`). dll은 추적하지 않는 빌드 산출물이므로, 소스 해시가 저장소 커밋의 파일과 같은지는 검토자가 확인한다. 보조기가 빌드되지 않았으면 빌드 명령을 알리는 오류로 블록을 시작하지 않는다. 군별 기록에는 Job 소속(`childInJob`), 배출 확인, 프로세스 수를 남긴다. 후손을 종료한 군(`ok-lingering`)은 실패 표본이다. POSIX에서는 `isolation.method`가 `process-tree`이고, 타임아웃이나 출력 상한에서 별도 프로세스 그룹 종료를 시도한다. 이때 종료가 확인되지 않거나 프로세스가 실패하고 트리 상태를 확인할 수 없으면 뒤 군을 실행하지 않는다. 종료 상태와 확인 실패 사유는 프로세스 기록에 남긴다. 종료가 확인되지 않은 경우 다음 블록을 실행하기 전에 잔존 프로세스를 별도로 확인한다. 예비 블록의 `blockValid`는 항상 false이므로 정식 목표에 산입하지 않는다. 정상 종료는 수집기가 브라우저를 닫은 뒤 종료한다는 계약에 의존한다.
 
-전달한 GitHub 링크와 시각의 진위, 계획과 실제 호스트 환경의 일치, 적합성, 워밍업, 유효 표본 목표와 반복 중단은 이 연결에서 확인하지 않는다. 정식 실행기, 계획 등록 원본 확인, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.
+계획과 실제 호스트 환경의 일치, 적합성, 워밍업, 유효 표본 목표와 반복 중단은 이 연결에서 확인하지 않는다. 정식 실행기, 대상 준비와 AC-17 결과 연결이 필요하다. 이 예비 실행은 본 측정·성능 주장·채택 판단의 증거가 아니다.
 
 ## Windows Job 격리 실행
 

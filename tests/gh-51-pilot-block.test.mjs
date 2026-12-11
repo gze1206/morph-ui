@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runGh51PilotBlock} from '../tools/gh51-pilot.mjs';
+import {authenticateGh51Registration} from '../tools/gh51-registration.mjs';
 import {gh51PilotIsolation, runGh51PilotTreeBlock, runGh51PilotJobBlock} from '../tools/gh51-pilot-process.mjs';
 import {gh51JobRunnerPath} from '../tools/gh51-job-process.mjs';
 import {buildGh51JobRunner} from '../tools/gh51-job-build.mjs';
@@ -50,6 +51,8 @@ test('pilot block runs registered groups in attempt order and preserves failures
     assert.deepEqual(lines.slice(1).map(x => x.group), result.order);
     const evidence = JSON.parse(await readFile(output + '.processes.json', 'utf8'));
     assert.equal(evidence.pilot, true);
+    // GH-51 AC-14: a block run without GitHub authentication says so in its evidence.
+    assert.deepEqual(evidence.registration, {authenticated: false});
     assert.equal(evidence.blockValid, false);
     assert.equal(evidence.processesComplete, false);
     assert.deepEqual(evidence.processRecords.map(x => x.status), ['ok', 'ok', 'exit-failed']);
@@ -64,6 +67,21 @@ test('pilot block runs registered groups in attempt order and preserves failures
       assert.equal(evidence.isolation.method, 'process-tree');
     }
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-1', blockIndex: 1, cwd: root, output}), /exist/i);
+    // GH-51 AC-14: authenticated registration evidence is kept with the block, and evidence for another plan is refused.
+    const responses = {
+      'repos/gze1206/morph-ui/issues/comments/456': {id: 456, html_url: freeze.recordUrl, issue_url: 'https://api.github.com/repos/gze1206/morph-ui/issues/123',
+        created_at: freeze.timestamp, updated_at: freeze.timestamp, user: {login: 'gze1206'}, author_association: 'OWNER', body: `계획 ID: ${planId}\n계획: ${freeze.planUrl}`},
+      [`repos/gze1206/morph-ui/contents/docs/benchmarks/gh-51/pilot.json?ref=${commit}`]: {type: 'file', path: 'docs/benchmarks/gh-51/pilot.json', encoding: 'base64', content: bytes.toString('base64')},
+    };
+    const {evidence: registration} = await authenticateGh51Registration(bytes, freeze, start, {api: async path => structuredClone(responses[path])});
+    await runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-3', blockIndex: 0, cwd: root, output: join(root, 'registered.jsonl'), registration});
+    assert.deepEqual(JSON.parse(await readFile(join(root, 'registered.jsonl.processes.json'), 'utf8')).registration, {authenticated: true, ...registration});
+    // Review round 1: evidence that only names the plan ID, or was changed after authentication, is refused.
+    for (const forged of [{planSha256: planId, blobSha256: planId, comment: {id: 456}, raw: {}},
+      {...registration, comment: {...registration.comment, author: 'someone-else'}}]) {
+      await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'pilot-4', blockIndex: 0, cwd: root, output: join(root, 'other.jsonl'),
+        registration: forged}), /registration/i);
+    }
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start: {...start, timestamp: freeze.timestamp}, runId: 'pilot-2', blockIndex: 0, cwd: root, output: join(root, 'invalid.jsonl')}), /before/i);
     await assert.rejects(runGh51PilotBlock({planBytes: bytes, freeze, start, runId: 'formal-1', blockIndex: 0, cwd: root, output: join(root, 'formal.jsonl')}), /pilot plan/i);
     await writeFake('malformed');
