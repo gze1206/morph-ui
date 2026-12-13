@@ -1,4 +1,6 @@
-Caffeineware License (SPDX: LicenseRef-Caffeineware)
+Caffeineware License
+(SPDX LicenseRef identifier: LicenseRef-Caffeineware; this is a custom
+license, not a license on the SPDX License List)
 
 Copyright 2026 gze1206
 
@@ -7,6 +9,25 @@ and/or sell copies of this software and its documentation, for any
 purpose, with or without changes, as long as the copyright notice above
 and this license text are kept in all copies or substantial portions of
 the software.
+
+Patents: in this paragraph, a "contributor" is the original author or
+any individual who added code or other material to this software. If an
+individual contributes on behalf of a company or other organization, that
+organization is the contributor instead. By contributing, each
+contributor states that it has the right to grant the license below,
+including any consent needed from an employer or other rights holder.
+
+Each contributor gives you a permanent, worldwide, non-exclusive,
+free-of-charge patent license, which cannot be withdrawn except as
+described below. The license covers only patent claims that the
+contributor has the right to license, and only those claims that would
+be infringed by the contributor's contribution by itself, or by that
+contribution combined with the software as it stood when the contribution
+was added. The license lets you make, use, copy, modify, distribute, and
+sell the software. If you bring a lawsuit or other legal claim alleging
+that this software, or any contribution in it, infringes a patent, every
+patent license you received under this license ends on the day you bring
+that claim.
 
 If this software was useful to you and we ever happen to meet, you are
 welcome to buy the author a cup of coffee or a can of Monster Energy
