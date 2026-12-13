@@ -1,0 +1,26 @@
+morph-ui
+Copyright 2026 gze1206
+
+morph-ui is available under your choice of one of the following licenses:
+
+  - Apache License, Version 2.0 (see LICENSE)
+  - Caffeineware License (see LICENSE-CAFFEINEWARE)
+
+SPDX-License-Identifier: Apache-2.0 OR LicenseRef-Caffeineware
+
+You may use, modify, and distribute this software under the terms of
+either license. When you choose the Apache License, Version 2.0, keep this
+NOTICE file with redistributions as that license requires.
+
+Both licenses allow any purpose, and either choice is lawful. As a guide:
+
+  - Commercial products, or distributions that need legal certainty:
+    Apache License, Version 2.0 is recommended (it includes an explicit
+    patent grant and widely reviewed terms).
+  - Learning, non-profit, or personal use:
+    Caffeineware License is recommended (a short permissive text that
+    only asks you to keep the copyright notice).
+
+If this software was useful to you and we ever happen to meet, a cup of
+coffee or a can of Monster Energy Ultra would be appreciated. This is a
+suggestion, not a condition of either license.
