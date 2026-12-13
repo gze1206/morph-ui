@@ -10,7 +10,7 @@ Galmuri11 Bold는 한글과 영문을 지원하는 픽셀 폰트다. `sample.png
 
 ## Three.js
 
-웹 UI 호스트는 로컬 폰트를 제공한다. CSS는 로컬 폰트를 불러올 수 있다. 개발자는 URL을 서버의 정적 파일 경로에 맞게 조정한다.
+웹 UI 호스트는 로컬 폰트를 제공하고 CSS에서 불러올 수 있다. 개발자는 URL을 서버의 정적 파일 경로에 맞게 조정한다.
 
 ```css
 @font-face { font-family: Galmuri; src: url('/assets/fonts/Galmuri11-Bold.ttf') format('truetype'); }
