@@ -1,0 +1,88 @@
+{
+  "kind": "host-load-observation",
+  "runId": "pilot-20261212w",
+  "method": "Win32_Processor LoadPercentage averaged over processors, sampled every 30 s by a separate process during the run",
+  "note": "Blocks 0-29 ran once each in order. The running worker started no other benchmark, test or build during the run; ordinary desktop applications stayed open.",
+  "startUtc": "2026-12-11T17:30:44Z",
+  "endUtc": "2026-12-11T17:39:49Z",
+  "summary": {
+    "n": 18,
+    "min": 52,
+    "median": 71,
+    "max": 96
+  },
+  "samples": [
+    {
+      "timestamp": "2026-12-11T17:30:46Z",
+      "loadPercent": 80
+    },
+    {
+      "timestamp": "2026-12-11T17:31:18Z",
+      "loadPercent": 96
+    },
+    {
+      "timestamp": "2026-12-11T17:31:49Z",
+      "loadPercent": 77
+    },
+    {
+      "timestamp": "2026-12-11T17:32:20Z",
+      "loadPercent": 71
+    },
+    {
+      "timestamp": "2026-12-11T17:32:51Z",
+      "loadPercent": 58
+    },
+    {
+      "timestamp": "2026-12-11T17:33:22Z",
+      "loadPercent": 61
+    },
+    {
+      "timestamp": "2026-12-11T17:33:53Z",
+      "loadPercent": 96
+    },
+    {
+      "timestamp": "2026-12-11T17:34:24Z",
+      "loadPercent": 80
+    },
+    {
+      "timestamp": "2026-12-11T17:34:55Z",
+      "loadPercent": 71
+    },
+    {
+      "timestamp": "2026-12-11T17:35:26Z",
+      "loadPercent": 52
+    },
+    {
+      "timestamp": "2026-12-11T17:35:58Z",
+      "loadPercent": 96
+    },
+    {
+      "timestamp": "2026-12-11T17:36:29Z",
+      "loadPercent": 80
+    },
+    {
+      "timestamp": "2026-12-11T17:37:00Z",
+      "loadPercent": 80
+    },
+    {
+      "timestamp": "2026-12-11T17:37:31Z",
+      "loadPercent": 77
+    },
+    {
+      "timestamp": "2026-12-11T17:38:02Z",
+      "loadPercent": 60
+    },
+    {
+      "timestamp": "2026-12-11T17:38:33Z",
+      "loadPercent": 52
+    },
+    {
+      "timestamp": "2026-12-11T17:39:04Z",
+      "loadPercent": 61
+    },
+    {
+      "timestamp": "2026-12-11T17:39:35Z",
+      "loadPercent": 54
+    }
+  ]
+}
