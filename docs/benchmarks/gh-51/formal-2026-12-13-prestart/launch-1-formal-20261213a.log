@@ -1,0 +1,14 @@
+file:///C:/gh51/src/tools/gh51-registration.mjs:13
+      if (error) { reject(new Error(`GitHub API ${path} failed: ${error.message}`)); return; }
+                          ^
+
+Error: GitHub API repos/gze1206/morph-ui/issues/comments/7666767217 failed: spawn gh ENOENT
+    at file:///C:/gh51/src/tools/gh51-registration.mjs:13:27
+    at exithandler (node:child_process:424:5)
+    at ChildProcess.errorhandler (node:child_process:436:5)
+    at ChildProcess.emit (node:events:519:28)
+    at ChildProcess._handle.onexit (node:internal/child_process:291:12)
+    at onErrorNT (node:internal/child_process:483:16)
+    at process.processTicksAndRejections (node:internal/process/task_queues:89:21)
+
+Node.js v22.24.0
