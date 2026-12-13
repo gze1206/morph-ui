@@ -111,3 +111,16 @@ node playground/server.js
 .NET SDK 11.0.100과 Node.js 22.14.0으로 저장소 루트에서 `node tools/verify.mjs`를 실행한다. 코어·UXML, Three.js, 로컬 편집기, 에셋과 공개 DSL을 검사한다. Godot 4.5.1 stable을 `PATH`의 `godot` 또는 `GODOT_BIN`으로 제공하면 Godot 헤드리스 검사도 실행한다. Windows에서는 Godot 콘솔 실행 파일을 사용한다.
 
 Windows와 Ubuntu의 CI는 `--skip-godot`으로 기본 검증을 실행하고, 별도 Ubuntu 작업에서 공개 플레이그라운드의 Chromium 검증을 실행한다. Unity EditMode와 Three.js 런타임 브라우저 검증은 각 엔진 문서의 절차를 따른다. [CI 설정](.github/workflows/verify.yml)
+
+## 라이선스
+
+morph-ui는 [Apache License 2.0](LICENSE)과 [Caffeineware License](LICENSE-CAFFEINEWARE) 중 하나를 골라 쓸 수 있다(SPDX 식: `Apache-2.0 OR LicenseRef-Caffeineware`, `LicenseRef-Caffeineware`는 SPDX 목록에 없는 자체 식별자다). 두 라이선스 모두 용도 제한이 없으며, 어느 쪽이든 그 조건을 지키면 된다. 고지는 [NOTICE](NOTICE)에 있다.
+
+목적별 권장:
+
+| 목적 | 권장 | 이유 |
+|---|---|---|
+| 상업 제품, 법적 안정성이 필요한 배포 | Apache-2.0 | 특허 허여를 포함한 조문이 널리 검토돼 있다. 라이선스 사본 제공과 NOTICE 고지 포함(4(d)) 등 조건을 따른다 |
+| 학습, 비영리, 개인 사용 | Caffeineware | 저작권 고지와 라이선스 문구를 유지하면 되는 짧은 허용형 문구다. 기여자(법인 소속 기여면 그 법인)가 자기 기여분 단독 또는 기여분과 소프트웨어의 결합이 침해하는 청구항 중 허여 권한이 있는 것에 대해 특허 사용권을 준다. 이 소프트웨어나 그 안의 기여분이 특허를 침해한다며 소송이나 그 밖의 법적 청구를 내면, 그 사람이 이 라이선스로 받은 모든 특허 사용권이 청구한 날 끝난다 |
+
+쓸모가 있었고 만날 일이 생기면 커피 한 잔이나 몬스터 에너지 울트라(Monster Energy Ultra) 한 캔을 사 주면 좋겠다. 권유일 뿐 어느 라이선스의 조건도 아니다. 상표명은 취향을 밝히는 표기이며 해당 제품·회사의 보증이나 제휴를 뜻하지 않는다.
