@@ -1,0 +1,417 @@
+{
+  "kind": "formal",
+  "target": {
+    "engine": "threejs",
+    "workload": "wrappers",
+    "stage": "display"
+  },
+  "groups": [
+    "pass-off",
+    "pass-on",
+    "manual-optimized"
+  ],
+  "commands": {
+    "pass-off": {
+      "file": "C:\\gh51\\node\\node.exe",
+      "args": [
+        "runtimes/threejs/gh51-browser-runner.mjs",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\gh51\\playwright-core\\index.mjs",
+        "-",
+        "pass-off"
+      ]
+    },
+    "pass-on": {
+      "file": "C:\\gh51\\node\\node.exe",
+      "args": [
+        "runtimes/threejs/gh51-browser-runner.mjs",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\gh51\\playwright-core\\index.mjs",
+        "-",
+        "pass-on"
+      ]
+    },
+    "manual-optimized": {
+      "file": "C:\\gh51\\node\\node.exe",
+      "args": [
+        "runtimes/threejs/gh51-browser-runner.mjs",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\gh51\\playwright-core\\index.mjs",
+        "-",
+        "manual-optimized"
+      ]
+    }
+  },
+  "metrics": [
+    {
+      "name": "prepare-ms",
+      "unit": "ms",
+      "direction": "lower-is-better"
+    },
+    {
+      "name": "first-draw-ms",
+      "unit": "ms",
+      "direction": "lower-is-better"
+    },
+    {
+      "name": "frame-ms",
+      "unit": "ms",
+      "direction": "lower-is-better"
+    }
+  ],
+  "timeoutMs": 60000,
+  "series": [
+    {
+      "cache": "cold",
+      "warmup": 0,
+      "validTarget": 30,
+      "maxAttempts": 48
+    },
+    {
+      "cache": "warm",
+      "warmup": 60,
+      "validTarget": 30,
+      "maxAttempts": 48
+    }
+  ],
+  "validity": "gh51-formal-v1",
+  "runs": {
+    "count": 2,
+    "minIntervalMinutes": 30,
+    "ids": [
+      "formal-20261212a",
+      "formal-20261212b"
+    ]
+  },
+  "comparisons": [
+    {
+      "kind": "pass",
+      "baseline": "pass-off",
+      "candidate": "pass-on",
+      "primary": {
+        "metric": "frame-ms",
+        "unit": "ms",
+        "direction": "lower-is-better",
+        "denominator": "none",
+        "thresholdUnit": "ms",
+        "workload": "wrappers",
+        "noise": {
+          "value": 1.005,
+          "unit": "ms",
+          "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+        },
+        "minimumGain": 1.005,
+        "maxRegression": 1.005
+      },
+      "guardrails": [
+        {
+          "metric": "prepare-ms",
+          "unit": "ms",
+          "direction": "lower-is-better",
+          "denominator": "none",
+          "thresholdUnit": "ms",
+          "noise": {
+            "value": 0.038,
+            "unit": "ms",
+            "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+          },
+          "maxRegression": 0.039,
+          "statistic": "p50"
+        },
+        {
+          "metric": "first-draw-ms",
+          "unit": "ms",
+          "direction": "lower-is-better",
+          "denominator": "none",
+          "thresholdUnit": "ms",
+          "noise": {
+            "value": 1.127,
+            "unit": "ms",
+            "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+          },
+          "maxRegression": 1.887,
+          "statistic": "p95"
+        }
+      ],
+      "sideCost": {
+        "metric": "read-parse-ms",
+        "unit": "ms",
+        "group": "pass-on",
+        "statistic": "p50",
+        "cap": 16.7,
+        "cache": "cold",
+        "method": "gh51WarmPilotRules.sideCostCapMs: MorphUI input read and parse must fit in one 60 Hz frame; policy value, not set from data; judged on the cold series as the first-display cost"
+      }
+    },
+    {
+      "kind": "code",
+      "baseline": "pass-off",
+      "candidate": "manual-optimized",
+      "primary": {
+        "metric": "frame-ms",
+        "unit": "ms",
+        "direction": "lower-is-better",
+        "denominator": "none",
+        "thresholdUnit": "ms",
+        "workload": "wrappers",
+        "noise": {
+          "value": 0.967,
+          "unit": "ms",
+          "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+        },
+        "minimumGain": 0.967,
+        "maxRegression": 0.967
+      },
+      "guardrails": [
+        {
+          "metric": "prepare-ms",
+          "unit": "ms",
+          "direction": "lower-is-better",
+          "denominator": "none",
+          "thresholdUnit": "ms",
+          "noise": {
+            "value": 0.024,
+            "unit": "ms",
+            "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+          },
+          "maxRegression": 0.039,
+          "statistic": "p50"
+        },
+        {
+          "metric": "first-draw-ms",
+          "unit": "ms",
+          "direction": "lower-is-better",
+          "denominator": "none",
+          "thresholdUnit": "ms",
+          "noise": {
+            "value": 1.022,
+            "unit": "ms",
+            "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+          },
+          "maxRegression": 1.887,
+          "statistic": "p95"
+        }
+      ],
+      "sideCost": {
+        "status": "not-applicable",
+        "reason": "the manual group reads no input"
+      }
+    }
+  ],
+  "rationale": {
+    "pilot": [
+      {
+        "ref": "docs/benchmarks/gh-51/pilot-2026-12-12-policy60.json",
+        "sha256": "e4397d88afa2585dc632f3d887ceebd9a79922e12b2607f7149c8737df08beb4"
+      },
+      {
+        "ref": "docs/benchmarks/gh-51/pilot-20261212p/warm-summary.json",
+        "sha256": "134cd3778221cddaf59654e2259b3ba0edcc99646c764f4dd96de4f9cb6c25e6"
+      },
+      {
+        "ref": "docs/benchmarks/gh-51/pilot-20261212p/summary.json",
+        "sha256": "cea085d1911ee09cf9d9d048a242e5eab376d8395131fbbce4623e644f48a697"
+      }
+    ],
+    "warmup": "Scope: this plan collects measurement data for one target, Three.js wrappers display, only. Conformance is unverified, so every decision is defer and no result is a basis to adopt or reject; a plan for decisions is registered after the compiler, a real engine manual comparison and full conformance are in place. Warm-up: 60 is the policy count (gh51WarmPilotRules.warmupPolicy), set on 2026-12-12 after two warm pilots (pilot-20261212w, pilot-20261212w60) found no count by search; it is not chosen from data. pilot-20261212p diagnostics, reported only: the tail (iterations 51-60) did not converge (converged false, firstSettled null); drift over its limit in pass-off prepare-ms 0.015/0.010, pass-on frame-ms 0.460/0.230, pass-on prepare-ms 0.050/0.010, pass-on first-draw-ms 0.495/0.235, manual-optimized frame-ms 0.155/0.064, manual-optimized first-draw-ms 0.160/0.065 ms. The formal measurement is taken at iteration 60 while these values still move. Attempts: pilot-20261212p had no unusable block, so maxAttempts is the floor 48.",
+    "p95": "first-draw-ms is judged by p95 with 30 valid attempts: in pilot-20261212p iteration 60 its p95 sensitivity (p95 minus p95 without the largest difference) was 0.58 ms (pass-on) and 1.225 ms (manual-optimized), under the 1.887 ms limit, so the recommended statistic stayed p95. prepare-ms is judged by p50."
+  },
+  "decision": {
+    "target": {
+      "tfm": "browser-esm",
+      "hostRuntime": "Edge 158.0.4370.61"
+    },
+    "affectedTargets": [
+      {
+        "tfm": "browser-esm",
+        "hostRuntime": "Edge 158.0.4370.61"
+      }
+    ],
+    "series": [
+      "warm"
+    ]
+  },
+  "conformance": {
+    "status": "unverified",
+    "evidence": []
+  },
+  "fixed": {
+    "source": {
+      "commit": "90ffefbbe1a34047d3d3632b918570608cb5227e"
+    },
+    "inputs": [
+      {
+        "path": "tests/fixtures/phase2/wrappers.json",
+        "sha256": "ee88b8eba7706068aafc9ea99182f4b54cbabe9008b4d22ff17b12f95c362c74"
+      },
+      {
+        "path": "tests/fixtures/phase2/replay.json",
+        "sha256": "b24f9ddf5d5bb64de7231cdaa71c507cc2e5bcef9479336dcc4c4c8bbd07a693"
+      },
+      {
+        "path": "runtimes/threejs/vendor/three.module.min.js",
+        "sha256": "8e71269b773b81802e7f5f71d8528f1e0c29a82c55f0609845b528389aed8439"
+      }
+    ],
+    "external": [
+      {
+        "path": "C:\\gh51\\node\\node.exe",
+        "sha256": "f691be7921d1e32d13307f3ed4ef16958d2ea36b69586c5a51043cbd220ca825"
+      },
+      {
+        "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "sha256": "a650903e4105d1524e5e71aa19a38879699a803e9393bb60be5a5238c5ed85bd"
+      },
+      {
+        "path": "C:\\gh51\\playwright-core\\index.mjs",
+        "sha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd"
+      }
+    ],
+    "environment": {
+      "os": {
+        "status": "observed",
+        "value": "Windows_NT 10.0.26300 x64"
+      },
+      "cpu": {
+        "status": "observed",
+        "value": "AMD Ryzen 7 3700X 8-Core Processor"
+      },
+      "gpu": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "driver": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "sdk": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "runtime": {
+        "status": "observed",
+        "value": "node v22.24.0"
+      },
+      "executionMode": {
+        "status": "observed",
+        "value": "node without options; collector environment limited to ComSpec, HOMEDRIVE, HOMEPATH, LOGONSERVER, NUMBER_OF_PROCESSORS, OS, PATH, PATHEXT, PROCESSOR_ARCHITECTURE, SystemDrive, SystemRoot, TEMP, TMP, TMPDIR, USERDOMAIN, USERNAME, USERPROFILE, windir"
+      },
+      "tfm": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "engine": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "browser": {
+        "status": "observed",
+        "value": "158.0.4370.61"
+      },
+      "renderer": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "buildMode": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "resolution": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "dpr": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "font": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "vsync": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "frameLimit": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "backgroundLoad": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "processCache": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "engineCache": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "osFileCache": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "tieredCompilation": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "tieredPgo": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "readyToRun": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "gcMode": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "concurrentGc": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "powerPlan": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "cpuClock": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "turbo": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "processPriority": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "affinity": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "unityBackend": {
+        "status": "not-applicable",
+        "reason": "Three.js pilot in a browser"
+      },
+      "profiler": {
+        "status": "observed",
+        "value": "not-attached"
+      },
+      "debugger": {
+        "status": "observed",
+        "value": "not-attached"
+      },
+      "counterScope": {
+        "status": "unobserved",
+        "reason": "not collected by the pilot plan generator"
+      },
+      "tools": {
+        "status": "observed",
+        "value": "playwright-core 1.56.1"
+      }
+    }
+  }
+}
