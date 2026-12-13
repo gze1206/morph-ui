@@ -1,0 +1,11 @@
+file:///C:/gh51/src/tools/gh51-pilot.mjs:51
+    if (actual !== entry.sha256) throw new Error(`External file hash mismatch: ${entry.path}`);
+                                       ^
+
+Error: External file hash mismatch: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+    at verifyExternal (file:///C:/gh51/src/tools/gh51-pilot.mjs:51:40)
+    at async Object.checkGh51Fixed [as check] (file:///C:/gh51/src/tools/gh51-pilot.mjs:64:20)
+    at async runGh51FormalRun (file:///C:/gh51/src/tools/gh51-formal.mjs:274:30)
+    at async file:///C:/gh51/src/tools/run-gh51-formal.mjs:30:16
+
+Node.js v22.24.0

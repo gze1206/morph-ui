@@ -1,0 +1,11 @@
+launcher pid 54692 start 2026-12-13T05:42:42Z
+formal-20261214a start 2026-12-13T05:42:42Z end 2026-12-13T06:06:01Z exit 0
+wait from 2026-12-13T06:06:01Z
+launcher 54692 stopped during the wait at 2026-12-13T06:08:19Z by the coordinator's load gate decision
+gate launcher pid 42016 start 2026-12-13T06:08:21Z; earliest 2026-12-13T06:37:01Z; deadline 2026-12-13T08:06:01Z; threshold 3 samples under 65
+gate launcher 42016 and sampler 49780 found gone at 2026-12-13T07:23:47Z (last samples 07:23:09Z); formal-20261214b had not started; cause unknown; relaunching both with the same gate
+gate launcher pid 64452 start 2026-12-13T07:24:51Z; earliest 2026-12-13T06:37:01Z; deadline 2026-12-13T08:06:01Z; threshold 3 samples under 65
+gate launcher 64452 stopped at 2026-12-13T07:26:38Z to apply the coordinator's decision: at the deadline formal-20261214b is not run
+gate launcher pid 48336 start 2026-12-13T07:26:40Z; earliest 2026-12-13T06:37:01Z; deadline 2026-12-13T08:06:01Z; threshold 3 samples under 65
+gate resumes with under=0
+formal-20261214b not run: no 3 consecutive samples under 65 by the deadline (2 hours after formal-20261214a ended), at 2026-12-13T08:06:23Z
