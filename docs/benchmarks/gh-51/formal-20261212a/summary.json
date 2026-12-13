@@ -1,0 +1,1327 @@
+{
+  "summaries": [
+    {
+      "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+      "runId": "formal-20261212a",
+      "start": {
+        "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+        "timestamp": "2026-12-11T19:22:56.005Z"
+      },
+      "end": "2026-12-11T19:29:14.740Z",
+      "usable": false,
+      "problems": [
+        "run stopped: process cleanup not confirmed",
+        "series warm did not finish (continue)"
+      ],
+      "series": [
+        {
+          "cache": "cold",
+          "status": "complete",
+          "attempts": 30,
+          "valid": 30
+        },
+        {
+          "cache": "warm",
+          "status": "continue",
+          "attempts": 5,
+          "valid": 4
+        }
+      ],
+      "files": [
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/run.json",
+          "sha256": "b1e017b64ca4513e27793af8c4ea70443db8886eb2a886398aa45613fd7076e1"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/run.stopped.json",
+          "sha256": "c1a6c84cb0043e6865369240c141c741923cd6cd59bce5a4c6c6e3a52ec730ed"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-0.jsonl",
+          "sha256": "0a11ee4d380c8da4d156baecfc6f51645c06c825f014a54e93a4820c594b2093"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-0.jsonl.processes.json",
+          "sha256": "03a03d4be9295eb70001b396e2b09335430e29f273bf1a2ae79b0f2c0cdc38e6"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-1.jsonl",
+          "sha256": "28879e0d15104cb58591b317575f700b98523f856aff13096a7826da8db7663b"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-1.jsonl.processes.json",
+          "sha256": "49a7cb737018b2a25772c483670173e666af9a31014d315d6d5f12c742190be7"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-2.jsonl",
+          "sha256": "3b6b90d6e2de7af5600f123838a53fff3a4a45406b500dd6f311afca502d3491"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-2.jsonl.processes.json",
+          "sha256": "55a54c5542f4e9ba8127d878ef3176c81943e4fde6b4f86772cd4983b2d1b413"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-3.jsonl",
+          "sha256": "e1602f54155ef1cc3b45e7ec478b8d50e7247922ebb1e29b6a82dfb0030dc0a5"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-3.jsonl.processes.json",
+          "sha256": "52bf5bfede6659ca6502c41df80289c670cc16ff472a770824ac869fe7e036d7"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-4.jsonl",
+          "sha256": "7e49e0008654c4b3fb5acf32166ef0cbe52b68daaef5c6a0209c0b79474e2cbe"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-4.jsonl.processes.json",
+          "sha256": "53d6aba2770def40b4294163e2df3441626df3d985f14d4b6021071f52428b8b"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-5.jsonl",
+          "sha256": "c26bfbf982097e32066723a8ad81f4810a32d35f4b77c0ad7d81c7a7ea1c80b1"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-5.jsonl.processes.json",
+          "sha256": "bad382ff3b6abe68fa1d4b053dca137e6af4384f0097654866257c1b4e608de3"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-6.jsonl",
+          "sha256": "acfe02ea698721fbfacc523d682634291e8ff954b7147675c2f5c1cecd431aa3"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-6.jsonl.processes.json",
+          "sha256": "70bedd10b49c1fa4c7c77bc6e97ba7c99f9ebf0f91d79ae5057225757a027bae"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-7.jsonl",
+          "sha256": "f0767181e2814781f11fbd804e1a0dcf5f737e1a2fdc0d43f76947164fb60449"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-7.jsonl.processes.json",
+          "sha256": "1bc3964e1ef01153cdcdf1e187f4fe64f3be066a3730cc679c9c1ca3b274cb8c"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-8.jsonl",
+          "sha256": "46a7981e922fb8af3b8119690e794829edc8f70b9ac021114806b02d57e63135"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-8.jsonl.processes.json",
+          "sha256": "367158b2d656f342d43b7a055e1f951bed942c5a240ba5ca3449d6a7f82023c7"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-9.jsonl",
+          "sha256": "2beec8f8c034da1943b2bc5e4221aabe2ce214a4e1393ca081835caca14c9357"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-9.jsonl.processes.json",
+          "sha256": "8f8f6fe5fec9577ef1e85b13ee675d6e782f23397eb28f6cb7aec252cf372caa"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-10.jsonl",
+          "sha256": "bbe6bfa9e7ec9f690218728b112a495343aab7da57cb4d6a1abf8e3ad106352d"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-10.jsonl.processes.json",
+          "sha256": "bf889d9644879ebb7f197e01a87f558058cfb857707bb17944ea7b3d2c07a124"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-11.jsonl",
+          "sha256": "af8ebbbe0cb2496f6e3952b502273d360adb9c349e1ecf59b4149777adbceb7f"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-11.jsonl.processes.json",
+          "sha256": "dd37c7e8446d0af2d7f29a40cd1daf2ec19dcc006a1307aa39e67ef0c7454172"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-12.jsonl",
+          "sha256": "649b6c997b0da7347cc19224e683c79c4b9b51d25209d0f508b91153823d5d5f"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-12.jsonl.processes.json",
+          "sha256": "49351684e06a560672bbebc9e106e3aaef86a5274b1f17afc2a33bfdf283b2b1"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-13.jsonl",
+          "sha256": "9eacd8b67ebbcfbd28ebe4f777ed58bb55be614949cc0384cc932f889a7d0221"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-13.jsonl.processes.json",
+          "sha256": "656a2e4ea9051f38c8e7016c97ee7ce92c544373a61a4cdcfc23bb010183062f"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-14.jsonl",
+          "sha256": "75bf0b4950f12badc75102624029401c6957aabfb675576c5cc590d05887378c"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-14.jsonl.processes.json",
+          "sha256": "5a59ca56b75563865838cd3cb421a609ea7c7ed57a38d04d1c10918d12e197e1"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-15.jsonl",
+          "sha256": "d5cbf5787fe85665183862c349fd8c9d161043905ca6c40ed608ca6e8cdb23f9"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-15.jsonl.processes.json",
+          "sha256": "06803a91508fdcd2e6674cee3a3e9a87d27a9a7a9d29820e6cbdfead059aa525"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-16.jsonl",
+          "sha256": "e534e31019f4299a6c16b480a14bce2bc3d128a94c50ad7740081657cccdcb5d"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-16.jsonl.processes.json",
+          "sha256": "3cea97731b1475fb443593698af32095ff603078e898cac7cea50de1983c3041"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-17.jsonl",
+          "sha256": "c8e02312d13ebb0ef321d83c957af2801b6219e6fb273072e8b68cdc4c2e45d2"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-17.jsonl.processes.json",
+          "sha256": "3bfe66b9062b4537312c14e55c5e436a3deaba5e3c0ae87c4dbac0bc6e7e2957"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-18.jsonl",
+          "sha256": "ca203e7c52f4b6ccba1a99b86a3129ab400d80ec946790a67913035bb6f7a72b"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-18.jsonl.processes.json",
+          "sha256": "dce15c9fbdebe09dd95d3e9d0668a3f4f4ba58facba57cda3e3a5f26afcc6493"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-19.jsonl",
+          "sha256": "05873285a7efccb577e062abb38e2a9f5bb868ac3d53778a7d7c07ed5b19b1af"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-19.jsonl.processes.json",
+          "sha256": "9af09a8f1c216740f9ee369b618c491e3a09658177f7df9c5913492a71653fe9"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-20.jsonl",
+          "sha256": "9fa25d116dac223f5b8e12b7f48e40e397f71fcbe357dce73a3b84f95aaa0685"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-20.jsonl.processes.json",
+          "sha256": "4faf1aaa0e73fb80c552d1f6a87b2a818263992ad04ed7d108c8a28128380881"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-21.jsonl",
+          "sha256": "525c1a99bc83624876a76117987d89fe1026ab6a1d40a3e6215302146dac33b2"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-21.jsonl.processes.json",
+          "sha256": "b6633f8c47cbcede85f3bc6b349b4c74638ae265e084bcb4b1660a4b113ab6af"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-22.jsonl",
+          "sha256": "ddd0c9424d3721e18bad6153f39bedf5e332969b6561d9aefd8dcf749bd6ca3a"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-22.jsonl.processes.json",
+          "sha256": "7aec0b0ce6408cd0e9c14dc72c4abd01c6aa73db71d15a2daca46fca789cd36b"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-23.jsonl",
+          "sha256": "1a759491b3943cc21856f45c76083390178973998249674142d32cad8980ad6e"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-23.jsonl.processes.json",
+          "sha256": "7e7b91dce3d9e6c7da14475c976084dd2798f1dbc2a92427a5b2b3d272ce71aa"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-24.jsonl",
+          "sha256": "451c314ae79ae149c6c53fc47af9547bafb9a5ccb928c429db7dbefbe87d06b0"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-24.jsonl.processes.json",
+          "sha256": "ee1fa90df219dbb14c8e29ff283029d37bf6ec0be06522ce0f4120cd89abd50a"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-25.jsonl",
+          "sha256": "18b9d7930c9644bdf539d340a9422a8fa405212f72685df28da0a1d6e6c1ef9f"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-25.jsonl.processes.json",
+          "sha256": "3b0a5e6b880d04322692189389654dd50a43ca9badf3c343ece8a767eacfd220"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-26.jsonl",
+          "sha256": "6c2c1090b0289a5c713c486d34018a26a3afeec9fca74344735bafd8c251c623"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-26.jsonl.processes.json",
+          "sha256": "f5bdd72e4ccf5f2e654da9403024b51307969031192ccb863ca247834ffd5982"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-27.jsonl",
+          "sha256": "a3da46acab824d21354c30327662293d54464c89f1d4f91d52bbb1d406074299"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-27.jsonl.processes.json",
+          "sha256": "0dc924f19687f2453abaab586613c7e2694e44352f0fa3f95c10cccb46a85abb"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-28.jsonl",
+          "sha256": "cd33dc0665bb81824066a373fb529ace3067e28faf6d8a31dbf0efe9967d2db2"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-28.jsonl.processes.json",
+          "sha256": "998f81648ad251f6fe795ee735160fd7968be9f018032a7bd038ca01667bd9b8"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-29.jsonl",
+          "sha256": "88f2e157a038c4db3043d27e77baca4a458a2fa0f9eaf55eeccfbcaeb9f35528"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/cold-29.jsonl.processes.json",
+          "sha256": "00125f1da5e45ebfe74b4ffa009c64d57969547f8c00d378861414c12256b445"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-0.jsonl",
+          "sha256": "d091cc0815ab73da8679cf4eac77a70e75819bd94881c9153f4471bf9d0438b7"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-0.jsonl.processes.json",
+          "sha256": "66a860510d73c2f00047fa28601cf70dcdea1bb358cd50f9a2b12585768958d2"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-1.jsonl",
+          "sha256": "65d14ae4d47200ad6d069baff0e414cadf2c13b288a02019c6cc670e066b5889"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-1.jsonl.processes.json",
+          "sha256": "6ec593f359f8a515eb350a992c0d61451b0817fb9b486f80014484db457d1a79"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-2.jsonl",
+          "sha256": "3188be2fa71023c7188fa632315f6a4be8665566fc6cf95832eaaf4eeb29d465"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-2.jsonl.processes.json",
+          "sha256": "913a6ef9da1b0b12b4e6ba74f5b7ad0803c205c2a23742a1f82a03794235ca0b"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-3.jsonl",
+          "sha256": "933b14b8121d3e69e3e143a487d89df12497e2d9a55c06faad4b38abf2304d9e"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-3.jsonl.processes.json",
+          "sha256": "6210c3faa3de2dfbb1f3d1e556b192b15898811f7d338d8192eb8e6590aa6015"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-4.jsonl",
+          "sha256": "b2753fe91ae99dedcea234e46739350fdc4fd622f03f40e8a48cfd22ecc1cfd8"
+        },
+        {
+          "ref": "docs/benchmarks/gh-51/formal-20261212a/warm-4.jsonl.processes.json",
+          "sha256": "bce55bbbc0b5c645473f7174dfcce974418e7f92802c008c168251337b37ceda"
+        }
+      ],
+      "comparisons": [
+        {
+          "series": "cold",
+          "baseline": "pass-off",
+          "candidate": "pass-on",
+          "criteria": {
+            "kind": "pass",
+            "baseline": "pass-off",
+            "candidate": "pass-on",
+            "primary": {
+              "metric": "frame-ms",
+              "unit": "ms",
+              "direction": "lower-is-better",
+              "denominator": "none",
+              "thresholdUnit": "ms",
+              "workload": "wrappers",
+              "noise": {
+                "value": 1.005,
+                "unit": "ms",
+                "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+              },
+              "minimumGain": 1.005,
+              "maxRegression": 1.005
+            },
+            "guardrails": [
+              {
+                "metric": "prepare-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 0.038,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 0.039,
+                "statistic": "p50"
+              },
+              {
+                "metric": "first-draw-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 1.127,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 1.887,
+                "statistic": "p95"
+              }
+            ],
+            "sideCost": {
+              "metric": "read-parse-ms",
+              "unit": "ms",
+              "group": "pass-on",
+              "statistic": "p50",
+              "cap": 16.7,
+              "cache": "cold",
+              "method": "gh51WarmPilotRules.sideCostCapMs: MorphUI input read and parse must fit in one 60 Hz frame; policy value, not set from data; judged on the cold series as the first-display cost"
+            }
+          },
+          "primary": {
+            "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+            "runId": "formal-20261212a",
+            "scope": {
+              "engine": "threejs",
+              "workload": "wrappers",
+              "stage": "display",
+              "cache": "cold",
+              "metric": "frame-ms",
+              "unit": "ms"
+            },
+            "baseline": "pass-off",
+            "candidate": "pass-on",
+            "direction": "lower-is-better",
+            "attempts": 30,
+            "excludedBlocks": [],
+            "excludedCount": 0,
+            "exclusionReasons": [],
+            "missingnessBias": "not-assessed",
+            "groups": {
+              "pass-off": {
+                "n": 30,
+                "p50": 71.70500001311302,
+                "p95": 111.69499999284744
+              },
+              "pass-on": {
+                "n": 30,
+                "p50": 70.71500000357628,
+                "p95": 123.5
+              },
+              "manual-optimized": {
+                "n": 30,
+                "p50": 22.144999980926514,
+                "p95": 263.02500000596046
+              }
+            },
+            "difference": {
+              "n": 30,
+              "p50": 2.395000010728836,
+              "p95": 29.144999980926514
+            }
+          },
+          "guards": {
+            "prepare-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "cold",
+                "metric": "prepare-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "pass-on",
+              "direction": "higher-is-better",
+              "attempts": 30,
+              "excludedBlocks": [],
+              "excludedCount": 0,
+              "exclusionReasons": [],
+              "missingnessBias": "not-assessed",
+              "groups": {
+                "pass-off": {
+                  "n": 30,
+                  "p50": 8.224999994039536,
+                  "p95": 187.2650000154972
+                },
+                "pass-on": {
+                  "n": 30,
+                  "p50": 7.495000004768372,
+                  "p95": 167.99500000476837
+                },
+                "manual-optimized": {
+                  "n": 30,
+                  "p50": 0.4950000047683716,
+                  "p95": 0.7099999785423279
+                }
+              },
+              "difference": {
+                "n": 30,
+                "p50": -0.125,
+                "p95": 159.4350000023842
+              }
+            },
+            "first-draw-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "cold",
+                "metric": "first-draw-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "pass-on",
+              "direction": "higher-is-better",
+              "attempts": 30,
+              "excludedBlocks": [],
+              "excludedCount": 0,
+              "exclusionReasons": [],
+              "missingnessBias": "not-assessed",
+              "groups": {
+                "pass-off": {
+                  "n": 30,
+                  "p50": 80.27500000596046,
+                  "p95": 307.2450000047684
+                },
+                "pass-on": {
+                  "n": 30,
+                  "p50": 79.22999998927116,
+                  "p95": 289.1899999976158
+                },
+                "manual-optimized": {
+                  "n": 30,
+                  "p50": 22.61999997496605,
+                  "p95": 263.69000002741814
+                }
+              },
+              "difference": {
+                "n": 30,
+                "p50": -4.44499996304512,
+                "p95": 211.2199999988079
+              }
+            }
+          },
+          "sideCost": {
+            "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+            "runId": "formal-20261212a",
+            "scope": {
+              "engine": "threejs",
+              "workload": "wrappers",
+              "stage": "display",
+              "cache": "cold"
+            },
+            "group": "pass-on",
+            "metric": "read-parse-ms",
+            "unit": "ms",
+            "stats": {
+              "n": 30,
+              "p50": 4.479999989271164,
+              "p95": 6.9749999940395355
+            }
+          }
+        },
+        {
+          "series": "cold",
+          "baseline": "pass-off",
+          "candidate": "manual-optimized",
+          "criteria": {
+            "kind": "code",
+            "baseline": "pass-off",
+            "candidate": "manual-optimized",
+            "primary": {
+              "metric": "frame-ms",
+              "unit": "ms",
+              "direction": "lower-is-better",
+              "denominator": "none",
+              "thresholdUnit": "ms",
+              "workload": "wrappers",
+              "noise": {
+                "value": 0.967,
+                "unit": "ms",
+                "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+              },
+              "minimumGain": 0.967,
+              "maxRegression": 0.967
+            },
+            "guardrails": [
+              {
+                "metric": "prepare-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 0.024,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 0.039,
+                "statistic": "p50"
+              },
+              {
+                "metric": "first-draw-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 1.022,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 1.887,
+                "statistic": "p95"
+              }
+            ],
+            "sideCost": {
+              "status": "not-applicable",
+              "reason": "the manual group reads no input"
+            }
+          },
+          "primary": {
+            "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+            "runId": "formal-20261212a",
+            "scope": {
+              "engine": "threejs",
+              "workload": "wrappers",
+              "stage": "display",
+              "cache": "cold",
+              "metric": "frame-ms",
+              "unit": "ms"
+            },
+            "baseline": "pass-off",
+            "candidate": "manual-optimized",
+            "direction": "lower-is-better",
+            "attempts": 30,
+            "excludedBlocks": [],
+            "excludedCount": 0,
+            "exclusionReasons": [],
+            "missingnessBias": "not-assessed",
+            "groups": {
+              "pass-off": {
+                "n": 30,
+                "p50": 71.70500001311302,
+                "p95": 111.69499999284744
+              },
+              "pass-on": {
+                "n": 30,
+                "p50": 70.71500000357628,
+                "p95": 123.5
+              },
+              "manual-optimized": {
+                "n": 30,
+                "p50": 22.144999980926514,
+                "p95": 263.02500000596046
+              }
+            },
+            "difference": {
+              "n": 30,
+              "p50": 48.25499999523163,
+              "p95": 89.85999998450279
+            }
+          },
+          "guards": {
+            "prepare-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "cold",
+                "metric": "prepare-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "manual-optimized",
+              "direction": "higher-is-better",
+              "attempts": 30,
+              "excludedBlocks": [],
+              "excludedCount": 0,
+              "exclusionReasons": [],
+              "missingnessBias": "not-assessed",
+              "groups": {
+                "pass-off": {
+                  "n": 30,
+                  "p50": 8.224999994039536,
+                  "p95": 187.2650000154972
+                },
+                "pass-on": {
+                  "n": 30,
+                  "p50": 7.495000004768372,
+                  "p95": 167.99500000476837
+                },
+                "manual-optimized": {
+                  "n": 30,
+                  "p50": 0.4950000047683716,
+                  "p95": 0.7099999785423279
+                }
+              },
+              "difference": {
+                "n": 30,
+                "p50": -8.025000005960464,
+                "p95": -6.359999984502792
+              }
+            },
+            "first-draw-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "cold",
+                "metric": "first-draw-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "manual-optimized",
+              "direction": "higher-is-better",
+              "attempts": 30,
+              "excludedBlocks": [],
+              "excludedCount": 0,
+              "exclusionReasons": [],
+              "missingnessBias": "not-assessed",
+              "groups": {
+                "pass-off": {
+                  "n": 30,
+                  "p50": 80.27500000596046,
+                  "p95": 307.2450000047684
+                },
+                "pass-on": {
+                  "n": 30,
+                  "p50": 79.22999998927116,
+                  "p95": 289.1899999976158
+                },
+                "manual-optimized": {
+                  "n": 30,
+                  "p50": 22.61999997496605,
+                  "p95": 263.69000002741814
+                }
+              },
+              "difference": {
+                "n": 30,
+                "p50": -56.43499997258186,
+                "p95": 164.53499999642372
+              }
+            }
+          }
+        },
+        {
+          "series": "warm",
+          "baseline": "pass-off",
+          "candidate": "pass-on",
+          "criteria": {
+            "kind": "pass",
+            "baseline": "pass-off",
+            "candidate": "pass-on",
+            "primary": {
+              "metric": "frame-ms",
+              "unit": "ms",
+              "direction": "lower-is-better",
+              "denominator": "none",
+              "thresholdUnit": "ms",
+              "workload": "wrappers",
+              "noise": {
+                "value": 1.005,
+                "unit": "ms",
+                "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+              },
+              "minimumGain": 1.005,
+              "maxRegression": 1.005
+            },
+            "guardrails": [
+              {
+                "metric": "prepare-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 0.038,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 0.039,
+                "statistic": "p50"
+              },
+              {
+                "metric": "first-draw-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 1.127,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 1.887,
+                "statistic": "p95"
+              }
+            ],
+            "sideCost": {
+              "metric": "read-parse-ms",
+              "unit": "ms",
+              "group": "pass-on",
+              "statistic": "p50",
+              "cap": 16.7,
+              "cache": "cold",
+              "method": "gh51WarmPilotRules.sideCostCapMs: MorphUI input read and parse must fit in one 60 Hz frame; policy value, not set from data; judged on the cold series as the first-display cost"
+            }
+          },
+          "primary": {
+            "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+            "runId": "formal-20261212a",
+            "scope": {
+              "engine": "threejs",
+              "workload": "wrappers",
+              "stage": "display",
+              "cache": "warm",
+              "metric": "frame-ms",
+              "unit": "ms"
+            },
+            "baseline": "pass-off",
+            "candidate": "pass-on",
+            "direction": "lower-is-better",
+            "attempts": 5,
+            "excludedBlocks": [
+              4
+            ],
+            "excludedCount": 1,
+            "exclusionReasons": [
+              {
+                "block": 4,
+                "group": "pass-off",
+                "status": "failed",
+                "reason": "process runner-failed"
+              },
+              {
+                "block": 4,
+                "group": "pass-on",
+                "status": "missing",
+                "reason": "not run: prior-job-unverified"
+              },
+              {
+                "block": 4,
+                "group": "manual-optimized",
+                "status": "excluded",
+                "reason": "attempt invalid: pass-off: process runner-failed, cleanup not confirmed; pass-on: not run (prior-job-unverified); isolation unverified; fixed source, inputs or external files changed"
+              }
+            ],
+            "missingnessBias": "possible",
+            "groups": {
+              "pass-off": {
+                "n": 4,
+                "p50": 17.889999985694885,
+                "p95": 22.604999989271164
+              },
+              "pass-on": {
+                "n": 4,
+                "p50": 15.824999988079071,
+                "p95": 18.009999990463257
+              },
+              "manual-optimized": {
+                "n": 4,
+                "p50": 4.354999989271164,
+                "p95": 4.950000017881393
+              }
+            },
+            "difference": {
+              "n": 4,
+              "p50": 2.064999997615814,
+              "p95": 7.169999986886978
+            }
+          },
+          "guards": {
+            "prepare-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "warm",
+                "metric": "prepare-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "pass-on",
+              "direction": "higher-is-better",
+              "attempts": 5,
+              "excludedBlocks": [
+                4
+              ],
+              "excludedCount": 1,
+              "exclusionReasons": [
+                {
+                  "block": 4,
+                  "group": "pass-off",
+                  "status": "failed",
+                  "reason": "process runner-failed"
+                },
+                {
+                  "block": 4,
+                  "group": "pass-on",
+                  "status": "missing",
+                  "reason": "not run: prior-job-unverified"
+                },
+                {
+                  "block": 4,
+                  "group": "manual-optimized",
+                  "status": "excluded",
+                  "reason": "attempt invalid: pass-off: process runner-failed, cleanup not confirmed; pass-on: not run (prior-job-unverified); isolation unverified; fixed source, inputs or external files changed"
+                }
+              ],
+              "missingnessBias": "possible",
+              "groups": {
+                "pass-off": {
+                  "n": 4,
+                  "p50": 0.39500001072883606,
+                  "p95": 0.4749999940395355
+                },
+                "pass-on": {
+                  "n": 4,
+                  "p50": 0.39500001072883606,
+                  "p95": 0.49000000953674316
+                },
+                "manual-optimized": {
+                  "n": 4,
+                  "p50": 0.03999999165534973,
+                  "p95": 0.05500000715255737
+                }
+              },
+              "difference": {
+                "n": 4,
+                "p50": -0.04000002145767212,
+                "p95": 0.15000000596046448
+              }
+            },
+            "first-draw-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "warm",
+                "metric": "first-draw-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "pass-on",
+              "direction": "higher-is-better",
+              "attempts": 5,
+              "excludedBlocks": [
+                4
+              ],
+              "excludedCount": 1,
+              "exclusionReasons": [
+                {
+                  "block": 4,
+                  "group": "pass-off",
+                  "status": "failed",
+                  "reason": "process runner-failed"
+                },
+                {
+                  "block": 4,
+                  "group": "pass-on",
+                  "status": "missing",
+                  "reason": "not run: prior-job-unverified"
+                },
+                {
+                  "block": 4,
+                  "group": "manual-optimized",
+                  "status": "excluded",
+                  "reason": "attempt invalid: pass-off: process runner-failed, cleanup not confirmed; pass-on: not run (prior-job-unverified); isolation unverified; fixed source, inputs or external files changed"
+                }
+              ],
+              "missingnessBias": "possible",
+              "groups": {
+                "pass-off": {
+                  "n": 4,
+                  "p50": 18.28499999642372,
+                  "p95": 23.0799999833107
+                },
+                "pass-on": {
+                  "n": 4,
+                  "p50": 16.179999977350235,
+                  "p95": 18.5
+                },
+                "manual-optimized": {
+                  "n": 4,
+                  "p50": 4.4000000059604645,
+                  "p95": 4.990000009536743
+                }
+              },
+              "difference": {
+                "n": 4,
+                "p50": -2.4950000047683716,
+                "p95": 1.350000023841858
+              }
+            }
+          },
+          "sideCost": {
+            "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+            "runId": "formal-20261212a",
+            "scope": {
+              "engine": "threejs",
+              "workload": "wrappers",
+              "stage": "display",
+              "cache": "cold"
+            },
+            "group": "pass-on",
+            "metric": "read-parse-ms",
+            "unit": "ms",
+            "stats": {
+              "n": 30,
+              "p50": 4.479999989271164,
+              "p95": 6.9749999940395355
+            }
+          }
+        },
+        {
+          "series": "warm",
+          "baseline": "pass-off",
+          "candidate": "manual-optimized",
+          "criteria": {
+            "kind": "code",
+            "baseline": "pass-off",
+            "candidate": "manual-optimized",
+            "primary": {
+              "metric": "frame-ms",
+              "unit": "ms",
+              "direction": "lower-is-better",
+              "denominator": "none",
+              "thresholdUnit": "ms",
+              "workload": "wrappers",
+              "noise": {
+                "value": 0.967,
+                "unit": "ms",
+                "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+              },
+              "minimumGain": 0.967,
+              "maxRegression": 0.967
+            },
+            "guardrails": [
+              {
+                "metric": "prepare-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 0.024,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 0.039,
+                "statistic": "p50"
+              },
+              {
+                "metric": "first-draw-ms",
+                "unit": "ms",
+                "direction": "lower-is-better",
+                "denominator": "none",
+                "thresholdUnit": "ms",
+                "noise": {
+                  "value": 1.022,
+                  "unit": "ms",
+                  "method": "pilot-20261212p (plan e4397d88...beb4), iteration 60 (warmupPolicy), gh51WarmPilotRules: 2 x 1.2533 x robust SD / sqrt(30) of paired differences, floor 0.01 ms"
+                },
+                "maxRegression": 1.887,
+                "statistic": "p95"
+              }
+            ],
+            "sideCost": {
+              "status": "not-applicable",
+              "reason": "the manual group reads no input"
+            }
+          },
+          "primary": {
+            "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+            "runId": "formal-20261212a",
+            "scope": {
+              "engine": "threejs",
+              "workload": "wrappers",
+              "stage": "display",
+              "cache": "warm",
+              "metric": "frame-ms",
+              "unit": "ms"
+            },
+            "baseline": "pass-off",
+            "candidate": "manual-optimized",
+            "direction": "lower-is-better",
+            "attempts": 5,
+            "excludedBlocks": [
+              4
+            ],
+            "excludedCount": 1,
+            "exclusionReasons": [
+              {
+                "block": 4,
+                "group": "pass-off",
+                "status": "failed",
+                "reason": "process runner-failed"
+              },
+              {
+                "block": 4,
+                "group": "pass-on",
+                "status": "missing",
+                "reason": "not run: prior-job-unverified"
+              },
+              {
+                "block": 4,
+                "group": "manual-optimized",
+                "status": "excluded",
+                "reason": "attempt invalid: pass-off: process runner-failed, cleanup not confirmed; pass-on: not run (prior-job-unverified); isolation unverified; fixed source, inputs or external files changed"
+              }
+            ],
+            "missingnessBias": "possible",
+            "groups": {
+              "pass-off": {
+                "n": 4,
+                "p50": 17.889999985694885,
+                "p95": 22.604999989271164
+              },
+              "pass-on": {
+                "n": 4,
+                "p50": 15.824999988079071,
+                "p95": 18.009999990463257
+              },
+              "manual-optimized": {
+                "n": 4,
+                "p50": 4.354999989271164,
+                "p95": 4.950000017881393
+              }
+            },
+            "difference": {
+              "n": 4,
+              "p50": 13.534999996423721,
+              "p95": 17.65499997138977
+            }
+          },
+          "guards": {
+            "prepare-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "warm",
+                "metric": "prepare-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "manual-optimized",
+              "direction": "higher-is-better",
+              "attempts": 5,
+              "excludedBlocks": [
+                4
+              ],
+              "excludedCount": 1,
+              "exclusionReasons": [
+                {
+                  "block": 4,
+                  "group": "pass-off",
+                  "status": "failed",
+                  "reason": "process runner-failed"
+                },
+                {
+                  "block": 4,
+                  "group": "pass-on",
+                  "status": "missing",
+                  "reason": "not run: prior-job-unverified"
+                },
+                {
+                  "block": 4,
+                  "group": "manual-optimized",
+                  "status": "excluded",
+                  "reason": "attempt invalid: pass-off: process runner-failed, cleanup not confirmed; pass-on: not run (prior-job-unverified); isolation unverified; fixed source, inputs or external files changed"
+                }
+              ],
+              "missingnessBias": "possible",
+              "groups": {
+                "pass-off": {
+                  "n": 4,
+                  "p50": 0.39500001072883606,
+                  "p95": 0.4749999940395355
+                },
+                "pass-on": {
+                  "n": 4,
+                  "p50": 0.39500001072883606,
+                  "p95": 0.49000000953674316
+                },
+                "manual-optimized": {
+                  "n": 4,
+                  "p50": 0.03999999165534973,
+                  "p95": 0.05500000715255737
+                }
+              },
+              "difference": {
+                "n": 4,
+                "p50": -0.375,
+                "p95": -0.2849999964237213
+              }
+            },
+            "first-draw-ms": {
+              "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+              "runId": "formal-20261212a",
+              "scope": {
+                "engine": "threejs",
+                "workload": "wrappers",
+                "stage": "display",
+                "cache": "warm",
+                "metric": "first-draw-ms",
+                "unit": "ms"
+              },
+              "baseline": "pass-off",
+              "candidate": "manual-optimized",
+              "direction": "higher-is-better",
+              "attempts": 5,
+              "excludedBlocks": [
+                4
+              ],
+              "excludedCount": 1,
+              "exclusionReasons": [
+                {
+                  "block": 4,
+                  "group": "pass-off",
+                  "status": "failed",
+                  "reason": "process runner-failed"
+                },
+                {
+                  "block": 4,
+                  "group": "pass-on",
+                  "status": "missing",
+                  "reason": "not run: prior-job-unverified"
+                },
+                {
+                  "block": 4,
+                  "group": "manual-optimized",
+                  "status": "excluded",
+                  "reason": "attempt invalid: pass-off: process runner-failed, cleanup not confirmed; pass-on: not run (prior-job-unverified); isolation unverified; fixed source, inputs or external files changed"
+                }
+              ],
+              "missingnessBias": "possible",
+              "groups": {
+                "pass-off": {
+                  "n": 4,
+                  "p50": 18.28499999642372,
+                  "p95": 23.0799999833107
+                },
+                "pass-on": {
+                  "n": 4,
+                  "p50": 16.179999977350235,
+                  "p95": 18.5
+                },
+                "manual-optimized": {
+                  "n": 4,
+                  "p50": 4.4000000059604645,
+                  "p95": 4.990000009536743
+                }
+              },
+              "difference": {
+                "n": 4,
+                "p50": -16.674999982118607,
+                "p95": -11.340000003576279
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "decision": {
+    "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+    "decisions": [
+      {
+        "series": "warm",
+        "baseline": "pass-off",
+        "candidate": "pass-on",
+        "decision": "defer",
+        "reasons": [
+          "insufficient-evidence",
+          "unmeasured-targets"
+        ],
+        "runs": [],
+        "conformance": "unverified",
+        "detail": {
+          "provisional": true,
+          "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+          "target": {
+            "tfm": "browser-esm",
+            "hostRuntime": "Edge 158.0.4370.61"
+          },
+          "measuredTargets": [],
+          "unmeasuredTargets": [
+            {
+              "tfm": "browser-esm",
+              "hostRuntime": "Edge 158.0.4370.61",
+              "decision": "not-adopted"
+            }
+          ],
+          "evidence": [],
+          "decision": "defer",
+          "reasons": [
+            "insufficient-evidence",
+            "unmeasured-targets"
+          ]
+        }
+      },
+      {
+        "series": "warm",
+        "baseline": "pass-off",
+        "candidate": "manual-optimized",
+        "decision": "defer",
+        "reasons": [
+          "insufficient-evidence",
+          "unmeasured-targets"
+        ],
+        "runs": [],
+        "conformance": "unverified",
+        "detail": {
+          "provisional": true,
+          "planId": "cc27770117f604d4b14957320c279b79d3d5fc0d601819400b8d273d8f346277",
+          "target": {
+            "tfm": "browser-esm",
+            "hostRuntime": "Edge 158.0.4370.61"
+          },
+          "measuredTargets": [],
+          "unmeasuredTargets": [
+            {
+              "tfm": "browser-esm",
+              "hostRuntime": "Edge 158.0.4370.61",
+              "decision": "not-adopted"
+            }
+          ],
+          "evidence": [],
+          "decision": "defer",
+          "reasons": [
+            "insufficient-evidence",
+            "unmeasured-targets"
+          ]
+        }
+      }
+    ],
+    "excludedRuns": [
+      {
+        "runId": "formal-20261212a",
+        "reason": "run stopped: process cleanup not confirmed; series warm did not finish (continue)"
+      }
+    ],
+    "missingRuns": [
+      "formal-20261212b"
+    ],
+    "files": []
+  }
+}

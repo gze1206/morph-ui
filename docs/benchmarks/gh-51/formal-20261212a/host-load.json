@@ -1,0 +1,68 @@
+{
+  "kind": "host-load-observation",
+  "runId": "formal-20261212a",
+  "method": "Win32_Processor LoadPercentage averaged over processors, sampled every 30 s by a separate process during the run",
+  "note": "The run was stopped by the runner at warm attempt 4; sampling ended with the worker session at 19:29:12Z. The running worker started no other benchmark, test or build during the run; ordinary desktop applications stayed open.",
+  "startUtc": "2026-12-11T19:22:56Z",
+  "endUtc": "2026-12-11T19:29:14Z",
+  "summary": {
+    "n": 13,
+    "min": 43,
+    "median": 66,
+    "max": 93
+  },
+  "samples": [
+    {
+      "timestamp": "2026-12-11T19:22:58Z",
+      "loadPercent": 66
+    },
+    {
+      "timestamp": "2026-12-11T19:23:30Z",
+      "loadPercent": 85
+    },
+    {
+      "timestamp": "2026-12-11T19:24:01Z",
+      "loadPercent": 93
+    },
+    {
+      "timestamp": "2026-12-11T19:24:32Z",
+      "loadPercent": 86
+    },
+    {
+      "timestamp": "2026-12-11T19:25:03Z",
+      "loadPercent": 60
+    },
+    {
+      "timestamp": "2026-12-11T19:25:34Z",
+      "loadPercent": 49
+    },
+    {
+      "timestamp": "2026-12-11T19:26:05Z",
+      "loadPercent": 43
+    },
+    {
+      "timestamp": "2026-12-11T19:26:36Z",
+      "loadPercent": 54
+    },
+    {
+      "timestamp": "2026-12-11T19:27:07Z",
+      "loadPercent": 58
+    },
+    {
+      "timestamp": "2026-12-11T19:27:39Z",
+      "loadPercent": 66
+    },
+    {
+      "timestamp": "2026-12-11T19:28:10Z",
+      "loadPercent": 74
+    },
+    {
+      "timestamp": "2026-12-11T19:28:41Z",
+      "loadPercent": 49
+    },
+    {
+      "timestamp": "2026-12-11T19:29:12Z",
+      "loadPercent": 66
+    }
+  ]
+}
