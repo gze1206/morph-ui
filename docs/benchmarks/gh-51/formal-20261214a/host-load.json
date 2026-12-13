@@ -1,0 +1,199 @@
+{
+  "kind": "host-load-observation",
+  "runId": "formal-20261214a",
+  "method": "Win32_Processor LoadPercentage averaged over processors, sampled about every 30 s by a separate process",
+  "note": "The running worker started no other benchmark, test or build during the run. Another session on the same host ran a .NET build and test (dotnet test with MSBuild nodes) during and after the run; the load is recorded as observed and is not a run rule.",
+  "startUtc": "2026-12-13T05:42:42Z",
+  "endUtc": "2026-12-13T06:06:01Z",
+  "summary": {
+    "n": 45,
+    "min": 50,
+    "median": 96,
+    "mean": 91.3,
+    "max": 100,
+    "atOrAbove85": 36,
+    "under65": 2
+  },
+  "samples": [
+    {
+      "timestamp": "2026-12-13T05:42:44Z",
+      "loadPercent": 50
+    },
+    {
+      "timestamp": "2026-12-13T05:43:15Z",
+      "loadPercent": 90
+    },
+    {
+      "timestamp": "2026-12-13T05:43:47Z",
+      "loadPercent": 54
+    },
+    {
+      "timestamp": "2026-12-13T05:44:18Z",
+      "loadPercent": 80
+    },
+    {
+      "timestamp": "2026-12-13T05:44:49Z",
+      "loadPercent": 87
+    },
+    {
+      "timestamp": "2026-12-13T05:45:21Z",
+      "loadPercent": 84
+    },
+    {
+      "timestamp": "2026-12-13T05:45:52Z",
+      "loadPercent": 75
+    },
+    {
+      "timestamp": "2026-12-13T05:46:23Z",
+      "loadPercent": 68
+    },
+    {
+      "timestamp": "2026-12-13T05:46:55Z",
+      "loadPercent": 92
+    },
+    {
+      "timestamp": "2026-12-13T05:47:26Z",
+      "loadPercent": 96
+    },
+    {
+      "timestamp": "2026-12-13T05:47:57Z",
+      "loadPercent": 96
+    },
+    {
+      "timestamp": "2026-12-13T05:48:28Z",
+      "loadPercent": 87
+    },
+    {
+      "timestamp": "2026-12-13T05:49:00Z",
+      "loadPercent": 75
+    },
+    {
+      "timestamp": "2026-12-13T05:49:31Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T05:50:02Z",
+      "loadPercent": 95
+    },
+    {
+      "timestamp": "2026-12-13T05:50:34Z",
+      "loadPercent": 86
+    },
+    {
+      "timestamp": "2026-12-13T05:51:05Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:51:37Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T05:52:08Z",
+      "loadPercent": 83
+    },
+    {
+      "timestamp": "2026-12-13T05:52:39Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T05:53:11Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:53:43Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:54:14Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:54:46Z",
+      "loadPercent": 96
+    },
+    {
+      "timestamp": "2026-12-13T05:55:17Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:55:48Z",
+      "loadPercent": 86
+    },
+    {
+      "timestamp": "2026-12-13T05:56:20Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T05:56:51Z",
+      "loadPercent": 80
+    },
+    {
+      "timestamp": "2026-12-13T05:57:23Z",
+      "loadPercent": 87
+    },
+    {
+      "timestamp": "2026-12-13T05:57:54Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:58:26Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:58:57Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T05:59:29Z",
+      "loadPercent": 99
+    },
+    {
+      "timestamp": "2026-12-13T06:00:00Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T06:00:32Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T06:01:03Z",
+      "loadPercent": 99
+    },
+    {
+      "timestamp": "2026-12-13T06:01:34Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T06:02:06Z",
+      "loadPercent": 95
+    },
+    {
+      "timestamp": "2026-12-13T06:02:37Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T06:03:08Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T06:03:40Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T06:04:11Z",
+      "loadPercent": 100
+    },
+    {
+      "timestamp": "2026-12-13T06:04:42Z",
+      "loadPercent": 88
+    },
+    {
+      "timestamp": "2026-12-13T06:05:14Z",
+      "loadPercent": 98
+    },
+    {
+      "timestamp": "2026-12-13T06:05:45Z",
+      "loadPercent": 96
+    }
+  ]
+}

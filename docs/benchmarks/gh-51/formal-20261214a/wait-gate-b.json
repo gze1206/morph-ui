@@ -1,0 +1,1157 @@
+{
+  "kind": "host-load-wait-gate",
+  "runId": "formal-20261214b",
+  "method": "Win32_Processor LoadPercentage averaged over processors, sampled about every 30 s by a separate process, by the wait launcher itself",
+  "rule": "Operational measure set by the coordinator, not a run rule: start formal-20261214b once three consecutive samples are under 65 % and at least 31 minutes after formal-20261214a ended; do not start it once 2 hours have passed since formal-20261214a ended.",
+  "earliestUtc": "2026-12-13T06:37:01Z",
+  "deadlineUtc": "2026-12-13T08:06:01Z",
+  "outcome": "not run: no three consecutive samples under 65 % by the deadline (2026-12-13T08:06:23Z)",
+  "gaps": [
+    {
+      "fromUtc": "2026-12-13T07:23:09Z",
+      "toUtc": "2026-12-13T07:24:53Z",
+      "reason": "the wait launcher and the load sampler were ended from outside (cause unknown); both were started again with the same gate"
+    },
+    {
+      "fromUtc": "2026-12-13T07:26:28Z",
+      "toUtc": "2026-12-13T07:26:42Z",
+      "reason": "the wait launcher was replaced (the consecutive count was carried over) so that the deadline means not run (coordinator decision)"
+    }
+  ],
+  "summary": {
+    "n": 225,
+    "min": 44,
+    "median": 92,
+    "mean": 88.9,
+    "max": 100,
+    "atOrAbove85": 152,
+    "under65": 6
+  },
+  "samples": [
+    {
+      "timestamp": "2026-12-13T06:08:23Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:08:54Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:09:26Z",
+      "loadPercent": 84,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:09:57Z",
+      "loadPercent": 75,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:10:28Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:10:59Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:11:31Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:12:02Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:12:33Z",
+      "loadPercent": 63,
+      "consecutiveUnder65": 1
+    },
+    {
+      "timestamp": "2026-12-13T06:13:05Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:13:36Z",
+      "loadPercent": 75,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:14:07Z",
+      "loadPercent": 75,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:14:39Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:15:10Z",
+      "loadPercent": 83,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:15:42Z",
+      "loadPercent": 90,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:16:13Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:16:44Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:17:16Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:17:47Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:18:19Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:18:50Z",
+      "loadPercent": 83,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:19:22Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:19:53Z",
+      "loadPercent": 95,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:20:24Z",
+      "loadPercent": 87,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:20:56Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:21:27Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:21:59Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:22:30Z",
+      "loadPercent": 95,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:23:01Z",
+      "loadPercent": 95,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:23:33Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:24:04Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:24:35Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:25:07Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:25:38Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:26:09Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:26:41Z",
+      "loadPercent": 63,
+      "consecutiveUnder65": 1
+    },
+    {
+      "timestamp": "2026-12-13T06:27:12Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:27:44Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:28:15Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:28:47Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:29:19Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:29:50Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:30:22Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:30:53Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:31:24Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:31:56Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:32:27Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:32:58Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:33:30Z",
+      "loadPercent": 67,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:34:01Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:34:32Z",
+      "loadPercent": 90,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:35:03Z",
+      "loadPercent": 65,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:35:35Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:36:06Z",
+      "loadPercent": 75,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:36:38Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:37:09Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:37:40Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:38:12Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:38:43Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:39:14Z",
+      "loadPercent": 90,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:39:46Z",
+      "loadPercent": 83,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:40:17Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:40:48Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:41:19Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:41:51Z",
+      "loadPercent": 74,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:42:22Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:42:53Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:43:25Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:43:56Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:44:28Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:44:59Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:45:30Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:46:02Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:46:34Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:47:05Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:47:36Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:48:08Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:48:39Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:49:10Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:49:42Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:50:13Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:50:44Z",
+      "loadPercent": 59,
+      "consecutiveUnder65": 1
+    },
+    {
+      "timestamp": "2026-12-13T06:51:16Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:51:47Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:52:18Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:52:50Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:53:21Z",
+      "loadPercent": 84,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:53:52Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:54:23Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:54:55Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:55:27Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:55:58Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:56:29Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:57:01Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:57:32Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:58:04Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:58:35Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:59:06Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T06:59:37Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:00:09Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:00:40Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:01:11Z",
+      "loadPercent": 83,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:01:43Z",
+      "loadPercent": 69,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:02:14Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:02:45Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:03:17Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:03:48Z",
+      "loadPercent": 87,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:04:19Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:04:51Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:05:22Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:05:53Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:06:25Z",
+      "loadPercent": 87,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:06:56Z",
+      "loadPercent": 79,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:07:27Z",
+      "loadPercent": 95,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:07:59Z",
+      "loadPercent": 73,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:08:30Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:09:02Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:09:33Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:10:05Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:10:36Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:11:07Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:11:39Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:12:10Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:12:41Z",
+      "loadPercent": 71,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:13:12Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:13:43Z",
+      "loadPercent": 44,
+      "consecutiveUnder65": 1
+    },
+    {
+      "timestamp": "2026-12-13T07:14:15Z",
+      "loadPercent": 47,
+      "consecutiveUnder65": 2
+    },
+    {
+      "timestamp": "2026-12-13T07:14:46Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:15:17Z",
+      "loadPercent": 65,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:15:49Z",
+      "loadPercent": 68,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:16:20Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:16:52Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:17:24Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:17:55Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:18:27Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:18:58Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:19:29Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:20:01Z",
+      "loadPercent": 65,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:20:32Z",
+      "loadPercent": 82,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:21:03Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:21:35Z",
+      "loadPercent": 71,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:22:06Z",
+      "loadPercent": 66,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:22:37Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:23:09Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:24:53Z",
+      "loadPercent": 83,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:25:25Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:25:56Z",
+      "loadPercent": 98,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:26:28Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:26:42Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:27:14Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:27:45Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:28:16Z",
+      "loadPercent": 74,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:28:48Z",
+      "loadPercent": 72,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:29:19Z",
+      "loadPercent": 81,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:29:50Z",
+      "loadPercent": 73,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:30:21Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:30:53Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:31:24Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:31:56Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:32:27Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:32:59Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:33:30Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:34:01Z",
+      "loadPercent": 69,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:34:33Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:35:04Z",
+      "loadPercent": 85,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:35:35Z",
+      "loadPercent": 65,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:36:06Z",
+      "loadPercent": 74,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:36:38Z",
+      "loadPercent": 99,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:37:09Z",
+      "loadPercent": 100,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:37:40Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:38:11Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:38:43Z",
+      "loadPercent": 81,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:39:14Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:39:45Z",
+      "loadPercent": 89,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:40:17Z",
+      "loadPercent": 76,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:40:48Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:41:19Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:41:51Z",
+      "loadPercent": 87,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:42:22Z",
+      "loadPercent": 79,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:42:53Z",
+      "loadPercent": 79,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:43:25Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:43:56Z",
+      "loadPercent": 76,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:44:27Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:44:59Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:45:30Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:46:01Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:46:33Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:47:04Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:47:35Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:48:07Z",
+      "loadPercent": 95,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:48:38Z",
+      "loadPercent": 64,
+      "consecutiveUnder65": 1
+    },
+    {
+      "timestamp": "2026-12-13T07:49:09Z",
+      "loadPercent": 96,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:49:41Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:50:12Z",
+      "loadPercent": 82,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:50:44Z",
+      "loadPercent": 66,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:51:15Z",
+      "loadPercent": 84,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:51:46Z",
+      "loadPercent": 83,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:52:18Z",
+      "loadPercent": 85,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:52:49Z",
+      "loadPercent": 91,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:53:20Z",
+      "loadPercent": 81,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:53:52Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:54:23Z",
+      "loadPercent": 87,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:54:54Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:55:26Z",
+      "loadPercent": 92,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:55:57Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:56:28Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:57:00Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:57:31Z",
+      "loadPercent": 82,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:58:02Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:58:34Z",
+      "loadPercent": 77,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:59:05Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T07:59:36Z",
+      "loadPercent": 87,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:00:08Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:00:39Z",
+      "loadPercent": 79,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:01:10Z",
+      "loadPercent": 91,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:01:42Z",
+      "loadPercent": 79,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:02:13Z",
+      "loadPercent": 84,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:02:44Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:03:16Z",
+      "loadPercent": 81,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:03:47Z",
+      "loadPercent": 81,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:04:18Z",
+      "loadPercent": 80,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:04:50Z",
+      "loadPercent": 66,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:05:21Z",
+      "loadPercent": 81,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:05:52Z",
+      "loadPercent": 86,
+      "consecutiveUnder65": 0
+    },
+    {
+      "timestamp": "2026-12-13T08:06:23Z",
+      "loadPercent": 93,
+      "consecutiveUnder65": 0
+    }
+  ]
+}
