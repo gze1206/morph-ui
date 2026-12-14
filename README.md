@@ -1,6 +1,6 @@
 # morph-ui
 
-morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 실험 프로젝트다. F# DSL과 브라우저용 공개 DSL은 배치를 계산해 [UIL v1 JSON](docs/uil-v1.md)을 만든다. Godot과 Three.js는 UIL을 런타임에서 그린다. Unity UI Toolkit은 변환한 UXML·USS를 에디터에서 임포트한다. 사용자는 [엔진별 기능 표](docs/uil-v1.md#엔진별-기능)에서 지원 범위와 검증 근거를 확인한다.
+morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 실험 프로젝트다. F# DSL과 브라우저용 공개 DSL은 배치를 계산해 [UIL v1 JSON](docs/uil-v1.md)을 만든다. Godot과 Three.js는 UIL을 런타임에서 그린다. Unity UI Toolkit은 변환한 UXML·USS를 에디터에서 임포트한다. 사용자는 [엔진별 기능 표](docs/uil-v1.md#엔진별-기능)에서 지원 범위와 검증 근거를 확인한다. 장기 제품 비전과 아직 검증하지 않은 가설은 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)에 있다.
 
 ## 개발 도구와 지원 타깃
 
@@ -138,4 +138,4 @@ morph-ui는 [Apache License 2.0](LICENSE)과 [Caffeineware License](LICENSE-CAFF
 | `runtimes/threejs/vendor/three.module.min.js` | Three.js | MIT ([LICENSE](runtimes/threejs/vendor/LICENSE)) |
 | `games/assets/fonts/Galmuri11-Bold.ttf` | Galmuri11 Bold | SIL Open Font License 1.1 ([LICENSE.txt](games/assets/fonts/LICENSE.txt), [출처](games/assets/fonts/PROVENANCE.md)) |
 
-같은 디렉터리의 글꼴 아틀라스 PNG는 이 글꼴을 `generate.py`로 래스터화한 산출물이다. `games/assets`의 나머지 이미지는 대부분 AI 이미지 생성 모델로 만든 뒤 가공했고, 체력 채움처럼 수작업으로 만든 부분도 있다. 항목별 생성 모델, 프롬프트, 후처리와 수작업 여부는 [에셋 출처](games/assets/PROVENANCE.md)에 있다.
+같은 디렉터리의 글꼴 아틀라스 PNG는 이 글꼴을 `generate.py`로 래스터화한 산출물이다. `games/assets`의 나머지 이미지와 `games/idle-rpg-godot/art/slime.png`은 Gen Forge(운영자가 쓰는 비공개 이미지 생성 도구)로 생성한 AI 이미지이거나 그 가공물이고, 확인된 수작업 부분은 체력 채움(`ui/health-fill.png`)뿐이다. 항목별 생성 모델, 프롬프트, 후처리와 수작업 여부는 [에셋 출처](games/assets/PROVENANCE.md)에 있다.

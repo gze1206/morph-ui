@@ -3,7 +3,38 @@
   <PropertyGroup>
     <TargetFrameworks>net11.0;netstandard2.1</TargetFrameworks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Authors>gze1206</Authors>
+    <Copyright>Copyright 2026 gze1206</Copyright>
+    <!--
+      라이선스는 Apache-2.0 OR LicenseRef-Caffeineware다. nuget.org는 OSI·FSF 승인 SPDX 식별자만 식으로 받고
+      LicenseRef-*는 인식하지 않으므로(NU5124) 식 대신 라이선스 파일을 지정한다. NuGet 라이선스 화면에서 두 전문을
+      바로 읽을 수 있게, pack 때 NOTICE + LICENSE-CAFFEINEWARE + LICENSE를 합친 LICENSE-PACKAGE.txt를 만들어 지정한다.
+    -->
+    <PackageLicenseFile>LICENSE-PACKAGE.txt</PackageLicenseFile>
+    <PackageProjectUrl>https://github.com/gze1206/morph-ui</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/gze1206/morph-ui</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE-CAFFEINEWARE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <!-- 원본 세 파일을 고치면 다음 pack에서 LICENSE-PACKAGE.txt도 따라 바뀐다. 저장소에는 두지 않는다. -->
+  <Target Name="MorphPackageLicense" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <_MorphRoot>$(MSBuildThisFileDirectory)../../</_MorphRoot>
+      <_MorphLicenseOut>$(IntermediateOutputPath)LICENSE-PACKAGE.txt</_MorphLicenseOut>
+      <_MorphSep>&#10;================================================================================&#10;&#10;</_MorphSep>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_MorphLicenseOut)" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="$([MSBuild]::Escape($([System.IO.File]::ReadAllText('$(_MorphRoot)NOTICE'))$(_MorphSep)$([System.IO.File]::ReadAllText('$(_MorphRoot)LICENSE-CAFFEINEWARE'))$(_MorphSep)$([System.IO.File]::ReadAllText('$(_MorphRoot)LICENSE'))))" />
+    <ItemGroup>
+      <None Include="$(_MorphLicenseOut)" Pack="true" PackagePath="/" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <Compile Include="Assets.fs" />

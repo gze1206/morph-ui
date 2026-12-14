@@ -1,6 +1,6 @@
 # 에셋 출처
 
-모든 이미지는 AI 생성 이미지다. 생성일은 2026-12-05, 모델은 openai/gpt-image-2.6-flare다.
+이 디렉터리의 이미지는 글꼴 디렉터리(`fonts/`, [폰트 출처](fonts/PROVENANCE.md))를 빼면 Gen Forge로 생성한 AI 이미지이거나, 그 이미지를 자르기·축소·합성·보정으로 가공한 것이다. Gen Forge는 운영자가 쓰는 비공개 이미지 생성 도구이고, 아틀라스 JSON의 `meta.app` 값과 아래 절의 "도구: genforge"가 같은 도구를 가리킨다. 예외로 체력 채움(`ui/health-fill.png`)은 아래 "후속 보정"에 적은 대로 수작업으로 제작했다. 생성일은 2026-12-05, 모델은 openai/gpt-image-2.6-flare다. 항목별 생성 프롬프트와 가공 방법은 아래 절에 적는다.
 
 ## 필드
 
@@ -122,3 +122,7 @@ dry-run은 가격을 제공하지 않아 장당 0.15달러로 가정했다. 8장
 `ui/panel-frame-small.png`은 `ui/inventory.png`를 최근접 보간으로 절반 크기로 줄였다.
 
 `ui/rarity/small-*.png`은 각 등급 테두리 원본을 최근접 보간으로 절반 크기로 줄였다.
+
+## Godot 데모의 슬라임
+
+`games/idle-rpg-godot/art/slime.png`은 이 디렉터리 밖에 있지만 같은 방식으로 Gen Forge로 생성한 AI 이미지다. [Godot 데모 문서](../idle-rpg-godot/README.md)에 따르면 에셋 PR #29의 초기 슬라임 아틀라스를 재사용한다. 초기 슬라임의 생성 기록은 위 "slime" 절에 있다. 현재 `slime-atlas/slime.png`과는 바이트가 다르다.
