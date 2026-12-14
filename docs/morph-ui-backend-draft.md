@@ -11,7 +11,7 @@
 - Three.js `runtimes/threejs/uil-loader.js`, `builder.js`, `renderer.js`는 JSON 검증과 객체 생성, 상태 갱신·피킹·수명주기를 제공한다. 호스트가 에셋 해석과 진단 콜백을 지정할 수 있다. JavaScript 구현이므로 .NET 인터페이스를 직접 구현하지 않는다.
 - Unity는 `src/Morph.Emit.Uxml`이 UIL에서 UXML·USS와 선언·진단 사이드카를 출력하고 `runtimes/unity/Assets/Editor/DocumentImporter.cs`가 에디터에서 읽는다. 바인딩과 이벤트 선언의 미리보기는 실행 런타임이 아니다. 누락 기능은 진단으로 보고한다.
 - 현재 main의 Core는 net10.0이며 #42 브랜치는 net11.0과 netstandard2.1 및 후자의 System.Text.Json 의존성을 제안한다. #42 미병합이므로 두 타깃은 의존 조건이지 현재 main의 보장이 아니다. #47 패키지 설계와 함께 실제 호환성을 검증한다.
-- `D:/Dev/private/noru-ecs/src/Noru.Ecs`의 `World`는 단일 스레드, 구조 변경 버전과 세대 핸들, 청크 순회를 가진다. `Scheduler`는 `ISystem`을 등록 순서로 호출하고 시스템마다 명령을 flush한다. ECS는 렌더러·입력·텍스트 엔진이 아니므로 이를 연결할 호스트 서비스가 추가로 필요하다. 해당 라이브러리도 실험 단계이며 성능 보장을 선언하지 않는다.
+- [noru-ecs](https://github.com/gze1206/noru-ecs)의 `src/Noru.Ecs`에 있는 `World`는 단일 스레드, 구조 변경 버전과 세대 핸들, 청크 순회를 가진다. `Scheduler`는 `ISystem`을 등록 순서로 호출하고 시스템마다 명령을 flush한다. ECS는 렌더러·입력·텍스트 엔진이 아니므로 이를 연결할 호스트 서비스가 추가로 필요하다. 해당 라이브러리도 실험 단계이며 성능 보장을 선언하지 않는다.
 
 ## 제안 경계와 데이터 흐름
 
