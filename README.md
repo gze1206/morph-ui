@@ -112,6 +112,10 @@ node playground/server.js
 
 Windows와 Ubuntu의 CI는 `--skip-godot`으로 기본 검증을 실행한다. 별도 Ubuntu 작업은 공개 플레이그라운드의 Chromium 검증을 실행한다. Unity EditMode와 Three.js 런타임 브라우저 검증은 각 엔진 문서의 절차를 따른다. [CI 설정](.github/workflows/verify.yml)
 
+## 기여와 보안
+
+기여 절차와 변경 전 확인은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다. 취약점은 공개 이슈에 올리지 않고 [SECURITY.md](SECURITY.md)의 비공개 보고 절차를 따른다.
+
 ## 라이선스
 
 morph-ui는 [Apache License 2.0](LICENSE)과 [Caffeineware License](LICENSE-CAFFEINEWARE) 중 하나를 골라 쓸 수 있다(SPDX 식: `Apache-2.0 OR LicenseRef-Caffeineware`, `LicenseRef-Caffeineware`는 SPDX 목록에 없는 자체 식별자다). 두 라이선스 모두 용도 제한이 없다. 사용자는 고른 라이선스의 조건을 지키면 된다. 고지는 [NOTICE](NOTICE)에 있다.
@@ -124,3 +128,14 @@ morph-ui는 [Apache License 2.0](LICENSE)과 [Caffeineware License](LICENSE-CAFF
 | 학습, 비영리, 개인 사용 | Caffeineware | 저작권 고지와 라이선스 문구를 유지하면 되는 짧은 허용형 문구다. 기여자(법인 소속 기여면 그 법인)가 자기 기여분 단독 또는 기여분과 소프트웨어의 결합이 침해하는 청구항 중 허여 권한이 있는 것에 대해 특허 사용권을 준다. 이 소프트웨어나 그 안의 기여분이 특허를 침해한다며 소송이나 그 밖의 법적 청구를 내면, 그 사람이 이 라이선스로 받은 모든 특허 사용권이 청구한 날 끝난다 |
 
 쓸모가 있었고 만날 일이 생기면 커피 한 잔이나 몬스터 에너지 울트라(Monster Energy Ultra) 한 캔을 사 주면 좋겠다. 권유일 뿐 어느 라이선스의 조건도 아니다. 상표명은 취향을 밝히는 표기다. 상표명은 표기한 제품·회사의 보증이나 제휴를 뜻하지 않는다.
+
+### 제3자 구성 요소
+
+다음 파일은 위 라이선스가 아니라 각자의 라이선스를 따른다.
+
+| 경로 | 구성 요소 | 라이선스 |
+|---|---|---|
+| `runtimes/threejs/vendor/three.module.min.js` | Three.js | MIT ([LICENSE](runtimes/threejs/vendor/LICENSE)) |
+| `games/assets/fonts/Galmuri11-Bold.ttf` | Galmuri11 Bold | SIL Open Font License 1.1 ([LICENSE.txt](games/assets/fonts/LICENSE.txt), [출처](games/assets/fonts/PROVENANCE.md)) |
+
+같은 디렉터리의 글꼴 아틀라스 PNG는 이 글꼴을 `generate.py`로 래스터화한 산출물이다. `games/assets`의 나머지 이미지는 AI 이미지 생성 모델로 만든 뒤 가공했다. 생성 모델, 프롬프트와 후처리는 [에셋 출처](games/assets/PROVENANCE.md)에 있다.
