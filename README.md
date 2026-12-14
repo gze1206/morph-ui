@@ -138,4 +138,4 @@ morph-ui는 [Apache License 2.0](LICENSE)과 [Caffeineware License](LICENSE-CAFF
 | `runtimes/threejs/vendor/three.module.min.js` | Three.js | MIT ([LICENSE](runtimes/threejs/vendor/LICENSE)) |
 | `games/assets/fonts/Galmuri11-Bold.ttf` | Galmuri11 Bold | SIL Open Font License 1.1 ([LICENSE.txt](games/assets/fonts/LICENSE.txt), [출처](games/assets/fonts/PROVENANCE.md)) |
 
-같은 디렉터리의 글꼴 아틀라스 PNG는 이 글꼴을 `generate.py`로 래스터화한 산출물이다. `games/assets`의 나머지 이미지는 AI 이미지 생성 모델로 만든 뒤 가공했다. 생성 모델, 프롬프트와 후처리는 [에셋 출처](games/assets/PROVENANCE.md)에 있다.
+같은 디렉터리의 글꼴 아틀라스 PNG는 이 글꼴을 `generate.py`로 래스터화한 산출물이다. `games/assets`의 나머지 이미지는 대부분 AI 이미지 생성 모델로 만든 뒤 가공했고, 체력 채움처럼 수작업으로 만든 부분도 있다. 항목별 생성 모델, 프롬프트, 후처리와 수작업 여부는 [에셋 출처](games/assets/PROVENANCE.md)에 있다.

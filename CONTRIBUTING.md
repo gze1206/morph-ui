@@ -21,7 +21,7 @@ mise exec -- node tools/verify.mjs
 ```
 
 - Godot 4.5.1이 없으면 `--skip-godot`을 붙인다. CI도 이 옵션으로 실행한다. Godot 런타임을 바꿨으면 Godot을 `PATH`의 `godot`이나 `GODOT_BIN`으로 주고 옵션 없이 실행한다.
-- 공개 플레이그라운드를 바꿨으면 `public-playground`에서 `npm ci --ignore-scripts`와 `npm test`를 실행한다.
+- 공개 플레이그라운드를 바꿨으면 [공개 플레이그라운드 문서](public-playground/README.md#자동-검증과-메모리-표본)의 브라우저 테스트를 실행한다. 이 테스트는 Playwright Chromium 설치나 `MORPH_CHROMIUM_PATH` 지정이 필요하고, 위 검증 명령에는 들어 있지 않다.
 - Unity EditMode와 Three.js 브라우저 검증은 [Unity 런타임 문서](runtimes/unity/README.md)와 [Three.js 런타임 문서](runtimes/threejs/README.md)의 절차를 따른다.
 - 성능에 영향을 주는 변경은 측정 조건과 실측 결과를 함께 남긴다. 예시나 시뮬레이션 값을 성능 개선 수치로 적지 않는다.
 
