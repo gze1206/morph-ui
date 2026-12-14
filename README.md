@@ -6,7 +6,7 @@ morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 �
 
 `mise.toml`은 .NET SDK 11.0.100과 Node.js 22.14.0을 고정한다. 개발자는 `mise install`로 사용자 영역에 도구를 설치한다. 개발자는 `mise exec -- node tools/verify.mjs`로 검증한다. 검증 과정은 `global.json`과 CI의 도구 버전을 mise 설정과 비교한다. Windows에서는 mise의 PATH가 8191자를 넘으면 cmd.exe가 PATH를 무시할 수 있다. PATH가 길면 개발자는 현재 셸에서 필요한 경로만 남긴다. 개발자는 시스템 전역 PATH를 수정하지 않는다.
 
-Morph.Core는 `net11.0`과 `netstandard2.1`을 빌드한다. 표준 타깃은 `System.Text.Json` 10.0.0 패키지에 의존한다. 도구, 데모와 테스트는 .NET 11에서 실행한다. 검증은 .NET 11 호스트에서 두 어셈블리가 같은 fixture로 낸 UIL v1 출력 바이트를 비교한다. .NET 10 런타임이 있으면 검증은 표준 타깃을 .NET 10 호스트에서도 비교한다. 런타임이 없으면 검증은 .NET 10 추가 검사를 건너뛴다. .NET Standard 빌드는 Unity 등 호스트에서의 실제 로딩 검증을 대신하지 않는다.
+Morph.Core는 `net11.0`과 `netstandard2.1`을 빌드한다. 표준 타깃은 `System.Text.Json` 10.0.16 패키지에 의존한다. 도구, 데모와 테스트는 .NET 11에서 실행한다. 검증은 .NET 11 호스트에서 두 어셈블리가 같은 fixture로 낸 UIL v1 출력 바이트를 비교한다. .NET 10 런타임이 있으면 검증은 표준 타깃을 .NET 10 호스트에서도 비교한다. 런타임이 없으면 검증은 .NET 10 추가 검사를 건너뛴다. .NET Standard 빌드는 Unity 등 호스트에서의 실제 로딩 검증을 대신하지 않는다.
 
 ## F#에서 UIL 빌드
 

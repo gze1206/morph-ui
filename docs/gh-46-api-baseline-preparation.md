@@ -154,7 +154,7 @@ Morph.Core.Widgets+Prop+Y
 1. 이 문서 PR은 조사와 선택지 정리다. 구현·API 변경, API 호환성 검사기의 도입, 기준선 확정 및 패키지 게시는 포함하지 않는다.
 2. #46의 미완성 계약 적합성·공통 검사와 위 결정 항목을 처리하고, #47의 실제 패키지 구성 및 각 TFM별 API·외부 소비 검증을 준비한다. 사용자에게 최종 후보와 검증 증거를 제시한 뒤 최초 안정 기준선 승인을 받는다. 승인 전 임시 패키지와 이 문서의 목록을 안정 기준선으로 취급하지 않는다.
 3. #47은 패키지 ID·분할·공개 범위, SemVer 및 API 호환성 CI, 실제 nupkg 의존성·소비·릴리스 산출물을 다룬다. 최초 기준선 승인과 nuget.org 게시 승인은 별개다.
-4. [#47 배포 선행 조건](https://github.com/gze1206/morph-ui/issues/47#issuecomment-7580050719)에 따라 `netstandard2.1`의 `System.Text.Json` 하한을 10.0.16 이상으로 올리고 nupkg 의존성 하한과 소비자 복원을 확인한다. .NET 11 런타임은 11.0.1 이상 수정 버전을 사용하고 해당 런타임을 포함하는 SDK가 준비되면 `global.json`, `mise.toml`, CI와 버전 검사를 함께 갱신한다. DLL 직접 배포 호스트의 의존성도 확인한다. 현재 빌드는 `System.Text.Json` 10.0.0의 `NU1903` 경고를 출력한다. 이 문서 작성은 버전 상향이나 보안 수정의 완료를 뜻하지 않는다.
+4. [#47 배포 선행 조건](https://github.com/gze1206/morph-ui/issues/47#issuecomment-7580050719)에 따라 `netstandard2.1`의 `System.Text.Json` 하한을 10.0.16 이상으로 올리고 nupkg 의존성 하한과 소비자 복원을 확인한다. .NET 11 런타임은 11.0.1 이상 수정 버전을 사용하고 해당 런타임을 포함하는 SDK가 준비되면 `global.json`, `mise.toml`, CI와 버전 검사를 함께 갱신한다. DLL 직접 배포 호스트의 의존성도 확인한다. `netstandard2.1`의 `System.Text.Json` 하한은 [#160](https://github.com/gze1206/morph-ui/issues/160)에서 10.0.16으로 올렸고, 로컬 pack의 nuspec 하한도 10.0.16이다. 수정 런타임(11.0.1 이상) 적용, 게시 패키지의 소비자 복원과 DLL 직접 배포 호스트 확인은 남아 있다. 이 문서 작성은 보안 수정 전체의 완료를 뜻하지 않는다.
 5. 성능·할당은 [#51](https://github.com/gze1206/morph-ui/issues/51)의 사전 등록 측정 계약으로 판단한다. 이 문서의 API 형상과 단위 검증은 성능 개선의 증거가 아니다.
 
 ## 부록: 백엔드 선언 멤버의 관찰 문자열
