@@ -45,6 +45,8 @@ JSONL 이식 [PR #167](https://github.com/gze1206/morph-ui/pull/167)의 macOS(x6
 
 `warm-settle`은 `warm-block-status`의 입력 범위를 따르며 `plan.summary.attempts`와 워밍업 수는 각각 1–4096으로 제한한다. 규칙의 꼬리 길이는 양의 32비트 정수, 바닥값과 비율은 음수가 아닌 유한 수여야 하며 `trendFloorMs`가 없거나 null이면 0으로 본다. 이 범위 밖 입력은 JS가 수용하더라도 거부할 수 있다.
 
+`warm-report`는 `warm-block-status`, `warm-settle`, `warm-comparison`의 제한을 따르고 `validTarget`은 양의 유한 수이고, `attemptMargin`, `maxAttemptsFloor`, `sideCostCapMs`는 음수가 아닌 유한 수여야 한다. 범위 밖 입력은 JS가 수용하더라도 거부할 수 있다. 파일 출처와 공개 경로 검증 및 들여쓴 CLI 출력은 [후속 이슈 #174](https://github.com/gze1206/morph-ui/issues/174)에서 다룬다.
+
 `warm-comparison`은 깊이 256까지, 길이가 같고 비어 있지 않은 유한·비음수 표본 배열을 지원한다. 이름은 문자열이고 가드 개수는 일치해야 하며 통계는 p50 또는 p95여야 한다. 규칙의 목표 표본 수는 양의 유한 수이고 바닥값과 비율은 음수가 아닌 유한 수여야 한다. 이 범위를 벗어나는 입력은 JS가 수용하더라도 거부할 수 있으며 오류 문구의 동일성은 요구하지 않는다.
 
 빈 목록, 단일 fixture와 여러 fixture, 경로 구분자, 유니코드와 이스케이프, 정수 키 순서, 음의 0, 지수 표기, 비유한 수와 누락 필드를 검증한다. 기존 JavaScript의 실제 결과를 기준으로 삼는다. CRLF와 LF, BOM, 마지막 개행, 이미 존재하는 출력, 읽기 실패와 시간 초과를 검증한다. 실행 중 HEAD, 추적 파일, fixture 또는 replay가 바뀌는 사례를 검증한다. 브라우저 종료 실패와 남은 자식 프로세스도 검증한다.
