@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {readGh51BlockEvidence} from '../tools/gh51-summary.mjs';
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+
+// GH-164 AC-2: compare process-evidence verification with the actual JS consumer.
+test('GH-164 AC-2 block evidence checks archived bytes and mutations',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'morph-evidence-'));
+  try {
+    const archived=await readFile('docs/benchmarks/gh-51/pilot-20261211/block-0.jsonl.processes.json');
+    const original=JSON.parse(archived),planId=original.freeze.planId,runId=original.runId;
+    const variants=[archived,...[null,true,'0',1.5,9007199254740992].map(blockIndex=>Buffer.from(JSON.stringify({...original,blockIndex}))),Buffer.from(JSON.stringify({...original,freeze:original.start,start:{...original.freeze,planId:'0'.repeat(64)}}))];
+    for(let i=0;i<variants.length;i++) {
+      const bytes=variants[i],path=join(dir,`${i}.json`);await writeFile(path,bytes);
+      const sha256=hash(bytes);let expected;
+      try {expected=JSON.stringify(await readGh51BlockEvidence({path:'block',processes:{path,sha256}},{planId,runId}))+'\n';} catch {expected=null;}
+      const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence'],{input:JSON.stringify({evidenceBase64:bytes.toString('base64'),sha256,planId,runId}),encoding:'utf8',timeout:30000});
+      assert.equal(actual.status,expected===null?1:0,actual.stderr);
+      if(expected===null)assert.equal(actual.stderr.trim(),'invalid-input');else assert.equal(actual.stdout,expected);
+    }
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
