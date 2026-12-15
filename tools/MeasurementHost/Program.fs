@@ -1476,6 +1476,25 @@ let private formalAttemptValidity (input: JsonElement) =
             for reason in collector.RootElement.EnumerateArray() do reasons.Add(group + ": " + jsText reason)
     use frameDoc = JsonDocument.Parse("{\"outputs\":[" + String.concat "," outputs + "]}", JsonDocumentOptions(MaxDepth = 8192))
     if formalFrameMismatch frameDoc.RootElement then reasons.Add("frame differs between groups")
+    // Non-wrapper readiness sorts the distinct unverified values. JS may throw while converting an object to a string.
+    if text "workload" target <> "wrappers" then
+        let primitiveKeys = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+        let composite = ResizeArray<JsonElement>()
+        let addPrimitive key = primitiveKeys.Add(key) |> ignore
+        for output in (field frameDoc.RootElement "outputs").EnumerateArray() do
+            let unverified = property "unverified" output
+            if unverified.ValueKind <> JsonValueKind.Array then addPrimitive ("string:" + "unspecified")
+            else
+                for value in unverified.EnumerateArray() do
+                    match value.ValueKind with
+                    | JsonValueKind.Object | JsonValueKind.Array -> composite.Add(value)
+                    | JsonValueKind.String -> addPrimitive ("string:" + jsText value)
+                    | JsonValueKind.Number ->
+                        let number = value.GetDouble()
+                        addPrimitive ("number:" + (if number = 0. then "0" else string (BitConverter.DoubleToInt64Bits(number))))
+                    | _ -> addPrimitive (string value.ValueKind)
+        if primitiveKeys.Count + composite.Count > 1 then
+            for value in composite do jsString value |> ignore
     let optional name = let v = property name input in if v.ValueKind = JsonValueKind.Undefined then "" else "," + quote name + ":" + stringifyTree v
     let envInput = "{\"fixed\":" + stringifyTree fixedPlan + ",\"cleanupUnconfirmed\":" + (if cleanup then "true" else "false") + optional "isolationAfter" + optional "fixedAfter" + "}"
     use envDoc = JsonDocument.Parse(envInput, JsonDocumentOptions(MaxDepth = 8192))

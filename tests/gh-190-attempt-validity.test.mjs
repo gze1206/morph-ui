@@ -32,6 +32,14 @@ test('GH-190 rejects JS readiness sort exceptions without rejecting valid conver
     assert.equal(actual.status,threw?1:0,`${JSON.stringify(value)}/${count}: ${actual.stderr}`);
     if(threw)assert.equal(actual.stderr.trim(),'invalid-input');else assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
   }
+  const wrapped=structuredClone(base);wrapped.plan.target.workload='wrappers';
+  for(let i=0;i<3;i++) {
+    const record=wrapped.processRecords[i],data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+    data.workload='wrappers';data.unverified=i===0?[{toString:null}]:['other'];record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');
+  }
+  const js=classifyGh51FormalAttempt(wrapped.plan,wrapped.series,wrapped.attempt,wrapped);
+  const actual=run(JSON.stringify(wrapped));assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout,JSON.stringify({blockValid:js.blockValid,invalidReasons:js.invalidReasons,stop:js.stop})+'\n');
 });
 
 test('GH-190 documents missing warmup as an explicit rejection',()=>{
@@ -41,6 +49,58 @@ test('GH-190 documents missing warmup as an explicit rejection',()=>{
   const js=classifyGh51FormalAttempt(plan,series,0,input);
   assert.equal(js.invalidReasons.filter(x=>x.includes('warm-up count does not match the series')).length,3);
   const actual=run(JSON.stringify(input));assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');
+});
+
+test('GH-190 missing-field table agrees with JS or documented rejection',()=>{
+  const ev=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const base={plan,series:plan.series[0],attempt:0,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+  const paths=['plan','series','attempt','processRecords','isolation','isolationAfter','fixedAfter','plan.fixed','plan.groups','plan.metrics','plan.target','plan.target.engine','plan.target.workload','plan.target.stage','series.warmup','processRecords.0.group','processRecords.0.status','processRecords.0.treeCleanup','processRecords.0.stdoutBase64','isolation.method'];
+  const supported=new Set(['isolationAfter','fixedAfter','processRecords.0.status','processRecords.0.treeCleanup','isolation.method']);
+  for(const path of paths) {
+    const input=structuredClone(base),parts=path.split('.');let parent=input;
+    for(const part of parts.slice(0,-1))parent=parent[part];delete parent[parts.at(-1)];
+    let expected=null,jsThrew=false;
+    try {const result=classifyGh51FormalAttempt(input.plan,input.series,input.attempt,input);expected={blockValid:result.blockValid,invalidReasons:result.invalidReasons,stop:result.stop};}catch{jsThrew=true;}
+    const actual=run(JSON.stringify(input));
+    if(supported.has(path)) {assert.equal(jsThrew,false,path);assert.equal(actual.status,0,`${path}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',path);}
+    else {assert.equal(actual.status,1,path);assert.equal(actual.stderr.trim(),'invalid-input',path);}
+  }
+});
+
+test('GH-190 raw duplicates, numbers and state-by-order agree with JS',()=>{
+  for(let attempt=0;attempt<6;attempt++) {
+    const ev=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`));
+    const base={plan,series:plan.series[0],attempt,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+    const cases=[];
+    for(const status of ['ok','not-run','timeout']) {const input=structuredClone(base);input.processRecords[0].status=status;cases.push([`status/${status}`,input]);}
+    for(const token of ['-0','1e21','1e-7']) {
+      const input=structuredClone(base),record=input.processRecords[0],data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+      data.metrics['frame-ms']='__TOKEN__';const raw=JSON.stringify(data).replace('"__TOKEN__"',token);
+      record.stdoutBase64=Buffer.from(raw).toString('base64');cases.push([`number/${token}`,input]);
+    }
+    for(const order of ['valid-last','invalid-last']) {
+      const input=structuredClone(base),record=input.processRecords[0],data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+      const value=JSON.stringify(data.warmup),raw=JSON.stringify(data).replace(`"warmup":${value}`,order==='valid-last'?`"warmup":999,"war\\u006dup":${value}`:`"warmup":${value},"war\\u006dup":999`);
+      assert.notEqual(raw,JSON.stringify(data));record.stdoutBase64=Buffer.from(raw).toString('base64');cases.push([`duplicate/${order}`,input]);
+    }
+    for(const [label,input] of cases) {
+      const js=classifyGh51FormalAttempt(input.plan,input.series,input.attempt,input),expected={blockValid:js.blockValid,invalidReasons:js.invalidReasons,stop:js.stop};
+      const actual=run(JSON.stringify(input));assert.equal(actual.status,0,`${attempt}/${label}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',`${attempt}/${label}`);
+    }
+  }
+});
+
+test('GH-190 large metric objects are repeatedly queried within the limit',()=>{
+  const ev=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const input={plan:structuredClone(plan),series:plan.series[0],attempt:0,processRecords:structuredClone(ev.processRecords),isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+  const extra=Array.from({length:1000},(_,i)=>({name:`metric-${i}-${'x'.repeat(490)}`,unit:'ms',direction:'lower-is-better'}));
+  input.plan.metrics.push(...extra);
+  for(const record of input.processRecords){const data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));for(const metric of extra)data.metrics[metric.name]=1;record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');}
+  const js=classifyGh51FormalAttempt(input.plan,input.series,0,input),expected={blockValid:js.blockValid,invalidReasons:js.invalidReasons,stop:js.stop},json=JSON.stringify(input);
+  assert.ok(Buffer.byteLength(json)>2_000_000 && Buffer.byteLength(json)<8*1024*1024);
+  const start=performance.now(),actual=run(json);const elapsed=performance.now()-start;
+  assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');assert.ok(elapsed<10000,`${elapsed} ms`);
+  console.log(`attempt-validity bytes=${Buffer.byteLength(json)} metrics=${input.plan.metrics.length} elapsed_ms=${Math.round(elapsed)}`);
 });
 
 test('GH-190 attempt validity combines process, collector, frame and environment against JS',()=>{
