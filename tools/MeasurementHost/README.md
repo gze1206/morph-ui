@@ -49,3 +49,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `warm-rules`는 입력 JSON이 현재 웜 CLI 등록 규칙과 같은지 검사한다. 객체 속성 순서는 무시하고 배열 순서와 값의 형식은 구분한다. 일치하면 `true`와 개행을 출력하며 불일치는 `invalid-input`, 깊이 256 초과는 `depth-limit`으로 종료 코드 1을 반환한다. 이 검사는 계획 출처, 파일과 공개 경로를 인증하지 않는다.
 
 `warm-assemble`은 이미 검증된 `plan`, `blocks`, `summarizer`를 입력받아 웜 규칙을 확인하고 들여쓴 요약을 조립한다. 파일·출처·개인정보 경로를 검증하지 않으며 공개 CLI가 아니다. 입력·출력 JSON 깊이가 256을 넘으면 `depth-limit`으로 거부한다. 나머지 입력 제한은 `warm-report`와 `warm-rules`를 따른다.
+
+`block-evidence`는 표준 입력의 `evidenceBase64`, `sha256`, `planId`, `runId`로 프로세스 증거 바이트의 해시, 계획·실행 식별자와 안전한 정수 블록 번호를 확인하고 JSON을 출력한다. 네 필드는 문자열이며 base64 공백은 무시한다. 입력 또는 증거 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 파일 읽기·Git 출처·공개 경로 검증과 등록 진위 확인은 수행하지 않는다.
