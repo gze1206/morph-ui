@@ -10,16 +10,27 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
+test('GH-194 stdin rejects JSON exceeding 16 MiB',()=>{
+  const input='null'+' '.repeat(16*1024*1024-3);
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','stringify'],{input,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+  assert.equal(actual.status,1);
+  assert.equal(actual.stderr.trim(),'invalid-input');
+});
+
 test('GH-194 short-key working set survives 100 blocks and 200 guards',()=>{
-  const names=Array.from({length:1000},(_,i)=>`${String(i).padStart(3,'0')}${'x'.repeat(15)}`);
+ for(const [blockCount,keyCount] of [[40,250],[40,1000],[100,250],[100,1000]]) {
+  const names=Array.from({length:keyCount},(_,i)=>`${String(i).padStart(3,'0')}${'x'.repeat(15)}`);
   const values=Object.fromEntries(names.map((name,i)=>[name,i+1]));
   const rules={...gh51WarmPilotRules,primary:names[0],guards:names.slice(1,201).map(metric=>({metric,statistic:'p50'})),warmupPolicy:1,tailIterations:1};
-  const plan={groups:['off'],warmup:1,rules,summary:{attempts:100,comparisons:[]}};
-  const blocks=Array.from({length:100},(_,block)=>({block,problems:[],outputs:{off:{warmup:1,warmupTrace:[values],metrics:values}}}));
+  const plan={groups:['off'],warmup:1,rules,summary:{attempts:blockCount,comparisons:[]}};
+  const blocks=Array.from({length:blockCount},(_,block)=>({block,problems:[],outputs:{off:{warmup:1,warmupTrace:[values],metrics:values}}}));
   const input=JSON.stringify({plan,blocks}),summary=summarizeGh51WarmPilot({plan,blocks});
-  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-settle'],{input,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
-  assert.equal(actual.status,0,`warm-settle: ${actual.error?.code??''} ${actual.stderr}`);
-  assert.equal(hash(actual.stdout),hash(JSON.stringify({iterations:summary.iterations,settle:summary.settle,warmup:summary.candidates.warmup})+'\n'));
+  for(const [operation,expected] of [['warm-settle',{iterations:summary.iterations,settle:summary.settle,warmup:summary.candidates.warmup}],['warm-report',summary],['warm-block-status',summary.blockStatus]]) {
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll',operation],{input,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+    assert.equal(actual.status,0,`${operation}: ${actual.error?.code??''} ${actual.stderr}`);
+    assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
+  }
+ }
 });
 
 // GH-194: repeated metric scans across more than 32 objects retain JS output.
