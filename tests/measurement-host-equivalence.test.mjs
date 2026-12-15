@@ -58,7 +58,7 @@ test('GH-164 AC-2 compares percentile statistics against the JS runner', async (
 
 // GH-164 AC-3: JSON.parse keeps the last duplicate property and preserves lone UTF-16 surrogates.
 test('GH-164 AC-3 matches duplicate names and lone surrogate escaping', () => {
-  for (const input of ['{"a":1,"a":2}', '"\\ud800"']) {
+  for (const input of ['{"a":1,"a":2}', '"\\ud800"', '{"\\ud800":1}']) {
     const expected = JSON.stringify(JSON.parse(input));
     const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'stringify'], {
       input, encoding: 'utf8', timeout: 120000,

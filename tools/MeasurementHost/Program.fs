@@ -28,6 +28,51 @@ let quote (s: string) =
             i <- i + 1
     b.Append('"').ToString()
 
+let decodeString (raw: string) =
+    let b = StringBuilder()
+    let mutable i = 1
+    while i < raw.Length - 1 do
+        if raw[i] <> '\\' then
+            b.Append(raw[i]) |> ignore
+            i <- i + 1
+        else
+            let c = raw[i + 1]
+            match c with
+            | '"' | '\\' | '/' -> b.Append(c) |> ignore; i <- i + 2
+            | 'b' -> b.Append('\b') |> ignore; i <- i + 2
+            | 'f' -> b.Append('\f') |> ignore; i <- i + 2
+            | 'n' -> b.Append('\n') |> ignore; i <- i + 2
+            | 'r' -> b.Append('\r') |> ignore; i <- i + 2
+            | 't' -> b.Append('\t') |> ignore; i <- i + 2
+            | 'u' ->
+                b.Append(char (Int32.Parse(raw.Substring(i + 2, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture))) |> ignore
+                i <- i + 6
+            | _ -> invalidArg "raw" "Invalid escape"
+    b.ToString()
+
+let objectNames (raw: string) =
+    let names = ResizeArray<string>()
+    let mutable depth = 0
+    let mutable i = 0
+    while i < raw.Length do
+        match raw[i] with
+        | '{' | '[' -> depth <- depth + 1; i <- i + 1
+        | '}' | ']' -> depth <- depth - 1; i <- i + 1
+        | '"' ->
+            let start = i
+            i <- i + 1
+            let mutable finished = false
+            while not finished do
+                if raw[i] = '\\' then i <- i + 2
+                elif raw[i] = '"' then i <- i + 1; finished <- true
+                else i <- i + 1
+            let mutable next = i
+            while next < raw.Length && Char.IsWhiteSpace(raw[next]) do next <- next + 1
+            if depth = 1 && next < raw.Length && raw[next] = ':' then
+                names.Add(decodeString (raw.Substring(start, i - start)))
+        | _ -> i <- i + 1
+    names.ToArray()
+
 let number (x: double) =
     if not (Double.IsFinite x) then "null"
     elif x = 0. then "0"
@@ -61,14 +106,19 @@ let rec stringify (v: JsonElement) =
     | JsonValueKind.Null -> "null"
     | JsonValueKind.True -> "true"
     | JsonValueKind.False -> "false"
-    | JsonValueKind.String -> quote (v.GetString())
+    | JsonValueKind.String -> quote (decodeString (v.GetRawText()))
     | JsonValueKind.Number -> number (v.GetDouble())
     | JsonValueKind.Array -> v.EnumerateArray() |> Seq.map stringify |> String.concat "," |> fun s -> "[" + s + "]"
     | JsonValueKind.Object ->
-        let props = v.EnumerateObject() |> Seq.toArray
-        let indexed = props |> Array.choose (fun p -> indexKey p.Name |> Option.map (fun n -> n, p)) |> Array.sortBy fst |> Array.map snd
-        let others = props |> Array.filter (fun p -> indexKey p.Name |> Option.isNone)
-        Array.append indexed others |> Array.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat "," |> fun s -> "{" + s + "}"
+        let names = objectNames (v.GetRawText())
+        let values = v.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
+        let all = Array.zip names values
+        let last = System.Collections.Generic.Dictionary<string, JsonElement>()
+        for (name, value) in all do last[name] <- value
+        let props = all |> Array.distinctBy fst |> Array.map (fun (name, _) -> name, last[name])
+        let indexed = props |> Array.choose (fun p -> indexKey (fst p) |> Option.map (fun n -> n, p)) |> Array.sortBy fst |> Array.map snd
+        let others = props |> Array.filter (fun p -> indexKey (fst p) |> Option.isNone)
+        Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringify value) |> String.concat "," |> fun s -> "{" + s + "}"
     | _ -> invalidArg "v" "Unsupported JSON value"
 
 [<EntryPoint>]
