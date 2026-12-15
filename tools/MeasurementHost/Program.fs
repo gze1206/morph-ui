@@ -265,9 +265,13 @@ extern uint32 private getWindowsFileType(SafeFileHandle handle)
 exception RawError of string
 let private failRaw code = raise (RawError code)
 
+let private isLink (path: string) =
+    not (isNull (FileInfo(path).LinkTarget))
+
 let private openRegularFile (path: string) =
     if OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() then
-        let flags = if OperatingSystem.IsLinux() then 0x800 ||| 0x20000 ||| 0x80000 else 0x4 ||| 0x100 ||| 0x1000000
+        if isLink path then failRaw "invalid-raw-file"
+        let flags = if OperatingSystem.IsLinux() then 0x800 ||| 0x80000 else 0x4 ||| 0x1000000
         let fd = openUnix(path, flags)
         if fd < 0 then failRaw "invalid-raw-file"
         let handle = new SafeFileHandle(nativeint fd, true)
@@ -280,7 +284,7 @@ let private openRegularFile (path: string) =
                     let mutable info = DarwinStat()
                     let result = if RuntimeInformation.ProcessArchitecture = Architecture.Arm64 then fstatMacArm(fd, &info) else fstatMacX64(fd, &info)
                     result = 0 && info.Mode &&& 0xf000us = 0x8000us
-            if not regular then failRaw "invalid-raw-file"
+            if not regular || isLink path then failRaw "invalid-raw-file"
             new FileStream(handle, FileAccess.Read, 65536, false)
         with
         | :? EntryPointNotFoundException | :? DllNotFoundException ->
@@ -427,9 +431,10 @@ let run args =
         let header = field doc.RootElement "header"
         let samples = (field doc.RootElement "samples").EnumerateArray() |> Seq.toArray
         let bytes = encodeRaw header samples
+        if isLink path then failRaw "raw-output-exists"
         let output =
             try new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
-            with :? IOException when File.Exists(path) || Directory.Exists(path) -> failRaw "raw-output-exists"
+            with :? IOException when File.Exists(path) || Directory.Exists(path) || isLink path -> failRaw "raw-output-exists"
         use output = output
         output.Write(bytes, 0, bytes.Length)
         0
