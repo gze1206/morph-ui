@@ -221,7 +221,7 @@ let compareFixtures directory =
     let mutable failures = 0
     for file in files do
         try
-            use fixture = JsonDocument.Parse(File.ReadAllBytes file)
+            use fixture = JsonDocument.Parse(File.ReadAllBytes file, JsonDocumentOptions(MaxDepth = 256))
             let operation = fixture.RootElement.GetProperty("operation").GetString()
             let mutable base64 = Unchecked.defaultof<JsonElement>
             let input =
@@ -628,7 +628,7 @@ let private warmSettle (input: JsonElement) =
     let trendFloor = if trendFloorValue.ValueKind = JsonValueKind.Undefined || trendFloorValue.ValueKind = JsonValueKind.Null then 0. else finiteRule "trendFloorMs"
     let policyValue = property "warmupPolicy" rules
     let policy = if policyValue.ValueKind = JsonValueKind.Undefined then None else Some (int (policyValue.GetDouble()))
-    use statuses = JsonDocument.Parse(warmBlockStatus input)
+    use statuses = JsonDocument.Parse(warmBlockStatus input, JsonDocumentOptions(MaxDepth = 256))
     let usableIndices = statuses.RootElement.EnumerateArray() |> Seq.filter (fun status -> (field status "usable").GetBoolean()) |> Seq.map (fun status -> (field status "block").GetInt32()) |> Set.ofSeq
     let usable = (field input "blocks").EnumerateArray() |> Seq.filter (fun block -> Set.contains (int ((field block "block").GetDouble())) usableIndices) |> Seq.sortBy (fun block -> int ((field block "block").GetDouble())) |> Seq.toArray
     if usable.Length = 0 then "{\"iterations\":null,\"settle\":null,\"warmup\":null}\n"
@@ -680,7 +680,7 @@ let private warmSettle (input: JsonElement) =
         let candidate = match policy with Some p -> Some p | None when converged -> first | None -> None
         let intOption = function Some x -> string x | None -> "null"
         let json = "{\"iterations\":{" + String.concat "," iterations + "},\"settle\":{\"tailStart\":" + string tailStart + ",\"converged\":" + (if converged then "true" else "false") + ",\"tail\":{" + String.concat "," tails + "},\"firstSettled\":" + intOption first + ",\"gating\":" + (if Option.isNone policy then "true" else "false") + "},\"warmup\":" + intOption candidate + "}"
-        use doc = JsonDocument.Parse(json)
+        use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
         stringify doc.RootElement + "\n"
 
 // GH-164 AC-6: assemble the warm-pilot report from the independently checked parts.
@@ -698,8 +698,8 @@ let private warmReport (input: JsonElement) =
     let margin = nonnegative "attemptMargin"
     let floor = nonnegative "maxAttemptsFloor"
     let cap = nonnegative "sideCostCapMs"
-    use statusDoc = JsonDocument.Parse(warmBlockStatus input)
-    use settleDoc = JsonDocument.Parse(warmSettle input)
+    use statusDoc = JsonDocument.Parse(warmBlockStatus input, JsonDocumentOptions(MaxDepth = 256))
+    use settleDoc = JsonDocument.Parse(warmSettle input, JsonDocumentOptions(MaxDepth = 256))
     let status = statusDoc.RootElement
     let settled = settleDoc.RootElement
     let usableIndices = status.EnumerateArray() |> Seq.filter (fun x -> (field x "usable").GetBoolean()) |> Seq.map (fun x -> (field x "block").GetInt32()) |> Set.ofSeq
@@ -731,7 +731,7 @@ let private warmReport (input: JsonElement) =
                 let getPair metric = pair (numbers baseline iteration metric) (numbers candidate iteration metric)
                 let guardPairs = guardRules |> Array.map (fun guard -> getPair (name (field guard "metric")))
                 let args = "{\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"rules\":" + stringify rules + ",\"primary\":" + getPair primary + ",\"guards\":[" + String.concat "," guardPairs + "]}"
-                use doc = JsonDocument.Parse(args)
+                use doc = JsonDocument.Parse(args, JsonDocumentOptions(MaxDepth = 256))
                 (warmComparison doc.RootElement).TrimEnd())
             let side = groups |> Array.choose (fun group ->
                 let reads = usable |> Array.map (fun block -> value block group iteration "read-ms")
@@ -754,11 +754,112 @@ let private warmReport (input: JsonElement) =
             "{\"iteration\":" + string iteration + ",\"comparisons\":[" + String.concat "," comparisonText + "],\"sideCost\":{" + String.concat "," side + "}}"
         let settledSeries = if candidate.ValueKind = JsonValueKind.Null then "null" else seriesAt (candidate.GetInt32())
         let json = head + ",\"iterations\":" + stringify (field settled "iterations") + ",\"settle\":" + stringify (field settled "settle") + ",\"series\":{\"cold\":" + seriesAt 0 + ",\"warm\":" + seriesAt warmup + ",\"settled\":" + settledSeries + "},\"candidates\":" + candidates + "}"
-        use doc = JsonDocument.Parse(json)
+        use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
         stringify doc.RootElement + "\n"
+
+// GH-164 AC-6: summarize a fixed run and preserve whole-block exclusions.
+let private pairedSummary (input: JsonElement) =
+    let header = field input "header"
+    let config = field input "config"
+    let samples = field input "samples"
+    let textField name value =
+        let x = field value name
+        if x.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        jsText x
+    let planId = textField "planId" header
+    let runId = field header "runId"
+    if not (validHash planId && nonempty runId) then invalidArg "header" "Invalid header"
+    let groupValues = field config "groups"
+    if groupValues.ValueKind <> JsonValueKind.Array then invalidArg "groups" "Invalid groups"
+    let groups =
+        groupValues.EnumerateArray()
+        |> Seq.map (fun x ->
+            if not (nonempty x) then invalidArg "groups" "Invalid group"
+            let value = jsText x
+            if jsWhitespace (value[0]) || jsWhitespace (value[value.Length - 1]) then invalidArg "groups" "Invalid group"
+            value)
+        |> Seq.toArray
+    if groups.Length < 2 || groups.Length > 3 || (groups |> Array.distinct).Length <> groups.Length then invalidArg "groups" "Invalid groups"
+    let baseline = textField "baseline" config
+    let candidate = textField "candidate" config
+    let direction = textField "direction" config
+    if not (Array.contains baseline groups && Array.contains candidate groups) || baseline = candidate || not (Set.contains direction (set ["lower-is-better";"higher-is-better"])) then invalidArg "config" "Invalid comparison"
+    let attemptValue = field config "attempts"
+    if not (safeInteger attemptValue) || attemptValue.GetDouble() < 1. || attemptValue.GetDouble() > 100000. then invalidArg "attempts" "Invalid attempts"
+    let attempts = int (attemptValue.GetDouble())
+    let scope = field config "scope"
+    let fields = [|"engine";"workload";"stage";"cache";"metric";"unit"|]
+    for key in fields do if not (nonempty (field scope key)) then invalidArg "scope" "Invalid scope"
+    if samples.ValueKind <> JsonValueKind.Array then invalidArg "samples" "Invalid samples"
+    let permutations = [| for i in 0 .. groups.Length - 1 do
+                              let rest = groups |> Array.mapi (fun j value -> j,value) |> Array.choose (fun (j,value) -> if i = j then None else Some value)
+                              yield Array.append [|groups[i]|] rest
+                              if rest.Length = 2 then yield Array.append [|groups[i]|] (Array.rev rest) |]
+    let allowed = Set.ofList ["engine";"workload";"stage";"cache";"metric";"unit";"group";"block";"position";"order";"status";"value";"reason";"type"]
+    let rows = System.Collections.Generic.Dictionary<int * string, JsonElement>()
+    for sample in samples.EnumerateArray() do
+        if sample.ValueKind <> JsonValueKind.Object || (sample.EnumerateObject() |> Seq.exists (fun p -> not (allowed.Contains p.Name))) then invalidArg "sample" "Invalid fields"
+        for key in fields do
+            let v = field sample key
+            if v.ValueKind <> JsonValueKind.String || jsText v <> jsText (field scope key) then invalidArg "sample" "Scope mismatch"
+        let typ = property "type" sample
+        if typ.ValueKind <> JsonValueKind.Undefined && (typ.ValueKind <> JsonValueKind.String || jsText typ <> "sample") then invalidArg "sample" "Invalid type"
+        let blockValue = field sample "block"
+        if not (safeInteger blockValue) || blockValue.GetDouble() >= float attempts then invalidArg "block" "Invalid block"
+        let block = int (blockValue.GetDouble())
+        let group = textField "group" sample
+        if not (Array.contains group groups) then invalidArg "group" "Invalid group"
+        let order = field sample "order"
+        let expected = permutations[block % permutations.Length]
+        if order.ValueKind <> JsonValueKind.Array then invalidArg "order" "Invalid order"
+        let actual = order.EnumerateArray() |> Seq.map (fun x -> if x.ValueKind <> JsonValueKind.String then invalidArg "order" "Invalid order" else jsText x) |> Seq.toArray
+        let position = field sample "position"
+        if actual <> expected || not (safeInteger position) || position.GetDouble() <> float (Array.findIndex ((=) group) expected) then invalidArg "order" "Invalid order"
+        let status = textField "status" sample
+        let v = field sample "value"
+        let finite = v.ValueKind = JsonValueKind.Number && Double.IsFinite(v.GetDouble())
+        if not (Set.contains status (set ["ok";"failed";"missing";"excluded";"not-applicable"])) then invalidArg "status" "Invalid status"
+        if status = "ok" then
+            if not finite then invalidArg "value" "Invalid value"
+        elif not (nonempty (property "reason" sample)) || not (v.ValueKind = JsonValueKind.Null || (status = "excluded" && finite)) then invalidArg "sample" "Invalid sample"
+        if rows.ContainsKey((block,group)) then invalidArg "sample" "Duplicate sample"
+        rows.Add((block,group),sample)
+    let accepted = ResizeArray<int>()
+    let excluded = ResizeArray<int>()
+    let reasons = ResizeArray<string>()
+    for block in 0 .. attempts - 1 do
+        let mutable hasIssue = false
+        for group in groups do
+            let status,reason =
+                match rows.TryGetValue((block,group)) with
+                | false,_ -> Some "missing",Some "no sample recorded"
+                | true,sample -> let value = textField "status" sample in if value = "ok" then None,None else Some value, Some (textField "reason" sample)
+            match status,reason with
+            | Some a,Some b ->
+                hasIssue <- true
+                reasons.Add("{\"block\":" + string block + ",\"group\":" + quote group + ",\"status\":" + quote a + ",\"reason\":" + quote b + "}")
+            | _ -> ()
+        if hasIssue then excluded.Add block else accepted.Add block
+    let stats (values: double array) =
+        let sorted = Array.sort values
+        let at p = if sorted.Length = 0 then "null" else number sorted[int (Math.Ceiling(p * float sorted.Length)) - 1]
+        "{\"n\":" + string sorted.Length + ",\"p50\":" + at 0.5 + ",\"p95\":" + at 0.95 + "}"
+    let sampleValue block group = (field rows[(block,group)] "value").GetDouble()
+    let groupsText = groups |> Array.map (fun group -> quote group + ":" + stats (accepted |> Seq.map (fun block -> sampleValue block group) |> Seq.toArray)) |> String.concat ","
+    let differences = accepted |> Seq.map (fun block -> if direction = "lower-is-better" then sampleValue block baseline - sampleValue block candidate else sampleValue block candidate - sampleValue block baseline) |> Seq.toArray
+    if differences |> Array.exists (Double.IsFinite >> not) then invalidArg "difference" "Invalid paired difference"
+    let json = "{\"planId\":" + quote planId + ",\"runId\":" + stringify runId + ",\"scope\":" + stringify scope + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string attempts + ",\"excludedBlocks\":[" + (excluded |> Seq.map string |> String.concat ",") + "],\"excludedCount\":" + string excluded.Count + ",\"exclusionReasons\":[" + String.concat "," reasons + "],\"missingnessBias\":" + quote (if excluded.Count > 0 then "possible" else "not-assessed") + ",\"groups\":{" + groupsText + "},\"difference\":" + stats differences + "}"
+    use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
+    stringify doc.RootElement + "\n"
 
 let run args =
     match args with
+    | [| "paired-summary" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(pairedSummary doc.RootElement)
+        0
     | [| "warm-report" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
@@ -833,7 +934,7 @@ let run args =
         else
             let pairs = paths |> Array.map (fun path -> quote path + ":" + quote (digest path))
             let map = "{" + String.concat "," pairs + "}"
-            use mapDoc = JsonDocument.Parse(map)
+            use mapDoc = JsonDocument.Parse(map, JsonDocumentOptions(MaxDepth = 256))
             let bytes = Encoding.UTF8.GetBytes(stringify mapDoc.RootElement)
             Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
         0

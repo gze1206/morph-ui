@@ -31,3 +31,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `warm-settle`은 표준 입력 JSON의 `plan`과 `blocks`에서 워밍업 반복의 백분위수, 꼬리 안정성과 정착 후보를 계산한다. `plan.summary.attempts`와 `plan.warmup`은 각각 1–4096이며 `warm-block-status`의 입력 제한도 따른다. `plan.rules.tailIterations`는 양의 32비트 정수이고 `floorMs`, `warmupShare`, `trendShare`, `trendFloorMs`는 음수가 아닌 유한 수다. `trendFloorMs`가 없거나 null이면 0으로 본다. 제한 밖 입력은 `invalid-input`, JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 전체 보고서와 부대 비용은 계산하지 않는다.
 
 `warm-report`는 `plan`과 `blocks`에서 웜 예비 요약 객체를 조립해 표준 출력에 쓴다. `warm-block-status`, `warm-settle`, `warm-comparison`의 입력 제한을 따르며 `validTarget`은 양의 유한 수이고, `attemptMargin`, `maxAttemptsFloor`, `sideCostCapMs`는 음수가 아닌 유한 수여야 한다. 깊이 256 초과는 `depth-limit`, 범위 밖 입력은 `invalid-input`으로 거부한다. 파일 해시·출처와 공개 경로 확인, 들여쓴 CLI 출력 및 파일 작성은 [후속 이슈 #174](https://github.com/gze1206/morph-ui/issues/174)에서 다룬다.
+
+`paired-summary`는 표준 입력의 `header`, `config`, `samples`로 고정 실행의 짝 비교 요약을 출력한다. 두세 그룹의 순서와 표본 상태를 검사하고 블록 단위 제외 이유와 백분위수를 기록한다. JSON 깊이가 256을 넘으면 `depth-limit`, 잘못된 입력은 `invalid-input`으로 거부한다. `header.planId`는 64자리 소문자 해시 문자열이어야 하며 JS가 문자열로 변환해 수용하는 배열 등은 거부한다. 오류 문구의 동일성은 요구하지 않는다. 실행 출처·등록 검증과 전체 예비 보고서 조립은 수행하지 않는다.
