@@ -5,7 +5,7 @@ import {summarizeGh51WarmPilot,gh51WarmPilotRules} from '../tools/gh51-warm-pilo
 
 // GH-164 AC-6: complete warm reports retain the JS schema and output bytes.
 test('GH-164 AC-6 compares complete warm reports with JS', () => {
-  for(const scenario of ['all','mixed','none','gated','side-missing','side-empty']) {
+  for(const scenario of ['all','mixed','none','gated','side-missing','side-empty','side-null','side-bool','side-mixed','side-cap']) {
     const rules={...gh51WarmPilotRules,warmupPolicy:1,guards:[{metric:'prepare-ms',statistic:'p95'}],tailIterations:2};
     if(scenario==='gated') delete rules.warmupPolicy;
     const plan={groups:['off','on'],warmup:3,rules,summary:{attempts:4,comparisons:[{baseline:'off',candidate:'on'}]}};
@@ -17,6 +17,14 @@ test('GH-164 AC-6 compares complete warm reports with JS', () => {
       for (const metrics of [...output.warmupTrace,output.metrics]) {
         if (scenario==='side-missing') delete metrics['read-ms'];
         else delete metrics['parse-ms'];
+      }
+    }
+    if (['side-null','side-bool','side-mixed','side-cap'].includes(scenario)) for (const block of blocks) for (const output of Object.values(block.outputs)) {
+      for (const metrics of [...output.warmupTrace,output.metrics]) {
+        if (scenario==='side-null') metrics['parse-ms']=null;
+        if (scenario==='side-bool') metrics['parse-ms']=true;
+        if (scenario==='side-mixed' && block===1) { metrics['read-ms']=null; metrics['parse-ms']=true; }
+        if (scenario==='side-cap') { metrics['read-ms']=20; metrics['parse-ms']=1; }
       }
     }
     const expected=JSON.stringify(summarizeGh51WarmPilot({plan,blocks}))+'\n';
