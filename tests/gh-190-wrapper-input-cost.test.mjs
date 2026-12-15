@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {inputCostCheck,inputCostSummary} from '../runtimes/threejs/gh51-group-checks.js';
+import {inputCostCheck,inputCostSummary,requireThreeGroups} from '../runtimes/threejs/gh51-group-checks.js';
 import {compareWrapperGroups} from '../runtimes/threejs/gh51-wrapper-compare.js';
 import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
 
@@ -26,4 +26,17 @@ test('GH-190 archived classifications and wrapper comparisons use matching input
     const classified=classifyGh51FormalAttempt(plan,plan.series[0],attempt,{...ev,processRecords:ev.processRecords.map((x,i)=>({...x,stdoutBase64:Buffer.from(JSON.stringify(records[i])).toString('base64')}))});const compared=compareWrapperGroups(records),actual=run({records});
     assert.equal(compared.checks.inputCost,inputCostCheck(records));assert.deepEqual(compared.inputCosts,inputCostSummary(records));assert.equal(classified.readiness.status,compared.status);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected(records));
   }
+});
+
+test('GH-190 input cost size, depth, escaped duplicate and numeric boundaries',()=>{
+  const records=fixture();records[0]['\ud800']=1;records[1]['\udc00']=2;
+  const raw=JSON.stringify({records}).replace('"read-ms":1','"read-ms":1,"read-\\u006ds":1e400'),parsed=JSON.parse(raw);
+  const invoke=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','wrapper-input-cost'],{input,encoding:'utf8',timeout:10000});
+  const actual=invoke(raw);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected(parsed.records));
+  const limit=8*1024*1024,padded=raw+' '.repeat(limit-Buffer.byteLength(raw));const at=invoke(padded);assert.equal(at.status,0,at.stderr);assert.equal(at.stdout,expected(parsed.records));const over=invoke(padded+' ');assert.equal(over.status,1);assert.equal(over.stderr.trim(),'invalid-input');
+  for(const [depth,accepted] of [[255,true],[256,false]]){let extra=null;for(let i=0;i<depth;i++)extra=[extra];const result=run({records,extra});assert.equal(result.status,accepted?0:1,result.stderr);if(!accepted)assert.equal(result.stderr.trim(),'depth-limit');}
+});
+
+test('GH-190 input cost rejects malformed group structure',()=>{
+  for(const records of [[],fixture().slice(0,2),fixture().map(x=>({...x,group:'pass-off'}))]){assert.throws(()=>requireThreeGroups(records));const actual=run({records});assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');}
 });
