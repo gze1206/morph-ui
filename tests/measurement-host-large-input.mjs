@@ -2,7 +2,7 @@
 export function nearLimit(input,shape,depth=255) {
   const wrap=leaf=>{
     let value=leaf;
-    for(let i=0;i<depth;i++) value=shape==='arrays'?[value]:{k:value};
+    for(let i=0;i<depth-(shape==='empty-objects'?1:0);i++) value=shape==='arrays'?[value]:{k:value};
     return value;
   };
   const empty=shape==='empty-objects';

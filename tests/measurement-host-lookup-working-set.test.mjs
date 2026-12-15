@@ -36,6 +36,10 @@ test('GH-194 container depth boundaries include empty containers',()=>{
     assert.equal(actual.status,count===256?0:1,`${kind}/${count}: ${actual.stderr}`);
     if(count===256)assert.equal(actual.stdout,JSON.stringify(JSON.parse(raw)));
     else assert.equal(actual.stderr.trim(),'depth-limit');
+    const problems=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input:raw,encoding:'utf8',timeout:10000});
+    assert.equal(problems.status,count===256?0:1,`block-problems/${kind}/${count}: ${problems.stderr}`);
+    if(count===256)assert.equal(problems.stdout,JSON.stringify(gh51BlockProblems(JSON.parse(raw)))+'\n');
+    else assert.equal(problems.stderr.trim(),'depth-limit');
   }
   const scalar=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','stringify'],{input:'true',encoding:'utf8',timeout:10000});
   assert.equal(scalar.status,0,scalar.stderr);assert.equal(scalar.stdout,JSON.stringify(JSON.parse('true')));

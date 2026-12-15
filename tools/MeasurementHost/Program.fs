@@ -60,6 +60,9 @@ let decodeString (raw: string) =
 
 exception DepthLimit
 
+let private exceedsDepth depth kind =
+    depth > 256 || (depth = 256 && (kind = JsonValueKind.Object || kind = JsonValueKind.Array))
+
 // Scalars retain only the parsed document's token position; containers own their indexes.
 [<Struct>]
 type private JsonElement =
@@ -108,7 +111,7 @@ let private readNames (bytes: byte array) =
     names
 
 let rec private makeNode (names: ResizeArray<string>) (position: int ref) depth (raw: System.Text.Json.JsonElement) =
-    if depth > 256 then raise DepthLimit
+    if exceedsDepth depth raw.ValueKind then raise DepthLimit
     let node =
         match raw.ValueKind with
         | JsonValueKind.Array ->
@@ -175,7 +178,7 @@ let indexKey (s: string) =
 
 
 let rec private stringifyAt depth (v: JsonElement) =
-    if depth > 256 then raise DepthLimit
+    if exceedsDepth depth v.ValueKind then raise DepthLimit
     match v.ValueKind with
     | JsonValueKind.Null -> "null"
     | JsonValueKind.True -> "true"
@@ -269,7 +272,7 @@ let private checkDepth (root: JsonElement) =
     stack.Push(root, 0)
     while stack.Count > 0 do
         let value, depth = stack.Pop()
-        if depth > 256 then raise DepthLimit
+        if exceedsDepth depth value.ValueKind then raise DepthLimit
         match value.ValueKind with
         | JsonValueKind.Array ->
             for child in value.EnumerateArray() do stack.Push(child, depth + 1)
