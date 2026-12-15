@@ -67,3 +67,12 @@ test('GH-164 AC-3 matches duplicate names and lone surrogate escaping', () => {
     assert.equal(run.stdout, expected);
   }
 });
+
+// GH-164 AC-2: a fixed fixture suite runs both implementations and compares their results.
+test('GH-164 AC-2 comparison command checks JS and F# fixed fixtures', () => {
+  const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'compare', '--fixtures', 'tests/fixtures/measurement-host'], {
+    encoding: 'utf8', timeout: 120000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /3.*passed/i);
+});
