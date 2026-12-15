@@ -599,8 +599,98 @@ let private warmComparison (input: JsonElement) =
         "{\"metric\":" + quote (requiredString "metric" rule) + ",\"statistic\":" + quote statistic + ",\"n\":" + string regressions.Length + ",\"regression\":" + stats regressions + ",\"robustSd\":" + number (sd regressions) + ",\"noise\":" + number n + ",\"maxRegression\":" + number cap + ",\"baselineP50\":" + number p50 + ",\"p95Sensitivity\":" + jsonOption sensitivity + ",\"recommendedStatistic\":" + quote recommended + "}") guardRules guardInputs
     "{\"baseline\":" + quote (requiredString "baseline" input) + ",\"candidate\":" + quote (requiredString "candidate" input) + ",\"primary\":" + primaryText + ",\"guards\":[" + String.concat "," guards + "]}\n"
 
+// GH-164 AC-6: reproduce warm-pilot iteration summaries and settling decisions.
+let private warmSettle (input: JsonElement) =
+    let plan = field input "plan"
+    let rules = field plan "rules"
+    let boundedCount name (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.Number then invalidArg name "Invalid count"
+        let n = value.GetDouble()
+        if not (Double.IsFinite n) || n < 1. || n > 4096. || Math.Truncate n <> n then invalidArg name "Invalid count"
+        int n
+    let warmup = boundedCount "warmup" (field plan "warmup")
+    let _attempts = boundedCount "attempts" (field (field plan "summary") "attempts")
+    let str (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.String then invalidArg "name" "Expected string"
+        jsText value
+    let groups = (field plan "groups").EnumerateArray() |> Seq.map str |> Seq.toArray
+    let judged = Array.append [| str (field rules "primary") |] ((field rules "guards").EnumerateArray() |> Seq.map (fun g -> str (field g "metric")) |> Seq.toArray)
+    let finiteRule name =
+        let n = (field rules name).GetDouble()
+        if not (Double.IsFinite n) || n < 0. then invalidArg name "Invalid rule"
+        n
+    let floor = finiteRule "floorMs"
+    let share = finiteRule "warmupShare"
+    let trend = finiteRule "trendShare"
+    let tailCountValue = finiteRule "tailIterations"
+    if tailCountValue < 1. || tailCountValue > float Int32.MaxValue || Math.Truncate tailCountValue <> tailCountValue then invalidArg "tailIterations" "Invalid tail count"
+    let trendFloorValue = property "trendFloorMs" rules
+    let trendFloor = if trendFloorValue.ValueKind = JsonValueKind.Undefined || trendFloorValue.ValueKind = JsonValueKind.Null then 0. else finiteRule "trendFloorMs"
+    let policyValue = property "warmupPolicy" rules
+    let policy = if policyValue.ValueKind = JsonValueKind.Undefined then None else Some (int (policyValue.GetDouble()))
+    use statuses = JsonDocument.Parse(warmBlockStatus input)
+    let usableIndices = statuses.RootElement.EnumerateArray() |> Seq.filter (fun status -> (field status "usable").GetBoolean()) |> Seq.map (fun status -> (field status "block").GetInt32()) |> Set.ofSeq
+    let usable = (field input "blocks").EnumerateArray() |> Seq.filter (fun block -> Set.contains (int ((field block "block").GetDouble())) usableIndices) |> Seq.sortBy (fun block -> int ((field block "block").GetDouble())) |> Seq.toArray
+    if usable.Length = 0 then "{\"iterations\":null,\"settle\":null,\"warmup\":null}\n"
+    else
+        let value block group metric iteration =
+            let output = field (field block "outputs") group
+            let row = if iteration < warmup then (field output "warmupTrace")[iteration] else field output "metrics"
+            (field row metric).GetDouble()
+        let median (xs: double array) =
+            let sorted = Array.sort xs
+            sorted[int (Math.Ceiling(0.5 * float sorted.Length)) - 1]
+        let stats (xs: double array) =
+            let sorted = Array.sort xs
+            "{\"n\":" + string xs.Length + ",\"p50\":" + number sorted[int (Math.Ceiling(0.5 * float sorted.Length)) - 1] + ",\"p95\":" + number sorted[int (Math.Ceiling(0.95 * float sorted.Length)) - 1] + "}"
+        let tailStart = max 1 (warmup + 1 - int tailCountValue)
+        let tailLength = warmup + 1 - tailStart
+        let half = tailStart + tailLength / 2
+        let mutable converged = true
+        let details = System.Collections.Generic.Dictionary<string * string, double * double * bool * double array>()
+        let iterations = ResizeArray<string>()
+        let tails = ResizeArray<string>()
+        for group in groups do
+            let groupIterations = ResizeArray<string>()
+            let groupTails = ResizeArray<string>()
+            for metric in judged do
+                let samples i = usable |> Array.map (fun block -> value block group metric i)
+                let iterationsByIndex = [| for i in 0 .. warmup -> samples i |]
+                let p50s = iterationsByIndex |> Array.map median
+                groupIterations.Add(quote metric + ":[" + (iterationsByIndex |> Array.map stats |> String.concat ",") + "]")
+                let pooled first last = [| for block in usable do for i in first .. last - 1 do yield value block group metric i |] |> median
+                let p50 = pooled tailStart (warmup + 1)
+                let tolerance = max floor (share * abs p50)
+                let drift = if tailLength < 2 then 0. else abs (pooled half (warmup + 1) - pooled tailStart half)
+                let limit = max trendFloor (trend * tolerance)
+                let steady = drift <= limit
+                converged <- converged && steady
+                details[(group,metric)] <- (p50,tolerance,steady,p50s)
+                groupTails.Add(quote metric + ":{\"p50\":" + number p50 + ",\"tolerance\":" + number tolerance + ",\"drift\":" + number drift + ",\"limit\":" + number limit + ",\"steady\":" + (if steady then "true" else "false") + "}")
+            iterations.Add(quote group + ":{" + String.concat "," groupIterations + "}")
+            tails.Add(quote group + ":{" + String.concat "," groupTails + "}")
+        let mutable first = None
+        let mutable i = 1
+        while i < tailStart && Option.isNone first do
+            let settled = groups |> Array.forall (fun group -> judged |> Array.forall (fun metric ->
+                let p50,tolerance,_,p50s = details[(group,metric)]
+                p50s[i..] |> Array.forall (fun v -> abs(v - p50) <= tolerance)))
+            if settled then first <- Some i
+            i <- i + 1
+        let candidate = match policy with Some p -> Some p | None when converged -> first | None -> None
+        let intOption = function Some x -> string x | None -> "null"
+        let json = "{\"iterations\":{" + String.concat "," iterations + "},\"settle\":{\"tailStart\":" + string tailStart + ",\"converged\":" + (if converged then "true" else "false") + ",\"tail\":{" + String.concat "," tails + "},\"firstSettled\":" + intOption first + ",\"gating\":" + (if Option.isNone policy then "true" else "false") + "},\"warmup\":" + intOption candidate + "}"
+        use doc = JsonDocument.Parse(json)
+        stringify doc.RootElement + "\n"
+
 let run args =
     match args with
+    | [| "warm-settle" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(warmSettle doc.RootElement)
+        0
     | [| "warm-comparison" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
