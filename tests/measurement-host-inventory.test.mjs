@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+
+// GH-164 AC-1: the partial inventory covers tracked candidates and labels page code correctly.
+test('GH-164 AC-1 lists tracked candidates and identifies page artifacts', () => {
+  const paths = execFileSync('git', ['ls-files', 'tools', 'tests', 'runtimes/threejs'], {encoding: 'utf8'}).trim().split(/\r?\n/)
+    .filter(p => /\.(?:js|mjs|cjs)$/.test(p) && /benchmark|gh51|gh-51|gh-28|gh-29|gh30|binding-index/i.test(p));
+  const text = readFileSync('docs/gh-164-measurement-inventory.md', 'utf8');
+  for (const path of paths) assert.ok(text.includes('`' + path + '` |'), path);
+  assert.match(text, /`runtimes\/threejs\/benchmark-manual-hud\.js` \| 페이지 코드\(테스트에서도 호출\), artifact 유지/);
+});
+
+// GH-164 AC-1: each inventory row has all five columns, including imports and consumers.
+test('GH-164 AC-1 inventory rows retain all five columns', () => {
+  const text = readFileSync('docs/gh-164-measurement-inventory.md', 'utf8');
+  const rows = text.split(/\r?\n/).filter(line => line.startsWith('| `'));
+  assert.ok(rows.length >= 80);
+  for (const row of rows) assert.equal(row.split('|').length, 7, row.slice(0, 120));
+});
