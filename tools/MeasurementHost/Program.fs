@@ -87,13 +87,20 @@ let private objectEntries (value: JsonElement) =
     let values = value.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
     Array.zip names values
 
+// A command may read many separate documents; bound retained object indexes.
+let private propertyIndexes = System.Collections.Generic.Dictionary<JsonElement, System.Collections.Generic.Dictionary<string, JsonElement>>()
+
 let private property (name: string) (value: JsonElement) =
     if value.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
     else
+        let mutable index = Unchecked.defaultof<System.Collections.Generic.Dictionary<string, JsonElement>>
+        if not (propertyIndexes.TryGetValue(value, &index)) then
+            if propertyIndexes.Count >= 32 then propertyIndexes.Clear()
+            index <- System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            for key, item in objectEntries value do index[key] <- item
+            propertyIndexes.Add(value, index)
         let mutable found = Unchecked.defaultof<JsonElement>
-        for key, item in objectEntries value do
-            if String.Equals(key, name, StringComparison.Ordinal) then found <- item
-        found
+        if index.TryGetValue(name, &found) then found else Unchecked.defaultof<JsonElement>
 
 let private field (item: JsonElement) (name: string) =
     let value = property name item
