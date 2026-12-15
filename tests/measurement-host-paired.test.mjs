@@ -57,3 +57,40 @@ test('GH-164 AC-6 preserves deeply nested scope values', () => {
   assert.equal(actual.status,0,actual.stderr);
   assert.equal(actual.stdout,expected);
 });
+
+// GH-164 AC-6: duplicate pairs, schedules and numeric limits reject without coercion.
+test('GH-164 AC-6 checks paired schedule and input boundaries', () => {
+  const header={planId:'a'.repeat(64),runId:'run'};
+  const scope={engine:'threejs',workload:'hud',stage:'display',cache:'cold',metric:'frame-ms',unit:'ms'};
+  const config={groups:['off','on'],baseline:'off',candidate:'on',direction:'lower-is-better',attempts:1,scope};
+  const sample={...scope,group:'off',block:0,position:0,order:['off','on'],status:'ok',value:1};
+  const bad=[{config,samples:[sample,sample]}, {config,samples:[{...sample,order:['on','off']}]},
+    {config,samples:[{...sample,position:1}]}, {config,samples:[{...sample,block:1}]},
+    ...[0,100001,1.5].map(attempts=>({config:{...config,attempts},samples:[]})),
+    {config,samples:[{...sample,value:1.7e308},{...sample,group:'on',position:1,value:-1.7e308}]}];
+  for(const item of bad) {
+    assert.throws(()=>gh51PairedSummary(header,item.config,item.samples));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,...item}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);
+    assert.equal(actual.stderr.trim(),'invalid-input');
+  }
+  const excluded=[{...sample,status:'excluded',value:12,reason:'pilot'}];
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,config,samples:excluded}),encoding:'utf8',timeout:30000});
+  assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout,JSON.stringify(gh51PairedSummary(header,config,excluded))+'\n');
+  let extra=null; for(let i=0;i<257;i++) extra=[extra];
+  const deep=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,config:{...config,scope:{...scope,extra}},samples:[]}),encoding:'utf8',timeout:30000});
+  assert.equal(deep.status,1);
+  assert.equal(deep.stderr.trim(),'depth-limit');
+});
+
+// GH-164 AC-6: JS accepts an array planId by coercion; this host rejects it explicitly.
+test('GH-164 AC-6 documents array planId rejection', () => {
+  const header={planId:['a'.repeat(64)],runId:'run'};
+  const scope={engine:'threejs',workload:'hud',stage:'display',cache:'cold',metric:'frame-ms',unit:'ms'};
+  const config={groups:['off','on'],baseline:'off',candidate:'on',direction:'lower-is-better',attempts:1,scope};
+  assert.deepEqual(gh51PairedSummary(header,config,[]).planId,header.planId);
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,config,samples:[]}),encoding:'utf8',timeout:30000});
+  assert.equal(actual.status,1);
+  assert.equal(actual.stderr.trim(),'invalid-input');
+});

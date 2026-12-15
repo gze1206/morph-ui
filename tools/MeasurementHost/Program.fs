@@ -221,7 +221,7 @@ let compareFixtures directory =
     let mutable failures = 0
     for file in files do
         try
-            use fixture = JsonDocument.Parse(File.ReadAllBytes file)
+            use fixture = JsonDocument.Parse(File.ReadAllBytes file, JsonDocumentOptions(MaxDepth = 256))
             let operation = fixture.RootElement.GetProperty("operation").GetString()
             let mutable base64 = Unchecked.defaultof<JsonElement>
             let input =
@@ -628,7 +628,7 @@ let private warmSettle (input: JsonElement) =
     let trendFloor = if trendFloorValue.ValueKind = JsonValueKind.Undefined || trendFloorValue.ValueKind = JsonValueKind.Null then 0. else finiteRule "trendFloorMs"
     let policyValue = property "warmupPolicy" rules
     let policy = if policyValue.ValueKind = JsonValueKind.Undefined then None else Some (int (policyValue.GetDouble()))
-    use statuses = JsonDocument.Parse(warmBlockStatus input)
+    use statuses = JsonDocument.Parse(warmBlockStatus input, JsonDocumentOptions(MaxDepth = 256))
     let usableIndices = statuses.RootElement.EnumerateArray() |> Seq.filter (fun status -> (field status "usable").GetBoolean()) |> Seq.map (fun status -> (field status "block").GetInt32()) |> Set.ofSeq
     let usable = (field input "blocks").EnumerateArray() |> Seq.filter (fun block -> Set.contains (int ((field block "block").GetDouble())) usableIndices) |> Seq.sortBy (fun block -> int ((field block "block").GetDouble())) |> Seq.toArray
     if usable.Length = 0 then "{\"iterations\":null,\"settle\":null,\"warmup\":null}\n"
@@ -680,7 +680,7 @@ let private warmSettle (input: JsonElement) =
         let candidate = match policy with Some p -> Some p | None when converged -> first | None -> None
         let intOption = function Some x -> string x | None -> "null"
         let json = "{\"iterations\":{" + String.concat "," iterations + "},\"settle\":{\"tailStart\":" + string tailStart + ",\"converged\":" + (if converged then "true" else "false") + ",\"tail\":{" + String.concat "," tails + "},\"firstSettled\":" + intOption first + ",\"gating\":" + (if Option.isNone policy then "true" else "false") + "},\"warmup\":" + intOption candidate + "}"
-        use doc = JsonDocument.Parse(json)
+        use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
         stringify doc.RootElement + "\n"
 
 // GH-164 AC-6: assemble the warm-pilot report from the independently checked parts.
@@ -698,8 +698,8 @@ let private warmReport (input: JsonElement) =
     let margin = nonnegative "attemptMargin"
     let floor = nonnegative "maxAttemptsFloor"
     let cap = nonnegative "sideCostCapMs"
-    use statusDoc = JsonDocument.Parse(warmBlockStatus input)
-    use settleDoc = JsonDocument.Parse(warmSettle input)
+    use statusDoc = JsonDocument.Parse(warmBlockStatus input, JsonDocumentOptions(MaxDepth = 256))
+    use settleDoc = JsonDocument.Parse(warmSettle input, JsonDocumentOptions(MaxDepth = 256))
     let status = statusDoc.RootElement
     let settled = settleDoc.RootElement
     let usableIndices = status.EnumerateArray() |> Seq.filter (fun x -> (field x "usable").GetBoolean()) |> Seq.map (fun x -> (field x "block").GetInt32()) |> Set.ofSeq
@@ -731,7 +731,7 @@ let private warmReport (input: JsonElement) =
                 let getPair metric = pair (numbers baseline iteration metric) (numbers candidate iteration metric)
                 let guardPairs = guardRules |> Array.map (fun guard -> getPair (name (field guard "metric")))
                 let args = "{\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"rules\":" + stringify rules + ",\"primary\":" + getPair primary + ",\"guards\":[" + String.concat "," guardPairs + "]}"
-                use doc = JsonDocument.Parse(args)
+                use doc = JsonDocument.Parse(args, JsonDocumentOptions(MaxDepth = 256))
                 (warmComparison doc.RootElement).TrimEnd())
             let side = groups |> Array.choose (fun group ->
                 let reads = usable |> Array.map (fun block -> value block group iteration "read-ms")
@@ -754,7 +754,7 @@ let private warmReport (input: JsonElement) =
             "{\"iteration\":" + string iteration + ",\"comparisons\":[" + String.concat "," comparisonText + "],\"sideCost\":{" + String.concat "," side + "}}"
         let settledSeries = if candidate.ValueKind = JsonValueKind.Null then "null" else seriesAt (candidate.GetInt32())
         let json = head + ",\"iterations\":" + stringify (field settled "iterations") + ",\"settle\":" + stringify (field settled "settle") + ",\"series\":{\"cold\":" + seriesAt 0 + ",\"warm\":" + seriesAt warmup + ",\"settled\":" + settledSeries + "},\"candidates\":" + candidates + "}"
-        use doc = JsonDocument.Parse(json)
+        use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
         stringify doc.RootElement + "\n"
 
 // GH-164 AC-6: summarize a fixed run and preserve whole-block exclusions.
@@ -849,7 +849,7 @@ let private pairedSummary (input: JsonElement) =
     let differences = accepted |> Seq.map (fun block -> if direction = "lower-is-better" then sampleValue block baseline - sampleValue block candidate else sampleValue block candidate - sampleValue block baseline) |> Seq.toArray
     if differences |> Array.exists (Double.IsFinite >> not) then invalidArg "difference" "Invalid paired difference"
     let json = "{\"planId\":" + quote planId + ",\"runId\":" + stringify runId + ",\"scope\":" + stringify scope + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string attempts + ",\"excludedBlocks\":[" + (excluded |> Seq.map string |> String.concat ",") + "],\"excludedCount\":" + string excluded.Count + ",\"exclusionReasons\":[" + String.concat "," reasons + "],\"missingnessBias\":" + quote (if excluded.Count > 0 then "possible" else "not-assessed") + ",\"groups\":{" + groupsText + "},\"difference\":" + stats differences + "}"
-    use doc = JsonDocument.Parse(json)
+    use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
     stringify doc.RootElement + "\n"
 
 let run args =
@@ -934,7 +934,7 @@ let run args =
         else
             let pairs = paths |> Array.map (fun path -> quote path + ":" + quote (digest path))
             let map = "{" + String.concat "," pairs + "}"
-            use mapDoc = JsonDocument.Parse(map)
+            use mapDoc = JsonDocument.Parse(map, JsonDocumentOptions(MaxDepth = 256))
             let bytes = Encoding.UTF8.GetBytes(stringify mapDoc.RootElement)
             Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
         0
