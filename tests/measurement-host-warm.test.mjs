@@ -50,7 +50,9 @@ test('GH-164 AC-6 compares warm status for raw JSON edge cases', () => {
   const plan={groups:['한글\n😀'],warmup:1,rules:{...gh51WarmPilotRules,primary:'값',guards:[],warmupPolicy:1},summary:{attempts:1,comparisons:[]}};
   const output={warmup:1,warmupTrace:[{'값':0}],metrics:{'값':0}};
   const base=JSON.stringify({plan,blocks:[{block:0,problems:[null,42,{x:'문자'}],outputs:{'한글\n😀':output}}]});
-  for(const raw of [base,base.replaceAll('"값":0','"값":-0'),base.replace('"값":0','"값":1e-7'),base.replace('"값":0','"값":1e400'),base.replace('"metrics":{"값":0}','"metrics":{}')]) {
+  const countCases=['null','"문자\\n"','[1,null,2]','{"key":1}'].map(value=>base.replace('"warmup":1,"warmupTrace"',`"warmup":${value},"warmupTrace"`));
+  const duplicate=base.replace('"값":0','"값":-1,"값":0');
+  for(const raw of [base,base.replaceAll('"값":0','"값":-0'),base.replace('"값":0','"값":1e-7'),base.replace('"값":0','"값":1e400'),base.replace('"metrics":{"값":0}','"metrics":{}'), ...countCases, duplicate]) {
     const expected=JSON.stringify(summarizeGh51WarmPilot(JSON.parse(raw)).blockStatus)+'\n';
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:raw,encoding:'utf8',timeout:30000});
     assert.equal(actual.status,0,actual.stderr);
