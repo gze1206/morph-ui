@@ -117,3 +117,13 @@ test('GH-164 AC-2 compares raw binary fixture bytes', async () => {
     assert.equal(run.status, 0, run.stderr);
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
+
+// GH-164 AC-3: nested JSON inputs accepted by JavaScript must not hit the default .NET depth limit.
+test('GH-164 AC-3 serializes nested JSON beyond the default depth limit', () => {
+  const input = '['.repeat(100) + '1' + ']'.repeat(100);
+  const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'stringify'], {
+    input, encoding: 'utf8', timeout: 120000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, JSON.stringify(JSON.parse(input)));
+});
