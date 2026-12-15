@@ -1196,6 +1196,20 @@ let private offlinePlan (input: JsonElement) =
 
 let run args =
     match args with
+    | [| "warm-assemble" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        let input = doc.RootElement
+        warmRules (field (field input "plan") "rules")
+        let summarizer = field input "summarizer"
+        if summarizer.ValueKind <> JsonValueKind.Object then invalidArg "summarizer" "Expected object"
+        let report = warmReport input
+        let json = "{\"summarizer\":" + stringify summarizer + "," + report.Trim().Substring(1)
+        use assembled = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth assembled.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(prettyJson assembled.RootElement + "\n")
+        0
     | [| "warm-rules" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
