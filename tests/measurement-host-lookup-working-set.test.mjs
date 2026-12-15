@@ -8,8 +8,38 @@ import {readGh51RawSamples,writeGh51RawSamples,gh51BlockOrder} from '../tools/ph
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {readFileSync} from 'node:fs';
 import {nearLimit} from './measurement-host-large-input.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
+
+// GH-194: node construction must not scan each object's complete raw subtree.
+test('GH-194 tree construction uses a token stream without subtree rescans',()=>{
+  const source=readFileSync('tools/MeasurementHost/Program.fs','utf8');
+  const build=source.split('let rec private makeNode')[1].split('type private JsonDocument')[0];
+  const linear=body=>!/(GetRawText|objectNames|Utf8JsonReader|readNames)/.test(body);
+  assert.ok(linear(build));
+  assert.ok(!linear('let names = objectNames (raw.GetRawText())'),'previous implementation violates the structural rule');
+  assert.match(source,/let private readNames[\s\S]*?Utf8JsonReader/);
+});
+
+test('GH-194 container depth boundaries include empty containers',()=>{
+  const make=(kind,count)=>{
+    let value=kind==='array'?'[]':kind==='scalar'?'0':'{}';
+    const wrappers=count-(kind==='scalar'?0:1);
+    for(let i=0;i<wrappers;i++)value=kind==='array'||(kind==='mixed'&&i%2)?`[${value}]`:`{"x":${value}}`;
+    return value;
+  };
+  for(const kind of ['object','array','mixed','scalar']) for(const count of [256,257]) {
+    const raw=make(kind,count);
+    assert.doesNotThrow(()=>JSON.parse(raw));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','stringify'],{input:raw,encoding:'utf8',timeout:10000});
+    assert.equal(actual.status,count===256?0:1,`${kind}/${count}: ${actual.stderr}`);
+    if(count===256)assert.equal(actual.stdout,JSON.stringify(JSON.parse(raw)));
+    else assert.equal(actual.stderr.trim(),'depth-limit');
+  }
+  const scalar=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','stringify'],{input:'true',encoding:'utf8',timeout:10000});
+  assert.equal(scalar.status,0,scalar.stderr);assert.equal(scalar.stdout,JSON.stringify(JSON.parse('true')));
+});
 
 // GH-194: a large nested value must not be copied for every ancestor.
 test('GH-194 near-limit deep object is processed within ten seconds',()=>{
