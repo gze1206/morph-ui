@@ -189,8 +189,13 @@ let main args =
     | [| "fixture-hash" |] ->
         use input = Console.OpenStandardInput()
         use doc = JsonDocument.Parse input
-        let props = doc.RootElement.EnumerateObject() |> Seq.toArray
-        if props.Length = 1 then Console.Write(props[0].Value.GetString() + "\n")
+        let names = objectNames (doc.RootElement.GetRawText())
+        let values = doc.RootElement.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
+        let entries = Array.zip names values
+        let uniqueNames = names |> Array.distinct
+        if uniqueNames.Length = 1 then
+            let last = entries |> Array.findBack (fun (name, _) -> name = uniqueNames[0]) |> snd
+            Console.Write(last.GetString() + "\n")
         else
             let bytes = Encoding.UTF8.GetBytes(stringify doc.RootElement)
             Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
