@@ -177,3 +177,11 @@ test('GH-164 AC-2 reports missing reference and fixture directories', async () =
     assert.match(missing.stderr, /Fixture directory not found/);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
+
+// GH-164 AC-4: a digest must have exactly 64 hexadecimal characters with no trailing newline.
+test('GH-164 AC-4 rejects a digest with a trailing newline', () => {
+  const input = JSON.stringify({paths: ['x'], files: {x: 'a'.repeat(64) + '\n'}});
+  const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'fixture-hash'], {input, encoding: 'utf8', timeout: 120000});
+  assert.equal(run.status, 1);
+  assert.equal(run.stderr.trim(), 'invalid-input');
+});

@@ -11,3 +11,11 @@ test('GH-164 AC-1 lists tracked candidates and identifies page artifacts', () =>
   for (const path of paths) assert.ok(text.includes('`' + path + '` |'), path);
   assert.match(text, /`runtimes\/threejs\/benchmark-manual-hud\.js` \| 페이지 코드\(테스트에서도 호출\), artifact 유지/);
 });
+
+// GH-164 AC-1: each inventory row has all five columns, including imports and consumers.
+test('GH-164 AC-1 inventory rows retain all five columns', () => {
+  const text = readFileSync('docs/gh-164-measurement-inventory.md', 'utf8');
+  const rows = text.split(/\r?\n/).filter(line => line.startsWith('| `'));
+  assert.ok(rows.length >= 80);
+  for (const row of rows) assert.equal(row.split('|').length, 7, row.slice(0, 120));
+});
