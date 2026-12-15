@@ -738,9 +738,16 @@ let private warmReport (input: JsonElement) =
                 let finite (x: JsonElement) = x.ValueKind = JsonValueKind.Number && Double.IsFinite(x.GetDouble())
                 if not (reads |> Array.exists finite) then None
                 else
+                    // JavaScript adds null and booleans numerically; strings and objects produce non-numeric results.
+                    let numeric (x: JsonElement) =
+                        match x.ValueKind with
+                        | JsonValueKind.Number -> x.GetDouble()
+                        | JsonValueKind.Null | JsonValueKind.False -> 0.
+                        | JsonValueKind.True -> 1.
+                        | _ -> Double.NaN
                     let sums = usable |> Array.mapi (fun i block ->
                         let parsed = value block group iteration "parse-ms"
-                        if finite reads[i] && finite parsed then reads[i].GetDouble() + parsed.GetDouble() else Double.NaN) |> Array.filter Double.IsFinite
+                        numeric reads[i] + numeric parsed) |> Array.filter Double.IsFinite
                     let p50 = percentile 0.5 sums
                     let within = sums.Length > 0 && (Array.sort sums)[int (Math.Ceiling(0.5 * float sums.Length)) - 1] <= cap
                     Some (quote group + ":{\"n\":" + string sums.Length + ",\"p50\":" + p50 + ",\"p95\":" + percentile 0.95 sums + ",\"cap\":" + number cap + ",\"withinCap\":" + (if within then "true" else "false") + "}"))
