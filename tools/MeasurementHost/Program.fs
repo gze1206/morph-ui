@@ -1005,6 +1005,20 @@ let private formalReport (input: JsonElement) =
         let evidence = field item "evidence"
         let samples = field item "samples"
         if validity.ValueKind <> JsonValueKind.Array || evidence.ValueKind <> JsonValueKind.Array || validity.GetArrayLength() <> evidence.GetArrayLength() then invalidArg "evidence" "Invalid evidence"
+        if samples.ValueKind <> JsonValueKind.Array then invalidArg "samples" "Expected samples"
+        let metrics = (field plan "metrics").EnumerateArray() |> Seq.map (text "name") |> Seq.toArray
+        if groups.Length = 0 || metrics.Length = 0 then invalidArg "samples" "Empty schema"
+        let perBlock = groups.Length * metrics.Length
+        if samples.GetArrayLength() <> validity.GetArrayLength() * perBlock then invalidArg "samples" "Invalid sample count"
+        for i in 0 .. samples.GetArrayLength() - 1 do
+            let sample = samples[i]
+            let block = i / perBlock
+            let position = (i % perBlock) / metrics.Length
+            let order = field sample "order"
+            if (field sample "block").GetDouble() <> float block || (field sample "position").GetDouble() <> float position ||
+               order.ValueKind <> JsonValueKind.Array || order.GetArrayLength() <> groups.Length ||
+               text "group" sample <> jsText order[position] || text "metric" sample <> metrics[i % metrics.Length] then
+                invalidArg "samples" "Unexpected sample order"
         let request = "{\"header\":" + stringify header + ",\"plan\":" + stringify plan + ",\"series\":" + stringify series + ",\"validity\":" + stringify validity + ",\"samples\":" + stringify samples + "}"
         use doc = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 8192))
         use calculated = JsonDocument.Parse(formalSeries doc.RootElement, JsonDocumentOptions(MaxDepth = 8192))

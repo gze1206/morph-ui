@@ -64,7 +64,13 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
     }
     for(const [name,bytes] of [['cold-0',second],['cold-1',first]]) {
       const path=join(runDir,`${name}.jsonl`),saved=await readFile(path);await writeFile(path,bytes);
-      await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}));await writeFile(path,saved);
+      await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}));
+      const altered=structuredClone(input),samples=altered.seriesData[0].samples;
+      const sourceBlock=name==='cold-0'?1:0,targetBlock=name==='cold-0'?0:1;
+      const replacement=samples.filter(row=>row.block===sourceBlock);
+      altered.seriesData[0].samples=samples.flatMap(row=>row.block===targetBlock?[]:[row]).concat(replacement);
+      const rejected=runFormal(altered);assert.equal(rejected.status,1);assert.equal(rejected.stderr.trim(),'invalid-input');
+      await writeFile(path,saved);
     }
     const evidence0=await readFile(join(runDir,'cold-0.jsonl.processes.json'));
     const evidence1=await readFile(join(runDir,'cold-1.jsonl.processes.json'));
