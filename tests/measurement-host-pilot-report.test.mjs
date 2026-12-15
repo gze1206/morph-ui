@@ -58,6 +58,13 @@ test('GH-164 AC-6 compares pilot reports with actual JS', async () => {
         assert.equal(invalid.stderr.trim(),'invalid-input');
       }
       if(dir===original) {
+        const swapped=structuredClone(input);
+        [swapped.blocks[0],swapped.blocks[1]]=[swapped.blocks[1],swapped.blocks[0]];
+        const invalid=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-report'],{input:JSON.stringify(swapped),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
+        assert.equal(invalid.status,1);
+        assert.equal(invalid.stderr.trim(),'invalid-input');
+      }
+      if(dir===original) {
         const altered=structuredClone(input);
         altered.blocks[0].evidence.isolationAfter='changed';
         altered.blocks[0].samples[0].value=true;
