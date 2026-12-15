@@ -13,7 +13,7 @@ games/assets/fonts/Galmuri11-Bold.ttf linguist-vendored
 # 생성물: 에셋 카탈로그(tools/assets/generate.cjs가 만든다)
 demo/GameAssets.fs linguist-generated
 games/assets/manifest.json linguist-generated
-# 생성물: 캐릭터 아틀라스 메타데이터(Gen Forge 아틀라스 내보내기)
+# 생성물: 캐릭터 아틀라스 메타데이터(Gen Forge가 내보낸다)
 games/assets/*-atlas/*.json linguist-generated
 # 생성물: 글꼴 아틀라스와 견본(games/assets/fonts/generate.py가 만든다)
 games/assets/fonts/galmuri11-bold-*.json linguist-generated
