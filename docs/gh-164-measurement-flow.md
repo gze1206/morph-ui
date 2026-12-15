@@ -4,86 +4,86 @@
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
-| `runtimes/threejs/benchmark-browser.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.mjs` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/benchmark-browser.mjs` | Node 호스트 | 래퍼 측정 JSON 파일 | tools/run-phase2-benchmark.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `runtimes/threejs/benchmark-manual-hud.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/README.md`, `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-hud-group.js`, `runtimes/threejs/gh51-runner-support.test.mjs`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/benchmark-manual-inventory.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/README.md`, `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-inventory-group.js`, `runtimes/threejs/gh51-runner-support.test.mjs` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/benchmark-manual.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.js`, `runtimes/threejs/benchmark-browser.mjs`, `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-wrapper-group.js`, `runtimes/threejs/gh51-wrapper-logical.test.js`, `tests/phase2-benchmark.test.mjs` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-asset-scope.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-asset-scope.test.js`, `runtimes/threejs/gh51-threejs.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-asset-scope.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `runtimes/threejs/gh51-asset-tracker.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-asset-tracker.test.js`, `runtimes/threejs/gh51-threejs.js`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-asset-tracker.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `runtimes/threejs/gh51-browser-runner.mjs` | Node 호스트와 브라우저 | 군 측정 JSON 및 출처 해시 | tools/gh51-pilot.mjs; tools/gh51-formal.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-collector.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-collector.test.js`, `runtimes/threejs/gh51-threejs.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-collector.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `runtimes/threejs/gh51-group-checks.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-hud-compare.js`, `runtimes/threejs/gh51-wrapper-compare.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-hud-compare.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-hud-compare.test.js`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-hud-compare.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `runtimes/threejs/gh51-hud-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-inventory-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-runner-support.mjs` | Node 호스트 | 내보낸 함수 결과 또는 CLI 출력 | `docs/decisions/0006-measurement-host-compatibility.md`, `docs/spec/GH-164-measurement-host-migration.md`, `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-runner-support.test.mjs` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-runner-support.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `runtimes/threejs/gh51-threejs.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-wrapper-compare.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-wrapper-compare.test.js`, `runtimes/threejs/gh51-wrapper-logical.test.js`, `runtimes/threejs/renderer.browser-test.js`, `tools/gh51-formal.mjs` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-wrapper-compare.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `runtimes/threejs/gh51-wrapper-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/renderer.browser-test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-wrapper-logical.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`, `runtimes/threejs/gh51-wrapper-compare.js`, `runtimes/threejs/gh51-wrapper-group.js`, `runtimes/threejs/gh51-wrapper-logical.test.js` | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `runtimes/threejs/gh51-wrapper-logical.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/binding-index-comparison.mjs` | Node 테스트 보조 | 인덱스 비교 결과 | tests/Morph.Core.Tests/Tests.fs | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/fixtures/gh51-job/child.mjs` | 자식 Node 프로세스 | 테스트 프로세스·출력 | tests/gh-51-job-runner.test.mjs | 유지: 프로세스 격리 테스트 fixture |
-| `tests/gh-28-benchmark.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-28-public-build.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-artifact-sizes.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-block-schedule.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-candidate-decision.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-clean-source.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-compiler-probe.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-environment.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-formal-summary.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-formal.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-input-hashes.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-job-build.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-job-runner.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-paired-summary.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-pilot-block.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tests/gh-51-job-build.test.mjs`, `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-pilot-fixed.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-pilot-plan.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-probe-runner.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-raw-samples.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-read-raw.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-registration-auth.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-registration.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-run-summary.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-side-cost-decision.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-threshold-plan.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-warm-pilot.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh-51-wrapper-record.mjs` | Node 테스트 보조 | 고정 wrapper 기록 객체 | tests/gh-51-formal.test.mjs; tests/gh-51-formal-summary.test.mjs | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh30-capture.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `docs/evidence/gh-30/README.md` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/gh30-common-parse.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | 직접 실행하는 Node 테스트 호출자 | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tests/phase2-benchmark.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 후속 테스트 이식 후보: 현재 회귀 검증에 사용 |
-| `tools/check-gh51-public.mjs` | Node CLI | 공개 경로 검사 결과 | CLI 호출자 | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh-28-binding-benchmark.mjs` | Node CLI | 바인딩 표본 JSON | tests/gh-28-benchmark.test.mjs; docs/benchmarks/gh-28/ | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh-29-sharing-benchmark.mjs` | Node CLI | 공유 표본 JSON | docs/benchmarks/gh-29/ | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-formal-summary.mjs` | Node 호스트 라이브러리 | 정식 요약과 결정 객체 | tools/summarize-gh51-formal.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-formal.mjs` | Node 호스트 라이브러리 | 정식 실행 기록; 블록 JSONL 및 증거 | tools/gh51-formal-summary.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/gh51-job-build.mjs` | Node 호스트 라이브러리 | Job 보조기 빌드 산출물 | tests/gh-51-job-build.test.mjs; Job 실행 테스트 | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-job-process.mjs` | Node 호스트 라이브러리 | Job 격리 출력과 종료 증거 | tools/gh51-pilot-process.mjs; tools/gh51-formal.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-pilot-plan.mjs` | Node 호스트 라이브러리 | 예비 계획 JSON 바이트 | tools/make-gh51-pilot-plan.mjs; tools/gh51-pilot.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/gh51-pilot-process.mjs` | Node 호스트 라이브러리 | 프로세스 출력과 종료 증거 | tools/gh51-pilot.mjs; tools/gh51-formal.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-pilot.mjs` | Node 호스트 라이브러리 | 블록 JSONL 및 프로세스 증거 | tools/gh51-summary.mjs; tools/gh51-formal.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/gh51-public.mjs` | Node 호스트 라이브러리 | 공개 경로 검사 결과 | 계획·실행·요약 CLI | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-registration.mjs` | Node 호스트 라이브러리 | 등록 인증 증거 | tools/gh51-pilot.mjs; tools/gh51-formal.mjs; 요약기 | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-summary.mjs` | Node 호스트 라이브러리 | 실행 요약 객체 | tools/summarize-gh51-run.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/gh51-warm-pilot.mjs` | Node 호스트 라이브러리 | 웜 예비 요약과 판정 후보 | tools/summarize-gh51-warm-pilot.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/make-gh51-pilot-plan.mjs` | Node CLI | 예비 계획 JSON 파일 | tools/run-gh51-pilot.mjs; tools/summarize-gh51-run.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/measure-gh51-timer-step.mjs` | Node 호스트와 브라우저 | 타이머 관측 JSON 표준 출력 | CLI 호출자; docs/benchmarks/gh-51/ | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/phase2-benchmark.mjs` | Node 호스트 라이브러리 | 검증 결과; raw JSONL; 통계 | tools/gh51-pilot.mjs; tools/gh51-summary.mjs; tools/gh51-formal-summary.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/run-gh51-formal.mjs` | Node CLI | 정식 실행 디렉터리 | tools/gh51-formal-summary.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/run-gh51-pilot.mjs` | Node CLI | 예비 실행 JSONL과 증거 | tools/gh51-summary.mjs | 유지: 페이지·기존 계열 또는 artifact 계약 |
-| `tools/run-phase2-benchmark.mjs` | Node CLI | 측정 결과 JSON | docs/benchmarks/gh-27/; tools/phase2-benchmark.mjs | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/summarize-gh51-formal.mjs` | Node CLI | 정식 요약 JSON 표준 출력 | 보고서 작성자; docs/benchmarks/gh-51/ | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/summarize-gh51-run.mjs` | Node CLI | 요약 JSON 표준 출력 | 보고서 작성자; docs/benchmarks/gh-51/ | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
-| `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | 보고서 작성자; docs/benchmarks/gh-51/ | 후속 호스트 이식 후보: 동등성 검증 전 유지 |
+| `runtimes/threejs/benchmark-browser.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.mjs` | 유지: 브라우저 계측 코드 |
+| `runtimes/threejs/benchmark-browser.mjs` | Node 호스트 | 래퍼 측정 JSON 파일 | `tools/run-phase2-benchmark.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `runtimes/threejs/benchmark-manual-hud.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/README.md`; `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-group.js`; `runtimes/threejs/gh51-runner-support.test.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/benchmark-manual-inventory.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/README.md`; `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-inventory-group.js`; `runtimes/threejs/gh51-runner-support.test.mjs` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/benchmark-manual.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.js`; `runtimes/threejs/benchmark-browser.mjs`; `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-wrapper-group.js`; `runtimes/threejs/gh51-wrapper-logical.test.js`; `tests/phase2-benchmark.test.mjs` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-asset-scope.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-asset-scope.test.js`; `runtimes/threejs/gh51-threejs.js` | 유지: 브라우저 계측 코드 |
+| `runtimes/threejs/gh51-asset-scope.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `runtimes/threejs/gh51-asset-tracker.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-asset-tracker.test.js`; `runtimes/threejs/gh51-threejs.js`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드 |
+| `runtimes/threejs/gh51-asset-tracker.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `runtimes/threejs/gh51-browser-runner.mjs` | Node 호스트와 브라우저 | 군 측정 JSON 및 출처 해시 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs` | 유지: 호스트와 페이지 계측 혼합 파일; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-collector.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-collector.test.js`; `runtimes/threejs/gh51-threejs.js` | 유지: 브라우저 계측 코드 |
+| `runtimes/threejs/gh51-collector.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `runtimes/threejs/gh51-group-checks.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-compare.js`; `runtimes/threejs/gh51-wrapper-compare.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-hud-compare.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-compare.test.js`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-hud-compare.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `runtimes/threejs/gh51-hud-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-inventory-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-runner-support.mjs` | Node 호스트 | 내보낸 함수 결과 또는 CLI 출력 | `docs/decisions/0006-measurement-host-compatibility.md`; `docs/spec/GH-164-measurement-host-migration.md`; `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-runner-support.test.mjs` | 유지: AC-11 artifactPaths; AC-11 runner import |
+| `runtimes/threejs/gh51-runner-support.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `runtimes/threejs/gh51-threejs.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드 |
+| `runtimes/threejs/gh51-wrapper-compare.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-wrapper-compare.test.js`; `runtimes/threejs/gh51-wrapper-logical.test.js`; `runtimes/threejs/renderer.browser-test.js`; `tools/gh51-formal.mjs` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-wrapper-compare.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `runtimes/threejs/gh51-wrapper-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-wrapper-logical.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-wrapper-compare.js`; `runtimes/threejs/gh51-wrapper-group.js`; `runtimes/threejs/gh51-wrapper-logical.test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-wrapper-logical.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/binding-index-comparison.mjs` | Node 테스트 보조 | 인덱스 비교 결과 | `tests/Morph.Core.Tests/Tests.fs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/fixtures/gh51-job/child.mjs` | 자식 Node 프로세스 | 테스트 프로세스·출력 | `tests/gh-51-job-runner.test.mjs` | 유지: Job 프로세스 검증 fixture |
+| `tests/gh-28-benchmark.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-28-public-build.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-artifact-sizes.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-block-schedule.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-candidate-decision.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-clean-source.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-compiler-probe.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-environment.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-formal-summary.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-formal.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-input-hashes.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-job-build.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-job-runner.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-paired-summary.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-pilot-block.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tests/gh-51-job-build.test.mjs`; `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-pilot-fixed.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-pilot-plan.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-probe-runner.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-raw-samples.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-read-raw.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-registration-auth.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-registration.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-run-summary.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-side-cost-decision.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-threshold-plan.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-warm-pilot.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh-51-wrapper-record.mjs` | Node 테스트 보조 | 고정 wrapper 기록 객체 | `tests/gh-51-formal.test.mjs`; `tests/gh-51-formal-summary.test.mjs`; `runtimes/threejs/gh51-wrapper-compare.test.js`; `runtimes/threejs/gh51-wrapper-logical.test.js` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh30-capture.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `docs/evidence/gh-30/README.md` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/gh30-common-parse.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | 저장소 밖 직접 실행(미열거) | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tests/phase2-benchmark.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
+| `tools/check-gh51-public.mjs` | Node CLI | 공개 경로 검사 결과 | 저장소 밖 CLI 호출자(미열거) | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh-28-binding-benchmark.mjs` | Node CLI | 바인딩 표본 JSON | `tests/gh-28-benchmark.test.mjs`; `docs/benchmarks/gh-28/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh-29-sharing-benchmark.mjs` | Node CLI | 공유 표본 JSON | `docs/benchmarks/gh-29/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-formal-summary.mjs` | Node 호스트 라이브러리 | 정식 요약과 결정 객체 | `tools/summarize-gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-formal.mjs` | Node 호스트 라이브러리 | 정식 실행 기록; 블록 JSONL 및 증거 | `tools/gh51-formal-summary.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-formal.test.mjs`; `tools/run-gh51-formal.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-job-build.mjs` | Node 호스트 라이브러리 | Job 보조기 빌드 산출물 | `tests/gh-51-job-build.test.mjs`; Job 실행 테스트; `tests/gh-51-formal.test.mjs`; `tests/gh-51-job-runner.test.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-51-pilot-fixed.test.mjs`; `tests/gh-51-warm-pilot.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-job-process.mjs` | Node 호스트 라이브러리 | Job 격리 출력과 종료 증거 | `tools/gh51-pilot-process.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-job-runner.test.mjs`; `tests/gh-51-pilot-block.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-pilot-plan.mjs` | Node 호스트 라이브러리 | 예비 계획 JSON 바이트 | `tools/make-gh51-pilot-plan.mjs`; `tools/gh51-pilot.mjs`; `tests/gh-51-pilot-plan.test.mjs`; `tests/gh-51-warm-pilot.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-pilot-process.mjs` | Node 호스트 라이브러리 | 프로세스 출력과 종료 증거 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-pilot-block.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-pilot.mjs` | Node 호스트 라이브러리 | 블록 JSONL 및 프로세스 증거 | `tools/gh51-summary.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-51-pilot-fixed.test.mjs`; `tests/gh-51-pilot-plan.test.mjs`; `tests/gh-51-warm-pilot.test.mjs`; `tools/gh51-pilot-plan.mjs`; `tools/run-gh51-pilot.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-public.mjs` | Node 호스트 라이브러리 | 공개 경로 검사 결과 | `tools/check-gh51-public.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs`; `tools/gh51-pilot.mjs`; `tools/gh51-warm-pilot.mjs`; `tools/run-gh51-formal.mjs`; `tools/run-gh51-pilot.mjs`; `tools/summarize-gh51-formal.mjs`; `tools/summarize-gh51-run.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-registration.mjs` | Node 호스트 라이브러리 | 등록 인증 증거 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-51-registration-auth.test.mjs`; `tools/gh51-formal-summary.mjs`; `tools/run-gh51-formal.mjs`; `tools/run-gh51-pilot.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-summary.mjs` | Node 호스트 라이브러리 | 실행 요약 객체 | `tools/summarize-gh51-run.mjs`; `tools/gh51-warm-pilot.mjs`; `tests/gh-51-run-summary.test.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-warm-pilot.mjs` | Node 호스트 라이브러리 | 웜 예비 요약과 판정 후보 | `tools/summarize-gh51-warm-pilot.mjs`; `tests/gh-51-warm-pilot.test.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/make-gh51-pilot-plan.mjs` | Node CLI | 예비 계획 JSON 파일 | `tools/run-gh51-pilot.mjs`; `tools/summarize-gh51-run.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/measure-gh51-timer-step.mjs` | Node 호스트와 브라우저 | 타이머 관측 JSON 표준 출력 | 저장소 밖 CLI 호출자(미열거); `docs/benchmarks/gh-51/` | 유지: 호스트와 페이지 계측 혼합 파일 |
+| `tools/phase2-benchmark.mjs` | Node 호스트 라이브러리 | 검증 결과; raw JSONL; 통계 | `tools/gh51-pilot.mjs`; `tools/gh51-summary.mjs`; `tools/gh51-formal-summary.mjs`; `runtimes/threejs/gh51-browser-runner.mjs`; `tests/gh-51-artifact-sizes.test.mjs`; `tests/gh-51-block-schedule.test.mjs`; `tests/gh-51-candidate-decision.test.mjs`; `tests/gh-51-clean-source.test.mjs`; `tests/gh-51-environment.test.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-formal.test.mjs`; `tests/gh-51-input-hashes.test.mjs`; `tests/gh-51-paired-summary.test.mjs`; `tests/gh-51-probe-runner.test.mjs`; `tests/gh-51-raw-samples.test.mjs`; `tests/gh-51-read-raw.test.mjs`; `tests/gh-51-registration.test.mjs`; `tests/gh-51-run-summary.test.mjs`; `tests/gh-51-side-cost-decision.test.mjs`; `tests/gh-51-threshold-plan.test.mjs`; `tests/measurement-host-jsonl.test.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs`; `tools/gh51-pilot-process.mjs`; `tools/gh51-registration.mjs`; `tools/gh51-warm-pilot.mjs`; `tools/measurement-host-reference.mjs`; `tools/run-phase2-benchmark.mjs` | 유지: AC-11 artifactPaths; AC-11 runner import |
+| `tools/run-gh51-formal.mjs` | Node CLI | 정식 실행 디렉터리 | `tools/gh51-formal-summary.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/run-gh51-pilot.mjs` | Node CLI | 예비 실행 JSONL과 증거 | `tools/gh51-summary.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/run-phase2-benchmark.mjs` | Node CLI | 측정 결과 JSON | `docs/benchmarks/gh-27/`; `tools/phase2-benchmark.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/summarize-gh51-formal.mjs` | Node CLI | 정식 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/summarize-gh51-run.mjs` | Node CLI | 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 
 ## 동적 호출과 입력 경계
 
@@ -94,6 +94,6 @@
 - `tools/gh51-job-process.mjs`는 `dotnet`으로 저장소의 `tools/gh51-job-runner` 보조기를 실행한다. `tools/gh51-job-build.mjs`가 보조기를 빌드한다. 기존 C# 보조기는 유지한다.
 - `tools/run-phase2-benchmark.mjs`는 명령 인자와 실행 설정으로 엔진 프로세스를 실행한다. `tests/gh30-capture.test.mjs`와 `tests/gh30-common-parse.test.mjs`는 `GODOT_BIN`이 가리키는 Godot를 실행한다. 외부 바이너리는 호출 환경에 따라 달라진다.
 - `tools/gh51-registration.mjs`는 `gh api`로 공개 저장소의 계획 blob과 댓글을 읽는다. 테스트는 API 응답을 주입한다. `tools/gh51-warm-pilot.mjs`는 계획 커밋의 요약 코드와 파일 해시를 확인한다.
-- `tools/gh51-pilot.mjs`와 `tools/gh51-formal.mjs`가 쓰는 블록 JSONL은 `tools/phase2-benchmark.mjs`의 raw reader를 거쳐 `tools/gh51-summary.mjs`와 `tools/gh51-formal-summary.mjs`가 소비한다. `tools/summarize-gh51-run.mjs`, `tools/summarize-gh51-formal.mjs`, `tools/summarize-gh51-warm-pilot.mjs`는 그 결과를 출력한다. `docs/benchmarks/gh-51/`의 기존 계획과 결과는 호환성 검증 입력이다.
+- `tools/gh51-pilot.mjs`와 `tools/gh51-formal.mjs`가 쓰는 블록 JSONL은 `tools/phase2-benchmark.mjs`의 raw reader를 거쳐 `tools/gh51-summary.mjs`와 `tools/gh51-formal-summary.mjs`가 소비한다. `tools/gh51-warm-pilot.mjs`도 `gh51-summary.mjs`의 블록 증거 reader를 거쳐 JSONL을 소비한다. `tools/summarize-gh51-run.mjs`, `tools/summarize-gh51-formal.mjs`, `tools/summarize-gh51-warm-pilot.mjs`는 그 결과를 출력한다. `docs/benchmarks/gh-51/`의 기존 계획과 결과는 호환성 검증 입력이다.
 
 후속 PR은 파일의 새 호출 경로나 출력 소비자가 생기면 이 목록을 갱신한다. 외부에서 임의로 호출한 CLI나 사용자가 작성한 계획은 저장소 조사만으로 열거할 수 없다. 따라서 JS 삭제 PR은 대상 파일의 실제 소비자와 고정 입력 동등성을 다시 확인한다.
