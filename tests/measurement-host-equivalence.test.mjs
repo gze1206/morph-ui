@@ -92,3 +92,13 @@ test('GH-164 AC-2 comparison reports errors that differ', async () => {
     assert.match(run.stderr, /invalid\.json.*reference.*candidate/s);
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
+
+// GH-164 AC-4: duplicate JSON property names have one final entry under JSON.parse semantics.
+test('GH-164 AC-4 hashes a duplicate fixture path as one entry', () => {
+  const input = '{"fixture":"' + 'a'.repeat(64) + '","fixture":"' + 'b'.repeat(64) + '"}';
+  const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'fixture-hash'], {
+    input, encoding: 'utf8', timeout: 120000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), 'b'.repeat(64));
+});
