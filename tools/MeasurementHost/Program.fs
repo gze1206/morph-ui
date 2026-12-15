@@ -1416,32 +1416,106 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
     if not (Double.IsFinite n) || abs n > 9007199254740991. || Math.Truncate n <> n then invalidArg "blockIndex" "Invalid integer"
     stringifyTree root + "\n"
 
+let private decodeCollector (record: JsonElement) (target: JsonElement) =
+    let text name item =
+        let value = field item name
+        if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        jsText value
+    let encoded = text "stdoutBase64" record
+    if not (System.Text.RegularExpressions.Regex.IsMatch(encoded, "\\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\z")) then invalidArg "stdoutBase64" "Noncanonical base64"
+    let bytes = Convert.FromBase64String(encoded)
+    let content = Encoding.UTF8.GetString(bytes)
+    if content.Length > 0 && content[0] = '\uFEFF' then invalidArg "stdoutBase64" "BOM"
+    let parsed =
+        try JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
+        with :? JsonException -> invalidArg "stdoutBase64" "Invalid JSON"
+    use output = parsed
+    checkDepth output.RootElement
+    let data = output.RootElement
+    if data.ValueKind <> JsonValueKind.Object || text "group" data <> text "group" record ||
+       text "engine" data <> text "engine" target || text "workload" data <> text "workload" target ||
+       text "stage" data <> text "stage" target || (field data "metrics").ValueKind <> JsonValueKind.Object then invalidArg "stdoutBase64" "Invalid collector target"
+    stringifyTree data
+
+// GH-190: recompute validity and reasons from the three process records.
+let private formalAttemptValidity (input: JsonElement) =
+    let plan, series, attempt = field input "plan", field input "series", field input "attempt"
+    let records, isolation = field input "processRecords", field input "isolation"
+    let target, fixedPlan = field plan "target", field plan "fixed"
+    let groupsValue, metricsValue = field plan "groups", field plan "metrics"
+    if fixedPlan.ValueKind <> JsonValueKind.Object || isolation.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected fixed plan and isolation objects"
+    if not (safeInteger attempt) || attempt.GetDouble() < 0. then invalidArg "attempt" "Expected nonnegative safe integer"
+    if groupsValue.ValueKind <> JsonValueKind.Array || groupsValue.GetArrayLength() <> 3 || metricsValue.ValueKind <> JsonValueKind.Array || metricsValue.GetArrayLength() = 0 then invalidArg "plan" "Invalid groups or metrics"
+    let text name item = let v = field item name in if v.ValueKind <> JsonValueKind.String then invalidArg name "Expected string" else jsText v
+    let groups = groupsValue.EnumerateArray() |> Seq.map (fun value -> if value.ValueKind <> JsonValueKind.String || not (nonempty value) then invalidArg "groups" "Expected nonempty strings" else jsText value) |> Seq.toArray
+    if (groups |> Array.sort) <> ([| "pass-off"; "pass-on"; "manual-optimized" |] |> Array.sort) || records.ValueKind <> JsonValueKind.Array || records.GetArrayLength() <> 3 then invalidArg "processRecords" "Expected three formal groups and ordered records"
+    let permutations = [| [|0;1;2|]; [|0;2;1|]; [|1;0;2|]; [|1;2;0|]; [|2;0;1|]; [|2;1;0|] |]
+    let order = permutations[int (attempt.GetDouble() % 6.)] |> Array.map (fun i -> groups[i])
+    let metrics = metricsValue.EnumerateArray() |> Seq.map (text "name" >> quote) |> String.concat ","
+    let warmup = stringifyTree (field series "warmup")
+    let reasons, outputs = ResizeArray<string>(), ResizeArray<string>()
+    let mutable cleanup = false
+    for index in 0 .. 2 do
+        let record = records[index]
+        let group = text "group" record
+        if group <> order[index] then invalidArg "processRecords" "Unexpected group order"
+        let stateInput = "{\"record\":" + stringifyTree record + ",\"isolation\":" + stringifyTree isolation + "}"
+        use stateDoc = JsonDocument.Parse(stateInput, JsonDocumentOptions(MaxDepth = 8192))
+        use state = JsonDocument.Parse(formalProcessState stateDoc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+        if (field state.RootElement "cleanupUnconfirmed").ValueKind = JsonValueKind.True then cleanup <- true
+        let reason = field state.RootElement "reason"
+        if reason.ValueKind <> JsonValueKind.Null then
+            reasons.Add(group + ": " + jsText reason)
+            outputs.Add("null")
+        else
+            let decoded = decodeCollector record target
+            outputs.Add(decoded)
+            let collectorInput = "{\"fixed\":" + stringifyTree fixedPlan + ",\"data\":" + decoded + ",\"warmup\":" + warmup + ",\"metrics\":[" + metrics + "]}"
+            use collectorDoc = JsonDocument.Parse(collectorInput, JsonDocumentOptions(MaxDepth = 8192))
+            use collector = JsonDocument.Parse(collectorReasons collectorDoc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+            for reason in collector.RootElement.EnumerateArray() do reasons.Add(group + ": " + jsText reason)
+    use frameDoc = JsonDocument.Parse("{\"outputs\":[" + String.concat "," outputs + "]}", JsonDocumentOptions(MaxDepth = 8192))
+    if formalFrameMismatch frameDoc.RootElement then reasons.Add("frame differs between groups")
+    // Non-wrapper readiness sorts the distinct unverified values. JS may throw while converting an object to a string.
+    if text "workload" target <> "wrappers" then
+        let primitiveKeys = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+        let composite = ResizeArray<JsonElement>()
+        let addPrimitive key = primitiveKeys.Add(key) |> ignore
+        for output in (field frameDoc.RootElement "outputs").EnumerateArray() do
+            let unverified = property "unverified" output
+            if unverified.ValueKind <> JsonValueKind.Array then addPrimitive ("string:" + "unspecified")
+            else
+                for value in unverified.EnumerateArray() do
+                    match value.ValueKind with
+                    | JsonValueKind.Object | JsonValueKind.Array -> composite.Add(value)
+                    | JsonValueKind.String -> addPrimitive ("string:" + jsText value)
+                    | JsonValueKind.Number ->
+                        let number = value.GetDouble()
+                        addPrimitive ("number:" + (if number = 0. then "0" else string (BitConverter.DoubleToInt64Bits(number))))
+                    | _ -> addPrimitive (string value.ValueKind)
+        if primitiveKeys.Count + composite.Count > 1 then
+            for value in composite do jsString value |> ignore
+    let optional name = let v = property name input in if v.ValueKind = JsonValueKind.Undefined then "" else "," + quote name + ":" + stringifyTree v
+    let envInput = "{\"fixed\":" + stringifyTree fixedPlan + ",\"cleanupUnconfirmed\":" + (if cleanup then "true" else "false") + optional "isolationAfter" + optional "fixedAfter" + "}"
+    use envDoc = JsonDocument.Parse(envInput, JsonDocumentOptions(MaxDepth = 8192))
+    use env = JsonDocument.Parse(formalEnvironmentState envDoc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+    for reason in (field env.RootElement "invalidReasons").EnumerateArray() do reasons.Add(jsText reason)
+    "{\"blockValid\":" + (if reasons.Count = 0 then "true" else "false") + ",\"invalidReasons\":[" + (reasons |> Seq.map quote |> String.concat ",") + "],\"stop\":" + stringifyTree (field env.RootElement "stop") + "}"
+
 let run args =
     match args with
+    | [| "formal-attempt-validity" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalAttemptValidity doc.RootElement + "\n")
+        0
     | [| "formal-collector-decode" |] ->
         use input = readJsonInput()
         checkDepth input.RootElement
         let record, target = field input.RootElement "record", field input.RootElement "target"
-        let text name item =
-            let value = field item name
-            if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
-            jsText value
-        let encoded = text "stdoutBase64" record
-        if not (System.Text.RegularExpressions.Regex.IsMatch(encoded, "\\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\z")) then invalidArg "stdoutBase64" "Noncanonical base64"
-        let bytes = Convert.FromBase64String(encoded)
-        let content = Encoding.UTF8.GetString(bytes)
-        if content.Length > 0 && content[0] = '\uFEFF' then invalidArg "stdoutBase64" "BOM"
-        let parsed =
-            try JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
-            with :? JsonException -> invalidArg "stdoutBase64" "Invalid JSON"
-        use output = parsed
-        checkDepth output.RootElement
-        let data = output.RootElement
-        if data.ValueKind <> JsonValueKind.Object || text "group" data <> text "group" record ||
-           text "engine" data <> text "engine" target || text "workload" data <> text "workload" target ||
-           text "stage" data <> text "stage" target || (field data "metrics").ValueKind <> JsonValueKind.Object then invalidArg "stdoutBase64" "Invalid collector target"
         Console.OutputEncoding <- UTF8Encoding(false)
-        Console.Write(stringifyTree data + "\n")
+        Console.Write(decodeCollector record target + "\n")
         0
     | [| "formal-frame-mismatch" |] ->
         use doc = readJsonInput()
