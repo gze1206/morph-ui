@@ -24,6 +24,25 @@ test('GH-190 process state and cleanup cross product matches JS',()=>{
   }
 });
 
+test('GH-190 process state follows JS object primitive conversion',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  for(const field of ['toString','valueOf','Symbol.toPrimitive']) for(const value of [1,'x',{},null]) for(const nested of [false,true]) for(const context of ['status','errorCode']) {
+    const records=structuredClone(evidence.processRecords),record=records[0],item={[field]:value},object=nested?[['prefix',item]]:item;
+    if(context==='status')record.status=object;else {record.status='not-run';record.errorCode=object;}
+    let expected=null,failed=false;
+    try {
+      const js=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+      const prefix=record.group+': ',reason=js.invalidReasons.find(x=>x.startsWith(prefix));
+      expected={cleanupUnconfirmed:js.stop==='process cleanup not confirmed',reason:reason?reason.slice(prefix.length):null,kind:js.samples.find(x=>x.group===record.group).status};
+    } catch(error) {assert.ok(error instanceof TypeError);failed=true;}
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-process-state'],{input:JSON.stringify({record,isolation:evidence.isolation}),encoding:'utf8',timeout:30000});
+    const label=`${field}/${JSON.stringify(value)}/${nested}/${context}`;
+    assert.equal(actual.status,failed?1:0,`${label}: ${actual.stderr}`);
+    if(failed)assert.equal(actual.stderr.trim(),'invalid-input',label);else assert.equal(actual.stdout,JSON.stringify(expected)+'\n',label);
+  }
+});
+
 test('GH-190 process state preserves duplicate keys and boundary values',()=>{
   const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
   const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
