@@ -27,8 +27,41 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
       assert.equal(write.status,0,write.stderr);assert.deepEqual(await readFile(target),bytes);
       assert.deepEqual(await readGh51RawSamples(target,{planId,runId,sha256:hash(bytes)}),raw);
     }
-    assert.deepEqual(await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}),expected);
+    const report=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef});
+    assert.deepEqual(report,expected);
+    const plan=JSON.parse(planBytes),header={planId,runId},seriesData=[];
+    for(const series of plan.series) {
+      const row=report.series.find(item=>item.cache===series.cache),validity=[],samples=[],evidence=[];
+      for(let block=0;block<row.attempts;block++) {
+        const path=join(runDir,`${series.cache}-${block}.jsonl`),bytes=await readFile(path);
+        const record=JSON.parse(await readFile(`${path}.processes.json`,'utf8'));
+        validity.push(record.blockValid);evidence.push({processRecords:record.processRecords});
+        samples.push(...(await readGh51RawSamples(path,{...header,sha256:hash(bytes)})).samples);
+      }
+      seriesData.push({series,validity,samples,evidence});
+    }
+    const context={start:report.start,end:report.end,problems:report.problems,files:report.files};
+    const input={header,plan,seriesData,context};
+    const runFormal=value=>spawnSync('dotnet',[dll,'formal-report'],{input:JSON.stringify(value),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
+    const actual=runFormal(input);
+    assert.equal(actual.status,0,actual.stderr);
+    assert.equal(actual.stdout,JSON.stringify(report)+'\n');
     const first=await readFile(join(runDir,'cold-0.jsonl')),second=await readFile(join(runDir,'cold-1.jsonl'));
+    for(const mode of ['reverse','duplicate']) {
+      const path=join(runDir,'cold-0.jsonl');
+      const lines=first.toString('utf8').trimEnd().split('\n'),rows=lines.slice(1);
+      const changed=mode==='reverse'?[...rows].reverse():[...rows,rows[0]];
+      await writeFile(path,[lines[0],...changed,''].join('\n'));
+      let jsReport=null;try {jsReport=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef});} catch {}
+      const altered=structuredClone(input),count=rows.length;
+      const samples=altered.seriesData[0].samples;
+      const firstSamples=samples.slice(0,count);
+      altered.seriesData[0].samples=mode==='reverse'?[...firstSamples.reverse(),...samples.slice(count)]:[...firstSamples,firstSamples[0],...samples.slice(count)];
+      const result=runFormal(altered);
+      if(jsReport) {assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,JSON.stringify(jsReport)+'\n');}
+      else {assert.equal(result.status,1,`${mode}: ${result.stderr}`);assert.equal(result.stderr.trim(),'invalid-input');}
+      await writeFile(path,first);
+    }
     for(const [name,bytes] of [['cold-0',second],['cold-1',first]]) {
       const path=join(runDir,`${name}.jsonl`),saved=await readFile(path);await writeFile(path,bytes);
       await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}));await writeFile(path,saved);
