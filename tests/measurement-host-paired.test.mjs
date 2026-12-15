@@ -45,3 +45,15 @@ test('GH-164 AC-6 compares three-group and large paired inputs', () => {
   assert.equal(actual.status,0,actual.stderr);
   assert.equal(actual.stdout,expected);
 });
+
+// GH-164 AC-6: a supported deeply nested scope survives report re-parsing.
+test('GH-164 AC-6 preserves deeply nested scope values', () => {
+  const header={planId:'a'.repeat(64),runId:'run'};
+  let nested=null; for(let i=0;i<70;i++) nested=[nested];
+  const scope={engine:'threejs',workload:'hud',stage:'display',cache:'cold',metric:'frame-ms',unit:'ms',extra:nested};
+  const config={groups:['off','on'],baseline:'off',candidate:'on',direction:'lower-is-better',attempts:1,scope};
+  const expected=JSON.stringify(gh51PairedSummary(header,config,[]))+'\n';
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,config,samples:[]}),encoding:'utf8',timeout:30000});
+  assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout,expected);
+});
