@@ -92,4 +92,3 @@ test('GH-164 AC-2 comparison reports errors that differ', async () => {
     assert.match(run.stderr, /invalid\.json.*reference.*candidate/s);
   } finally { await rm(dir, {recursive: true, force: true}); }
 });
-

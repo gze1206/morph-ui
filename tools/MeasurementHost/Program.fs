@@ -207,4 +207,3 @@ let main args =
     | _ ->
         eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash|percentiles"
         1
-
