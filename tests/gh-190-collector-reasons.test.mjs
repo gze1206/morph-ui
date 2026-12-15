@@ -28,6 +28,22 @@ test('GH-190 collector reasons match JS for archived outputs and mutations',()=>
   }
 });
 
+test('GH-190 collector reasons preserve lone surrogate metric keys',()=>{
+  const original=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const record=evidence.processRecords[0],base=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+  for(const name of ['\ud800','\udc00']) for(const present of [true,false]) {
+    const plan=structuredClone(original),data=structuredClone(base);
+    plan.metrics.push({name,unit:'ms',direction:'lower-is-better'});
+    if(present)data.metrics[name]=1;
+    const records=structuredClone(evidence.processRecords);records[0].stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');
+    const result=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+    const expected=result.invalidReasons.filter(x=>x.startsWith(record.group+': ')).map(x=>x.slice(record.group.length+2));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-reasons'],{input:JSON.stringify({fixed:plan.fixed,data,warmup:plan.series[0].warmup,metrics:plan.metrics.map(x=>x.name)}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,`${JSON.stringify(name)}/${present}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  }
+});
+
 test('GH-190 collector reasons enforce depth boundaries',()=>{
   const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
   const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
