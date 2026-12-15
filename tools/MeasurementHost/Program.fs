@@ -852,8 +852,29 @@ let private pairedSummary (input: JsonElement) =
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
     stringify doc.RootElement + "\n"
 
+// GH-164 AC-6: formal series stop at the registered valid target or attempt limit.
+let private formalProgress (input: JsonElement) =
+    let plan = field input "plan"
+    let target = field plan "validTarget"
+    let maximum = field plan "maxAttempts"
+    let validity = field input "validity"
+    if not (safeInteger target && safeInteger maximum) || target.GetDouble() < 1. || maximum.GetDouble() < target.GetDouble() || validity.ValueKind <> JsonValueKind.Array then invalidArg "plan" "Invalid progress plan"
+    let entries = validity.EnumerateArray() |> Seq.toArray
+    if entries |> Array.exists (fun item -> item.ValueKind <> JsonValueKind.True && item.ValueKind <> JsonValueKind.False) then invalidArg "validity" "Invalid validity"
+    let mutable valid = 0
+    for i in 0 .. entries.Length - 1 do
+        if float valid >= target.GetDouble() || float i >= maximum.GetDouble() then invalidArg "validity" "Samples after stop"
+        if entries[i].ValueKind = JsonValueKind.True then valid <- valid + 1
+    let status = if float valid >= target.GetDouble() then "complete" elif float entries.Length >= maximum.GetDouble() then "defer" else "continue"
+    quote status + "\n"
+
 let run args =
     match args with
+    | [| "formal-progress" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.Write(formalProgress doc.RootElement)
+        0
     | [| "paired-summary" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

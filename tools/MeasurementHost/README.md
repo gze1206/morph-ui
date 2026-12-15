@@ -33,3 +33,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `warm-report`는 `plan`과 `blocks`에서 웜 예비 요약 객체를 조립해 표준 출력에 쓴다. `warm-block-status`, `warm-settle`, `warm-comparison`의 입력 제한을 따르며 `validTarget`은 양의 유한 수이고, `attemptMargin`, `maxAttemptsFloor`, `sideCostCapMs`는 음수가 아닌 유한 수여야 한다. 깊이 256 초과는 `depth-limit`, 범위 밖 입력은 `invalid-input`으로 거부한다. 파일 해시·출처와 공개 경로 확인, 들여쓴 CLI 출력 및 파일 작성은 [후속 이슈 #174](https://github.com/gze1206/morph-ui/issues/174)에서 다룬다.
 
 `paired-summary`는 표준 입력의 `header`, `config`, `samples`로 고정 실행의 짝 비교 요약을 출력한다. 두세 그룹의 순서와 표본 상태를 검사하고 블록 단위 제외 이유와 백분위수를 기록한다. JSON 깊이가 256을 넘으면 `depth-limit`, 잘못된 입력은 `invalid-input`으로 거부한다. `header.planId`는 64자리 소문자 해시 문자열이어야 하며 JS가 문자열로 변환해 수용하는 배열 등은 거부한다. 오류 문구의 동일성은 요구하지 않는다. 실행 출처·등록 검증과 전체 예비 보고서 조립은 수행하지 않는다.
+
+`formal-progress`는 표준 입력의 `plan.validTarget`, `plan.maxAttempts`와 불리언 `validity` 배열로 계열 진행 상태를 출력한다. 목표와 최대 시도는 양의 안전 정수이고 최대 시도는 목표 이상이어야 한다. JSON 깊이 256 초과는 `depth-limit`, 잘못된 입력이나 중단 후 기록은 `invalid-input`으로 거부한다. 파일 증거 검사와 전체 정식 보고서는 수행하지 않는다.
