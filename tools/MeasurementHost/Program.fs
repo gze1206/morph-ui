@@ -58,29 +58,6 @@ let decodeString (raw: string) =
             | _ -> invalidArg "raw" "Invalid escape"
     b.ToString()
 
-let objectNames (raw: string) =
-    let names = ResizeArray<string>()
-    let mutable depth = 0
-    let mutable i = 0
-    while i < raw.Length do
-        match raw[i] with
-        | '{' | '[' -> depth <- depth + 1; i <- i + 1
-        | '}' | ']' -> depth <- depth - 1; i <- i + 1
-        | '"' ->
-            let start = i
-            i <- i + 1
-            let mutable finished = false
-            while not finished do
-                if raw[i] = '\\' then i <- i + 2
-                elif raw[i] = '"' then i <- i + 1; finished <- true
-                else i <- i + 1
-            let mutable next = i
-            while next < raw.Length && Char.IsWhiteSpace(raw[next]) do next <- next + 1
-            if depth = 1 && next < raw.Length && raw[next] = ':' then
-                names.Add(decodeString (raw.Substring(start, i - start)))
-        | _ -> i <- i + 1
-    names.ToArray()
-
 exception DepthLimit
 
 // Scalars retain only the parsed document's token position; containers own their indexes.
@@ -122,30 +99,41 @@ and private JsonContainer = {
     Index: System.Collections.Generic.Dictionary<string, JsonElement>
 }
 
-let rec private makeNode depth (raw: System.Text.Json.JsonElement) =
+let private readNames (bytes: byte array) =
+    let names = ResizeArray<string>()
+    let mutable reader = Utf8JsonReader(ReadOnlySpan<byte>(bytes), JsonReaderOptions(MaxDepth = 8192))
+    while reader.Read() do
+        if reader.TokenType = JsonTokenType.PropertyName then
+            names.Add(decodeString ("\"" + Encoding.UTF8.GetString(reader.ValueSpan) + "\""))
+    names
+
+let rec private makeNode (names: ResizeArray<string>) (position: int ref) depth (raw: System.Text.Json.JsonElement) =
     if depth > 256 then raise DepthLimit
     let node =
         match raw.ValueKind with
         | JsonValueKind.Array ->
-            { Children = raw.EnumerateArray() |> Seq.map (makeNode (depth + 1)) |> Seq.toArray; Entries = [||]; Index = null }
+            { Children = raw.EnumerateArray() |> Seq.map (makeNode names position (depth + 1)) |> Seq.toArray; Entries = [||]; Index = null }
         | JsonValueKind.Object ->
-            let names = objectNames (raw.GetRawText())
-            let values = raw.EnumerateObject() |> Seq.map (fun p -> makeNode (depth + 1) p.Value) |> Seq.toArray
-            let pairs = Array.zip names values
+            let entries = ResizeArray<string * JsonElement>()
+            for property in raw.EnumerateObject() do
+                let name = names[position.Value]
+                position.Value <- position.Value + 1
+                entries.Add(name, makeNode names position (depth + 1) property.Value)
+            let pairs = entries.ToArray()
             let lookup = System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
             for name, value in pairs do lookup[name] <- value
             { Children = [||]; Entries = pairs; Index = lookup }
         | _ -> Unchecked.defaultof<JsonContainer>
     JsonElement(raw, node)
 
-type private JsonDocument private (raw: System.Text.Json.JsonDocument) =
-    let root = makeNode 0 raw.RootElement
+type private JsonDocument private (raw: System.Text.Json.JsonDocument, bytes: byte array) =
+    let root = makeNode (readNames bytes) (ref 0) 0 raw.RootElement
     member _.RootElement = root
     member _.Dispose() = raw.Dispose()
     interface IDisposable with member _.Dispose() = raw.Dispose()
-    static member Parse(text: string) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text))
-    static member Parse(text: string, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text, options))
-    static member Parse(bytes: byte array, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(bytes), options))
+    static member Parse(text: string) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text), Encoding.UTF8.GetBytes(text))
+    static member Parse(text: string, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text, options), Encoding.UTF8.GetBytes(text))
+    static member Parse(bytes: byte array, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(bytes), options), bytes)
 
 let private objectEntries (value: JsonElement) = value.Entries
 

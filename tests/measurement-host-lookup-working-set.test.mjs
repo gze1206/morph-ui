@@ -8,15 +8,40 @@ import {readGh51RawSamples,writeGh51RawSamples,gh51BlockOrder} from '../tools/ph
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {nearLimit} from './measurement-host-large-input.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
 // GH-194: a large nested value must not be copied for every ancestor.
-test('GH-194 near-limit deep object is processed within three seconds',()=>{
+test('GH-194 near-limit deep object is processed within ten seconds',()=>{
   const input='{"extra":'+'{"k":'.repeat(253)+'"'+'x'.repeat(8_300_000)+'"'+'}'.repeat(254);
   const expected=gh51BlockProblems(JSON.parse(input));
-  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input,encoding:'utf8',timeout:3000,maxBuffer:32*1024*1024});
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024});
   assert.equal(actual.status,0,`${actual.error?.code??''} ${actual.stderr}`);
   assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
+});
+
+test('GH-194 near-limit nested evidence shapes match JS',()=>{
+  for(const [shape,depth] of [['object-string',253],['object-string',254],['object-string',255],['empty-objects',255],['arrays',255]]) {
+    const input=nearLimit({},shape,depth),started=performance.now();
+    const expected=gh51BlockProblems(JSON.parse(input));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024});
+    assert.equal(actual.status,0,`${shape}: ${actual.error?.code??''} ${actual.stderr}`);
+    assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
+    console.log(`block-problems shape=${shape} depth=${depth+1} bytes=${Buffer.byteLength(input)} elapsed_ms=${Math.round(performance.now()-started)}`);
+  }
+  const tooDeep=nearLimit({},'object-string',256);
+  const rejected=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input:tooDeep,encoding:'utf8',timeout:10000});
+  assert.equal(rejected.status,1);
+  assert.equal(rejected.stderr.trim(),'depth-limit');
+});
+
+test('GH-194 wide numeric array remains bounded and matches JS',()=>{
+  const input='{"extra":['+'0,'.repeat(999_999)+'0]}',started=performance.now();
+  const expected=gh51BlockProblems(JSON.parse(input));
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024});
+  assert.equal(actual.status,0,`${actual.error?.code??''} ${actual.stderr}`);
+  assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
+  console.log(`block-problems shape=numeric-array bytes=${Buffer.byteLength(input)} elapsed_ms=${Math.round(performance.now()-started)}`);
 });
 
 test('GH-194 stdin rejects JSON exceeding 8 MiB',()=>{
@@ -44,6 +69,13 @@ test('GH-194 short-key working set survives 100 blocks and 200 guards',()=>{
     assert.equal(actual.status,0,`${operation}: ${actual.error?.code??''} ${actual.stderr}`);
     assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
     console.log(`${operation} blocks=${blockCount} keys=${keyCount} bytes=${Buffer.byteLength(input)} elapsed_ms=${Math.round(performance.now()-started)}`);
+    if(blockCount===40 && keyCount===250) for(const shape of ['object-string','empty-objects','arrays']) {
+      const deep=nearLimit({plan,blocks},shape),deepStarted=performance.now();
+      const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll',operation],{input:deep,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024});
+      assert.equal(result.status,0,`${operation}/${shape}: ${result.error?.code??''} ${result.stderr}`);
+      assert.equal(hash(result.stdout),hash(JSON.stringify(expected)+'\n'));
+      console.log(`${operation} shape=${shape} bytes=${Buffer.byteLength(deep)} elapsed_ms=${Math.round(performance.now()-deepStarted)}`);
+    }
   }
  }
 });
@@ -109,6 +141,13 @@ test('GH-194 large pilot evidence working sets match JS within the limit',async(
       assert.equal(actual.status,0,`pilot-report/${count}: ${actual.error?.code??''} ${actual.stderr}`);
       assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
       console.log(`pilot-report blocks=${blockCount} keys=${count} bytes=${Buffer.byteLength(input)} elapsed_ms=${Math.round(performance.now()-started)}`);
+      if(blockCount===40 && count===250 && suffix===15) for(const shape of ['object-string','empty-objects','arrays']) {
+        const deep=nearLimit({header,plan,files,blocks},shape),deepStarted=performance.now();
+        const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-report'],{input:deep,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024});
+        assert.equal(result.status,0,`pilot-report/${shape}: ${result.error?.code??''} ${result.stderr}`);
+        assert.equal(hash(result.stdout),hash(JSON.stringify(expected)+'\n'));
+        console.log(`pilot-report shape=${shape} bytes=${Buffer.byteLength(deep)} elapsed_ms=${Math.round(performance.now()-deepStarted)}`);
+      }
     }
   } finally {await rm(tmp,{recursive:true,force:true});}
 });

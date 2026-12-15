@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {verifyGh51Registration} from '../tools/phase2-benchmark.mjs';
+import {nearLimit} from './measurement-host-large-input.mjs';
 
 // GH-164 AC-2: offline plan checks preserve the existing registration result bytes.
 test('GH-164 AC-2 compares offline plan registration with JS', () => {
@@ -29,6 +30,13 @@ test('GH-164 AC-2 compares offline plan registration with JS', () => {
   assert.equal(largeResult.status,0,largeResult.stderr);
   assert.equal(largeResult.stdout,JSON.stringify(verifyGh51Registration(bytes,freeze,start))+'\n');
   console.log(`offline-plan bytes=${Buffer.byteLength(large)} elapsed_ms=${Math.round(performance.now()-started)}`);
+  for(const shape of ['object-string','empty-objects','arrays']) {
+    const deep=nearLimit({planBase64:bytes.toString('base64'),freeze,start},shape),deepStarted=performance.now();
+    const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','offline-plan'],{input:deep,encoding:'utf8',timeout:10000});
+    assert.equal(result.status,0,`${shape}: ${result.error?.code??''} ${result.stderr}`);
+    assert.equal(result.stdout,JSON.stringify(verifyGh51Registration(bytes,freeze,start))+'\n');
+    console.log(`offline-plan shape=${shape} bytes=${Buffer.byteLength(deep)} elapsed_ms=${Math.round(performance.now()-deepStarted)}`);
+  }
 });
 
 // GH-164 AC-2: archived plans retain exact bytes and swapped plans are rejected.
