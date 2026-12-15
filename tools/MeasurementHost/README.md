@@ -2,7 +2,9 @@
 
 저장소 루트에서 `dotnet run --project tools/MeasurementHost -- compare --fixtures tests/fixtures/measurement-host`를 실행한다. 비교기는 PATH에서 현재 디렉터리를 제외한 절대 경로의 Node 실행 파일을 찾는다. 비교기는 각 fixture의 표준 출력, 표준 오류와 종료 코드를 비교한다. 바이트가 다르면 필드와 첫 차이의 바이트 오프셋을 표시한다. 공통 오류 분류는 `invalid-json`, `invalid-input`, `invalid-operation`이다.
 
-`stringify`는 UTF-8 BOM을 거부한다. 잘못된 UTF-8은 Node의 UTF-8 디코딩처럼 대체 문자로 바꾼다. JSON 값의 깊이는 루트 0부터 최대 256이다. 깊이가 더 크면 `depth-limit` 오류와 종료 코드 1을 반환한다. Node가 더 깊은 입력을 처리할 수 있으므로 이 제한의 입력은 동등하다고 주장하지 않는다.
+JSON을 표준 입력으로 받는 명령은 최대 8 MiB(8,388,608바이트)를 받는다. 이 크기를 넘으면 `invalid-input`과 종료 코드 1을 반환한다. 기존에는 표준 입력 크기 제한이 없었고 JS가 더 큰 입력을 수용할 수 있으므로 이 제한은 허용 입력의 변경이다. `sha256`의 원시 바이트 입력에는 이 JSON 제한을 적용하지 않는다.
+
+`stringify`는 UTF-8 BOM을 거부한다. 잘못된 UTF-8은 Node의 UTF-8 디코딩처럼 대체 문자로 바꾼다. JSON 객체와 배열은 루트 컨테이너부터 최대 256개까지 중첩할 수 있다. 그 안의 스칼라는 허용하며 257번째 컨테이너는 비어 있어도 `depth-limit` 오류와 종료 코드 1을 반환한다. Node가 더 깊은 입력을 처리할 수 있으므로 이 제한의 입력은 동등하다고 주장하지 않는다.
 
 `fixture-hash`는 `paths` 문자열 배열과 `files` 객체를 입력으로 받는다. 각 경로는 `files`에 있는 64자리 소문자 SHA-256을 가리킨다. 원래 배열 길이가 1이면 파일 해시를 반환한다. 그 밖에는 경로별 해시 객체의 JSON 바이트를 해시한다. 중복 경로도 원래 배열 길이에 포함한다. `percentiles`는 숫자 배열만 받는다. 잘못된 입력은 `invalid-input`을 반환한다.
 
@@ -58,6 +60,8 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 
 `formal-collector-fixed`는 입력의 `fixed.source`, `fixed.environment.browser`와 `data`가 객체일 때 JS 수집기 고정 출처·브라우저 비교 결과를 출력한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 이는 전체 시도 재계산이나 래퍼 비교가 아니며 JS 사전 검증이 여전히 필요하다.
 
-`formal-collector-reasons`는 고정 계획과 대상 식별자가 이미 확인된 수집기 데이터에서 워밍업, 고정 출처, 재생·픽셀, 지표 값의 제외 사유를 계산한다. `fixed`·`data.metrics`는 객체, `warmup`은 숫자, `metrics`는 문자열 배열이어야 한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 여전히 필요하다. 웜 그룹·지표, fixture-hash, warm-rules의 남은 동적 키 조회는 [후속 이슈 #194](https://github.com/gze1206/morph-ui/issues/194)에서 확인한다.
+`formal-collector-reasons`는 고정 계획과 대상 식별자가 이미 확인된 수집기 데이터에서 워밍업, 고정 출처, 재생·픽셀, 지표 값의 제외 사유를 계산한다. `fixed`·`data.metrics`는 객체, `warmup`은 숫자, `metrics`는 문자열 배열이어야 한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 여전히 필요하다. JSON 속성 조회는 단독 서로게이트를 포함한 UTF-16 키를 비교하고 중복 키의 마지막 값을 사용한다.
 
 `formal-process-state`는 `record`와 `isolation` 객체에서 프로세스 상태·정리 확인에 따른 예비 분류를 출력한다. `kind`가 `ok`여도 수집기 출력이 유효하다는 뜻은 아니다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 출력 디코딩·대상·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 필요하다.
+
+`formal-collector-decode`는 수집기 프로세스의 `stdoutBase64`를 디코딩해 JSON 객체의 그룹·엔진·workload·stage와 지표 객체를 확인한다. 표준 패딩 base64 문자열만 지원하며 JS가 수용하는 숫자 배열·URL-safe·패딩 없는 입력 등은 `invalid-input`으로 거부한다. 입력과 출력 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·유효성·래퍼 비교와 전체 시도 검증을 수행하지 않으므로 JS 사전 검증이 필요하다.

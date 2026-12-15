@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {summarizeGh51FormalRun} from '../tools/gh51-formal-summary.mjs';
 import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
 import {readGh51RawSamples,writeGh51RawSamples,gh51BlockProgress,gh51PairedSummary} from '../tools/phase2-benchmark.mjs';
+import {nearLimit} from './measurement-host-large-input.mjs';
 
 // GH-164 AC-6: assemble preverified formal evidence into the actual JS report bytes.
 test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
@@ -75,6 +76,21 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n',run);
     if(run==='formal-20261212a' && !changed) {
+      // GH-194: a large, otherwise ignored envelope still produces the JS report.
+      const fields=Object.fromEntries(Array.from({length:1000},(_,i)=>[`${String(i).padStart(3,'0')}${'x'.repeat(15)}`,i]));
+      const large=JSON.stringify({...input,extra:Array.from({length:100},()=>fields)});
+      const started=performance.now();
+      const largeResult=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:large,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+      assert.equal(largeResult.status,0,largeResult.stderr);
+      assert.equal(largeResult.stdout,JSON.stringify(report)+'\n');
+      console.log(`formal-report bytes=${Buffer.byteLength(large)} elapsed_ms=${Math.round(performance.now()-started)}`);
+      for(const shape of ['object-string','empty-objects','arrays']) {
+        const deep=nearLimit(input,shape),deepStarted=performance.now();
+        const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:deep,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024});
+        assert.equal(result.status,0,`${shape}: ${result.error?.code??''} ${result.stderr}`);
+        assert.equal(result.stdout,JSON.stringify(report)+'\n');
+        console.log(`formal-report shape=${shape} bytes=${Buffer.byteLength(deep)} elapsed_ms=${Math.round(performance.now()-deepStarted)}`);
+      }
       // GH-164 AC-6: accepted JS collector outputs outside this host's range must fail explicitly.
       const original=JSON.parse(await readFile(`${dir}/cold-0.jsonl.processes.json`,'utf8'));
       const rejectionResults=[];

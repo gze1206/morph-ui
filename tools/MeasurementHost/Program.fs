@@ -58,28 +58,95 @@ let decodeString (raw: string) =
             | _ -> invalidArg "raw" "Invalid escape"
     b.ToString()
 
-let objectNames (raw: string) =
+exception DepthLimit
+
+let private exceedsDepth depth kind =
+    depth > 256 || (depth = 256 && (kind = JsonValueKind.Object || kind = JsonValueKind.Array))
+
+// Scalars retain only the parsed document's token position; containers own their indexes.
+[<Struct>]
+type private JsonElement =
+    val private raw: System.Text.Json.JsonElement
+    val private node: JsonContainer
+    new(raw, node) = { raw = raw; node = node }
+    member x.ValueKind = x.raw.ValueKind
+    member x.GetRawText() = x.raw.GetRawText()
+    member x.GetString() = x.raw.GetString()
+    member x.GetDouble() = x.raw.GetDouble()
+    member x.GetInt32() = x.raw.GetInt32()
+    member x.GetBoolean() = x.raw.GetBoolean()
+    member x.GetArrayLength() =
+        if x.ValueKind <> JsonValueKind.Array then invalidOp "Expected array"
+        x.node.Children.Length
+    member x.EnumerateArray() =
+        if x.ValueKind <> JsonValueKind.Array then invalidOp "Expected array"
+        x.node.Children :> seq<JsonElement>
+    member x.EnumerateObject() =
+        if x.ValueKind <> JsonValueKind.Object then invalidOp "Expected object"
+        x.node.Entries |> Seq.map (fun (_, child) -> {| Value = child |})
+    member x.Item with get (index: int) =
+        if x.ValueKind <> JsonValueKind.Array then invalidOp "Expected array"
+        x.node.Children[index]
+    member x.Entries =
+        if x.ValueKind <> JsonValueKind.Object then invalidOp "Expected object"
+        x.node.Entries
+    member x.Property(name: string) =
+        if x.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
+        else
+            let mutable found = Unchecked.defaultof<JsonElement>
+            if x.node.Index.TryGetValue(name, &found) then found else Unchecked.defaultof<JsonElement>
+
+and private JsonContainer = {
+    Children: JsonElement array
+    Entries: (string * JsonElement) array
+    Index: System.Collections.Generic.Dictionary<string, JsonElement>
+}
+
+let private readNames (bytes: byte array) =
     let names = ResizeArray<string>()
-    let mutable depth = 0
-    let mutable i = 0
-    while i < raw.Length do
-        match raw[i] with
-        | '{' | '[' -> depth <- depth + 1; i <- i + 1
-        | '}' | ']' -> depth <- depth - 1; i <- i + 1
-        | '"' ->
-            let start = i
-            i <- i + 1
-            let mutable finished = false
-            while not finished do
-                if raw[i] = '\\' then i <- i + 2
-                elif raw[i] = '"' then i <- i + 1; finished <- true
-                else i <- i + 1
-            let mutable next = i
-            while next < raw.Length && Char.IsWhiteSpace(raw[next]) do next <- next + 1
-            if depth = 1 && next < raw.Length && raw[next] = ':' then
-                names.Add(decodeString (raw.Substring(start, i - start)))
-        | _ -> i <- i + 1
-    names.ToArray()
+    let mutable reader = Utf8JsonReader(ReadOnlySpan<byte>(bytes), JsonReaderOptions(MaxDepth = 8192))
+    while reader.Read() do
+        if reader.TokenType = JsonTokenType.PropertyName then
+            names.Add(decodeString ("\"" + Encoding.UTF8.GetString(reader.ValueSpan) + "\""))
+    names
+
+let rec private makeNode (names: ResizeArray<string>) (position: int ref) depth (raw: System.Text.Json.JsonElement) =
+    if exceedsDepth depth raw.ValueKind then raise DepthLimit
+    let node =
+        match raw.ValueKind with
+        | JsonValueKind.Array ->
+            { Children = raw.EnumerateArray() |> Seq.map (makeNode names position (depth + 1)) |> Seq.toArray; Entries = [||]; Index = null }
+        | JsonValueKind.Object ->
+            let entries = ResizeArray<string * JsonElement>()
+            for property in raw.EnumerateObject() do
+                let name = names[position.Value]
+                position.Value <- position.Value + 1
+                entries.Add(name, makeNode names position (depth + 1) property.Value)
+            let pairs = entries.ToArray()
+            let lookup = System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            for name, value in pairs do lookup[name] <- value
+            { Children = [||]; Entries = pairs; Index = lookup }
+        | _ -> Unchecked.defaultof<JsonContainer>
+    JsonElement(raw, node)
+
+type private JsonDocument private (raw: System.Text.Json.JsonDocument, bytes: byte array) =
+    let root = makeNode (readNames bytes) (ref 0) 0 raw.RootElement
+    member _.RootElement = root
+    member _.Dispose() = raw.Dispose()
+    interface IDisposable with member _.Dispose() = raw.Dispose()
+    static member Parse(text: string) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text), Encoding.UTF8.GetBytes(text))
+    static member Parse(text: string, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text, options), Encoding.UTF8.GetBytes(text))
+    static member Parse(bytes: byte array, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(bytes), options), bytes)
+
+let private objectEntries (value: JsonElement) = value.Entries
+
+let private property (name: string) (value: JsonElement) =
+    value.Property(name)
+
+let private field (item: JsonElement) (name: string) =
+    let value = property name item
+    if value.ValueKind = JsonValueKind.Undefined then invalidArg name "Missing field"
+    value
 
 let number (x: double) =
     if not (Double.IsFinite x) then "null"
@@ -109,10 +176,9 @@ let indexKey (s: string) =
     | true, n when n <> UInt32.MaxValue && string n = s -> Some n
     | _ -> None
 
-exception DepthLimit
 
 let rec private stringifyAt depth (v: JsonElement) =
-    if depth > 256 then raise DepthLimit
+    if exceedsDepth depth v.ValueKind then raise DepthLimit
     match v.ValueKind with
     | JsonValueKind.Null -> "null"
     | JsonValueKind.True -> "true"
@@ -121,9 +187,7 @@ let rec private stringifyAt depth (v: JsonElement) =
     | JsonValueKind.Number -> number (v.GetDouble())
     | JsonValueKind.Array -> v.EnumerateArray() |> Seq.map (stringifyAt (depth + 1)) |> String.concat "," |> fun s -> "[" + s + "]"
     | JsonValueKind.Object ->
-        let names = objectNames (v.GetRawText())
-        let values = v.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
-        let all = Array.zip names values
+        let all = objectEntries v
         let last = System.Collections.Generic.Dictionary<string, JsonElement>()
         for (name, value) in all do last[name] <- value
         let props = all |> Array.distinctBy fst |> Array.map (fun (name, _) -> name, last[name])
@@ -132,7 +196,12 @@ let rec private stringifyAt depth (v: JsonElement) =
         Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringifyAt (depth + 1) value) |> String.concat "," |> fun s -> "{" + s + "}"
     | _ -> invalidArg "v" "Unsupported JSON value"
 
-let stringify value = stringifyAt 0 value
+let private stringifyTree value = stringifyAt 0 value
+
+// Preserve the public API for callers using System.Text.Json directly.
+let stringify (value: System.Text.Json.JsonElement) =
+    use document = JsonDocument.Parse(value.GetRawText(), JsonDocumentOptions(MaxDepth = 8192))
+    stringifyTree document.RootElement
 
 // GH-164 AC-2: the registered warm CLI rules are compared without coercion.
 let private warmRules (value: JsonElement) =
@@ -143,12 +212,12 @@ let private warmRules (value: JsonElement) =
         else
             match a.ValueKind with
             | JsonValueKind.Object ->
-                let names = objectNames (a.GetRawText()) |> Array.distinct
-                let expectedNames = objectNames (b.GetRawText()) |> Array.distinct
+                let names = objectEntries a |> Array.map fst |> Array.distinct
+                let expectedNames = objectEntries b |> Array.map fst |> Array.distinct
                 names.Length = expectedNames.Length &&
                     (names |> Array.forall (fun name ->
-                        let mutable v = Unchecked.defaultof<JsonElement>
-                        b.TryGetProperty(name, &v) && equal (a.GetProperty(name)) v))
+                        let v = property name b
+                        v.ValueKind <> JsonValueKind.Undefined && equal (property name a) v))
             | JsonValueKind.Array ->
                 let aa = a.EnumerateArray() |> Seq.toArray
                 let bb = b.EnumerateArray() |> Seq.toArray
@@ -159,8 +228,8 @@ let private warmRules (value: JsonElement) =
     if not (equal value doc.RootElement) then invalidArg "rules" "Rules differ"
 
 // Internal rendering only: public-path and source verification are separate.
-let prettyJson value =
-    let source = stringify value
+let private prettyJson value =
+    let source = stringifyTree value
     let output = StringBuilder()
     let mutable depth = 0
     let mutable inString = false
@@ -189,20 +258,26 @@ let prettyJson value =
             | _ -> output.Append(c) |> ignore
     output.ToString()
 
-let readJsonInput () =
+let private readJsonInput () =
     use input = Console.OpenStandardInput()
     use buffer = new MemoryStream()
-    input.CopyTo(buffer)
+    let chunk = Array.zeroCreate<byte> 65536
+    let mutable reading = true
+    while reading do
+        let n = input.Read(chunk, 0, chunk.Length)
+        if n = 0 then reading <- false
+        elif buffer.Length + int64 n > 8L * 1024L * 1024L then invalidArg "input" "Input exceeds 8 MiB"
+        else buffer.Write(chunk, 0, n)
     let text = Encoding.UTF8.GetString(buffer.ToArray())
     if text.Length > 0 && text[0] = '\uFEFF' then raise (JsonException("BOM"))
     JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
 
-let checkDepth (root: JsonElement) =
+let private checkDepth (root: JsonElement) =
     let stack = System.Collections.Generic.Stack<JsonElement * int>()
     stack.Push(root, 0)
     while stack.Count > 0 do
         let value, depth = stack.Pop()
-        if depth > 256 then raise DepthLimit
+        if exceedsDepth depth value.ValueKind then raise DepthLimit
         match value.ValueKind with
         | JsonValueKind.Array ->
             for child in value.EnumerateArray() do stack.Push(child, depth + 1)
@@ -277,11 +352,11 @@ let compareFixtures directory =
     for file in files do
         try
             use fixture = JsonDocument.Parse(File.ReadAllBytes file, JsonDocumentOptions(MaxDepth = 256))
-            let operation = fixture.RootElement.GetProperty("operation").GetString()
-            let mutable base64 = Unchecked.defaultof<JsonElement>
+            let operation = (field fixture.RootElement "operation").GetString()
+            let base64 = property "inputBase64" fixture.RootElement
             let input =
-                if fixture.RootElement.TryGetProperty("inputBase64", &base64) then Convert.FromBase64String(base64.GetString())
-                else Encoding.UTF8.GetBytes(fixture.RootElement.GetProperty("input").GetString())
+                if base64.ValueKind <> JsonValueKind.Undefined then Convert.FromBase64String(base64.GetString())
+                else Encoding.UTF8.GetBytes((field fixture.RootElement "input").GetString())
             let refExit, refOut, refErr = invoke node [referencePath; operation] input
             let actualExit, actualOut, actualErr = invoke executable (selfArgs @ [operation]) input
             if refExit <> actualExit || refOut <> actualOut || refErr <> actualErr then
@@ -387,11 +462,6 @@ let private jsWhitespace c =
 let private nonempty (v: JsonElement) =
     v.ValueKind = JsonValueKind.String && (jsText v |> Seq.exists (jsWhitespace >> not))
 
-let private field (item: JsonElement) (name: string) =
-    let mutable value = Unchecked.defaultof<JsonElement>
-    if item.ValueKind = JsonValueKind.Object && item.TryGetProperty(name, &value) then value
-    else invalidArg name "Missing field"
-
 let private safeInteger (v: JsonElement) =
     if v.ValueKind <> JsonValueKind.Number then false
     else
@@ -399,14 +469,14 @@ let private safeInteger (v: JsonElement) =
         Double.IsFinite n && n >= 0. && n <= 9007199254740991. && Math.Floor(n) = n
 
 let private validateHeader (header: JsonElement) =
-    if header.ValueKind <> JsonValueKind.Object || header.EnumerateObject() |> Seq.exists (fun p -> p.Name <> "planId" && p.Name <> "runId") then invalidArg "header" "Invalid raw header"
+    if header.ValueKind <> JsonValueKind.Object || objectEntries header |> Array.exists (fun (name,_) -> name <> "planId" && name <> "runId") then invalidArg "header" "Invalid raw header"
     let plan = field header "planId"
     let run = field header "runId"
     if plan.ValueKind <> JsonValueKind.String || not (validHash (plan.GetString())) || not (nonempty run) then invalidArg "header" "Invalid raw header"
 
 let private validateSample (sample: JsonElement) =
     let allowed = Set.ofList ["engine"; "workload"; "stage"; "group"; "block"; "position"; "order"; "cache"; "metric"; "unit"; "status"; "value"; "reason"]
-    if sample.ValueKind <> JsonValueKind.Object || sample.EnumerateObject() |> Seq.exists (fun p -> not (allowed.Contains p.Name)) then invalidArg "sample" "Invalid sample fields"
+    if sample.ValueKind <> JsonValueKind.Object || objectEntries sample |> Array.exists (fun (name,_) -> not (allowed.Contains name)) then invalidArg "sample" "Invalid sample fields"
     for name in ["engine"; "workload"; "stage"; "group"; "metric"; "unit"] do
         if not (nonempty (field sample name)) then invalidArg name "Invalid sample field"
     let block, position, order = field sample "block", field sample "position", field sample "order"
@@ -422,31 +492,31 @@ let private validateSample (sample: JsonElement) =
     if status.ValueKind <> JsonValueKind.String || not (Set.contains (status.GetString()) (set ["ok"; "failed"; "missing"; "excluded"; "not-applicable"])) then invalidArg "status" "Invalid sample status"
     let value = field sample "value"
     let finite = value.ValueKind = JsonValueKind.Number && Double.IsFinite(value.GetDouble())
-    let mutable reason = Unchecked.defaultof<JsonElement>
-    let hasReason = sample.TryGetProperty("reason", &reason)
+    let reason = property "reason" sample
+    let hasReason = reason.ValueKind <> JsonValueKind.Undefined
     if status.GetString() = "ok" then
         if not finite || hasReason then invalidArg "sample" "Invalid sample value or reason"
     elif not hasReason || not (nonempty reason) || not (value.ValueKind = JsonValueKind.Null || (status.GetString() = "excluded" && finite)) then invalidArg "sample" "Invalid sample value or reason"
 
-let encodeRaw (header: JsonElement) (samples: JsonElement array) =
+let private encodeRaw (header: JsonElement) (samples: JsonElement array) =
     try validateHeader header with :? ArgumentException -> failRaw "raw-invalid-header"
     if samples.Length = 0 then failRaw "raw-invalid-sample"
     let plan, run = field header "planId", field header "runId"
     let lines = ResizeArray<string>()
-    lines.Add("{\"type\":\"header\",\"planId\":" + stringify plan + ",\"runId\":" + stringify run + "}")
+    lines.Add("{\"type\":\"header\",\"planId\":" + stringifyTree plan + ",\"runId\":" + stringifyTree run + "}")
     for sample in samples do
         try validateSample sample with :? ArgumentException | :? InvalidOperationException -> failRaw "raw-invalid-sample"
-        let body = stringify sample
+        let body = stringifyTree sample
         lines.Add("{\"type\":\"sample\"," + body.Substring(1))
     let bytes = Encoding.UTF8.GetBytes(String.concat "\n" lines + "\n")
     if bytes.Length > rawLimit then failRaw "raw-too-large"
     bytes
 
 let private withoutType (item: JsonElement) =
-    let all = item.EnumerateObject() |> Seq.filter (fun p -> p.Name <> "type") |> Seq.map (fun p -> quote p.Name + ":" + p.Value.GetRawText())
+    let all = objectEntries item |> Seq.filter (fun (name,_) -> name <> "type") |> Seq.map (fun (name,value) -> quote name + ":" + value.GetRawText())
     JsonDocument.Parse("{" + String.concat "," all + "}", JsonDocumentOptions(MaxDepth = 8192))
 
-let readRaw path (expected: JsonElement) =
+let private readRaw path (expected: JsonElement) =
     let hash = field expected "sha256"
     let plan = field expected "planId"
     let run = field expected "runId"
@@ -474,27 +544,11 @@ let readRaw path (expected: JsonElement) =
             let samples = sampleDocs |> Array.map (fun doc -> doc.RootElement)
             let canonical = encodeRaw header.RootElement samples
             if canonical <> bytes then failRaw "raw-noncanonical"
-            "{\"header\":" + stringify header.RootElement + ",\"samples\":[" + (samples |> Array.map stringify |> String.concat ",") + "]}"
+            "{\"header\":" + stringifyTree header.RootElement + ",\"samples\":[" + (samples |> Array.map stringifyTree |> String.concat ",") + "]}"
         finally for doc in sampleDocs do doc.Dispose()
     finally for doc in docs do doc.Dispose()
 
 // GH-164 AC-6: keep the original process-evidence exclusions and their order.
-let private property (name: string) (value: JsonElement) =
-    let mutable item = Unchecked.defaultof<JsonElement>
-    if value.ValueKind = JsonValueKind.Object && value.TryGetProperty(name, &item) then item
-    else Unchecked.defaultof<JsonElement>
-
-// JsonElement's UTF-8 lookup rejects lone UTF-16 surrogates; JS keys retain them.
-let private jsNameProperty (name: string) (value: JsonElement) =
-    if value.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
-    else
-        let names = objectNames (value.GetRawText())
-        let values = value.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
-        let mutable found = Unchecked.defaultof<JsonElement>
-        for i in 0 .. names.Length - 1 do
-            if String.Equals(names[i], name, StringComparison.Ordinal) then found <- values[i]
-        found
-
 // GH-190: the collector's source and browser check; not a full attempt validator.
 let private collectorFixed (input: JsonElement) =
     let fixedPlan, data = field input "fixed", field input "data"
@@ -536,7 +590,7 @@ let private collectorReasons (input: JsonElement) =
     for metric in metrics.EnumerateArray() do
         if metric.ValueKind <> JsonValueKind.String then invalidArg "metrics" "Expected metric names"
         let name = jsText metric
-        let value = jsNameProperty name values
+        let value = property name values
         if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then reasons.Add("no valid " + name)
     "[" + (reasons |> Seq.map quote |> String.concat ",") + "]"
 
@@ -562,8 +616,7 @@ let rec private jsString (value: JsonElement) =
     | JsonValueKind.Array ->
         value.EnumerateArray() |> Seq.map (fun item -> if item.ValueKind = JsonValueKind.Null then "" else jsString item) |> String.concat ","
     | JsonValueKind.Object ->
-        let mutable ownToString = Unchecked.defaultof<JsonElement>
-        if value.TryGetProperty("toString", &ownToString) then invalidArg "value" "Object cannot be converted to a primitive"
+        if (property "toString" value).ValueKind <> JsonValueKind.Undefined then invalidArg "value" "Object cannot be converted to a primitive"
         "[object Object]"
     | _ -> "[object Object]"
 
@@ -645,7 +698,7 @@ let private warmBlockStatus (input: JsonElement) =
         match byIndex.TryGetValue index with
         | false, _ -> reasons.Add(quote "no block record")
         | true, block ->
-            for problem in (field block "problems").EnumerateArray() do reasons.Add(stringify problem)
+            for problem in (field block "problems").EnumerateArray() do reasons.Add(stringifyTree problem)
             for group in groups do
                 let output = property group (property "outputs" block)
                 if not (truthy output) then reasons.Add(quote (group + ": no output"))
@@ -817,7 +870,7 @@ let private warmSettle (input: JsonElement) =
         let intOption = function Some x -> string x | None -> "null"
         let json = "{\"iterations\":{" + String.concat "," iterations + "},\"settle\":{\"tailStart\":" + string tailStart + ",\"converged\":" + (if converged then "true" else "false") + ",\"tail\":{" + String.concat "," tails + "},\"firstSettled\":" + intOption first + ",\"gating\":" + (if Option.isNone policy then "true" else "false") + "},\"warmup\":" + intOption candidate + "}"
         use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
-        stringify doc.RootElement + "\n"
+        stringifyTree doc.RootElement + "\n"
 
 // GH-164 AC-6: assemble the warm-pilot report from the independently checked parts.
 let private warmReport (input: JsonElement) =
@@ -843,8 +896,8 @@ let private warmReport (input: JsonElement) =
     let invalidRate = float (attempts - usable.Length) / float attempts
     let maxAttempts = if invalidRate >= 0.5 then "null" else number (max floor (Math.Ceiling(target * margin / (1. - invalidRate))))
     let candidate = field settled "warmup"
-    let candidates = "{\"warmup\":" + stringify candidate + ",\"validTarget\":" + number target + ",\"maxAttempts\":" + maxAttempts + "}"
-    let head = "{\"warmup\":" + string warmup + ",\"attempts\":" + string attempts + ",\"usableBlocks\":" + string usable.Length + ",\"invalidRate\":" + number invalidRate + ",\"rules\":" + stringify rules + ",\"blockStatus\":" + stringify status
+    let candidates = "{\"warmup\":" + stringifyTree candidate + ",\"validTarget\":" + number target + ",\"maxAttempts\":" + maxAttempts + "}"
+    let head = "{\"warmup\":" + string warmup + ",\"attempts\":" + string attempts + ",\"usableBlocks\":" + string usable.Length + ",\"invalidRate\":" + number invalidRate + ",\"rules\":" + stringifyTree rules + ",\"blockStatus\":" + stringifyTree status
     if usable.Length = 0 then head + ",\"iterations\":null,\"settle\":null,\"series\":null,\"candidates\":" + candidates + "}\n"
     else
         let name (v: JsonElement) = if v.ValueKind <> JsonValueKind.String then invalidArg "name" "Expected string" else jsText v
@@ -866,7 +919,7 @@ let private warmReport (input: JsonElement) =
                 let candidate = name (field comparison "candidate")
                 let getPair metric = pair (numbers baseline iteration metric) (numbers candidate iteration metric)
                 let guardPairs = guardRules |> Array.map (fun guard -> getPair (name (field guard "metric")))
-                let args = "{\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"rules\":" + stringify rules + ",\"primary\":" + getPair primary + ",\"guards\":[" + String.concat "," guardPairs + "]}"
+                let args = "{\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"rules\":" + stringifyTree rules + ",\"primary\":" + getPair primary + ",\"guards\":[" + String.concat "," guardPairs + "]}"
                 use doc = JsonDocument.Parse(args, JsonDocumentOptions(MaxDepth = 256))
                 (warmComparison doc.RootElement).TrimEnd())
             let side = groups |> Array.choose (fun group ->
@@ -889,9 +942,9 @@ let private warmReport (input: JsonElement) =
                     Some (quote group + ":{\"n\":" + string sums.Length + ",\"p50\":" + p50 + ",\"p95\":" + percentile 0.95 sums + ",\"cap\":" + number cap + ",\"withinCap\":" + (if within then "true" else "false") + "}"))
             "{\"iteration\":" + string iteration + ",\"comparisons\":[" + String.concat "," comparisonText + "],\"sideCost\":{" + String.concat "," side + "}}"
         let settledSeries = if candidate.ValueKind = JsonValueKind.Null then "null" else seriesAt (candidate.GetInt32())
-        let json = head + ",\"iterations\":" + stringify (field settled "iterations") + ",\"settle\":" + stringify (field settled "settle") + ",\"series\":{\"cold\":" + seriesAt 0 + ",\"warm\":" + seriesAt warmup + ",\"settled\":" + settledSeries + "},\"candidates\":" + candidates + "}"
+        let json = head + ",\"iterations\":" + stringifyTree (field settled "iterations") + ",\"settle\":" + stringifyTree (field settled "settle") + ",\"series\":{\"cold\":" + seriesAt 0 + ",\"warm\":" + seriesAt warmup + ",\"settled\":" + settledSeries + "},\"candidates\":" + candidates + "}"
         use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
-        stringify doc.RootElement + "\n"
+        stringifyTree doc.RootElement + "\n"
 
 // GH-164 AC-6: summarize a fixed run and preserve whole-block exclusions.
 let private pairedSummary (input: JsonElement) =
@@ -934,7 +987,7 @@ let private pairedSummary (input: JsonElement) =
     let allowed = Set.ofList ["engine";"workload";"stage";"cache";"metric";"unit";"group";"block";"position";"order";"status";"value";"reason";"type"]
     let rows = System.Collections.Generic.Dictionary<int * string, JsonElement>()
     for sample in samples.EnumerateArray() do
-        if sample.ValueKind <> JsonValueKind.Object || (sample.EnumerateObject() |> Seq.exists (fun p -> not (allowed.Contains p.Name))) then invalidArg "sample" "Invalid fields"
+        if sample.ValueKind <> JsonValueKind.Object || (objectEntries sample |> Array.exists (fun (name,_) -> not (allowed.Contains name))) then invalidArg "sample" "Invalid fields"
         for key in fields do
             let v = field sample key
             if v.ValueKind <> JsonValueKind.String || jsText v <> jsText (field scope key) then invalidArg "sample" "Scope mismatch"
@@ -984,9 +1037,9 @@ let private pairedSummary (input: JsonElement) =
     let groupsText = groups |> Array.map (fun group -> quote group + ":" + stats (accepted |> Seq.map (fun block -> sampleValue block group) |> Seq.toArray)) |> String.concat ","
     let differences = accepted |> Seq.map (fun block -> if direction = "lower-is-better" then sampleValue block baseline - sampleValue block candidate else sampleValue block candidate - sampleValue block baseline) |> Seq.toArray
     if differences |> Array.exists (Double.IsFinite >> not) then invalidArg "difference" "Invalid paired difference"
-    let json = "{\"planId\":" + quote planId + ",\"runId\":" + stringify runId + ",\"scope\":" + stringify scope + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string attempts + ",\"excludedBlocks\":[" + (excluded |> Seq.map string |> String.concat ",") + "],\"excludedCount\":" + string excluded.Count + ",\"exclusionReasons\":[" + String.concat "," reasons + "],\"missingnessBias\":" + quote (if excluded.Count > 0 then "possible" else "not-assessed") + ",\"groups\":{" + groupsText + "},\"difference\":" + stats differences + "}"
+    let json = "{\"planId\":" + quote planId + ",\"runId\":" + stringifyTree runId + ",\"scope\":" + stringifyTree scope + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string attempts + ",\"excludedBlocks\":[" + (excluded |> Seq.map string |> String.concat ",") + "],\"excludedCount\":" + string excluded.Count + ",\"exclusionReasons\":[" + String.concat "," reasons + "],\"missingnessBias\":" + quote (if excluded.Count > 0 then "possible" else "not-assessed") + ",\"groups\":{" + groupsText + "},\"difference\":" + stats differences + "}"
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 256))
-    stringify doc.RootElement + "\n"
+    stringifyTree doc.RootElement + "\n"
 
 // GH-164 AC-6: formal series stop at the registered valid target or attempt limit.
 let private formalProgress (input: JsonElement) =
@@ -1017,7 +1070,7 @@ let private formalSeries (input: JsonElement) =
         if v.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
         jsText v
     let cache = textField "cache" series
-    let progressInput = "{\"plan\":" + stringify series + ",\"validity\":" + stringify validity + "}"
+    let progressInput = "{\"plan\":" + stringifyTree series + ",\"validity\":" + stringifyTree validity + "}"
     use progressDoc = JsonDocument.Parse(progressInput, JsonDocumentOptions(MaxDepth = 256))
     let progress = formalProgress progressDoc.RootElement
     let entries = validity.EnumerateArray() |> Seq.toArray
@@ -1028,7 +1081,7 @@ let private formalSeries (input: JsonElement) =
     if entries.Length > 0 then
         let target = field plan "target"
         if target.ValueKind <> JsonValueKind.Object then invalidArg "target" "Expected target"
-        let targetFields = target.EnumerateObject() |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
+        let targetFields = objectEntries target |> Seq.map (fun (name,value) -> quote name + ":" + stringifyTree value) |> String.concat ","
         let fields = if targetFields = "" then "" else targetFields + ","
         let items = samples.EnumerateArray() |> Seq.toArray
         if items |> Array.exists (fun sample -> sample.ValueKind <> JsonValueKind.Object) then invalidArg "samples" "Invalid sample"
@@ -1036,8 +1089,8 @@ let private formalSeries (input: JsonElement) =
             let metricName = textField "metric" metric
             let unit = textField "unit" metric
             let scope = "{" + fields + "\"cache\":" + quote cache + ",\"metric\":" + quote metricName + ",\"unit\":" + quote unit + "}"
-            let selected = items |> Array.filter (fun sample -> let v = property "metric" sample in v.ValueKind = JsonValueKind.String && jsText v = metricName) |> Array.map stringify |> String.concat ","
-            let request = "{\"header\":" + stringify header + ",\"config\":{\"groups\":" + stringify (field plan "groups") + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string entries.Length + ",\"scope\":" + scope + "},\"samples\":[" + selected + "]}"
+            let selected = items |> Array.filter (fun sample -> let v = property "metric" sample in v.ValueKind = JsonValueKind.String && jsText v = metricName) |> Array.map stringifyTree |> String.concat ","
+            let request = "{\"header\":" + stringifyTree header + ",\"config\":{\"groups\":" + stringifyTree (field plan "groups") + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string entries.Length + ",\"scope\":" + scope + "},\"samples\":[" + selected + "]}"
             use doc = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 256))
             (pairedSummary doc.RootElement).TrimEnd()
         for comparison in (field plan "comparisons").EnumerateArray() do
@@ -1049,10 +1102,10 @@ let private formalSeries (input: JsonElement) =
                 let direction = textField "direction" guard
                 let flipped = if direction = "lower-is-better" then "higher-is-better" else "lower-is-better"
                 quote (textField "metric" guard) + ":" + summary guard flipped baseline candidate) |> String.concat ","
-            comparisons.Add("{\"series\":" + quote cache + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"criteria\":" + stringify comparison + ",\"primary\":" + primaryText + ",\"guards\":{" + guards + "}}")
+            comparisons.Add("{\"series\":" + quote cache + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"criteria\":" + stringifyTree comparison + ",\"primary\":" + primaryText + ",\"guards\":{" + guards + "}}")
     let json = "{\"series\":" + row + ",\"comparisons\":[" + String.concat "," comparisons + "]}"
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
-    stringify doc.RootElement + "\n"
+    stringifyTree doc.RootElement + "\n"
 
 // GH-164 AC-6: assemble a report from preverified formal series and process evidence.
 let private formalReport (input: JsonElement) =
@@ -1121,11 +1174,11 @@ let private formalReport (input: JsonElement) =
                 if validity[block].ValueKind = JsonValueKind.True && status <> "ok" || validity[block].ValueKind = JsonValueKind.False && status = "ok" then invalidArg "samples" "Validity mismatch"
                 let records = field evidence[block] "processRecords"
                 if records.ValueKind <> JsonValueKind.Array || records.GetArrayLength() <> groups.Length || text "group" records[position] <> group then invalidArg "evidence" "Invalid process records"
-        let request = "{\"header\":" + stringify header + ",\"plan\":" + stringify plan + ",\"series\":" + stringify series + ",\"validity\":" + stringify validity + ",\"samples\":" + stringify samples + "}"
+        let request = "{\"header\":" + stringifyTree header + ",\"plan\":" + stringifyTree plan + ",\"series\":" + stringifyTree series + ",\"validity\":" + stringifyTree validity + ",\"samples\":" + stringifyTree samples + "}"
         use doc = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 8192))
         use calculated = JsonDocument.Parse(formalSeries doc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
-        rows.Add(stringify (field calculated.RootElement "series"))
-        for comparison in (field calculated.RootElement "comparisons").EnumerateArray() do comparisons.Add(stringify comparison)
+        rows.Add(stringifyTree (field calculated.RootElement "series"))
+        for comparison in (field calculated.RootElement "comparisons").EnumerateArray() do comparisons.Add(stringifyTree comparison)
         for group in groups do sideValues[(cache,group)] <- ResizeArray<double>()
         for attempt in 0 .. validity.GetArrayLength() - 1 do
             if validity[attempt].ValueKind = JsonValueKind.True then
@@ -1148,7 +1201,7 @@ let private formalReport (input: JsonElement) =
                                     if valid read && valid parse then sideValues[(cache,group)].Add(read.GetDouble() + parse.GetDouble())
                                 with :? FormatException | :? JsonException | :? ArgumentException ->
                                     invalidArg "stdoutBase64" "Unsupported process output"
-    let targetFields = target.EnumerateObject() |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
+    let targetFields = objectEntries target |> Seq.map (fun (name,value) -> quote name + ":" + stringifyTree value) |> String.concat ","
     let scopeFields = if targetFields = "" then "" else targetFields + ","
     let stats (values: double array) =
         let sorted = Array.sort values
@@ -1166,11 +1219,11 @@ let private formalReport (input: JsonElement) =
             match sideValues.TryGetValue((cache,group)) with
             | false,_ -> invalidArg "sideCost" "Unknown side-cost series"
             | true,values ->
-                let side = "{\"planId\":" + stringify planId + ",\"runId\":" + stringify runId + ",\"scope\":{" + scopeFields + "\"cache\":" + quote cache + "},\"group\":" + quote group + ",\"metric\":\"read-parse-ms\",\"unit\":\"ms\",\"stats\":" + stats (values.ToArray()) + "}"
+                let side = "{\"planId\":" + stringifyTree planId + ",\"runId\":" + stringifyTree runId + ",\"scope\":{" + scopeFields + "\"cache\":" + quote cache + "},\"group\":" + quote group + ",\"metric\":\"read-parse-ms\",\"unit\":\"ms\",\"stats\":" + stats (values.ToArray()) + "}"
                 raw.Substring(0,raw.Length-1) + ",\"sideCost\":" + side + "}") |> String.concat ","
-    let json = "{\"planId\":" + stringify planId + ",\"runId\":" + stringify runId + ",\"start\":" + stringify start + ",\"end\":" + stringify finish + ",\"usable\":" + (if problems.GetArrayLength() = 0 then "true" else "false") + ",\"problems\":" + stringify problems + ",\"series\":[" + String.concat "," rows + "],\"files\":" + stringify files + ",\"comparisons\":[" + enriched + "]}"
+    let json = "{\"planId\":" + stringifyTree planId + ",\"runId\":" + stringifyTree runId + ",\"start\":" + stringifyTree start + ",\"end\":" + stringifyTree finish + ",\"usable\":" + (if problems.GetArrayLength() = 0 then "true" else "false") + ",\"problems\":" + stringifyTree problems + ",\"series\":[" + String.concat "," rows + "],\"files\":" + stringifyTree files + ",\"comparisons\":[" + enriched + "]}"
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
-    stringify doc.RootElement + "\n"
+    stringifyTree doc.RootElement + "\n"
 
 // GH-164 AC-6: assemble the pilot summary from preverified raw files and evidence.
 let private pilotReport (input: JsonElement) =
@@ -1227,18 +1280,18 @@ let private pilotReport (input: JsonElement) =
             validateSample sample
             let sampleBlock = field sample "block"
             if not (safeInteger sampleBlock) || sampleBlock.GetDouble() <> float blockNumber then invalidArg "sample" "Block mismatch"
-            if reasons.Length = 0 then allSamples.Add(stringify sample)
+            if reasons.Length = 0 then allSamples.Add(stringifyTree sample)
             else
                 let value = property "value" sample
                 let numeric = value.ValueKind = JsonValueKind.Number && Double.IsFinite(value.GetDouble())
-                let sampleFields = sample.EnumerateObject() |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
-                let json = "{" + sampleFields + ",\"status\":\"excluded\",\"reason\":" + quote reasonText + ",\"value\":" + (if numeric then stringify value else "null") + "}"
+                let sampleFields = objectEntries sample |> Seq.map (fun (name,value) -> quote name + ":" + stringifyTree value) |> String.concat ","
+                let json = "{" + sampleFields + ",\"status\":\"excluded\",\"reason\":" + quote reasonText + ",\"value\":" + (if numeric then stringifyTree value else "null") + "}"
                 use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
-                allSamples.Add(stringify doc.RootElement)
+                allSamples.Add(stringifyTree doc.RootElement)
         let canonical = encodeRaw rawHeader.RootElement (rawSamples.EnumerateArray() |> Seq.toArray)
         let actualHash = Convert.ToHexString(SHA256.HashData canonical).ToLowerInvariant()
         if actualHash <> hash then invalidArg "files" "Raw sample hash mismatch"
-        let blockText = "{\"block\":" + string blockNumber + ",\"path\":" + quote path + ",\"usable\":" + (if reasons.Length = 0 then "true" else "false") + ",\"reasons\":" + stringify reasonsDoc.RootElement + "}"
+        let blockText = "{\"block\":" + string blockNumber + ",\"path\":" + quote path + ",\"usable\":" + (if reasons.Length = 0 then "true" else "false") + ",\"reasons\":" + stringifyTree reasonsDoc.RootElement + "}"
         blockResults.Add(blockNumber,index,blockText)
         fileResults.Add("{\"path\":" + quote path + ",\"sha256\":" + quote hash + ",\"processes\":{\"path\":" + quote processPath + ",\"sha256\":" + quote processHash + "}}")
     let summaries = ResizeArray<string>()
@@ -1259,16 +1312,16 @@ let private pilotReport (input: JsonElement) =
                 let reason = property "reason" sample
                 let value = property "value" sample
                 if sampleStatus.ValueKind = JsonValueKind.String && jsText sampleStatus = "excluded" && reason.ValueKind = JsonValueKind.String && jsText reason = "pilot sample; not a registered formal measurement" && value.ValueKind = JsonValueKind.Number && Double.IsFinite(value.GetDouble()) then
-                    let fields = sample.EnumerateObject() |> Seq.filter (fun p -> p.Name <> "reason") |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
+                    let fields = objectEntries sample |> Seq.filter (fun (name,_) -> name <> "reason") |> Seq.map (fun (name,value) -> quote name + ":" + stringifyTree value) |> String.concat ","
                     use doc = JsonDocument.Parse("{" + fields + ",\"status\":\"ok\"}", JsonDocumentOptions(MaxDepth = 8192))
-                    descriptive.Add(stringify doc.RootElement)
+                    descriptive.Add(stringifyTree doc.RootElement)
                 else descriptive.Add(sampleText)
         for comparison in comparisonRows do
             if (property "direction" comparison).ValueKind <> JsonValueKind.Undefined then invalidArg "comparison" "Direction belongs to metric"
             let baseline, candidate = text "baseline" comparison, text "candidate" comparison
-            let scope = "{\"engine\":" + stringify (field target "engine") + ",\"workload\":" + stringify (field target "workload") + ",\"stage\":" + stringify (field target "stage") + ",\"cache\":" + quote cache + ",\"metric\":" + quote metricName + ",\"unit\":" + quote unit + "}"
+            let scope = "{\"engine\":" + stringifyTree (field target "engine") + ",\"workload\":" + stringifyTree (field target "workload") + ",\"stage\":" + stringifyTree (field target "stage") + ",\"cache\":" + quote cache + ",\"metric\":" + quote metricName + ",\"unit\":" + quote unit + "}"
             let getSummary (rows: ResizeArray<string>) =
-                let args = "{\"header\":" + stringify header + ",\"config\":{\"groups\":" + stringify (field plan "groups") + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + stringify attempts + ",\"scope\":" + scope + "},\"samples\":[" + String.concat "," rows + "]}"
+                let args = "{\"header\":" + stringifyTree header + ",\"config\":{\"groups\":" + stringifyTree (field plan "groups") + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + stringifyTree attempts + ",\"scope\":" + scope + "},\"samples\":[" + String.concat "," rows + "]}"
                 use doc = JsonDocument.Parse(args, JsonDocumentOptions(MaxDepth = 8192))
                 (pairedSummary doc.RootElement).TrimEnd()
             let formal = getSummary selected
@@ -1277,7 +1330,7 @@ let private pilotReport (input: JsonElement) =
     let sortedBlocks = blockResults |> Seq.sortBy (fun (block,index,_) -> block,index) |> Seq.map (fun (_,_,json) -> json) |> String.concat ","
     let json = "{\"planId\":" + quote planId + ",\"runId\":" + quote runId + ",\"kind\":" + quote kind + ",\"files\":[" + String.concat "," fileResults + "],\"blocks\":[" + sortedBlocks + "],\"summaries\":[" + String.concat "," summaries + "]}"
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
-    stringify doc.RootElement + "\n"
+    stringifyTree doc.RootElement + "\n"
 
 // GH-164 AC-2: verify the offline plan freeze and return its JSON value.
 let private offlinePlan (input: JsonElement) =
@@ -1308,7 +1361,7 @@ let private offlinePlan (input: JsonElement) =
     if content.Length > 0 && content[0] = '\uFEFF' then raise (JsonException("BOM"))
     use doc = JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
     checkDepth doc.RootElement
-    stringify doc.RootElement + "\n"
+    stringifyTree doc.RootElement + "\n"
 
 let private blockEvidence (input: JsonElement) (bytes: byte array) =
     let text name item =
@@ -1329,10 +1382,35 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
     if block.ValueKind <> JsonValueKind.Number then invalidArg "blockIndex" "Expected number"
     let n = block.GetDouble()
     if not (Double.IsFinite n) || abs n > 9007199254740991. || Math.Truncate n <> n then invalidArg "blockIndex" "Invalid integer"
-    stringify root + "\n"
+    stringifyTree root + "\n"
 
 let run args =
     match args with
+    | [| "formal-collector-decode" |] ->
+        use input = readJsonInput()
+        checkDepth input.RootElement
+        let record, target = field input.RootElement "record", field input.RootElement "target"
+        let text name item =
+            let value = field item name
+            if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+            jsText value
+        let encoded = text "stdoutBase64" record
+        if not (System.Text.RegularExpressions.Regex.IsMatch(encoded, "\\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\z")) then invalidArg "stdoutBase64" "Noncanonical base64"
+        let bytes = Convert.FromBase64String(encoded)
+        let content = Encoding.UTF8.GetString(bytes)
+        if content.Length > 0 && content[0] = '\uFEFF' then invalidArg "stdoutBase64" "BOM"
+        let parsed =
+            try JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
+            with :? JsonException -> invalidArg "stdoutBase64" "Invalid JSON"
+        use output = parsed
+        checkDepth output.RootElement
+        let data = output.RootElement
+        if data.ValueKind <> JsonValueKind.Object || text "group" data <> text "group" record ||
+           text "engine" data <> text "engine" target || text "workload" data <> text "workload" target ||
+           text "stage" data <> text "stage" target || (field data "metrics").ValueKind <> JsonValueKind.Object then invalidArg "stdoutBase64" "Invalid collector target"
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(stringifyTree data + "\n")
+        0
     | [| "formal-process-state" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
@@ -1369,7 +1447,7 @@ let run args =
         use output = JsonDocument.Parse(result, JsonDocumentOptions(MaxDepth = 8192))
         checkDepth output.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
-        Console.Write(stringify output.RootElement + "\n")
+        Console.Write(stringifyTree output.RootElement + "\n")
         0
     | [| "block-evidence" |] ->
         use doc = readJsonInput()
@@ -1395,7 +1473,7 @@ let run args =
         let summarizer = field input "summarizer"
         if summarizer.ValueKind <> JsonValueKind.Object then invalidArg "summarizer" "Expected object"
         let report = warmReport input
-        let json = "{\"summarizer\":" + stringify summarizer + "," + report.Trim().Substring(1)
+        let json = "{\"summarizer\":" + stringifyTree summarizer + "," + report.Trim().Substring(1)
         use assembled = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
         checkDepth assembled.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
@@ -1505,16 +1583,16 @@ let run args =
         use doc = readJsonInput()
         checkDepth doc.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
-        Console.Write(stringify doc.RootElement)
+        Console.Write(stringifyTree doc.RootElement)
         0
     | [| "fixture-hash" |] ->
         use doc = readJsonInput()
-        let paths = doc.RootElement.GetProperty("paths").EnumerateArray() |> Seq.map (fun p -> p.GetString()) |> Seq.toArray
-        let files = doc.RootElement.GetProperty("files")
+        let paths = (field doc.RootElement "paths").EnumerateArray() |> Seq.map (fun p -> if p.ValueKind <> JsonValueKind.String then invalidArg "paths" "Expected strings" else jsText p) |> Seq.toArray
+        let files = field doc.RootElement "files"
         if files.ValueKind <> JsonValueKind.Object then invalidArg "files" "Expected an object"
         let digest (path: string) =
             if isNull path then invalidArg "path" "Expected a string"
-            let value = files.GetProperty(path).GetString()
+            let value = (field files path).GetString()
             if isNull value || value.Length <> 64 || not (System.Text.RegularExpressions.Regex.IsMatch(value, "^[0-9a-f]{64}$")) then
                 invalidArg "files" "Expected lowercase SHA-256"
             value
@@ -1523,7 +1601,7 @@ let run args =
             let pairs = paths |> Array.map (fun path -> quote path + ":" + quote (digest path))
             let map = "{" + String.concat "," pairs + "}"
             use mapDoc = JsonDocument.Parse(map, JsonDocumentOptions(MaxDepth = 256))
-            let bytes = Encoding.UTF8.GetBytes(stringify mapDoc.RootElement)
+            let bytes = Encoding.UTF8.GetBytes(stringifyTree mapDoc.RootElement)
             Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
         0
     | [| "percentiles" |] ->

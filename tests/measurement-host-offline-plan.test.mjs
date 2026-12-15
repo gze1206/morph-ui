@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {verifyGh51Registration} from '../tools/phase2-benchmark.mjs';
+import {nearLimit} from './measurement-host-large-input.mjs';
 
 // GH-164 AC-2: offline plan checks preserve the existing registration result bytes.
 test('GH-164 AC-2 compares offline plan registration with JS', () => {
@@ -21,6 +22,20 @@ test('GH-164 AC-2 compares offline plan registration with JS', () => {
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','offline-plan'],{input:JSON.stringify({planBase64:bytes.toString('base64'),...item}),encoding:'utf8',timeout:30000});
     assert.equal(actual.status,expected===null?1:0,actual.stderr);
     if(expected===null) assert.equal(actual.stderr.trim(),'invalid-input'); else assert.equal(actual.stdout,expected);
+  }
+  const fields=Object.fromEntries(Array.from({length:1000},(_,i)=>[`${String(i).padStart(3,'0')}${'x'.repeat(15)}`,i]));
+  const large=JSON.stringify({planBase64:bytes.toString('base64'),freeze,start,extra:Array.from({length:100},()=>fields)});
+  const started=performance.now();
+  const largeResult=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','offline-plan'],{input:large,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+  assert.equal(largeResult.status,0,largeResult.stderr);
+  assert.equal(largeResult.stdout,JSON.stringify(verifyGh51Registration(bytes,freeze,start))+'\n');
+  console.log(`offline-plan bytes=${Buffer.byteLength(large)} elapsed_ms=${Math.round(performance.now()-started)}`);
+  for(const shape of ['object-string','empty-objects','arrays']) {
+    const deep=nearLimit({planBase64:bytes.toString('base64'),freeze,start},shape),deepStarted=performance.now();
+    const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','offline-plan'],{input:deep,encoding:'utf8',timeout:10000});
+    assert.equal(result.status,0,`${shape}: ${result.error?.code??''} ${result.stderr}`);
+    assert.equal(result.stdout,JSON.stringify(verifyGh51Registration(bytes,freeze,start))+'\n');
+    console.log(`offline-plan shape=${shape} bytes=${Buffer.byteLength(deep)} elapsed_ms=${Math.round(performance.now()-deepStarted)}`);
   }
 });
 
