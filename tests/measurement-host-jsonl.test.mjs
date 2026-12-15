@@ -63,12 +63,12 @@ test('GH-164 AC-6 rejects invalid records, noncanonical bytes and overwrites', a
     await writeGh51RawSamples(source,header,[sample]);
     const bytes=await readFile(source), runWrite=(path,body)=>spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',path],{input:JSON.stringify(body),encoding:'utf8',timeout:120000});
     await writeFile(target,'keep');
-    assert.notEqual(runWrite(target,{header,samples:[sample]}).status,0);
+    assert.equal(runWrite(target,{header,samples:[sample]}).status,1);
     assert.equal((await readFile(target)).toString(),'keep');
     await assert.rejects(writeGh51RawSamples(target,header,[sample]));
     const badSample={...sample,position:1};
     await assert.rejects(writeGh51RawSamples(join(dir,'bad-js'),header,[badSample]));
-    assert.notEqual(runWrite(join(dir,'bad-fs'),{header,samples:[badSample]}).status,0);
+    assert.equal(runWrite(join(dir,'bad-fs'),{header,samples:[badSample]}).status,1);
     const cases=[
       ['no-final-newline',bytes.subarray(0,-1)],
       ['crlf',Buffer.from(bytes.toString('utf8').replaceAll('\n','\r\n'))],
@@ -81,16 +81,16 @@ test('GH-164 AC-6 rejects invalid records, noncanonical bytes and overwrites', a
       const expected={...header,sha256:createHash('sha256').update(data).digest('hex')};
       await assert.rejects(readGh51RawSamples(path,expected),undefined,name);
       const result=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',path],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
-      assert.notEqual(result.status,0,name);
+      assert.equal(result.status,1,name);
     }
     const wrongRun={...header,runId:'other',sha256:createHash('sha256').update(bytes).digest('hex')};
     await assert.rejects(readGh51RawSamples(source,wrongRun));
     const wrongHeader=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',source],{input:JSON.stringify(wrongRun),encoding:'utf8',timeout:120000});
-    assert.notEqual(wrongHeader.status,0);
+    assert.equal(wrongHeader.status,1);
     const expected={...header,sha256:'0'.repeat(64)};
     await assert.rejects(readGh51RawSamples(source,expected));
     const mismatch=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',source],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
-    assert.notEqual(mismatch.status,0);
+    assert.equal(mismatch.status,1);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
@@ -106,7 +106,7 @@ test('GH-164 AC-6 uses JavaScript whitespace for required fields', async () => {
     assert.deepEqual(await readFile(join(dir,'fs')),await readFile(join(dir,'js')));
     await assert.rejects(writeGh51RawSamples(join(dir,'bad-js'),{...header,runId:'\ufeff'},samples));
     const bad=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',join(dir,'bad-fs')],{input:JSON.stringify({header:{...header,runId:'\ufeff'},samples}),encoding:'utf8',timeout:120000});
-    assert.notEqual(bad.status,0);
+    assert.equal(bad.status,1);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
@@ -119,8 +119,69 @@ test('GH-164 AC-6 enforces the raw JSONL size limit', async () => {
     const jsPath=join(dir,'js'),fsPath=join(dir,'fs');
     await assert.rejects(writeGh51RawSamples(jsPath,header,[sample]),/size/i);
     const run=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',fsPath],{input:JSON.stringify({header,samples:[sample]}),encoding:'utf8',timeout:120000});
-    assert.notEqual(run.status,0);
+    assert.equal(run.status,1);
     await assert.rejects(readFile(jsPath));
     await assert.rejects(readFile(fsPath));
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+// GH-164 AC-6: every committed warm-pilot block remains readable and byte-stable across implementations.
+test('GH-164 AC-6 round trips archived warm-pilot JSONL', async () => {
+  const {readdir} = await import('node:fs/promises');
+  const root='docs/benchmarks/gh-51/pilot-20261212w60';
+  const files=(await readdir(root)).filter(name=>name.endsWith('.jsonl')).sort();
+  assert.equal(files.length,30);
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-archive-'));
+  try {
+    const dll='tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll';
+    for (const name of files) {
+      const source=join(root,name), bytes=await readFile(source), first=JSON.parse(bytes.toString('utf8').split('\n')[0]);
+      const expected={planId:first.planId,runId:first.runId,sha256:createHash('sha256').update(bytes).digest('hex')};
+      const loaded=await readGh51RawSamples(source,expected);
+      const read=spawnSync('dotnet',[dll,'jsonl-read',source],{input:JSON.stringify(expected),encoding:'utf8',timeout:30000});
+      assert.equal(read.status,0,`${name}: ${read.stderr}`);
+      assert.deepEqual(JSON.parse(read.stdout),loaded,name);
+      const output=join(dir,name);
+      const write=spawnSync('dotnet',[dll,'jsonl-write',output],{input:JSON.stringify(loaded),encoding:'utf8',timeout:30000});
+      assert.equal(write.status,0,`${name}: ${write.stderr}`);
+      assert.deepEqual(await readFile(output),bytes,name);
+      assert.deepEqual(await readGh51RawSamples(output,expected),loaded,name);
+    }
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+// GH-164 AC-6: the exact 16 MiB boundary is accepted with identical bytes.
+test('GH-164 AC-6 accepts raw JSONL at the size limit', async () => {
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-exact-'));
+  try {
+    const header={planId:'f'.repeat(64),runId:'run-1'};
+    const sample={engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'failed',value:null,reason:'x'};
+    const base=Buffer.byteLength(JSON.stringify({type:'header',...header})+'\n'+JSON.stringify({type:'sample',...sample})+'\n')-1;
+    sample.reason='x'.repeat(16*1024*1024-base);
+    const js=join(dir,'js'),fs=join(dir,'fs');
+    await writeGh51RawSamples(js,header,[sample]);
+    const run=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',fs],{input:JSON.stringify({header,samples:[sample]}),encoding:'utf8',timeout:120000});
+    assert.equal(run.status,0,run.stderr);
+    const jsBytes=await readFile(js),fsBytes=await readFile(fs);
+    assert.equal(jsBytes.length,16*1024*1024);
+    assert.deepEqual(fsBytes,jsBytes);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+// GH-164 AC-6: evidence readers reject symbolic links instead of following them.
+test('GH-164 AC-6 rejects a symbolic-link evidence path', async t => {
+  const {symlink} = await import('node:fs/promises');
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-link-'));
+  try {
+    const header={planId:'a'.repeat(64),runId:'run-1'};
+    const samples=[{engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'ok',value:1}];
+    const source=join(dir,'source'),link=join(dir,'link');
+    await writeGh51RawSamples(source,header,samples);
+    try { await symlink(source,link,'file'); }
+    catch (error) { if (['EPERM','EACCES','ENOSYS'].includes(error.code)) { t.skip('symbolic links unavailable'); return; } throw error; }
+    const expected={...header,sha256:createHash('sha256').update(await readFile(source)).digest('hex')};
+    await assert.rejects(readGh51RawSamples(link,expected));
+    const run=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',link],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
+    assert.equal(run.status,1,run.stderr);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
