@@ -43,3 +43,15 @@ test('GH-164 AC-4 matches single and multiple fixture hash rules', () => {
     assert.equal(run.stdout.trim(), expected);
   }
 });
+
+// GH-164 AC-2: the existing percentile function is the reference for fixed numeric samples.
+test('GH-164 AC-2 compares percentile statistics against the JS runner', async () => {
+  const {percentiles} = await import('../tools/phase2-benchmark.mjs');
+  for (const values of [[], [3], [3, -1, 7, 3], Array.from({length: 20}, (_, i) => 20-i)]) {
+    const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'percentiles'], {
+      input: JSON.stringify(values), encoding: 'utf8', timeout: 120000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), percentiles(values));
+  }
+});
