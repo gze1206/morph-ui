@@ -1,7 +1,7 @@
 ---
 issue: GH-164
 title: 측정 호스트 F# 이식 계획과 계약 명세
-status: draft
+status: approved
 decisions: [0006]
 ---
 
@@ -11,7 +11,7 @@ decisions: [0006]
 
 ## 목표
 
-측정 및 벤치마크의 호스트 JavaScript를 F#으로 단계적으로 이식한다. 기존 측정 결과의 소비 계약과 실행 안전성을 보존한다. 설계 승인 전에는 구현하지 않는다. [ADR 0006](../decisions/0006-measurement-host-compatibility.md)은 후보이며 채택 전이다.
+측정 및 벤치마크의 호스트 JavaScript를 F#으로 단계적으로 이식한다. 기존 측정 결과의 소비 계약과 실행 안전성을 보존한다. 운영자는 2026-12-15 명세를 승인했다. 운영자는 같은 날 [ADR 0006](../decisions/0006-measurement-host-compatibility.md)을 채택했다.
 
 ## 범위와 용어
 
@@ -86,5 +86,5 @@ decisions: [0006]
 
 ## 완료 조건
 
-운영자가 명세를 승인하고 필요한 ADR을 채택한다. 후속 PR이 AC-1부터 AC-16까지 증거를 연결한다. 모든 단계가 끝나기 전에는 명세를 완료로 바꾸지 않는다.
+운영자가 명세를 승인했고 ADR 0006을 채택했다. 후속 PR이 AC-1부터 AC-16까지 증거를 연결한다. 모든 단계가 끝나기 전에는 명세를 완료로 바꾸지 않는다.
 
