@@ -1555,8 +1555,66 @@ let private formalAttemptSamples (input: JsonElement) =
             samples.Add(stringifyTree sample.RootElement)
     "[" + String.concat "," samples + "]"
 
+// GH-190: extract each collector's own readiness fields after attempt validation.
+let private formalAttemptCollectors (input: JsonElement) =
+    formalAttemptValidity input |> ignore
+    let plan = field input "plan"
+    let target = field plan "target"
+    let isolation = field input "isolation"
+    let records = field input "processRecords"
+    let collectors = ResizeArray<string>()
+    for record in records.EnumerateArray() do
+        let group = field record "group" |> jsText
+        let request = "{\"record\":" + stringifyTree record + ",\"isolation\":" + stringifyTree isolation + "}"
+        use stateInput = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 8192))
+        use state = JsonDocument.Parse(formalProcessState stateInput.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+        let kind = field state.RootElement "kind" |> jsText
+        let mutable ready, unverified = "null", "null"
+        if kind = "ok" then
+            use output = JsonDocument.Parse(decodeCollector record target, JsonDocumentOptions(MaxDepth = 8192))
+            let readyValue = property "measurementReady" output.RootElement
+            let unverifiedValue = property "unverified" output.RootElement
+            if readyValue.ValueKind = JsonValueKind.True || readyValue.ValueKind = JsonValueKind.False then ready <- stringifyTree readyValue
+            if unverifiedValue.ValueKind = JsonValueKind.Array then unverified <- stringifyTree unverifiedValue
+        collectors.Add("{\"group\":" + quote group + ",\"measurementReady\":" + ready + ",\"unverified\":" + unverified + "}")
+    "[" + String.concat "," collectors + "]"
+
+// Wrapper readiness depends on the separate cross-group comparison and is not inferred here.
+let private formalAttemptReadiness (input: JsonElement) =
+    let target = field (field input "plan") "target"
+    let workload = field target "workload"
+    if workload.ValueKind <> JsonValueKind.String || jsText workload = "wrappers" then invalidArg "workload" "Wrapper readiness is unsupported"
+    use validity = JsonDocument.Parse(formalAttemptValidity input, JsonDocumentOptions(MaxDepth = 8192))
+    use collectors = JsonDocument.Parse(formalAttemptCollectors input, JsonDocumentOptions(MaxDepth = 8192))
+    let rows = collectors.RootElement.EnumerateArray() |> Seq.toArray
+    let ready = rows |> Array.forall (fun row -> (field row "measurementReady").ValueKind = JsonValueKind.True)
+    let items = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    for row in rows do
+        let unverified = field row "unverified"
+        if unverified.ValueKind = JsonValueKind.Null then items.Add("unspecified") |> ignore
+        else
+            for value in unverified.EnumerateArray() do
+                if value.ValueKind <> JsonValueKind.String then invalidArg "unverified" "Expected string entries"
+                items.Add(jsText value) |> ignore
+    let sorted = items |> Seq.toArray
+    Array.Sort(sorted, StringComparer.Ordinal)
+    let isValid = (field validity.RootElement "blockValid").ValueKind = JsonValueKind.True
+    "{\"method\":\"collectors\",\"ready\":" + (if isValid && ready then "true" else "false") + ",\"status\":" + quote (if ready then "pass" else "defer") + ",\"unverified\":[" + (sorted |> Array.map quote |> String.concat ",") + "]}"
+
 let run args =
     match args with
+    | [| "formal-attempt-collectors" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalAttemptCollectors doc.RootElement + "\n")
+        0
+    | [| "formal-attempt-readiness" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalAttemptReadiness doc.RootElement + "\n")
+        0
     | [| "formal-attempt-samples" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
