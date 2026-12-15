@@ -85,6 +85,15 @@ let main args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(stringify doc.RootElement)
         0
+    | [| "fixture-hash" |] ->
+        use input = Console.OpenStandardInput()
+        use doc = JsonDocument.Parse input
+        let props = doc.RootElement.EnumerateObject() |> Seq.toArray
+        if props.Length = 1 then Console.WriteLine(props[0].Value.GetString())
+        else
+            let bytes = Encoding.UTF8.GetBytes(stringify doc.RootElement)
+            Console.WriteLine(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant())
+        0
     | _ ->
-        eprintfn "Usage: MeasurementHost sha256|stringify"
+        eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash"
         1
