@@ -507,6 +507,28 @@ let private collectorFixed (input: JsonElement) =
         quote "collector browser does not match the fixed environment"
     else "null"
 
+// GH-190: recompute the local collector problems after output identity checks.
+let private collectorReasons (input: JsonElement) =
+    let data = field input "data"
+    let expected = field input "warmup"
+    let metrics = field input "metrics"
+    if data.ValueKind <> JsonValueKind.Object || expected.ValueKind <> JsonValueKind.Number || metrics.ValueKind <> JsonValueKind.Array then invalidArg "input" "Invalid collector input"
+    let values = field data "metrics"
+    if values.ValueKind <> JsonValueKind.Object then invalidArg "metrics" "Expected object"
+    let reasons = ResizeArray<string>()
+    let warmup = property "warmup" data
+    if warmup.ValueKind <> JsonValueKind.Number || warmup.GetDouble() <> expected.GetDouble() then reasons.Add("warm-up count does not match the series")
+    let fixedResult = collectorFixed input
+    if fixedResult <> "null" then reasons.Add(decodeString fixedResult)
+    if (property "replayPass" data).ValueKind <> JsonValueKind.True then reasons.Add("replay did not pass")
+    if (property "hasPixels" data).ValueKind <> JsonValueKind.True then reasons.Add("no pixels drawn")
+    for metric in metrics.EnumerateArray() do
+        if metric.ValueKind <> JsonValueKind.String then invalidArg "metrics" "Expected metric names"
+        let name = jsText metric
+        let value = property name values
+        if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then reasons.Add("no valid " + name)
+    "[" + (reasons |> Seq.map quote |> String.concat ",") + "]"
+
 let private truthy (value: JsonElement) =
     match value.ValueKind with
     | JsonValueKind.Undefined | JsonValueKind.Null | JsonValueKind.False -> false
@@ -1275,6 +1297,12 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
 
 let run args =
     match args with
+    | [| "formal-collector-reasons" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(collectorReasons doc.RootElement + "\n")
+        0
     | [| "formal-collector-fixed" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
