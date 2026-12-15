@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
+import {gh51BlockProblems} from '../tools/gh51-summary.mjs';
 
 // GH-190: process state, cleanup and sample status against the real JS classifier.
 test('GH-190 process state and cleanup cross product matches JS',()=>{
@@ -21,6 +22,15 @@ test('GH-190 process state and cleanup cross product matches JS',()=>{
       const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-process-state'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
       assert.equal(actual.status,0,`${block}/${String(status)}/${String(cleanup)}/${method}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
     }
+  }
+});
+
+test('GH-190 shared block problem conversion rejects noncallable toString',()=>{
+  for(const value of [{toString:1},[[{toString:null}]]]) {
+    const evidence={isolationAfter:value};
+    assert.throws(()=>gh51BlockProblems(evidence),TypeError);
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input:JSON.stringify(evidence),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');
   }
 });
 

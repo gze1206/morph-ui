@@ -561,6 +561,10 @@ let rec private jsString (value: JsonElement) =
         else number n
     | JsonValueKind.Array ->
         value.EnumerateArray() |> Seq.map (fun item -> if item.ValueKind = JsonValueKind.Null then "" else jsString item) |> String.concat ","
+    | JsonValueKind.Object ->
+        let mutable ownToString = Unchecked.defaultof<JsonElement>
+        if value.TryGetProperty("toString", &ownToString) then invalidArg "value" "Object cannot be converted to a primitive"
+        "[object Object]"
     | _ -> "[object Object]"
 
 // GH-190: process state and cleanup classification before collector decoding.
