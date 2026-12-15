@@ -242,8 +242,10 @@ let rawLimit = 16 * 1024 * 1024
 let private validHash (value: string) =
     not (isNull value) && value.Length = 64 && (value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
 
+let private jsText (v: JsonElement) = decodeString (v.GetRawText())
+
 let private nonempty (v: JsonElement) =
-    v.ValueKind = JsonValueKind.String && not (String.IsNullOrWhiteSpace(v.GetString()))
+    v.ValueKind = JsonValueKind.String && not (String.IsNullOrWhiteSpace(jsText v))
 
 let private field (item: JsonElement) (name: string) =
     let mutable value = Unchecked.defaultof<JsonElement>
@@ -272,8 +274,8 @@ let private validateSample (sample: JsonElement) =
     let names = order.EnumerateArray() |> Seq.toArray
     let positionNumber = position.GetDouble()
     if names.Length < 2 || names.Length > 3 || positionNumber >= float names.Length || names |> Array.exists (nonempty >> not) then invalidArg "order" "Invalid sample order"
-    let names = names |> Array.map (fun item -> item.GetString())
-    if (names |> Array.distinct |> Array.length) <> names.Length || names[int positionNumber] <> (field sample "group").GetString() then invalidArg "order" "Invalid sample order"
+    let names = names |> Array.map jsText
+    if (names |> Array.distinct |> Array.length) <> names.Length || names[int positionNumber] <> jsText (field sample "group") then invalidArg "order" "Invalid sample order"
     let cache = field sample "cache"
     if cache.ValueKind <> JsonValueKind.String || not (Set.contains (cache.GetString()) (set ["cold"; "warm"])) then invalidArg "cache" "Invalid sample cache"
     let status = field sample "status"
@@ -323,7 +325,7 @@ let readRaw path (expected: JsonElement) =
     let docs = lines |> Array.map (fun line -> JsonDocument.Parse(line, JsonDocumentOptions(MaxDepth = 8192)))
     try
         let head = docs[0].RootElement
-        if (field head "type").GetString() <> "header" || (field head "planId").GetString() <> plan.GetString() || (field head "runId").GetString() <> run.GetString() then invalidArg "raw" "Raw header mismatch"
+        if (field head "type").GetString() <> "header" || (field head "planId").GetString() <> plan.GetString() || jsText (field head "runId") <> jsText run then invalidArg "raw" "Raw header mismatch"
         use header = withoutType head
         let sampleDocs = docs[1..] |> Array.map (fun doc ->
             if (field doc.RootElement "type").GetString() <> "sample" then invalidArg "raw" "Invalid raw sample type"

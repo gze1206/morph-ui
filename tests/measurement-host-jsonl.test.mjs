@@ -38,6 +38,11 @@ test('GH-164 AC-6 preserves escaped lone surrogate strings', async () => {
     await writeGh51RawSamples(jsPath,header,samples);
     const run=spawnSync('dotnet',['run','--project','tools/MeasurementHost','--','jsonl-write',fsPath],{input:JSON.stringify({header,samples}),encoding:'utf8',timeout:120000});
     assert.equal(run.status,0,run.stderr);
-    assert.deepEqual(await readFile(fsPath),await readFile(jsPath));
+    const bytes=await readFile(fsPath);
+    assert.deepEqual(bytes,await readFile(jsPath));
+    const expected={...header,sha256:createHash('sha256').update(bytes).digest('hex')};
+    const read=spawnSync('dotnet',['run','--project','tools/MeasurementHost','--','jsonl-read',jsPath],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
+    assert.equal(read.status,0,read.stderr);
+    assert.deepEqual(JSON.parse(read.stdout),{header,samples});
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
