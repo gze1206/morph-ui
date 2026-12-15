@@ -70,6 +70,8 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 
 `formal-attempt-samples`는 같은 입력으로 정식 시도의 표본 배열을 재계산한다. `formal-attempt-validity`의 입력 제한을 따르며 문자열 `series.cache`와 각 지표의 문자열 `unit`이 추가로 필요하다. JS가 수용할 수 있는 해당 필드의 누락이나 비문자열도 `invalid-input`으로 거부한다. collector·readiness·래퍼 그룹 비교와 `formal-report` 연결은 수행하지 않는다.
 
+`formal-attempt-collectors`는 `formal-attempt-validity`와 같은 입력에서 각 그룹의 `measurementReady`와 `unverified` 배열을 JS와 같은 collector 배열로 반환한다. `formal-attempt-readiness`는 같은 입력의 비래퍼 워크로드에 대해 collector 기반 readiness를 반환한다. 이 readiness 명령은 JS가 수용할 수 있는 `unverified` 배열의 비문자열 항목과 래퍼 워크로드를 `invalid-input`으로 명시적으로 거부한다. 두 명령은 기존 8 MiB 표준 입력 제한과 256개 컨테이너 깊이 제한을 따르며 파일 출처 검증이나 `formal-report` 연결을 수행하지 않는다.
+
 `formal-frame-mismatch`는 세 그룹의 이미 검증·디코딩된 수집기 객체 또는 디코딩 실패를 뜻하는 `null`을 `outputs` 배열로 받는다. 세 객체가 모두 존재할 때 프레임 해시가 동일한 64자리 소문자 SHA-256이 아니면 `true`, 하나라도 `null`이면 비교를 수행하지 않고 `false`를 출력한다. 배열 길이나 항목 형식이 다르면 `invalid-input`, 입력 JSON의 컨테이너 깊이가 256을 넘으면 `depth-limit`으로 거부한다. 출력 디코딩, 수집기 유효성·래퍼 비교와 정식 보고서에서의 재검증은 수행하지 않는다.
 
 `formal-collector-decode`는 수집기 프로세스의 `stdoutBase64`를 디코딩해 JSON 객체의 그룹·엔진·workload·stage와 지표 객체를 확인한다. 표준 패딩 base64 문자열만 지원하며 JS가 수용하는 숫자 배열·URL-safe·패딩 없는 입력 등은 `invalid-input`으로 거부한다. 입력과 출력 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·유효성·래퍼 비교와 전체 시도 검증을 수행하지 않으므로 JS 사전 검증이 필요하다.
