@@ -64,7 +64,7 @@
 | `tools/check-gh51-public.mjs` | Node CLI | 공개 경로 검사 결과 | 저장소 밖 CLI 호출자(미열거) | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh-28-binding-benchmark.mjs` | Node CLI | 바인딩 표본 JSON | `tests/gh-28-benchmark.test.mjs`; `docs/benchmarks/gh-28/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh-29-sharing-benchmark.mjs` | Node CLI | 공유 표본 JSON | `docs/benchmarks/gh-29/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
-| `tools/gh51-formal-summary.mjs` | Node 호스트 라이브러리 | 정식 요약과 결정 객체 | `tools/summarize-gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-formal-summary.mjs` | Node 호스트 라이브러리 | 정식 요약과 결정 객체 | `tools/summarize-gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/measurement-host-formal-series.test.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh51-formal.mjs` | Node 호스트 라이브러리 | 정식 실행 기록; 블록 JSONL 및 증거 | `tools/gh51-formal-summary.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-formal.test.mjs`; `tools/run-gh51-formal.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-job-build.mjs` | Node 호스트 라이브러리 | Job 보조기 빌드 산출물 | `tests/gh-51-job-build.test.mjs`; Job 실행 테스트; `tests/gh-51-formal.test.mjs`; `tests/gh-51-job-runner.test.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-51-pilot-fixed.test.mjs`; `tests/gh-51-warm-pilot.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-job-process.mjs` | Node 호스트 라이브러리 | Job 격리 출력과 종료 증거 | `tools/gh51-pilot-process.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-job-runner.test.mjs`; `tests/gh-51-pilot-block.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |

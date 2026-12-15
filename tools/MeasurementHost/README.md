@@ -36,4 +36,4 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 
 `formal-progress`는 표준 입력의 `plan.validTarget`, `plan.maxAttempts`와 불리언 `validity` 배열로 계열 진행 상태를 출력한다. 목표와 최대 시도는 양의 안전 정수이고 최대 시도는 목표 이상이어야 한다. JSON 깊이 256 초과는 `depth-limit`, 잘못된 입력이나 중단 후 기록은 `invalid-input`으로 거부한다. 파일 증거 검사와 전체 정식 보고서는 수행하지 않는다.
 
-`formal-series`는 검증된 `header`, `plan`, `series`, `validity`, `samples`에서 정식 계열의 상태와 주 지표·가드 비교 필드를 조립한다. 입력과 출력 JSON 깊이는 각각 256까지다. 기존 진행·짝 비교 명령의 제한을 따르며 깊이 초과는 `depth-limit`, 잘못된 입력은 `invalid-input`으로 거부한다. 실행 기록·파일 해시·등록 검증, 부대 비용과 전체 정식 보고서 조립은 수행하지 않는다.
+`formal-series`는 정식 계획 검증과 시도 증거·표본의 일치 및 재계산을 마친 `header`, `plan`, `series`, `validity`, `samples`에서 정식 계열의 상태와 주 지표·가드 비교 필드를 조립한다. 입력과 출력 JSON 깊이는 각각 256까지다. 기존 진행·짝 비교 명령의 제한을 따르며 깊이 초과는 `depth-limit`, 잘못된 입력은 `invalid-input`으로 거부한다. 실행 기록·파일 해시·등록·공개 경로 확인, 부대 비용과 전체 정식 보고서 조립은 수행하지 않는다.
