@@ -10,6 +10,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
+// GH-194: a large nested value must not be copied for every ancestor.
+test('GH-194 near-limit deep object is processed within three seconds',()=>{
+  const input='{"extra":'+'{"k":'.repeat(253)+'"'+'x'.repeat(8_300_000)+'"'+'}'.repeat(254);
+  const expected=gh51BlockProblems(JSON.parse(input));
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-problems'],{input,encoding:'utf8',timeout:3000,maxBuffer:32*1024*1024});
+  assert.equal(actual.status,0,`${actual.error?.code??''} ${actual.stderr}`);
+  assert.equal(hash(actual.stdout),hash(JSON.stringify(expected)+'\n'));
+});
+
 test('GH-194 stdin rejects JSON exceeding 8 MiB',()=>{
   const atLimit='null'+' '.repeat(8*1024*1024-4);
   const accepted=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','stringify'],{input:atLimit,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
