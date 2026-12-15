@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
 
 const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
@@ -65,6 +66,19 @@ test('GH-190 large sample metric set matches JS within ten seconds',()=>{
   const started=performance.now(),actual=runRaw(json),elapsed=performance.now()-started;
   assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');assert.ok(elapsed<10000,`${elapsed} ms`);
   console.log(`attempt-samples bytes=${Buffer.byteLength(json)} metrics=${input.plan.metrics.length} elapsed_ms=${Math.round(elapsed)}`);
+});
+
+test('GH-190 many missing metrics retain JS failure bytes within ten seconds',()=>{
+  const ev=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const input={plan:structuredClone(plan),series:plan.series[0],attempt:0,processRecords:structuredClone(ev.processRecords),isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+  input.plan.metrics.push(...Array.from({length:500},(_,i)=>({name:`missing-${i}`,unit:'ms',direction:'lower-is-better'})));
+  const expected=JSON.stringify(classifyGh51FormalAttempt(input.plan,input.series,0,input).samples)+'\n';
+  assert.ok(Buffer.byteLength(expected)>10_000_000,'missing metric reasons must produce large output');
+  const start=performance.now(),actual=run(input),elapsed=performance.now()-start;
+  assert.equal(actual.status,0,actual.stderr);assert.ok(elapsed<10000,`${elapsed} ms`);
+  const sha=value=>createHash('sha256').update(value).digest('hex');
+  assert.equal(Buffer.byteLength(actual.stdout),Buffer.byteLength(expected));assert.equal(sha(actual.stdout),sha(expected));
+  console.log(`attempt-samples missing=500 output_bytes=${Buffer.byteLength(expected)} elapsed_ms=${Math.round(elapsed)}`);
 });
 
 test('GH-190 sample recomputation covers raw keys, numeric boundaries and unsupported inputs',()=>{
