@@ -102,3 +102,18 @@ test('GH-164 AC-4 hashes a duplicate fixture path as one entry', () => {
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), 'b'.repeat(64));
 });
+
+// GH-164 AC-2: fixed binary fixtures must reach both hash implementations without UTF-8 decoding.
+test('GH-164 AC-2 compares raw binary fixture bytes', async () => {
+  const {mkdtemp, writeFile, rm} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'morph-binary-'));
+  try {
+    await writeFile(join(dir, 'binary.json'), JSON.stringify({operation: 'sha256', inputBase64: Buffer.from([0, 255, 128, 10]).toString('base64')}));
+    const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'compare', '--fixtures', dir], {
+      encoding: 'utf8', timeout: 120000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+  } finally { await rm(dir, {recursive: true, force: true}); }
+});
