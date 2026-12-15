@@ -104,14 +104,17 @@ let indexKey (s: string) =
     | true, n when n <> UInt32.MaxValue && string n = s -> Some n
     | _ -> None
 
-let rec stringify (v: JsonElement) =
+exception DepthLimit
+
+let rec private stringifyAt depth (v: JsonElement) =
+    if depth > 256 then raise DepthLimit
     match v.ValueKind with
     | JsonValueKind.Null -> "null"
     | JsonValueKind.True -> "true"
     | JsonValueKind.False -> "false"
     | JsonValueKind.String -> quote (decodeString (v.GetRawText()))
     | JsonValueKind.Number -> number (v.GetDouble())
-    | JsonValueKind.Array -> v.EnumerateArray() |> Seq.map stringify |> String.concat "," |> fun s -> "[" + s + "]"
+    | JsonValueKind.Array -> v.EnumerateArray() |> Seq.map (stringifyAt (depth + 1)) |> String.concat "," |> fun s -> "[" + s + "]"
     | JsonValueKind.Object ->
         let names = objectNames (v.GetRawText())
         let values = v.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
@@ -121,8 +124,57 @@ let rec stringify (v: JsonElement) =
         let props = all |> Array.distinctBy fst |> Array.map (fun (name, _) -> name, last[name])
         let indexed = props |> Array.choose (fun p -> indexKey (fst p) |> Option.map (fun n -> n, p)) |> Array.sortBy fst |> Array.map snd
         let others = props |> Array.filter (fun p -> indexKey (fst p) |> Option.isNone)
-        Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringify value) |> String.concat "," |> fun s -> "{" + s + "}"
+        Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringifyAt (depth + 1) value) |> String.concat "," |> fun s -> "{" + s + "}"
     | _ -> invalidArg "v" "Unsupported JSON value"
+
+let stringify value = stringifyAt 0 value
+
+let readJsonInput () =
+    use input = Console.OpenStandardInput()
+    use buffer = new MemoryStream()
+    input.CopyTo(buffer)
+    let text = Encoding.UTF8.GetString(buffer.ToArray())
+    if text.Length > 0 && text[0] = '\uFEFF' then raise (JsonException("BOM"))
+    JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+
+let checkDepth (root: JsonElement) =
+    let stack = System.Collections.Generic.Stack<JsonElement * int>()
+    stack.Push(root, 0)
+    while stack.Count > 0 do
+        let value, depth = stack.Pop()
+        if depth > 256 then raise DepthLimit
+        match value.ValueKind with
+        | JsonValueKind.Array ->
+            for child in value.EnumerateArray() do stack.Push(child, depth + 1)
+        | JsonValueKind.Object ->
+            for child in value.EnumerateObject() do stack.Push(child.Value, depth + 1)
+        | _ -> ()
+
+let resolveNode () =
+    let name = if OperatingSystem.IsWindows() then "node.exe" else "node"
+    let current = Path.GetFullPath(Environment.CurrentDirectory).TrimEnd(Path.DirectorySeparatorChar)
+    let dirs = Environment.GetEnvironmentVariable("PATH").Split(Path.PathSeparator)
+    dirs |> Array.tryPick (fun dir ->
+        if String.IsNullOrWhiteSpace dir || not (Path.IsPathFullyQualified dir) then None
+        else
+            let resolved = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar)
+            let same = String.Equals(resolved, current, if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal)
+            let candidate = Path.Combine(resolved, name)
+            if not same && File.Exists(candidate) then Some candidate else None)
+    |> Option.defaultWith (fun () -> failwith "Node executable not found in PATH")
+
+let firstDifference (left: byte array) (right: byte array) =
+    let mutable i = 0
+    while i < min left.Length right.Length && left[i] = right[i] do i <- i + 1
+    i
+
+let reportBytes file field (left: byte array) (right: byte array) =
+    if left <> right then
+        let offset = firstDifference left right
+        let preview (bytes: byte array) =
+            let count = min 24 (bytes.Length - min offset bytes.Length)
+            Convert.ToHexString(bytes, min offset bytes.Length, count)
+        eprintfn "%s: %s byte offset %d (reference length %d hex %s; candidate length %d hex %s)" file field offset left.Length (preview left) right.Length (preview right)
 
 let invoke executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
@@ -143,14 +195,19 @@ let invoke executable (arguments: string list) (input: byte array) =
     child.StandardInput.Close()
     if not (child.WaitForExit 30000) then
         child.Kill(true)
+        child.WaitForExit()
         failwith "Comparison process timed out"
     output.GetAwaiter().GetResult()
     error.GetAwaiter().GetResult()
     child.ExitCode, stdout.ToArray(), stderr.ToArray()
 
 let compareFixtures directory =
+    let referencePath = Path.GetFullPath("tools/measurement-host-reference.mjs")
+    if not (File.Exists referencePath) then failwith "Reference script not found; run from repository root"
+    if not (Directory.Exists directory) then failwith "Fixture directory not found"
     let files = Directory.GetFiles(directory, "*.json") |> Array.sort
     if files.Length = 0 then failwith "No comparison fixtures"
+    let node = resolveNode ()
     let executable = Environment.ProcessPath
     let selfArgs =
         if Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase) then
@@ -158,24 +215,29 @@ let compareFixtures directory =
         else []
     let mutable failures = 0
     for file in files do
-        use fixture = JsonDocument.Parse(File.ReadAllBytes file)
-        let operation = fixture.RootElement.GetProperty("operation").GetString()
-        let mutable base64 = Unchecked.defaultof<JsonElement>
-        let input =
-            if fixture.RootElement.TryGetProperty("inputBase64", &base64) then Convert.FromBase64String(base64.GetString())
-            else Encoding.UTF8.GetBytes(fixture.RootElement.GetProperty("input").GetString())
-        let reference = invoke "node" ["tools/measurement-host-reference.mjs"; operation] input
-        let candidate = invoke executable (selfArgs @ [operation]) input
-        if reference <> candidate then
+        try
+            use fixture = JsonDocument.Parse(File.ReadAllBytes file)
+            let operation = fixture.RootElement.GetProperty("operation").GetString()
+            let mutable base64 = Unchecked.defaultof<JsonElement>
+            let input =
+                if fixture.RootElement.TryGetProperty("inputBase64", &base64) then Convert.FromBase64String(base64.GetString())
+                else Encoding.UTF8.GetBytes(fixture.RootElement.GetProperty("input").GetString())
+            let refExit, refOut, refErr = invoke node [referencePath; operation] input
+            let actualExit, actualOut, actualErr = invoke executable (selfArgs @ [operation]) input
+            if refExit <> actualExit || refOut <> actualOut || refErr <> actualErr then
+                failures <- failures + 1
+                if refExit <> actualExit then eprintfn "%s: exit reference %d candidate %d" file refExit actualExit
+                reportBytes file "stdout" refOut actualOut
+                reportBytes file "stderr" refErr actualErr
+        with ex ->
             failures <- failures + 1
-            eprintfn "%s: reference %A, candidate %A" file reference candidate
+            eprintfn "%s: comparison failed: %s" file ex.Message
     if failures > 0 then 1
     else
         printfn "%d fixtures passed" files.Length
         0
 
-[<EntryPoint>]
-let main args =
+let run args =
     match args with
     | [| "compare"; "--fixtures"; directory |] -> compareFixtures directory
     | [| "sha256" |] ->
@@ -184,17 +246,22 @@ let main args =
         Console.Write(Convert.ToHexString(digest).ToLowerInvariant() + "\n")
         0
     | [| "stringify" |] ->
-        use input = Console.OpenStandardInput()
-        use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(stringify doc.RootElement)
         0
     | [| "fixture-hash" |] ->
-        use input = Console.OpenStandardInput()
-        use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
+        use doc = readJsonInput()
         let paths = doc.RootElement.GetProperty("paths").EnumerateArray() |> Seq.map (fun p -> p.GetString()) |> Seq.toArray
         let files = doc.RootElement.GetProperty("files")
-        let digest (path: string) = files.GetProperty(path).GetString()
+        if files.ValueKind <> JsonValueKind.Object then invalidArg "files" "Expected an object"
+        let digest (path: string) =
+            if isNull path then invalidArg "path" "Expected a string"
+            let value = files.GetProperty(path).GetString()
+            if isNull value || not (System.Text.RegularExpressions.Regex.IsMatch(value, "^[0-9a-f]{64}$")) then
+                invalidArg "files" "Expected lowercase SHA-256"
+            value
         if paths.Length = 1 then Console.Write(digest paths[0] + "\n")
         else
             let pairs = paths |> Array.map (fun path -> quote path + ":" + quote (digest path))
@@ -204,8 +271,7 @@ let main args =
             Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
         0
     | [| "percentiles" |] ->
-        use input = Console.OpenStandardInput()
-        use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
+        use doc = readJsonInput()
         let values = doc.RootElement.EnumerateArray() |> Seq.map (fun v -> v.GetDouble()) |> Seq.sort |> Seq.toArray
         let at p =
             if values.Length = 0 then "null"
@@ -213,6 +279,15 @@ let main args =
         printf "{\"n\":%d,\"p50\":%s,\"p95\":%s}" values.Length (at 0.5) (at 0.95)
         0
     | _ ->
-        eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash|percentiles"
+        Console.Error.Write("invalid-operation\n")
         1
+
+[<EntryPoint>]
+let main args =
+    try run args with
+    | DepthLimit -> Console.Error.Write("depth-limit\n"); 1
+    | :? JsonException -> Console.Error.Write("invalid-json\n"); 1
+    | :? ArgumentException | :? InvalidOperationException | :? Collections.Generic.KeyNotFoundException | :? FormatException ->
+        Console.Error.Write("invalid-input\n"); 1
+    | ex -> Console.Error.Write(ex.Message + "\n"); 1
 
