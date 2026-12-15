@@ -21,6 +21,30 @@ test('GH-164 AC-6 warm assembly matches JS report bytes', () => {
   }
 });
 
+test('GH-164 AC-6 warm assembly compares direction and side-cost coercions', () => {
+  const rules=gh51WarmPilotPlanRules();
+  const summarizer={commit:'a'.repeat(40),planCommit:'b'.repeat(40)};
+  const resultFor=(baseline,candidate,field,value) => {
+    const plan={groups:['off','on'],warmup:60,rules,summary:{attempts:1,comparisons:[{baseline,candidate}]}};
+    const output=offset=>{
+      const metric={'frame-ms':10+offset,'prepare-ms':2+offset,'first-draw-ms':3+offset,'read-ms':0.1,'parse-ms':0.2,[field]:value};
+      return {warmup:60,warmupTrace:Array.from({length:60},()=>metric),metrics:metric};
+    };
+    const blocks=[{block:0,problems:[],outputs:{off:output(0),on:output(2)}}];
+    const summary=summarizeGh51WarmPilot({plan,blocks});
+    const expected=formatGh51WarmPilotSummary({summarizer,...summary},{home:'',user:null})+'\n';
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-assemble'],{input:JSON.stringify({plan,blocks,summarizer}),encoding:'utf8',timeout:30000});
+    if(actual.status===0) assert.equal(actual.stdout,expected,`${baseline}/${candidate}/${field}/${JSON.stringify(value)}`);
+    else { assert.equal(actual.status,1); assert.equal(actual.stderr.trim(),'invalid-input'); }
+    return summary;
+  };
+  for(const field of ['read-ms','parse-ms']) for(const value of [null,true,false,'0.5',[],[0.5]]) {
+    const forward=resultFor('off','on',field,value);
+    const reverse=resultFor('on','off',field,value);
+    assert.notDeepEqual(forward.series.cold.comparisons,reverse.series.cold.comparisons);
+  }
+});
+
 test('GH-164 AC-6 warm assembly rejects altered rules and depth outside scope', () => {
   const rules=gh51WarmPilotPlanRules();
   const plan={groups:['off'],warmup:60,rules,summary:{attempts:1,comparisons:[]}};
