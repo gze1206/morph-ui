@@ -192,15 +192,15 @@ let main args =
     | [| "fixture-hash" |] ->
         use input = Console.OpenStandardInput()
         use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
-        let names = objectNames (doc.RootElement.GetRawText())
-        let values = doc.RootElement.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
-        let entries = Array.zip names values
-        let uniqueNames = names |> Array.distinct
-        if uniqueNames.Length = 1 then
-            let last = entries |> Array.findBack (fun (name, _) -> name = uniqueNames[0]) |> snd
-            Console.Write(last.GetString() + "\n")
+        let paths = doc.RootElement.GetProperty("paths").EnumerateArray() |> Seq.map (fun p -> p.GetString()) |> Seq.toArray
+        let files = doc.RootElement.GetProperty("files")
+        let digest (path: string) = files.GetProperty(path).GetString()
+        if paths.Length = 1 then Console.Write(digest paths[0] + "\n")
         else
-            let bytes = Encoding.UTF8.GetBytes(stringify doc.RootElement)
+            let pairs = paths |> Array.map (fun path -> quote path + ":" + quote (digest path))
+            let map = "{" + String.concat "," pairs + "}"
+            use mapDoc = JsonDocument.Parse(map)
+            let bytes = Encoding.UTF8.GetBytes(stringify mapDoc.RootElement)
             Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
         0
     | [| "percentiles" |] ->
@@ -215,3 +215,4 @@ let main args =
     | _ ->
         eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash|percentiles"
         1
+

@@ -8,8 +8,8 @@ const input = bytes.toString('utf8');
 if (operation === 'sha256') process.stdout.write(createHash('sha256').update(bytes).digest('hex') + '\n');
 else if (operation === 'stringify') process.stdout.write(JSON.stringify(JSON.parse(input)));
 else if (operation === 'fixture-hash') {
-  const map = JSON.parse(input);
-  const paths = Object.keys(map);
+  const {paths, files} = JSON.parse(input);
+  const map = Object.fromEntries(paths.map(path => [path, files[path]]));
   process.stdout.write((paths.length === 1 ? map[paths[0]] : createHash('sha256').update(JSON.stringify(map)).digest('hex')) + '\n');
 }
 else if (operation === 'percentiles') process.stdout.write(JSON.stringify(percentiles(JSON.parse(input))));

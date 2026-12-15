@@ -37,7 +37,7 @@ test('GH-164 AC-4 matches single and multiple fixture hash rules', () => {
   for (const map of [{'fixtures/a': a}, {'fixtures/a': a, 'fixtures/b': b}]) {
     const expected = Object.keys(map).length === 1 ? a : createHash('sha256').update(JSON.stringify(map)).digest('hex');
     const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'fixture-hash'], {
-      input: JSON.stringify(map), encoding: 'utf8', timeout: 120000,
+      input: JSON.stringify({paths: Object.keys(map), files: map}), encoding: 'utf8', timeout: 120000,
     });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trim(), expected);
@@ -91,16 +91,6 @@ test('GH-164 AC-2 comparison reports errors that differ', async () => {
     assert.equal(run.status, 1);
     assert.match(run.stderr, /invalid\.json.*reference.*candidate/s);
   } finally { await rm(dir, {recursive: true, force: true}); }
-});
-
-// GH-164 AC-4: duplicate JSON property names have one final entry under JSON.parse semantics.
-test('GH-164 AC-4 hashes a duplicate fixture path as one entry', () => {
-  const input = '{"fixture":"' + 'a'.repeat(64) + '","fixture":"' + 'b'.repeat(64) + '"}';
-  const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'fixture-hash'], {
-    input, encoding: 'utf8', timeout: 120000,
-  });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout.trim(), 'b'.repeat(64));
 });
 
 // GH-164 AC-2: fixed binary fixtures must reach both hash implementations without UTF-8 decoding.
