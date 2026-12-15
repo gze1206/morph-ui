@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {summarizeGh51WarmPilot,gh51WarmPilotRules} from '../tools/gh51-warm-pilot.mjs';
+
+// GH-164 AC-6: warm comparison statistics preserve the original report bytes.
+test('GH-164 AC-6 compares warm primary and guard statistics with JS', () => {
+  const rules={...gh51WarmPilotRules,warmupPolicy:1,guards:[{metric:'prepare-ms',statistic:'p50'},{metric:'first-draw-ms',statistic:'p95'}]};
+  const plan={groups:['off','on'],warmup:1,rules,summary:{attempts:3,comparisons:[{baseline:'off',candidate:'on'}]}};
+  for(const rows of [
+    [[10,8,3,4,5,7]],
+    [[10,8,3,4,5,7],[12,10,4,3,8,7],[14,13,6,5,9,12]],
+    [[0,0,0,0,0,0],[1e-7,0,1,1,2,2],[1,2,2,3,4,5]],
+  ]) {
+    const blocks=rows.map(([b,c,pb,pc,fb,fc],block)=>{
+      const output=(value,prepare,first)=>{const metrics={'frame-ms':value,'prepare-ms':prepare,'first-draw-ms':first};return {warmup:1,warmupTrace:[metrics],metrics}};
+      return {block,problems:[],outputs:{off:output(b,pb,fb),on:output(c,pc,fc)}};
+    });
+    const expected=summarizeGh51WarmPilot({plan,blocks}).series.cold.comparisons[0];
+    const input={baseline:'off',candidate:'on',rules,primary:{baseline:rows.map(x=>x[0]),candidate:rows.map(x=>x[1])},guards:[
+      {baseline:rows.map(x=>x[2]),candidate:rows.map(x=>x[3])},{baseline:rows.map(x=>x[4]),candidate:rows.map(x=>x[5])}]};
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-comparison'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,actual.stderr);
+    assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  }
+});
