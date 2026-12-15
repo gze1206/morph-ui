@@ -59,7 +59,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backe
   else record(project, 'SKIP', sdkRequired);
 }
 
-if (hasSdk) run('Measurement host equivalence', process.execPath, ['--test', 'tests/measurement-host-equivalence.test.mjs', 'tests/measurement-host-inventory.test.mjs'], 180000);
+if (hasSdk) run('Measurement host equivalence', process.execPath, ['--test', 'tests/measurement-host-equivalence.test.mjs', 'tests/measurement-host-inventory.test.mjs', 'tests/measurement-host-jsonl.test.mjs'], 180000);
 else record('Measurement host equivalence', 'SKIP', sdkRequired);
 
 run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs', 'runtimes/threejs/gh51-collector.test.js', 'runtimes/threejs/gh51-asset-tracker.test.js', 'runtimes/threejs/gh51-asset-scope.test.js', 'runtimes/threejs/gh51-runner-support.test.mjs', 'runtimes/threejs/gh51-wrapper-compare.test.js', 'runtimes/threejs/gh51-hud-compare.test.js', 'runtimes/threejs/gh51-wrapper-logical.test.js']);

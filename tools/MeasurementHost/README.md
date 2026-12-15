@@ -9,3 +9,11 @@
 이 도구는 고정 입력을 비교한다. 기존 브라우저 실행기 전체의 동등성은 증명하지 않는다.
 
 fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드 문자열이어야 한다. 경로에 단독 서로게이트가 있으면 두 구현의 결과가 다를 수 있다. 입력 JSON의 구문 깊이가 8192를 넘으면 F#의 오류 분류가 JavaScript와 다를 수 있다. 알 수 없는 연산에 큰 표준 입력을 전달하면 파이프 종료를 비교 오류로 보고할 수 있다.
+
+## raw JSONL
+
+`dotnet run --project tools/MeasurementHost -- jsonl-write <new-output>`은 표준 입력에서 `header`와 `samples`를 담은 JSON 객체를 읽는다. 명령은 검증된 레코드를 UTF-8 JSONL로 쓴다. 출력 파일이 이미 존재하면 덮어쓰지 않는다.
+
+`dotnet run --project tools/MeasurementHost -- jsonl-read <input>`은 표준 입력에서 `planId`, `runId`, `sha256`을 담은 JSON 객체를 읽는다. 명령은 파일 해시, 헤더, 표본 형식과 정규 바이트를 확인한다. 성공하면 `header`와 `samples`를 담은 JSON을 표준 출력으로 낸다. 두 명령은 raw JSONL 16 MiB 제한을 따른다.
+
+정규 JSONL은 헤더와 표본마다 한 줄을 사용한다. 각 줄은 LF로 끝나며 마지막 줄도 LF로 끝난다. 읽기는 엄격한 UTF-8과 기존 JS 재직렬화 바이트를 요구한다. 등록 증거나 실행 출처의 진위는 두 명령이 검증하지 않는다.

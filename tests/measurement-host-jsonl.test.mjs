@@ -5,7 +5,7 @@ import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {writeGh51RawSamples, readGh51RawSamples} from '../tools/phase2-benchmark.mjs';
+import {writeGh51RawSamples, readGh51RawSamples, gh51PairedSummary} from '../tools/phase2-benchmark.mjs';
 
 // GH-164 AC-6: old JS and F# must write the same bytes and read each other's files.
 test('GH-164 AC-6 fixed raw JSONL bytes and existing consumer round trip', async () => {
@@ -21,7 +21,12 @@ test('GH-164 AC-6 fixed raw JSONL bytes and existing consumer round trip', async
     const bytes = await readFile(fsPath), reference = await readFile(jsPath);
     assert.deepEqual(bytes,reference);
     const expected = {...header,sha256:createHash('sha256').update(reference).digest('hex')};
-    assert.deepEqual(await readGh51RawSamples(fsPath, expected),{header,samples});
+    const loaded=await readGh51RawSamples(fsPath, expected);
+    assert.deepEqual(loaded,{header,samples});
+    const config={groups:['off','on'],baseline:'off',candidate:'on',direction:'lower-is-better',attempts:1,
+      scope:{engine:'threejs',workload:'hud',stage:'display',cache:'warm',metric:'frame-ms',unit:'ms'}};
+    const comparison=gh51PairedSummary(loaded.header,config,loaded.samples);
+    assert.equal(comparison.excludedCount,1);
     const read = spawnSync('dotnet',['run','--project','tools/MeasurementHost','--','jsonl-read',jsPath],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
     assert.equal(read.status,0,read.stderr);
     assert.deepEqual(JSON.parse(read.stdout),{header,samples});
@@ -78,6 +83,10 @@ test('GH-164 AC-6 rejects invalid records, noncanonical bytes and overwrites', a
       const result=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',path],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
       assert.notEqual(result.status,0,name);
     }
+    const wrongRun={...header,runId:'other',sha256:createHash('sha256').update(bytes).digest('hex')};
+    await assert.rejects(readGh51RawSamples(source,wrongRun));
+    const wrongHeader=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',source],{input:JSON.stringify(wrongRun),encoding:'utf8',timeout:120000});
+    assert.notEqual(wrongHeader.status,0);
     const expected={...header,sha256:'0'.repeat(64)};
     await assert.rejects(readGh51RawSamples(source,expected));
     const mismatch=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',source],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
@@ -98,5 +107,20 @@ test('GH-164 AC-6 uses JavaScript whitespace for required fields', async () => {
     await assert.rejects(writeGh51RawSamples(join(dir,'bad-js'),{...header,runId:'\ufeff'},samples));
     const bad=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',join(dir,'bad-fs')],{input:JSON.stringify({header:{...header,runId:'\ufeff'},samples}),encoding:'utf8',timeout:120000});
     assert.notEqual(bad.status,0);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+// GH-164 AC-6: both writers reject records above the 16 MiB raw evidence limit before creating output.
+test('GH-164 AC-6 enforces the raw JSONL size limit', async () => {
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-limit-'));
+  try {
+    const header={planId:'e'.repeat(64),runId:'run-1'};
+    const sample={engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'failed',value:null,reason:'x'.repeat(16*1024*1024)};
+    const jsPath=join(dir,'js'),fsPath=join(dir,'fs');
+    await assert.rejects(writeGh51RawSamples(jsPath,header,[sample]),/size/i);
+    const run=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',fsPath],{input:JSON.stringify({header,samples:[sample]}),encoding:'utf8',timeout:120000});
+    assert.notEqual(run.status,0);
+    await assert.rejects(readFile(jsPath));
+    await assert.rejects(readFile(fsPath));
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
