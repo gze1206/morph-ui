@@ -10,6 +10,18 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
+test('GH-194 short-key working set survives 100 blocks and 200 guards',()=>{
+  const names=Array.from({length:1000},(_,i)=>`${String(i).padStart(3,'0')}${'x'.repeat(15)}`);
+  const values=Object.fromEntries(names.map((name,i)=>[name,i+1]));
+  const rules={...gh51WarmPilotRules,primary:names[0],guards:names.slice(1,201).map(metric=>({metric,statistic:'p50'})),warmupPolicy:1,tailIterations:1};
+  const plan={groups:['off'],warmup:1,rules,summary:{attempts:100,comparisons:[]}};
+  const blocks=Array.from({length:100},(_,block)=>({block,problems:[],outputs:{off:{warmup:1,warmupTrace:[values],metrics:values}}}));
+  const input=JSON.stringify({plan,blocks}),summary=summarizeGh51WarmPilot({plan,blocks});
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-settle'],{input,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+  assert.equal(actual.status,0,`warm-settle: ${actual.error?.code??''} ${actual.stderr}`);
+  assert.equal(hash(actual.stdout),hash(JSON.stringify({iterations:summary.iterations,settle:summary.settle,warmup:summary.candidates.warmup})+'\n'));
+});
+
 // GH-194: repeated metric scans across more than 32 objects retain JS output.
 test('GH-194 large warm working sets match JS within the limit',()=>{
   for(const [count,suffix] of [[125,490],[250,490],[250,0]]) {
