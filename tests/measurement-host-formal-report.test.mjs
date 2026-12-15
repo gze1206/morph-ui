@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {cp,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {cp,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -33,15 +33,27 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
     await writeGh51RawSamples(rawPath,changedHeader,result.samples);
     await writeFile(path,JSON.stringify(evidence)+'\n');
   }
+  const notStartedDir=join(temp,'formal-not-started');
+  await cp('docs/benchmarks/gh-51/formal-20261212a',notStartedDir,{recursive:true});
+  for(const file of await readdir(notStartedDir)) if(file.startsWith('warm-')) await rm(join(notStartedDir,file));
+  let baselineSideCount;
   for(const [date,run,dir,changed] of [
     ['2026-12-12','formal-20261212a','docs/benchmarks/gh-51/formal-20261212a',false],
     ['2026-12-14','formal-20261214a','docs/benchmarks/gh-51/formal-20261214a',false],
     ['2026-12-12','formal-20261212a',changedDir,true],
+    ['2026-12-12','formal-20261212a',notStartedDir,'not-started'],
   ]) {
     const planBytes=await readFile(`docs/benchmarks/gh-51/formal-${date}.json`);
     const plan=JSON.parse(planBytes);
     const freeze=JSON.parse(await readFile(`${dir}/freeze.json`,'utf8'));
     const report=await summarizeGh51FormalRun({planBytes,freeze,runDir:dir,runRef:`docs/benchmarks/gh-51/${run}`});
+    const side=report.comparisons.find(row=>row.series==='cold' && row.candidate==='pass-on').sideCost;
+    if(run==='formal-20261212a' && !changed) { baselineSideCount=side.stats.n; assert.equal(baselineSideCount,30); }
+    if(changed===true) assert.equal(side.stats.n,baselineSideCount-3);
+    if(changed==='not-started') {
+      assert.equal(report.series.find(row=>row.cache==='warm').status,'not-started');
+      assert.equal(report.comparisons.some(row=>row.series==='warm'),false);
+    }
     const header={planId:createHash('sha256').update(planBytes).digest('hex'),runId:report.runId};
     const seriesData=[];
     for(const series of plan.series) {
@@ -66,18 +78,20 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
       // GH-164 AC-6: accepted JS collector outputs outside this host's range must fail explicitly.
       const original=JSON.parse(await readFile(`${dir}/cold-0.jsonl.processes.json`,'utf8'));
       const rejectionResults=[];
-      for(const mode of ['deep-stdout','byte-array','unpadded-url']) {
+      for(const mode of ['deep-stdout','byte-array','unpadded','url-safe']) {
         const altered=structuredClone(input);
         const record=altered.seriesData[0].evidence[0].processRecords.find(item=>item.group==='pass-on');
         const output=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
         if(mode==='deep-stdout') { let extra=null; for(let i=0;i<257;i++) extra=[extra]; output.extra=extra; }
         let bytes=Buffer.from(JSON.stringify(output));
-        if(mode==='unpadded-url') {
+        if(mode==='unpadded' || mode==='url-safe') {
           for(let i=0;i<20 && (!/[-_]/.test(bytes.toString('base64url')) || bytes.length%3===0);i++) { output.extra='ÿ'.repeat(i+1); bytes=Buffer.from(JSON.stringify(output)); }
           assert.match(bytes.toString('base64url'),/[-_]/);
           assert.notEqual(bytes.length%3,0);
         }
-        record.stdoutBase64=mode==='byte-array'?[...bytes]:mode==='unpadded-url'?bytes.toString('base64url'):bytes.toString('base64');
+        const standard=bytes.toString('base64');
+        const url=bytes.toString('base64url');
+        record.stdoutBase64=mode==='byte-array'?[...bytes]:mode==='unpadded'?standard.replace(/=+$/,''):mode==='url-safe'?url+'='.repeat((4-url.length%4)%4):standard;
         const evidence=structuredClone(original);
         evidence.processRecords.find(item=>item.group==='pass-on').stdoutBase64=record.stdoutBase64;
         const judged=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:evidence.processRecords,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
@@ -85,7 +99,7 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
         const rejected=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:JSON.stringify(altered),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
         rejectionResults.push([mode,rejected.status,rejected.stderr.trim()]);
       }
-      assert.deepEqual(rejectionResults,['deep-stdout','byte-array','unpadded-url'].map(mode=>[mode,1,'invalid-input']));
+      assert.deepEqual(rejectionResults,['deep-stdout','byte-array','unpadded','url-safe'].map(mode=>[mode,1,'invalid-input']));
       for(const [count,accepted] of [[255,true],[256,false]]) {
         let extra=null; for(let i=0;i<count;i++) extra=[extra];
         const edge=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:JSON.stringify({...input,extra}),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});

@@ -975,7 +975,8 @@ let private formalReport (input: JsonElement) =
                                     let parse = property "parse-ms" metrics
                                     let valid (x: JsonElement) = x.ValueKind = JsonValueKind.Number && Double.IsFinite(x.GetDouble()) && x.GetDouble() >= 0.
                                     if valid read && valid parse then sideValues[(cache,group)].Add(read.GetDouble() + parse.GetDouble())
-                                with :? FormatException | :? JsonException | :? ArgumentException -> ()
+                                with :? FormatException | :? JsonException | :? ArgumentException ->
+                                    invalidArg "stdoutBase64" "Unsupported process output"
     let targetFields = target.EnumerateObject() |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
     let scopeFields = if targetFields = "" then "" else targetFields + ","
     let stats (values: double array) =
