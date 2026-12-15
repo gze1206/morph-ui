@@ -67,3 +67,42 @@ test('GH-190 frame consistency rejects unsupported containers and depth',()=>{
     if(accepted)assert.equal(actual.stdout,'false\n');else assert.equal(actual.stderr.trim(),'depth-limit');
   }
 });
+
+test('GH-190 identical non-string frames and process-state permutations match JS',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const base=evidence.processRecords.map(record=>JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8')));
+  const inputFor=records=>({processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+  const values=[null,true,false,0,-0,1e21,1e-7,[],{}, {toString:1},{toString:null},{toString:'x',valueOf:1},{valueOf:null},{valueOf:{}}];
+  for(const value of values) {
+    const outputs=structuredClone(base);for(const item of outputs)item.frameSha256=structuredClone(value);
+    const records=structuredClone(evidence.processRecords);
+    for(let i=0;i<3;i++)records[i].stdoutBase64=Buffer.from(JSON.stringify(outputs[i])).toString('base64');
+    const reference=classifyGh51FormalAttempt(plan,plan.series[0],0,inputFor(records));
+    const expected=reference.invalidReasons.includes('frame differs between groups');
+    assert.equal(expected,true,`all/${JSON.stringify(value)} must exercise mismatch`);
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-frame-mismatch'],{input:JSON.stringify({outputs}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,`${JSON.stringify(value)}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  }
+  for(const first of ['valid','not-run','failed']) for(const second of ['valid','not-run','failed']) for(const third of ['valid','not-run','failed']) {
+    const states=[first,second,third],records=structuredClone(evidence.processRecords),outputs=structuredClone(base);
+    for(let i=0;i<3;i++)if(states[i]!=='valid'){records[i].status=states[i];outputs[i]=null;}
+    const reference=classifyGh51FormalAttempt(plan,plan.series[0],0,inputFor(records));
+    const expected=reference.invalidReasons.includes('frame differs between groups');
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-frame-mismatch'],{input:JSON.stringify({outputs}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,`${states}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',states.join('/'));
+    if(states.some(x=>x!=='valid'))assert.equal(expected,false,`${states} must skip frame comparison`);
+  }
+});
+
+test('GH-190 frame comparison accepts exactly 8 MiB and rejects one byte more',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const outputs=evidence.processRecords.map(record=>JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8')));
+  const reference=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:evidence.processRecords,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+  const expected=reference.invalidReasons.includes('frame differs between groups');
+  const json=JSON.stringify({outputs}),limit=8*1024*1024,atLimit=json+' '.repeat(limit-Buffer.byteLength(json));
+  const run=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-frame-mismatch'],{input,encoding:'utf8',timeout:30000});
+  const accepted=run(atLimit);assert.equal(accepted.status,0,accepted.stderr);assert.equal(accepted.stdout,JSON.stringify(expected)+'\n');
+  const rejected=run(atLimit+' ');assert.equal(rejected.status,1);assert.equal(rejected.stderr.trim(),'invalid-input');
+});
