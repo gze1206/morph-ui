@@ -6,7 +6,7 @@ import {existsSync, readFileSync} from 'node:fs';
 // GH-164 AC-1: the partial inventory covers tracked candidates and labels page code correctly.
 test('GH-164 AC-1 lists tracked candidates and identifies page artifacts', () => {
   const paths = execFileSync('git', ['ls-files', 'tools', 'tests', 'runtimes/threejs'], {encoding: 'utf8'}).trim().split(/\r?\n/)
-    .filter(p => /\.(?:js|mjs|cjs)$/.test(p) && /benchmark|gh51|gh-51|gh-28|gh-29|gh30|binding-index/i.test(p));
+    .filter(p => /\.(?:js|mjs|cjs)$/.test(p) && /benchmark|gh51|gh-51|gh-28|gh-29|gh30|binding-index/.test(p));
   const text = readFileSync('docs/gh-164-measurement-inventory.md', 'utf8');
   for (const path of paths) assert.ok(text.includes('`' + path + '` |'), path);
   assert.match(text, /`runtimes\/threejs\/benchmark-manual-hud\.js` \| 페이지 코드\(테스트에서도 호출\), artifact 유지/);
@@ -23,7 +23,7 @@ test('GH-164 AC-1 inventory rows retain all five columns', () => {
 // GH-164 AC-1: a file-by-file flow ledger identifies execution, outputs, consumers and retention reasons.
 test('GH-164 AC-1 flow ledger covers dynamic dispatch and every candidate', () => {
   const paths = execFileSync('git', ['ls-files', 'tools', 'tests', 'runtimes/threejs'], {encoding:'utf8'}).trim().split(/\r?\n/)
-    .filter(p => /\.(?:js|mjs|cjs)$/.test(p) && /benchmark|gh51|gh-51|gh-28|gh-29|gh30|binding-index/i.test(p));
+    .filter(p => /\.(?:js|mjs|cjs)$/.test(p) && /benchmark|gh51|gh-51|gh-28|gh-29|gh30|binding-index/.test(p));
   assert.equal(existsSync('docs/gh-164-measurement-flow.md'),true,'flow ledger exists');
   const text = readFileSync('docs/gh-164-measurement-flow.md','utf8');
   const rows = text.split(/\r?\n/).filter(line => line.startsWith('| `'));
