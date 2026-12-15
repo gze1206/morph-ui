@@ -540,8 +540,73 @@ let private warmBlockStatus (input: JsonElement) =
         statuses.Add("{\"block\":" + string index + ",\"usable\":" + (if reasons.Count = 0 then "true" else "false") + ",\"reasons\":[" + String.concat "," reasons + "]}")
     "[" + String.concat "," statuses + "]\n"
 
+// GH-164 AC-6: reproduce the warm report's primary and guard comparison fields.
+let private warmComparison (input: JsonElement) =
+    let requiredString name value =
+        let item = field value name
+        if item.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        jsText item
+    let rules = field input "rules"
+    let target = (field rules "validTarget").GetDouble()
+    let floor = (field rules "floorMs").GetDouble()
+    let gainShare = (field rules "gainShare").GetDouble()
+    let guardShare = (field rules "guardShare").GetDouble()
+    if not (Double.IsFinite target && Double.IsFinite floor && Double.IsFinite gainShare && Double.IsFinite guardShare) || target <= 0. || floor < 0. || gainShare < 0. || guardShare < 0. then invalidArg "rules" "Invalid rules"
+    let values name item =
+        (field item name).EnumerateArray() |> Seq.map (fun x ->
+            if x.ValueKind <> JsonValueKind.Number then invalidArg name "Invalid value"
+            let n = x.GetDouble()
+            if not (Double.IsFinite n) || n < 0. then invalidArg name "Invalid value"
+            n) |> Seq.toArray
+    let paired item =
+        let baseline = values "baseline" item
+        let candidate = values "candidate" item
+        if baseline.Length = 0 || baseline.Length <> candidate.Length then invalidArg "values" "Invalid pairs"
+        baseline, candidate
+    let percentile p (xs: double array) =
+        if xs.Length = 0 then None
+        else
+            let sorted = Array.sort xs
+            Some sorted[int (Math.Ceiling(p * float sorted.Length)) - 1]
+    let median xs = percentile 0.5 xs |> Option.get
+    let jsonOption = function Some n -> number n | None -> "null"
+    let stats xs = "{\"n\":" + string (Array.length xs) + ",\"p50\":" + jsonOption (percentile 0.5 xs) + ",\"p95\":" + jsonOption (percentile 0.95 xs) + "}"
+    let sd xs = let center = median xs in 1.4826 * median (xs |> Array.map (fun x -> abs (x - center)))
+    let ceil3 x = Math.Ceiling(x * 1000. - 1e-9) / 1000.
+    let noise xs = ceil3 (max floor (2. * 1.2533 * sd xs / sqrt target))
+    let primary = field input "primary"
+    let baseline, candidate = paired primary
+    let gains = Array.map2 (-) baseline candidate
+    let primaryNoise = noise gains
+    let bp50 = median baseline
+    let primaryText = "{\"metric\":" + quote (requiredString "primary" rules) + ",\"n\":" + string gains.Length + ",\"difference\":" + stats gains + ",\"robustSd\":" + number (sd gains) + ",\"noise\":" + number primaryNoise + ",\"minimumGain\":" + number (ceil3 (max primaryNoise (gainShare * bp50))) + ",\"maxRegression\":" + number primaryNoise + ",\"baselineP50\":" + number bp50 + "}"
+    let guardRules = (field rules "guards").EnumerateArray() |> Seq.toArray
+    let guardInputs = (field input "guards").EnumerateArray() |> Seq.toArray
+    if guardRules.Length <> guardInputs.Length then invalidArg "guards" "Invalid guards"
+    let guards = Array.map2 (fun rule item ->
+        let b, c = paired item
+        if b.Length <> baseline.Length then invalidArg "guards" "Invalid guard pairs"
+        let regressions = Array.map2 (fun x y -> y - x) b c
+        let n = noise regressions
+        let p50 = median b
+        let cap = ceil3 (max n (guardShare * p50))
+        let sorted = Array.sort regressions
+        let withoutTop = sorted[0 .. sorted.Length - 2]
+        let sensitivity = match percentile 0.95 regressions, percentile 0.95 withoutTop with Some x, Some y -> Some (x - y) | _ -> None
+        let statistic = requiredString "statistic" rule
+        if statistic <> "p50" && statistic <> "p95" then invalidArg "statistic" "Invalid statistic"
+        let recommended = if statistic = "p95" && (Option.isNone sensitivity || Option.get sensitivity > cap) then "p50" else statistic
+        "{\"metric\":" + quote (requiredString "metric" rule) + ",\"statistic\":" + quote statistic + ",\"n\":" + string regressions.Length + ",\"regression\":" + stats regressions + ",\"robustSd\":" + number (sd regressions) + ",\"noise\":" + number n + ",\"maxRegression\":" + number cap + ",\"baselineP50\":" + number p50 + ",\"p95Sensitivity\":" + jsonOption sensitivity + ",\"recommendedStatistic\":" + quote recommended + "}") guardRules guardInputs
+    "{\"baseline\":" + quote (requiredString "baseline" input) + ",\"candidate\":" + quote (requiredString "candidate" input) + ",\"primary\":" + primaryText + ",\"guards\":[" + String.concat "," guards + "]}\n"
+
 let run args =
     match args with
+    | [| "warm-comparison" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(warmComparison doc.RootElement)
+        0
     | [| "warm-block-status" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

@@ -24,3 +24,13 @@ test('GH-164 AC-6 compares warm primary and guard statistics with JS', () => {
     assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
   }
 });
+
+// GH-164 AC-6: an incomplete pair is never treated as a report.
+test('GH-164 AC-6 rejects incomplete warm comparison pairs', () => {
+  const rules={...gh51WarmPilotRules,guards:[]};
+  for (const primary of [{baseline:[],candidate:[]},{baseline:[1],candidate:[]},{baseline:[-1],candidate:[1]}]) {
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-comparison'],{input:JSON.stringify({baseline:'off',candidate:'on',rules,primary,guards:[]}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);
+    assert.equal(actual.stderr.trim(),'invalid-input');
+  }
+});
