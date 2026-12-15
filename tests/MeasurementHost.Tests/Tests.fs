@@ -17,6 +17,12 @@ let ``duplicate properties retain JavaScript ordering`` () =
     use input = JsonDocument.Parse("{\"b\":0,\"a\":1,\"b\":2}")
     Assert.Equal("{\"b\":2,\"a\":1}", stringify input.RootElement)
 
+// GH-164 AC-3: the public formatter remains callable with a System.Text.Json value.
+[<Fact>]
+let ``public formatter accepts parsed scalar values`` () =
+    use input = JsonDocument.Parse("[true,null,-0]")
+    Assert.Equal("[true,null,0]", stringify input.RootElement)
+
 // GH-164 AC-3: direct library callers also get a controlled limit before stack exhaustion.
 [<Fact>]
 let ``deep values report the depth limit`` () =

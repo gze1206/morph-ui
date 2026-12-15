@@ -8,18 +8,28 @@ import {readGh51RawSamples,writeGh51RawSamples,gh51BlockOrder} from '../tools/ph
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {readFileSync} from 'node:fs';
 import {nearLimit} from './measurement-host-large-input.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
-// GH-194: node construction must not scan each object's complete raw subtree.
-test('GH-194 tree construction uses a token stream without subtree rescans',()=>{
-  const source=readFileSync('tools/MeasurementHost/Program.fs','utf8');
-  const build=source.split('let rec private makeNode')[1].split('type private JsonDocument')[0];
-  const linear=body=>!/(GetRawText|objectNames|Utf8JsonReader|readNames)/.test(body);
-  assert.ok(linear(build));
-  assert.ok(!linear('let names = objectNames (raw.GetRawText())'),'previous implementation violates the structural rule');
-  assert.match(source,/let private readNames[\s\S]*?Utf8JsonReader/);
+// GH-194: multiplying nesting depth must not multiply work on a large leaf.
+test('GH-194 deep tree construction scales independently of ancestor count',()=>{
+  const host=process.env.MEASUREMENT_HOST_TEST_DLL??'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll';
+  const measure=depth=>{
+    const input='{"extra":'+'{"k":'.repeat(depth)+'"'+'x'.repeat(8_000_000)+'"'+'}'.repeat(depth+1);
+    const expected=JSON.stringify(gh51BlockProblems(JSON.parse(input)))+'\n';
+    const times=[];
+    for(let i=0;i<3;i++) {
+      const start=performance.now();
+      const actual=spawnSync('dotnet',[host,'block-problems'],{input,encoding:'utf8',timeout:30000});
+      times.push(performance.now()-start);
+      assert.equal(actual.status,0,`${actual.error?.code??''} ${actual.stderr}`);
+      assert.equal(hash(actual.stdout),hash(expected));
+    }
+    return Math.min(...times);
+  };
+  const shallow=measure(16),deep=measure(128);
+  console.log(`depth-scaling shallow_ms=${Math.round(shallow)} deep_ms=${Math.round(deep)} ratio=${(deep/shallow).toFixed(2)}`);
+  assert.ok(deep/shallow<4,`depth 128/16 ratio ${(deep/shallow).toFixed(2)} must stay below 4`);
 });
 
 test('GH-194 container depth boundaries include empty containers',()=>{
