@@ -5,3 +5,27 @@ docs/benchmarks/gh-27/plan.json text eol=lf
 docs/benchmarks/gh-51/*.json text eol=lf
 docs/benchmarks/gh-51/**/*.jsonl text eol=lf
 docs/benchmarks/gh-51/**/*.json text eol=lf
+
+# GitHub Linguist 분류. 언어 통계에서 제3자 사본, 생성물, 문서를 뺀다.
+# 제3자 사본
+runtimes/threejs/vendor/** linguist-vendored
+games/assets/fonts/Galmuri11-Bold.ttf linguist-vendored
+# 생성물: 에셋 카탈로그(tools/assets/generate.cjs 산출물)
+demo/GameAssets.fs linguist-generated
+games/assets/manifest.json linguist-generated
+# 생성물: 글꼴 아틀라스(games/assets/fonts/generate.py 산출물)
+games/assets/fonts/galmuri11-bold-*.json linguist-generated
+games/assets/fonts/galmuri11-bold-*.png linguist-generated
+# 생성물: 측정 실행 기록과 증거. 사람이 쓴 측정 계획은 뺀다
+docs/benchmarks/**/*.json linguist-generated
+docs/benchmarks/**/*.jsonl linguist-generated
+docs/benchmarks/**/*.log linguist-generated
+docs/benchmarks/**/*.csv linguist-generated
+docs/benchmarks/gh-27/plan.json -linguist-generated
+docs/evidence/**/*.json linguist-generated
+docs/evidence/**/*.log linguist-generated
+docs/evidence/**/*.txt linguist-generated
+# 문서
+docs/** linguist-documentation
+playground/docs/** linguist-documentation
+runtimes/*/docs/** linguist-documentation
