@@ -13,3 +13,18 @@ test('GH-164 AC-2 warm JSON indentation matches JS formatter', () => {
     assert.equal(run.stdout,expected);
   }
 });
+
+test('GH-164 AC-2 warm formatting handles depth and duplicate keys', () => {
+  const run=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-format'],{input,encoding:'utf8',timeout:30000});
+  for(const input of ['{"z":null,"a":true,"z":false}', '["1",1,false,null,{"2":1,"1":2}]']) {
+    const actual=run(input);
+    assert.equal(actual.status,0,actual.stderr);
+    assert.equal(actual.stdout,formatGh51WarmPilotSummary(JSON.parse(input),{home:'',user:null})+'\n');
+  }
+  for(const [depth,ok] of [[256,true],[257,false]]) {
+    const input='['.repeat(depth)+'null'+']'.repeat(depth),actual=run(input);
+    assert.equal(actual.status,ok?0:1,actual.stderr);
+    if(ok) assert.equal(actual.stdout,formatGh51WarmPilotSummary(JSON.parse(input),{home:'',user:null})+'\n');
+    else assert.equal(actual.stderr.trim(),'depth-limit');
+  }
+});
