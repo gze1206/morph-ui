@@ -55,4 +55,11 @@ test('GH-190 collector output depth and noncanonical base64 boundaries',()=>{
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-decode'],{input:JSON.stringify({record:records[0],target:plan.target}),encoding:'utf8',timeout:30000});
     assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');
   }
+  for(const stdoutBase64 of [[...bytes],null,true,{},'!!!!']) {
+    const records=structuredClone(evidence.processRecords);records[0].stdoutBase64=stdoutBase64;
+    const js=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+    assert.equal(js.invalidReasons.includes(`${original.group}: invalid collector output`),!Array.isArray(stdoutBase64));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-decode'],{input:JSON.stringify({record:records[0],target:plan.target}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');
+  }
 });

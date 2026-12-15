@@ -1333,6 +1333,31 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
 
 let run args =
     match args with
+    | [| "formal-collector-decode" |] ->
+        use input = readJsonInput()
+        checkDepth input.RootElement
+        let record, target = field input.RootElement "record", field input.RootElement "target"
+        let text name item =
+            let value = field item name
+            if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+            jsText value
+        let encoded = text "stdoutBase64" record
+        if not (System.Text.RegularExpressions.Regex.IsMatch(encoded, "\\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\z")) then invalidArg "stdoutBase64" "Noncanonical base64"
+        let bytes = Convert.FromBase64String(encoded)
+        let content = Encoding.UTF8.GetString(bytes)
+        if content.Length > 0 && content[0] = '\uFEFF' then invalidArg "stdoutBase64" "BOM"
+        let parsed =
+            try JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
+            with :? JsonException -> invalidArg "stdoutBase64" "Invalid JSON"
+        use output = parsed
+        checkDepth output.RootElement
+        let data = output.RootElement
+        if data.ValueKind <> JsonValueKind.Object || text "group" data <> text "group" record ||
+           text "engine" data <> text "engine" target || text "workload" data <> text "workload" target ||
+           text "stage" data <> text "stage" target || (field data "metrics").ValueKind <> JsonValueKind.Object then invalidArg "stdoutBase64" "Invalid collector target"
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(stringify data + "\n")
+        0
     | [| "formal-process-state" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

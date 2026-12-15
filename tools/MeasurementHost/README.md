@@ -61,3 +61,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `formal-collector-reasons`는 고정 계획과 대상 식별자가 이미 확인된 수집기 데이터에서 워밍업, 고정 출처, 재생·픽셀, 지표 값의 제외 사유를 계산한다. `fixed`·`data.metrics`는 객체, `warmup`은 숫자, `metrics`는 문자열 배열이어야 한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 여전히 필요하다. 웜 그룹·지표, fixture-hash, warm-rules의 남은 동적 키 조회는 [후속 이슈 #194](https://github.com/gze1206/morph-ui/issues/194)에서 확인한다.
 
 `formal-process-state`는 `record`와 `isolation` 객체에서 프로세스 상태·정리 확인에 따른 예비 분류를 출력한다. `kind`가 `ok`여도 수집기 출력이 유효하다는 뜻은 아니다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 출력 디코딩·대상·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 필요하다.
+
+`formal-collector-decode`는 수집기 프로세스의 `stdoutBase64`를 디코딩해 JSON 객체의 그룹·엔진·workload·stage와 지표 객체를 확인한다. 표준 패딩 base64 문자열만 지원하며 JS가 수용하는 숫자 배열·URL-safe·패딩 없는 입력 등은 `invalid-input`으로 거부한다. 입력과 출력 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·유효성·래퍼 비교와 전체 시도 검증을 수행하지 않으므로 JS 사전 검증이 필요하다.
