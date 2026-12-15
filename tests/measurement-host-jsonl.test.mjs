@@ -208,6 +208,11 @@ test('GH-164 AC-6 rejects a symbolic-link evidence path', async t => {
     const run=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-read',link],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
     assert.equal(run.status,1,run.stderr);
     assert.equal(run.stderr.trim(),'invalid-raw-file');
+    const dangling=join(dir,'dangling');
+    await symlink(join(dir,'missing'),dangling,'file');
+    const write=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-write',dangling],{input:JSON.stringify({header,samples}),encoding:'utf8',timeout:120000});
+    assert.equal(write.status,1);
+    assert.equal(write.stderr.trim(),'raw-output-exists');
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
