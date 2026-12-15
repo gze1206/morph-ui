@@ -683,8 +683,81 @@ let private warmSettle (input: JsonElement) =
         use doc = JsonDocument.Parse(json)
         stringify doc.RootElement + "\n"
 
+// GH-164 AC-6: assemble the warm-pilot report from the independently checked parts.
+let private warmReport (input: JsonElement) =
+    let plan = field input "plan"
+    let rules = field plan "rules"
+    let warmup = int ((field plan "warmup").GetDouble())
+    let attempts = int ((field (field plan "summary") "attempts").GetDouble())
+    let nonnegative name =
+        let n = (field rules name).GetDouble()
+        if not (Double.IsFinite n) || n < 0. then invalidArg name "Invalid rule"
+        n
+    let target = nonnegative "validTarget"
+    if target <= 0. then invalidArg "validTarget" "Invalid target"
+    let margin = nonnegative "attemptMargin"
+    let floor = nonnegative "maxAttemptsFloor"
+    let cap = nonnegative "sideCostCapMs"
+    use statusDoc = JsonDocument.Parse(warmBlockStatus input)
+    use settleDoc = JsonDocument.Parse(warmSettle input)
+    let status = statusDoc.RootElement
+    let settled = settleDoc.RootElement
+    let usableIndices = status.EnumerateArray() |> Seq.filter (fun x -> (field x "usable").GetBoolean()) |> Seq.map (fun x -> (field x "block").GetInt32()) |> Set.ofSeq
+    let usable = (field input "blocks").EnumerateArray() |> Seq.filter (fun b -> Set.contains (int ((field b "block").GetDouble())) usableIndices) |> Seq.sortBy (fun b -> (field b "block").GetDouble()) |> Seq.toArray
+    let invalidRate = float (attempts - usable.Length) / float attempts
+    let maxAttempts = if invalidRate >= 0.5 then "null" else number (max floor (Math.Ceiling(target * margin / (1. - invalidRate))))
+    let candidate = field settled "warmup"
+    let candidates = "{\"warmup\":" + stringify candidate + ",\"validTarget\":" + number target + ",\"maxAttempts\":" + maxAttempts + "}"
+    let head = "{\"warmup\":" + string warmup + ",\"attempts\":" + string attempts + ",\"usableBlocks\":" + string usable.Length + ",\"invalidRate\":" + number invalidRate + ",\"rules\":" + stringify rules + ",\"blockStatus\":" + stringify status
+    if usable.Length = 0 then head + ",\"iterations\":null,\"settle\":null,\"series\":null,\"candidates\":" + candidates + "}\n"
+    else
+        let name (v: JsonElement) = if v.ValueKind <> JsonValueKind.String then invalidArg "name" "Expected string" else jsText v
+        let groups = (field plan "groups").EnumerateArray() |> Seq.map name |> Seq.toArray
+        let primary = name (field rules "primary")
+        let guardRules = (field rules "guards").EnumerateArray() |> Seq.toArray
+        let comparisons = (field (field plan "summary") "comparisons").EnumerateArray() |> Seq.toArray
+        let value (block: JsonElement) group iteration metric =
+            let output = field (field block "outputs") group
+            let row = if iteration < warmup then (field output "warmupTrace")[iteration] else field output "metrics"
+            property metric row
+        let numbers group iteration metric = usable |> Array.map (fun block -> (value block group iteration metric).GetDouble())
+        let nums xs = "[" + (xs |> Array.map number |> String.concat ",") + "]"
+        let pair b c = "{\"baseline\":" + nums b + ",\"candidate\":" + nums c + "}"
+        let percentile p (xs: double array) = if xs.Length = 0 then "null" else let sorted = Array.sort xs in number sorted[int (Math.Ceiling(p * float sorted.Length)) - 1]
+        let seriesAt iteration =
+            let comparisonText = comparisons |> Array.map (fun comparison ->
+                let baseline = name (field comparison "baseline")
+                let candidate = name (field comparison "candidate")
+                let getPair metric = pair (numbers baseline iteration metric) (numbers candidate iteration metric)
+                let guardPairs = guardRules |> Array.map (fun guard -> getPair (name (field guard "metric")))
+                let args = "{\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"rules\":" + stringify rules + ",\"primary\":" + getPair primary + ",\"guards\":[" + String.concat "," guardPairs + "]}"
+                use doc = JsonDocument.Parse(args)
+                (warmComparison doc.RootElement).TrimEnd())
+            let side = groups |> Array.choose (fun group ->
+                let reads = usable |> Array.map (fun block -> value block group iteration "read-ms")
+                let finite (x: JsonElement) = x.ValueKind = JsonValueKind.Number && Double.IsFinite(x.GetDouble())
+                if not (reads |> Array.exists finite) then None
+                else
+                    let sums = usable |> Array.mapi (fun i block ->
+                        let parsed = value block group iteration "parse-ms"
+                        if finite reads[i] && finite parsed then reads[i].GetDouble() + parsed.GetDouble() else Double.NaN) |> Array.filter Double.IsFinite
+                    let p50 = percentile 0.5 sums
+                    let within = sums.Length > 0 && (Array.sort sums)[int (Math.Ceiling(0.5 * float sums.Length)) - 1] <= cap
+                    Some (quote group + ":{\"n\":" + string sums.Length + ",\"p50\":" + p50 + ",\"p95\":" + percentile 0.95 sums + ",\"cap\":" + number cap + ",\"withinCap\":" + (if within then "true" else "false") + "}"))
+            "{\"iteration\":" + string iteration + ",\"comparisons\":[" + String.concat "," comparisonText + "],\"sideCost\":{" + String.concat "," side + "}}"
+        let settledSeries = if candidate.ValueKind = JsonValueKind.Null then "null" else seriesAt (candidate.GetInt32())
+        let json = head + ",\"iterations\":" + stringify (field settled "iterations") + ",\"settle\":" + stringify (field settled "settle") + ",\"series\":{\"cold\":" + seriesAt 0 + ",\"warm\":" + seriesAt warmup + ",\"settled\":" + settledSeries + "},\"candidates\":" + candidates + "}"
+        use doc = JsonDocument.Parse(json)
+        stringify doc.RootElement + "\n"
+
 let run args =
     match args with
+    | [| "warm-report" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(warmReport doc.RootElement)
+        0
     | [| "warm-settle" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

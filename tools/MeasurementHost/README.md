@@ -29,3 +29,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 입력 깊이가 루트부터 256을 넘으면 `depth-limit`, 지원하지 않는 입력은 `invalid-input`으로 거부한다. 오류 문구의 JS 동등성은 주장하지 않는다. 계산 결과가 넘쳐 비유한 수가 되면 JS JSON 출력처럼 `null`을 쓴다. `warm-comparison`은 블록 수집, 워밍업 정착 판정, 부대 비용과 전체 보고서 조립을 수행하지 않는다.
 
 `warm-settle`은 표준 입력 JSON의 `plan`과 `blocks`에서 워밍업 반복의 백분위수, 꼬리 안정성과 정착 후보를 계산한다. `plan.summary.attempts`와 `plan.warmup`은 각각 1–4096이며 `warm-block-status`의 입력 제한도 따른다. `plan.rules.tailIterations`는 양의 32비트 정수이고 `floorMs`, `warmupShare`, `trendShare`, `trendFloorMs`는 음수가 아닌 유한 수다. `trendFloorMs`가 없거나 null이면 0으로 본다. 제한 밖 입력은 `invalid-input`, JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 전체 보고서와 부대 비용은 계산하지 않는다.
+
+`warm-report`는 `plan`과 `blocks`에서 웜 예비 요약 객체를 조립해 표준 출력에 쓴다. `warm-block-status`, `warm-settle`, `warm-comparison`의 입력 제한을 따르며 `validTarget`은 양의 유한 수, `attemptMargin`, `maxAttemptsFloor`, `sideCostCapMs`는 음수가 아닌 유한 수여야 한다. 깊이 256 초과는 `depth-limit`, 범위 밖 입력은 `invalid-input`으로 거부한다. 파일 해시·출처와 공개 경로 확인, 들여쓴 CLI 출력 및 파일 작성은 수행하지 않는다.
