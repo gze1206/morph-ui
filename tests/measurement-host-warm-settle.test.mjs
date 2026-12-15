@@ -39,3 +39,35 @@ test('GH-164 AC-6 handles no usable blocks and bounded plans', () => {
   assert.equal(tooLarge.status,1);
   assert.equal(tooLarge.stderr.trim(),'invalid-input');
 });
+
+// GH-164 AC-6: multiple metrics, numeric keys, mixed blocks and rule variants match JS.
+test('GH-164 AC-6 compares settling with multiple metrics and mixed blocks', () => {
+  for (const trendFloorMs of [null,undefined]) {
+    const rules={...gh51WarmPilotRules,primary:'1',guards:[{metric:'0',statistic:'p95'}],tailIterations:2,warmupShare:1e300,trendShare:0,trendFloorMs};
+    delete rules.warmupPolicy;
+    const plan={groups:['10','2'],warmup:3,rules,summary:{attempts:5,comparisons:[]}};
+    const output=n=>({warmup:3,warmupTrace:[0,1,2].map(i=>({'1':1e10+n+i,'0':2e10+n+i})),metrics:{'1':1e10+n+3,'0':2e10+n+3}});
+    const blocks=[4,0,2,3].map(block=>({block,problems:block===2?['failed']:[],outputs:{'10':output(block),'2':output(block+1)}}));
+    const summary=summarizeGh51WarmPilot({plan,blocks});
+    const expected={iterations:summary.iterations,settle:summary.settle,warmup:summary.candidates.warmup};
+    assert.ok(Number.isNaN(expected.settle.tail['2']['0'].limit));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-settle'],{input:JSON.stringify({plan,blocks}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,actual.stderr);
+    assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  }
+});
+
+// GH-164 AC-6: plans outside the documented settling limits are rejected.
+test('GH-164 AC-6 rejects invalid settling counts and rules', () => {
+  const rules={...gh51WarmPilotRules,warmupPolicy:1,guards:[]};
+  const plan={groups:['off'],warmup:1,rules,summary:{attempts:1,comparisons:[]}};
+  const blocks=[{block:0,problems:['failed'],outputs:{}}];
+  const plans=[{...plan,summary:{...plan.summary,attempts:4097}},
+    ...[0,1.5].map(tailIterations=>({...plan,rules:{...rules,tailIterations}})),
+    ...['floorMs','warmupShare','trendShare'].flatMap(name=>[-1,Infinity].map(value=>({...plan,rules:{...rules,[name]:value}})))];
+  for (const badPlan of plans) {
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-settle'],{input:JSON.stringify({plan:badPlan,blocks}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);
+    assert.equal(actual.stderr.trim(),'invalid-input');
+  }
+});
