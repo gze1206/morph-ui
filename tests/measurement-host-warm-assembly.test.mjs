@@ -8,7 +8,9 @@ import {gh51WarmPilotPlanRules,summarizeGh51WarmPilot,formatGh51WarmPilotSummary
 test('GH-164 AC-6 warm assembly matches JS report bytes', () => {
   const rules=gh51WarmPilotPlanRules();
   const plan={groups:['off','on'],warmup:60,rules,summary:{attempts:2,comparisons:[{baseline:'off',candidate:'on'}]}};
-  const blocks=[{block:1,problems:['failed'],outputs:{}},{block:0,problems:['failed'],outputs:{}}];
+  const metric={'frame-ms':10,'prepare-ms':2,'first-draw-ms':3,'read-ms':0.1,'parse-ms':null};
+  const output={warmup:60,warmupTrace:Array.from({length:60},()=>metric),metrics:metric};
+  const blocks=[{block:1,problems:['failed'],outputs:{}},{block:0,problems:[],outputs:{off:output,on:output}}];
   const summarizer={commit:'a'.repeat(40),planCommit:'b'.repeat(40)};
   for(const ordered of [blocks,[...blocks].reverse()]) {
     assert.ok(isDeepStrictEqual(plan.rules,gh51WarmPilotPlanRules()));
@@ -16,5 +18,24 @@ test('GH-164 AC-6 warm assembly matches JS report bytes', () => {
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-assemble'],{input:JSON.stringify({plan,blocks:ordered,summarizer}),encoding:'utf8',timeout:30000});
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,expected);
+  }
+});
+
+test('GH-164 AC-6 warm assembly rejects altered rules and depth outside scope', () => {
+  const rules=gh51WarmPilotPlanRules();
+  const plan={groups:['off'],warmup:60,rules,summary:{attempts:1,comparisons:[]}};
+  const blocks=[{block:0,problems:['failed'],outputs:{}}],summarizer={commit:'a'};
+  const run=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-assemble'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+  for(const changed of [{...rules,validTarget:'30'},{...rules,guards:[...rules.guards].reverse()},null]) {
+    assert.equal(isDeepStrictEqual(changed,gh51WarmPilotPlanRules()),false);
+    const result=run({plan:{...plan,rules:changed},blocks,summarizer});
+    assert.equal(result.status,1); assert.equal(result.stderr.trim(),'invalid-input');
+  }
+  for(const [depth,accepted] of [[254,true],[255,false]]) {
+    let extra=null;for(let i=0;i<depth;i++)extra=[extra];
+    const data={plan,blocks,summarizer:{extra}};
+    const result=run(data); assert.equal(result.status,accepted?0:1,result.stderr);
+    if(accepted) assert.equal(result.stdout,formatGh51WarmPilotSummary({summarizer:data.summarizer,...summarizeGh51WarmPilot({plan,blocks})},{home:'',user:null})+'\n');
+    else assert.equal(result.stderr.trim(),'depth-limit');
   }
 });
