@@ -1034,8 +1034,12 @@ let private formalReport (input: JsonElement) =
                 let status = text "status" sample
                 if isInterrupted = isWithheld || validity[block].ValueKind <> JsonValueKind.False || records.ValueKind <> JsonValueKind.Array || records.GetArrayLength() <> 0 ||
                    status <> (if isInterrupted then "missing" else "failed") || (field sample "value").ValueKind <> JsonValueKind.Null then invalidArg "samples" "Invalid interrupted attempt"
-            elif position <> (i % perBlock) / metrics.Length || metric <> metrics[i % metrics.Length] then
-                invalidArg "samples" "Unexpected sample order"
+            else
+                if position <> (i % perBlock) / metrics.Length || metric <> metrics[i % metrics.Length] then invalidArg "samples" "Unexpected sample order"
+                let status = text "status" sample
+                if validity[block].ValueKind = JsonValueKind.True && status <> "ok" || validity[block].ValueKind = JsonValueKind.False && status = "ok" then invalidArg "samples" "Validity mismatch"
+                let records = field evidence[block] "processRecords"
+                if records.ValueKind <> JsonValueKind.Array || records.GetArrayLength() <> groups.Length || text "group" records[position] <> group then invalidArg "evidence" "Invalid process records"
         let request = "{\"header\":" + stringify header + ",\"plan\":" + stringify plan + ",\"series\":" + stringify series + ",\"validity\":" + stringify validity + ",\"samples\":" + stringify samples + "}"
         use doc = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 8192))
         use calculated = JsonDocument.Parse(formalSeries doc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
