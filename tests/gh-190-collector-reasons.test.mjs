@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
+
+// GH-190: compare collector reasons with the JS attempt classifier.
+test('GH-190 collector reasons match JS for archived outputs and mutations',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  for(const block of [0,1]) {
+    const evidence=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${block}.jsonl.processes.json`));
+    const record=evidence.processRecords[0],base=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+    const variants=[base,Object.fromEntries(Object.entries(base).reverse())];
+    for(const field of ['sourceCommit','sourceClean','browser','warmup','replayPass','hasPixels']) for(const value of [null,true,false,'x',[],{},undefined]) {
+      const copy=structuredClone(base);if(value===undefined)delete copy[field];else copy[field]=value;variants.push(copy);
+    }
+    for(const value of [null,true,false,'1',[],{},undefined,-1,0]) {
+      const copy=structuredClone(base);if(value===undefined)delete copy.metrics['frame-ms'];else copy.metrics['frame-ms']=value;variants.push(copy);
+    }
+    for(const data of variants) {
+      const records=structuredClone(evidence.processRecords);records[0].stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');
+      const result=classifyGh51FormalAttempt(plan,plan.series[0],block,{processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+      const expected=result.invalidReasons.filter(reason=>reason.startsWith(record.group+': ')).map(reason=>reason.slice(record.group.length+2));
+      const input={fixed:plan.fixed,data,warmup:plan.series[0].warmup,metrics:plan.metrics.map(metric=>metric.name)};
+      const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-reasons'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+      assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+    }
+  }
+});
