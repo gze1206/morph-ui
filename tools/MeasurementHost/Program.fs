@@ -443,7 +443,11 @@ let rec private jsString (value: JsonElement) =
     | JsonValueKind.String -> jsText value
     | JsonValueKind.True -> "true"
     | JsonValueKind.False -> "false"
-    | JsonValueKind.Number -> number (value.GetDouble())
+    | JsonValueKind.Number ->
+        let n = value.GetDouble()
+        if Double.IsPositiveInfinity n then "Infinity"
+        elif Double.IsNegativeInfinity n then "-Infinity"
+        else number n
     | JsonValueKind.Array ->
         value.EnumerateArray() |> Seq.map (fun item -> if item.ValueKind = JsonValueKind.Null then "" else jsString item) |> String.concat ","
     | _ -> "[object Object]"
@@ -471,6 +475,7 @@ let run args =
     match args with
     | [| "block-problems" |] ->
         use doc = readJsonInput()
+        checkDepth doc.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(blockProblems doc.RootElement)
         0
