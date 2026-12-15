@@ -30,5 +30,17 @@ test('GH-164 AC-6 rejects invalid warm pilot block lists', () => {
     assert.throws(()=>summarizeGh51WarmPilot({plan,blocks}));
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:JSON.stringify({plan,blocks}),encoding:'utf8',timeout:30000});
     assert.equal(actual.status,1);
+    assert.equal(actual.stderr.trim(),'invalid-input');
+  }
+});
+
+// GH-164 AC-6: non-string names are rejected, never silently truncated.
+test('GH-164 AC-6 rejects non-string group and metric names', () => {
+  const base={groups:['off'],warmup:1,rules:{...gh51WarmPilotRules,warmupPolicy:1},summary:{attempts:1,comparisons:[]}};
+  const plans=[{...base,groups:[123]}, {...base,rules:{...base.rules,primary:12}}, {...base,rules:{...base.rules,guards:[{metric:{a:1}}]}}];
+  for (const plan of plans) {
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:JSON.stringify({plan,blocks:[{block:0,problems:[]}]}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);
+    assert.equal(actual.stderr.trim(),'invalid-input');
   }
 });
