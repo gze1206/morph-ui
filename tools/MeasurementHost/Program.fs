@@ -1502,8 +1502,67 @@ let private formalAttemptValidity (input: JsonElement) =
     for reason in (field env.RootElement "invalidReasons").EnumerateArray() do reasons.Add(jsText reason)
     "{\"blockValid\":" + (if reasons.Count = 0 then "true" else "false") + ",\"invalidReasons\":[" + (reasons |> Seq.map quote |> String.concat ",") + "],\"stop\":" + stringifyTree (field env.RootElement "stop") + "}"
 
+// GH-190: reconstruct samples from the validated process and collector states.
+let private formalAttemptSamples (input: JsonElement) =
+    use validity = JsonDocument.Parse(formalAttemptValidity input, JsonDocumentOptions(MaxDepth = 8192))
+    let valid = (field validity.RootElement "blockValid").ValueKind = JsonValueKind.True
+    let invalidReasons = (field validity.RootElement "invalidReasons").EnumerateArray() |> Seq.map jsText |> String.concat "; "
+    let plan, series = field input "plan", field input "series"
+    let target, fixedPlan = field plan "target", field plan "fixed"
+    let records, isolation = field input "processRecords", field input "isolation"
+    let text name item = let value = field item name in if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string" else jsText value
+    let cache = text "cache" series
+    let metrics = (field plan "metrics").EnumerateArray() |> Seq.map (fun metric -> text "name" metric, text "unit" metric) |> Seq.toArray
+    let metricNames = metrics |> Array.map (fst >> quote) |> String.concat ","
+    let fields = objectEntries target |> Array.map (fun (name,value) -> quote name + ":" + stringifyTree value) |> String.concat ","
+    let targetFields = if fields = "" then "" else fields + ","
+    let order = records.EnumerateArray() |> Seq.map (text "group" >> quote) |> String.concat ","
+    let block = stringifyTree (field input "attempt")
+    let warmup = stringifyTree (field series "warmup")
+    let samples = ResizeArray<string>()
+    for position in 0 .. records.GetArrayLength() - 1 do
+        let record = records[position]
+        let group = text "group" record
+        let stateInput = "{\"record\":" + stringifyTree record + ",\"isolation\":" + stringifyTree isolation + "}"
+        use stateDoc = JsonDocument.Parse(stateInput, JsonDocumentOptions(MaxDepth = 8192))
+        use state = JsonDocument.Parse(formalProcessState stateDoc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+        let kind = text "kind" state.RootElement
+        let status = property "status" record
+        let mutable decoded = "null"
+        let mutable failure: string option = None
+        if kind = "missing" then
+            let code = property "errorCode" record
+            failure <- Some ("not run: " + (if code.ValueKind = JsonValueKind.Undefined || code.ValueKind = JsonValueKind.Null then "unknown" else jsString code))
+        elif kind = "failed" then
+            failure <- Some (if status.ValueKind = JsonValueKind.String && jsText status = "ok" then "process cleanup not confirmed" else "process " + jsString status)
+        else
+            decoded <- decodeCollector record target
+            let request = "{\"fixed\":" + stringifyTree fixedPlan + ",\"data\":" + decoded + ",\"warmup\":" + warmup + ",\"metrics\":[" + metricNames + "]}"
+            use collectorInput = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 8192))
+            use problems = JsonDocument.Parse(collectorReasons collectorInput.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+            let reasons = problems.RootElement.EnumerateArray() |> Seq.map jsText |> Seq.toArray
+            if reasons.Length > 0 then failure <- Some (String.concat "; " reasons)
+        use data = JsonDocument.Parse(decoded, JsonDocumentOptions(MaxDepth = 8192))
+        for metric, unit in metrics do
+            let statusText, valueText, reason =
+                match failure with
+                | Some reason -> (if kind = "missing" then "missing" else "failed"), "null", Some reason
+                | None ->
+                    let value = property metric (field data.RootElement "metrics")
+                    (if valid then "ok" else "excluded"), stringifyTree value, (if valid then None else Some ("attempt invalid: " + invalidReasons))
+            let json = "{" + targetFields + "\"group\":" + quote group + ",\"block\":" + block + ",\"position\":" + string position + ",\"order\":[" + order + "],\"cache\":" + quote cache + ",\"metric\":" + quote metric + ",\"unit\":" + quote unit + ",\"status\":" + quote statusText + ",\"value\":" + valueText + (reason |> Option.map (fun value -> ",\"reason\":" + quote value) |> Option.defaultValue "") + "}"
+            use sample = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
+            samples.Add(stringifyTree sample.RootElement)
+    "[" + String.concat "," samples + "]"
+
 let run args =
     match args with
+    | [| "formal-attempt-samples" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalAttemptSamples doc.RootElement + "\n")
+        0
     | [| "formal-attempt-validity" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
