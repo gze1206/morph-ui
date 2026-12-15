@@ -16,6 +16,33 @@ test('GH-190 all six registered group permutations match JS',()=>{
   }
 });
 
+test('GH-190 rejects JS readiness sort exceptions without rejecting valid conversions',()=>{
+  const ev=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const base={plan:structuredClone(plan),series:plan.series[0],attempt:0,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+  base.plan.target.workload='x';
+  for(const value of [{toString:null},{toString:1},{valueOf:1},{'Symbol.toPrimitive':null},[[{toString:null}]],null,'same',1])for(const count of [1,2]) {
+    const input=structuredClone(base);
+    for(let i=0;i<3;i++) {
+      const record=input.processRecords[i],data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+      data.workload='x';data.unverified=i===0?[value]:count===1?[]:['other'];
+      record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');
+    }
+    let expected,threw=false;try{const result=classifyGh51FormalAttempt(input.plan,input.series,input.attempt,input);expected={blockValid:result.blockValid,invalidReasons:result.invalidReasons,stop:result.stop};}catch(error){assert.ok(error instanceof TypeError);threw=true;}
+    const actual=run(JSON.stringify(input));
+    assert.equal(actual.status,threw?1:0,`${JSON.stringify(value)}/${count}: ${actual.stderr}`);
+    if(threw)assert.equal(actual.stderr.trim(),'invalid-input');else assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  }
+});
+
+test('GH-190 documents missing warmup as an explicit rejection',()=>{
+  const ev=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const series=structuredClone(plan.series[0]);delete series.warmup;
+  const input={plan,series,attempt:0,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+  const js=classifyGh51FormalAttempt(plan,series,0,input);
+  assert.equal(js.invalidReasons.filter(x=>x.includes('warm-up count does not match the series')).length,3);
+  const actual=run(JSON.stringify(input));assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');
+});
+
 test('GH-190 attempt validity combines process, collector, frame and environment against JS',()=>{
   for(const attempt of [0,1]) {
     const ev=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`));
