@@ -47,6 +47,8 @@ JSONL 이식 [PR #167](https://github.com/gze1206/morph-ui/pull/167)의 macOS(x6
 
 `formal-progress`의 JSON 깊이는 256까지 지원하며 초과 입력은 JS가 수용하더라도 거부한다. 계열 진행 판정만 수행하며 파일 증거와 전체 정식 보고서의 동등성은 후속 작업이다. 오류 문구의 동일성은 요구하지 않는다.
 
+`formal-series`는 정식 계획 검증과 시도 증거·표본의 일치 및 재계산을 마친 입력의 계열 상태와 주 지표·가드 비교 필드를 조립한다. 입력과 출력 JSON 깊이는 각각 256까지이며 기존 진행·짝 비교 명령의 입력 제한을 따른다. 검증되지 않은 입력은 JS가 수용하더라도 거부할 수 있다. 실행 기록·파일 해시·등록·공개 경로 확인, 부대 비용과 전체 정식 보고서 조립은 후속 작업이다. 오류 문구의 동일성은 요구하지 않는다.
+
 `paired-summary`의 JSON 입력 깊이는 256까지다. 초과 입력과 문자열이 아닌 `header.planId`는 JS가 수용하더라도 거부하며 오류 문구의 동일성은 요구하지 않는다. 실행 출처·등록 검증과 전체 예비 보고서 조립은 [이슈 #164](https://github.com/gze1206/morph-ui/issues/164)에서 다룬다.
 
 `warm-report`는 `warm-block-status`, `warm-settle`, `warm-comparison`의 제한을 따르고 `validTarget`은 양의 유한 수이고, `attemptMargin`, `maxAttemptsFloor`, `sideCostCapMs`는 음수가 아닌 유한 수여야 한다. 범위 밖 입력은 JS가 수용하더라도 거부할 수 있다. 파일 출처와 공개 경로 검증 및 들여쓴 CLI 출력은 [후속 이슈 #174](https://github.com/gze1206/morph-ui/issues/174)에서 다룬다.
