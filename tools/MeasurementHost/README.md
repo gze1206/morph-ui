@@ -53,3 +53,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `block-evidence`는 표준 입력의 `evidenceBase64`, `sha256`, `planId`, `runId`로 프로세스 증거 바이트의 해시, 계획·실행 식별자와 안전한 정수 블록 번호를 확인하고 JSON을 출력한다. 네 필드는 문자열이며 base64 공백은 무시한다. 입력 또는 증거 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 파일 읽기·Git 출처·공개 경로 검증과 등록 진위 확인은 수행하지 않는다.
 
 `block-evidence-file <path>`는 표준 입력의 `sha256`, `planId`, `runId`로 지정 파일의 바이트를 읽어 `block-evidence`와 같은 검증을 한다. 일반 파일만 받으며 최대 16 MiB다. 파일 종류와 링크 검사는 JSONL 읽기의 플랫폼 제한과 경로 교체 경합을 공유한다. JS가 받는 링크·특수 파일과 크기 초과 파일은 거부하며 Git 출처와 등록 진위 및 공개 경로는 확인하지 않는다.
+
+`evidence-pair <raw-path> <evidence-path>`는 표준 입력의 `planId`, `runId`, `rawSha256`, `evidenceSha256`으로 원시 JSONL과 프로세스 증거를 각각 검증하고 모든 표본의 블록 번호가 증거와 일치하는지 확인한다. 파일 종류·크기와 JSON 깊이 제한은 기존 읽기 명령을 따른다. 이 명령은 Git 출처와 등록 진위, 공개 경로를 검증하지 않는다.
