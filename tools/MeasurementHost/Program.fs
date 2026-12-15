@@ -868,8 +868,64 @@ let private formalProgress (input: JsonElement) =
     let status = if float valid >= target.GetDouble() then "complete" elif float entries.Length >= maximum.GetDouble() then "defer" else "continue"
     quote status + "\n"
 
+// GH-164 AC-6: assemble the calculated fields for one prevalidated formal series.
+let private formalSeries (input: JsonElement) =
+    let header = field input "header"
+    let plan = field input "plan"
+    let series = field input "series"
+    let validity = field input "validity"
+    let samples = field input "samples"
+    if samples.ValueKind <> JsonValueKind.Array then invalidArg "samples" "Expected samples"
+    let textField name item =
+        let v = field item name
+        if v.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        jsText v
+    let cache = textField "cache" series
+    let progressInput = "{\"plan\":" + stringify series + ",\"validity\":" + stringify validity + "}"
+    use progressDoc = JsonDocument.Parse(progressInput, JsonDocumentOptions(MaxDepth = 256))
+    let progress = formalProgress progressDoc.RootElement
+    let entries = validity.EnumerateArray() |> Seq.toArray
+    let status = if entries.Length = 0 then quote "not-started" else progress.TrimEnd()
+    let valid = entries |> Array.filter (fun v -> v.ValueKind = JsonValueKind.True) |> Array.length
+    let row = "{\"cache\":" + quote cache + ",\"status\":" + status + ",\"attempts\":" + string entries.Length + ",\"valid\":" + string valid + "}"
+    let comparisons = ResizeArray<string>()
+    if entries.Length > 0 then
+        let target = field plan "target"
+        if target.ValueKind <> JsonValueKind.Object then invalidArg "target" "Expected target"
+        let targetFields = target.EnumerateObject() |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
+        let fields = if targetFields = "" then "" else targetFields + ","
+        let items = samples.EnumerateArray() |> Seq.toArray
+        if items |> Array.exists (fun sample -> sample.ValueKind <> JsonValueKind.Object) then invalidArg "samples" "Invalid sample"
+        let summary (metric: JsonElement) direction baseline candidate =
+            let metricName = textField "metric" metric
+            let unit = textField "unit" metric
+            let scope = "{" + fields + "\"cache\":" + quote cache + ",\"metric\":" + quote metricName + ",\"unit\":" + quote unit + "}"
+            let selected = items |> Array.filter (fun sample -> let v = property "metric" sample in v.ValueKind = JsonValueKind.String && jsText v = metricName) |> Array.map stringify |> String.concat ","
+            let request = "{\"header\":" + stringify header + ",\"config\":{\"groups\":" + stringify (field plan "groups") + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + string entries.Length + ",\"scope\":" + scope + "},\"samples\":[" + selected + "]}"
+            use doc = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 256))
+            (pairedSummary doc.RootElement).TrimEnd()
+        for comparison in (field plan "comparisons").EnumerateArray() do
+            let baseline = textField "baseline" comparison
+            let candidate = textField "candidate" comparison
+            let primary = field comparison "primary"
+            let primaryText = summary primary (textField "direction" primary) baseline candidate
+            let guards = (field comparison "guardrails").EnumerateArray() |> Seq.map (fun guard ->
+                let direction = textField "direction" guard
+                let flipped = if direction = "lower-is-better" then "higher-is-better" else "lower-is-better"
+                quote (textField "metric" guard) + ":" + summary guard flipped baseline candidate) |> String.concat ","
+            comparisons.Add("{\"series\":" + quote cache + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"criteria\":" + stringify comparison + ",\"primary\":" + primaryText + ",\"guards\":{" + guards + "}}")
+    let json = "{\"series\":" + row + ",\"comparisons\":[" + String.concat "," comparisons + "]}"
+    use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
+    stringify doc.RootElement + "\n"
+
 let run args =
     match args with
+    | [| "formal-series" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalSeries doc.RootElement)
+        0
     | [| "formal-progress" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
