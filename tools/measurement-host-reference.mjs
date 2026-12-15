@@ -5,5 +5,10 @@ let input = '';
 for await (const chunk of process.stdin) input += chunk;
 if (operation === 'sha256') process.stdout.write(createHash('sha256').update(input, 'utf8').digest('hex') + '\n');
 else if (operation === 'stringify') process.stdout.write(JSON.stringify(JSON.parse(input)));
+else if (operation === 'fixture-hash') {
+  const map = JSON.parse(input);
+  const paths = Object.keys(map);
+  process.stdout.write((paths.length === 1 ? map[paths[0]] : createHash('sha256').update(JSON.stringify(map)).digest('hex')) + '\n');
+}
 else if (operation === 'percentiles') process.stdout.write(JSON.stringify(percentiles(JSON.parse(input))));
 else { process.stderr.write('unknown operation\n'); process.exitCode = 1; }

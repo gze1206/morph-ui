@@ -190,10 +190,10 @@ let main args =
         use input = Console.OpenStandardInput()
         use doc = JsonDocument.Parse input
         let props = doc.RootElement.EnumerateObject() |> Seq.toArray
-        if props.Length = 1 then Console.WriteLine(props[0].Value.GetString())
+        if props.Length = 1 then Console.Write(props[0].Value.GetString() + "\n")
         else
             let bytes = Encoding.UTF8.GetBytes(stringify doc.RootElement)
-            Console.WriteLine(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant())
+            Console.Write(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() + "\n")
         0
     | [| "percentiles" |] ->
         use input = Console.OpenStandardInput()
