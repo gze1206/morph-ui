@@ -124,7 +124,7 @@ let rec stringify (v: JsonElement) =
         Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringify value) |> String.concat "," |> fun s -> "{" + s + "}"
     | _ -> invalidArg "v" "Unsupported JSON value"
 
-let invoke executable (arguments: string list) (input: string) =
+let invoke executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
     start.UseShellExecute <- false
     start.RedirectStandardInput <- true
@@ -139,7 +139,7 @@ let invoke executable (arguments: string list) (input: string) =
     use stderr = new MemoryStream()
     let output = child.StandardOutput.BaseStream.CopyToAsync(stdout)
     let error = child.StandardError.BaseStream.CopyToAsync(stderr)
-    child.StandardInput.Write input
+    child.StandardInput.BaseStream.Write(input, 0, input.Length)
     child.StandardInput.Close()
     if not (child.WaitForExit 30000) then
         child.Kill(true)
@@ -160,7 +160,10 @@ let compareFixtures directory =
     for file in files do
         use fixture = JsonDocument.Parse(File.ReadAllBytes file)
         let operation = fixture.RootElement.GetProperty("operation").GetString()
-        let input = fixture.RootElement.GetProperty("input").GetString()
+        let mutable base64 = Unchecked.defaultof<JsonElement>
+        let input =
+            if fixture.RootElement.TryGetProperty("inputBase64", &base64) then Convert.FromBase64String(base64.GetString())
+            else Encoding.UTF8.GetBytes(fixture.RootElement.GetProperty("input").GetString())
         let reference = invoke "node" ["tools/measurement-host-reference.mjs"; operation] input
         let candidate = invoke executable (selfArgs @ [operation]) input
         if reference <> candidate then

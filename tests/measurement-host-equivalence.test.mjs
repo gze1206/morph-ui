@@ -74,7 +74,7 @@ test('GH-164 AC-2 comparison command checks JS and F# fixed fixtures', () => {
     encoding: 'utf8', timeout: 120000,
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /7.*passed/i);
+  assert.match(run.stdout, /8.*passed/i);
 });
 
 // GH-164 AC-2: differences in exit code or error output must make comparison fail.

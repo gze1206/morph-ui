@@ -1,9 +1,11 @@
 import {createHash} from 'node:crypto';
 import {percentiles} from './phase2-benchmark.mjs';
 const [operation] = process.argv.slice(2);
-let input = '';
-for await (const chunk of process.stdin) input += chunk;
-if (operation === 'sha256') process.stdout.write(createHash('sha256').update(input, 'utf8').digest('hex') + '\n');
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const bytes = Buffer.concat(chunks);
+const input = bytes.toString('utf8');
+if (operation === 'sha256') process.stdout.write(createHash('sha256').update(bytes).digest('hex') + '\n');
 else if (operation === 'stringify') process.stdout.write(JSON.stringify(JSON.parse(input)));
 else if (operation === 'fixture-hash') {
   const map = JSON.parse(input);
