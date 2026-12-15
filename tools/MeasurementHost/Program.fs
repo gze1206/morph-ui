@@ -484,6 +484,17 @@ let private property (name: string) (value: JsonElement) =
     if value.ValueKind = JsonValueKind.Object && value.TryGetProperty(name, &item) then item
     else Unchecked.defaultof<JsonElement>
 
+// JsonElement's UTF-8 lookup rejects lone UTF-16 surrogates; JS keys retain them.
+let private jsNameProperty (name: string) (value: JsonElement) =
+    if value.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
+    else
+        let names = objectNames (value.GetRawText())
+        let values = value.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
+        let mutable found = Unchecked.defaultof<JsonElement>
+        for i in 0 .. names.Length - 1 do
+            if String.Equals(names[i], name, StringComparison.Ordinal) then found <- values[i]
+        found
+
 // GH-190: the collector's source and browser check; not a full attempt validator.
 let private collectorFixed (input: JsonElement) =
     let fixedPlan, data = field input "fixed", field input "data"
@@ -506,6 +517,28 @@ let private collectorFixed (input: JsonElement) =
     elif not (strictEqual (property "browser" data) (property "value" browser)) then
         quote "collector browser does not match the fixed environment"
     else "null"
+
+// GH-190: recompute the local collector problems after output identity checks.
+let private collectorReasons (input: JsonElement) =
+    let data = field input "data"
+    let expected = field input "warmup"
+    let metrics = field input "metrics"
+    if data.ValueKind <> JsonValueKind.Object || expected.ValueKind <> JsonValueKind.Number || metrics.ValueKind <> JsonValueKind.Array then invalidArg "input" "Invalid collector input"
+    let values = field data "metrics"
+    if values.ValueKind <> JsonValueKind.Object then invalidArg "metrics" "Expected object"
+    let reasons = ResizeArray<string>()
+    let warmup = property "warmup" data
+    if warmup.ValueKind <> JsonValueKind.Number || warmup.GetDouble() <> expected.GetDouble() then reasons.Add("warm-up count does not match the series")
+    let fixedResult = collectorFixed input
+    if fixedResult <> "null" then reasons.Add(decodeString fixedResult)
+    if (property "replayPass" data).ValueKind <> JsonValueKind.True then reasons.Add("replay did not pass")
+    if (property "hasPixels" data).ValueKind <> JsonValueKind.True then reasons.Add("no pixels drawn")
+    for metric in metrics.EnumerateArray() do
+        if metric.ValueKind <> JsonValueKind.String then invalidArg "metrics" "Expected metric names"
+        let name = jsText metric
+        let value = jsNameProperty name values
+        if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then reasons.Add("no valid " + name)
+    "[" + (reasons |> Seq.map quote |> String.concat ",") + "]"
 
 let private truthy (value: JsonElement) =
     match value.ValueKind with
@@ -1275,6 +1308,12 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
 
 let run args =
     match args with
+    | [| "formal-collector-reasons" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(collectorReasons doc.RootElement + "\n")
+        0
     | [| "formal-collector-fixed" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

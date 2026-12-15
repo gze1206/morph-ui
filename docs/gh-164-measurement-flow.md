@@ -65,7 +65,7 @@
 | `tools/gh-28-binding-benchmark.mjs` | Node CLI | 바인딩 표본 JSON | `tests/gh-28-benchmark.test.mjs`; `docs/benchmarks/gh-28/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh-29-sharing-benchmark.mjs` | Node CLI | 공유 표본 JSON | `docs/benchmarks/gh-29/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh51-formal-summary.mjs` | Node 호스트 라이브러리 | 정식 요약과 결정 객체 | `tools/summarize-gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/measurement-host-formal-series.test.mjs`; `tests/measurement-host-formal-report.test.mjs`; `tests/measurement-host-formal-consumer.test.mjs`; `tests/gh-190-formal-matrix.test.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
-| `tools/gh51-formal.mjs` | Node 호스트 라이브러리 | 정식 실행 기록; 블록 JSONL 및 증거 | `tools/gh51-formal-summary.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-formal.test.mjs`; `tools/run-gh51-formal.mjs`; `tests/measurement-host-formal-report.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
+| `tools/gh51-formal.mjs` | Node 호스트 라이브러리 | 정식 실행 기록; 블록 JSONL 및 증거 | `tools/gh51-formal-summary.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-formal.test.mjs`; `tests/gh-190-collector-reasons.test.mjs`; `tools/run-gh51-formal.mjs`; `tests/measurement-host-formal-report.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-job-build.mjs` | Node 호스트 라이브러리 | Job 보조기 빌드 산출물 | `tests/gh-51-job-build.test.mjs`; Job 실행 테스트; `tests/gh-51-formal.test.mjs`; `tests/gh-51-job-runner.test.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-51-pilot-fixed.test.mjs`; `tests/gh-51-warm-pilot.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-job-process.mjs` | Node 호스트 라이브러리 | Job 격리 출력과 종료 증거 | `tools/gh51-pilot-process.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-job-runner.test.mjs`; `tests/gh-51-pilot-block.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-pilot-plan.mjs` | Node 호스트 라이브러리 | 예비 계획 JSON 바이트 | `tools/make-gh51-pilot-plan.mjs`; `tools/gh51-pilot.mjs`; `tests/gh-51-pilot-plan.test.mjs`; `tests/gh-51-warm-pilot.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
@@ -99,3 +99,5 @@
 후속 PR은 파일의 새 호출 경로나 출력 소비자가 생기면 이 목록을 갱신한다. 외부에서 임의로 호출한 CLI나 사용자가 작성한 계획은 저장소 조사만으로 열거할 수 없다. 따라서 JS 삭제 PR은 대상 파일의 실제 소비자와 고정 입력 동등성을 다시 확인한다.
 
 정식 보고서의 보관 소비 시험은 기존 JS `summarizeGh51FormalRun`으로 시도 증거를 먼저 검증한 다음 같은 실행 파일에서 구성한 자료를 F# `formal-report`에 전달한다. 두 단계는 자동화된 시험 경로이며 F# 단독 시도 재검증이나 파일 교체 경합 방지를 제공하지 않는다. `formal-report`는 유효성 플래그와 표본 상태, 프로세스 기록의 개수와 그룹 순서를 확인하지만 프로세스 출력을 재계산하거나 래퍼 그룹을 비교하지 않는다. 따라서 다른 증거 불일치는 여전히 기존 JS 사전 검증이 필요하다.
+
+웜 그룹·지표, fixture-hash와 warm-rules의 남은 동적 키 조회는 [후속 이슈 #194](https://github.com/gze1206/morph-ui/issues/194)에서 확인한다.
