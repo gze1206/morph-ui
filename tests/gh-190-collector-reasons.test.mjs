@@ -44,6 +44,31 @@ test('GH-190 collector reasons preserve lone surrogate metric keys',()=>{
   }
 });
 
+test('GH-190 collector metric keys use last duplicate and equivalent escapes',()=>{
+  const original=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const record=evidence.processRecords[0],base=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+  const cases=[
+    {name:'x',keys:'"x":-1,"\\u0078":1'},
+    {name:'x',keys:'"\\u0078":1,"x":-1'},
+    {name:'é',keys:'"é":-1,"\\u00e9":1'},
+    {name:'é',keys:'"\\u00e9":1,"é":-1'},
+    {name:'\ud800',keys:'"\\ud800":-1,"\\ud800":1'},
+    {name:'\udc00',keys:'"\\udc00":1,"\\udc00":-1'},
+  ];
+  for(const {name,keys} of cases) {
+    const plan=structuredClone(original);plan.metrics.push({name,unit:'ms',direction:'lower-is-better'});
+    const originalMetrics=JSON.stringify(base.metrics),rawMetrics=originalMetrics.slice(0,-1)+','+keys+'}';
+    const rawData=JSON.stringify(base).replace(originalMetrics,rawMetrics);
+    const records=structuredClone(evidence.processRecords);records[0].stdoutBase64=Buffer.from(rawData).toString('base64');
+    const reference=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+    const expected=reference.invalidReasons.filter(x=>x.startsWith(record.group+': ')).map(x=>x.slice(record.group.length+2));
+    const input=`{"fixed":${JSON.stringify(plan.fixed)},"data":${rawData},"warmup":${JSON.stringify(plan.series[0].warmup)},"metrics":${JSON.stringify(plan.metrics.map(x=>x.name))}}`;
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-reasons'],{input,encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,`${keys}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',keys);
+  }
+});
+
 test('GH-190 collector reason field and numeric boundary table matches JS',()=>{
   const original=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
   const table=[

@@ -58,4 +58,4 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 
 `formal-collector-fixed`는 입력의 `fixed.source`, `fixed.environment.browser`와 `data`가 객체일 때 JS 수집기 고정 출처·브라우저 비교 결과를 출력한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 이는 전체 시도 재계산이나 래퍼 비교가 아니며 JS 사전 검증이 여전히 필요하다.
 
-`formal-collector-reasons`는 고정 계획과 대상 식별자가 이미 확인된 수집기 데이터에서 워밍업, 고정 출처, 재생·픽셀, 지표 값의 제외 사유를 계산한다. `fixed`·`data.metrics`는 객체, `warmup`은 숫자, `metrics`는 문자열 배열이어야 한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 여전히 필요하다.
+`formal-collector-reasons`는 고정 계획과 대상 식별자가 이미 확인된 수집기 데이터에서 워밍업, 고정 출처, 재생·픽셀, 지표 값의 제외 사유를 계산한다. `fixed`·`data.metrics`는 객체, `warmup`은 숫자, `metrics`는 문자열 배열이어야 한다. 입력 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·프레임·격리·래퍼 비교와 전체 시도 검증은 포함하지 않으며 JS 사전 검증이 여전히 필요하다. 웜 그룹·지표, fixture-hash, warm-rules의 남은 동적 키 조회는 [후속 이슈 #194](https://github.com/gze1206/morph-ui/issues/194)에서 확인한다.
