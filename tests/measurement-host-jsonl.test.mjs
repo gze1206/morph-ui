@@ -25,6 +25,13 @@ test('GH-164 AC-6 fixed raw JSONL bytes and existing consumer round trip', async
     assert.equal(write.status,0,write.stderr);
     const bytes = await readFile(fsPath), reference = await readFile(jsPath);
     assert.deepEqual(bytes,reference);
+    const fields=Object.fromEntries(Array.from({length:1000},(_,i)=>[`${String(i).padStart(3,'0')}${'x'.repeat(15)}`,i]));
+    const extra=Array.from({length:100},()=>fields), large=JSON.stringify({header,samples,extra}), largePath=join(dir,'large.jsonl');
+    const started=performance.now();
+    const largeWrite=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-write',largePath],{input:large,encoding:'utf8',timeout:30000});
+    assert.equal(largeWrite.status,0,largeWrite.stderr);
+    assert.deepEqual(await readFile(largePath),reference);
+    console.log(`jsonl-write bytes=${Buffer.byteLength(large)} elapsed_ms=${Math.round(performance.now()-started)}`);
     const expected = {...header,sha256:createHash('sha256').update(reference).digest('hex')};
     const loaded=await readGh51RawSamples(fsPath, expected);
     assert.deepEqual(loaded,{header,samples});
@@ -35,6 +42,11 @@ test('GH-164 AC-6 fixed raw JSONL bytes and existing consumer round trip', async
     const read = spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-read',jsPath],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
     assert.equal(read.status,0,read.stderr);
     assert.deepEqual(JSON.parse(read.stdout),{header,samples});
+    const largeReadInput=JSON.stringify({...expected,extra}), readStarted=performance.now();
+    const largeRead=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-read',jsPath],{input:largeReadInput,encoding:'utf8',timeout:30000});
+    assert.equal(largeRead.status,0,largeRead.stderr);
+    assert.deepEqual(JSON.parse(largeRead.stdout),loaded);
+    console.log(`jsonl-read bytes=${Buffer.byteLength(largeReadInput)} elapsed_ms=${Math.round(performance.now()-readStarted)}`);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
@@ -174,13 +186,13 @@ test('GH-164 AC-6 accepts raw JSONL at the size limit', async () => {
     const js=join(dir,'js'),fs=join(dir,'fs');
     await writeGh51RawSamples(js,header,[sample]);
     const run=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-write',fs],{input:JSON.stringify({header,samples:[sample]}),encoding:'utf8',timeout:120000});
-    assert.equal(run.status,0,run.stderr);
-    const jsBytes=await readFile(js),fsBytes=await readFile(fs);
+    assert.equal(run.status,1);
+    assert.equal(run.stderr.trim(),'invalid-input');
+    const jsBytes=await readFile(js);
     assert.equal(jsBytes.length,16*1024*1024);
-    assert.deepEqual(fsBytes,jsBytes);
     const expected={...header,sha256:createHash('sha256').update(jsBytes).digest('hex')};
     const loaded=await readGh51RawSamples(js,expected);
-    const read=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-read',fs],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000,maxBuffer:20*1024*1024});
+    const read=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','jsonl-read',js],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000,maxBuffer:20*1024*1024});
     assert.equal(read.status,0,read.stderr);
     assert.equal(JSON.parse(read.stdout).samples[0].reason.length,loaded.samples[0].reason.length);
     const oversized=Buffer.concat([jsBytes,Buffer.from('x')]);

@@ -2,6 +2,8 @@
 
 저장소 루트에서 `dotnet run --project tools/MeasurementHost -- compare --fixtures tests/fixtures/measurement-host`를 실행한다. 비교기는 PATH에서 현재 디렉터리를 제외한 절대 경로의 Node 실행 파일을 찾는다. 비교기는 각 fixture의 표준 출력, 표준 오류와 종료 코드를 비교한다. 바이트가 다르면 필드와 첫 차이의 바이트 오프셋을 표시한다. 공통 오류 분류는 `invalid-json`, `invalid-input`, `invalid-operation`이다.
 
+JSON을 표준 입력으로 받는 명령은 최대 8 MiB(8,388,608바이트)를 받는다. 이 크기를 넘으면 `invalid-input`과 종료 코드 1을 반환한다. 기존에는 표준 입력 크기 제한이 없었고 JS가 더 큰 입력을 수용할 수 있으므로 이 제한은 허용 입력의 변경이다. `sha256`의 원시 바이트 입력에는 이 JSON 제한을 적용하지 않는다.
+
 `stringify`는 UTF-8 BOM을 거부한다. 잘못된 UTF-8은 Node의 UTF-8 디코딩처럼 대체 문자로 바꾼다. JSON 값의 깊이는 루트 0부터 최대 256이다. 깊이가 더 크면 `depth-limit` 오류와 종료 코드 1을 반환한다. Node가 더 깊은 입력을 처리할 수 있으므로 이 제한의 입력은 동등하다고 주장하지 않는다.
 
 `fixture-hash`는 `paths` 문자열 배열과 `files` 객체를 입력으로 받는다. 각 경로는 `files`에 있는 64자리 소문자 SHA-256을 가리킨다. 원래 배열 길이가 1이면 파일 해시를 반환한다. 그 밖에는 경로별 해시 객체의 JSON 바이트를 해시한다. 중복 경로도 원래 배열 길이에 포함한다. `percentiles`는 숫자 배열만 받는다. 잘못된 입력은 `invalid-input`을 반환한다.

@@ -75,6 +75,14 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n',run);
     if(run==='formal-20261212a' && !changed) {
+      // GH-194: a large, otherwise ignored envelope still produces the JS report.
+      const fields=Object.fromEntries(Array.from({length:1000},(_,i)=>[`${String(i).padStart(3,'0')}${'x'.repeat(15)}`,i]));
+      const large=JSON.stringify({...input,extra:Array.from({length:100},()=>fields)});
+      const started=performance.now();
+      const largeResult=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:large,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+      assert.equal(largeResult.status,0,largeResult.stderr);
+      assert.equal(largeResult.stdout,JSON.stringify(report)+'\n');
+      console.log(`formal-report bytes=${Buffer.byteLength(large)} elapsed_ms=${Math.round(performance.now()-started)}`);
       // GH-164 AC-6: accepted JS collector outputs outside this host's range must fail explicitly.
       const original=JSON.parse(await readFile(`${dir}/cold-0.jsonl.processes.json`,'utf8'));
       const rejectionResults=[];

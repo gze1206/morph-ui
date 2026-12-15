@@ -81,53 +81,76 @@ let objectNames (raw: string) =
         | _ -> i <- i + 1
     names.ToArray()
 
-// Compare raw JSON property names as UTF-16, preserving JS last-key semantics.
-let private objectEntries (value: JsonElement) =
-    let names = objectNames (value.GetRawText())
-    let values = value.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
-    Array.zip names values
+exception DepthLimit
 
-// Bound retained indexes by an estimate proportional to the command input size.
-type private PropertyIndex = { Element: JsonElement; Values: System.Collections.Generic.Dictionary<string, JsonElement>; Cost: int64 }
-let private propertyIndexes = System.Collections.Generic.Dictionary<JsonElement, System.Collections.Generic.LinkedListNode<PropertyIndex>>()
-let private propertyLru = System.Collections.Generic.LinkedList<PropertyIndex>()
-let mutable private propertyIndexBytes = 0L
-let mutable private propertyIndexBudget = 1024L * 1024L
+// Scalars retain only the parsed document's token position; containers own their indexes.
+[<Struct>]
+type private JsonElement =
+    val private raw: System.Text.Json.JsonElement
+    val private node: JsonContainer
+    new(raw, node) = { raw = raw; node = node }
+    member x.ValueKind = x.raw.ValueKind
+    member x.GetRawText() = x.raw.GetRawText()
+    member x.GetString() = x.raw.GetString()
+    member x.GetDouble() = x.raw.GetDouble()
+    member x.GetInt32() = x.raw.GetInt32()
+    member x.GetBoolean() = x.raw.GetBoolean()
+    member x.GetArrayLength() =
+        if x.ValueKind <> JsonValueKind.Array then invalidOp "Expected array"
+        x.node.Children.Length
+    member x.EnumerateArray() =
+        if x.ValueKind <> JsonValueKind.Array then invalidOp "Expected array"
+        x.node.Children :> seq<JsonElement>
+    member x.EnumerateObject() =
+        if x.ValueKind <> JsonValueKind.Object then invalidOp "Expected object"
+        x.node.Entries |> Seq.map (fun (_, child) -> {| Value = child |})
+    member x.Item with get (index: int) =
+        if x.ValueKind <> JsonValueKind.Array then invalidOp "Expected array"
+        x.node.Children[index]
+    member x.Entries =
+        if x.ValueKind <> JsonValueKind.Object then invalidOp "Expected object"
+        x.node.Entries
+    member x.Property(name: string) =
+        if x.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
+        else
+            let mutable found = Unchecked.defaultof<JsonElement>
+            if x.node.Index.TryGetValue(name, &found) then found else Unchecked.defaultof<JsonElement>
 
-let private resetPropertyIndexes inputBytes =
-    propertyIndexes.Clear()
-    propertyLru.Clear()
-    propertyIndexBytes <- 0L
-    propertyIndexBudget <- 1024L * 1024L + 4L * inputBytes
+and private JsonContainer = {
+    Children: JsonElement array
+    Entries: (string * JsonElement) array
+    Index: System.Collections.Generic.Dictionary<string, JsonElement>
+}
+
+let rec private makeNode depth (raw: System.Text.Json.JsonElement) =
+    if depth > 256 then raise DepthLimit
+    let node =
+        match raw.ValueKind with
+        | JsonValueKind.Array ->
+            { Children = raw.EnumerateArray() |> Seq.map (makeNode (depth + 1)) |> Seq.toArray; Entries = [||]; Index = null }
+        | JsonValueKind.Object ->
+            let names = objectNames (raw.GetRawText())
+            let values = raw.EnumerateObject() |> Seq.map (fun p -> makeNode (depth + 1) p.Value) |> Seq.toArray
+            let pairs = Array.zip names values
+            let lookup = System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            for name, value in pairs do lookup[name] <- value
+            { Children = [||]; Entries = pairs; Index = lookup }
+        | _ -> Unchecked.defaultof<JsonContainer>
+    JsonElement(raw, node)
+
+type private JsonDocument private (raw: System.Text.Json.JsonDocument) =
+    let root = makeNode 0 raw.RootElement
+    member _.RootElement = root
+    member _.Dispose() = raw.Dispose()
+    interface IDisposable with member _.Dispose() = raw.Dispose()
+    static member Parse(text: string) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text))
+    static member Parse(text: string, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(text, options))
+    static member Parse(bytes: byte array, options: JsonDocumentOptions) = new JsonDocument(System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(bytes), options))
+
+let private objectEntries (value: JsonElement) = value.Entries
 
 let private property (name: string) (value: JsonElement) =
-    if value.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
-    else
-        let mutable node = Unchecked.defaultof<System.Collections.Generic.LinkedListNode<PropertyIndex>>
-        let index =
-            if propertyIndexes.TryGetValue(value, &node) then
-                propertyLru.Remove(node)
-                propertyLru.AddFirst(node)
-                node.Value.Values
-            else
-                let values = System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
-                let mutable cost = 128L
-                for key, item in objectEntries value do
-                    cost <- cost + 96L + int64 key.Length * 2L
-                    values[key] <- item
-                if cost <= propertyIndexBudget then
-                    while propertyIndexBytes + cost > propertyIndexBudget do
-                        let last = propertyLru.Last
-                        propertyIndexBytes <- propertyIndexBytes - last.Value.Cost
-                        propertyIndexes.Remove(last.Value.Element) |> ignore
-                        propertyLru.RemoveLast()
-                    let entry = { Element = value; Values = values; Cost = cost }
-                    let added = propertyLru.AddFirst(entry)
-                    propertyIndexes.Add(value, added)
-                    propertyIndexBytes <- propertyIndexBytes + cost
-                values
-        let mutable found = Unchecked.defaultof<JsonElement>
-        if index.TryGetValue(name, &found) then found else Unchecked.defaultof<JsonElement>
+    value.Property(name)
 
 let private field (item: JsonElement) (name: string) =
     let value = property name item
@@ -162,7 +185,6 @@ let indexKey (s: string) =
     | true, n when n <> UInt32.MaxValue && string n = s -> Some n
     | _ -> None
 
-exception DepthLimit
 
 let rec private stringifyAt depth (v: JsonElement) =
     if depth > 256 then raise DepthLimit
@@ -174,9 +196,7 @@ let rec private stringifyAt depth (v: JsonElement) =
     | JsonValueKind.Number -> number (v.GetDouble())
     | JsonValueKind.Array -> v.EnumerateArray() |> Seq.map (stringifyAt (depth + 1)) |> String.concat "," |> fun s -> "[" + s + "]"
     | JsonValueKind.Object ->
-        let names = objectNames (v.GetRawText())
-        let values = v.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
-        let all = Array.zip names values
+        let all = objectEntries v
         let last = System.Collections.Generic.Dictionary<string, JsonElement>()
         for (name, value) in all do last[name] <- value
         let props = all |> Array.distinctBy fst |> Array.map (fun (name, _) -> name, last[name])
@@ -185,7 +205,7 @@ let rec private stringifyAt depth (v: JsonElement) =
         Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringifyAt (depth + 1) value) |> String.concat "," |> fun s -> "{" + s + "}"
     | _ -> invalidArg "v" "Unsupported JSON value"
 
-let stringify value = stringifyAt 0 value
+let private stringify value = stringifyAt 0 value
 
 // GH-164 AC-2: the registered warm CLI rules are compared without coercion.
 let private warmRules (value: JsonElement) =
@@ -196,8 +216,8 @@ let private warmRules (value: JsonElement) =
         else
             match a.ValueKind with
             | JsonValueKind.Object ->
-                let names = objectNames (a.GetRawText()) |> Array.distinct
-                let expectedNames = objectNames (b.GetRawText()) |> Array.distinct
+                let names = objectEntries a |> Array.map fst |> Array.distinct
+                let expectedNames = objectEntries b |> Array.map fst |> Array.distinct
                 names.Length = expectedNames.Length &&
                     (names |> Array.forall (fun name ->
                         let v = property name b
@@ -212,7 +232,7 @@ let private warmRules (value: JsonElement) =
     if not (equal value doc.RootElement) then invalidArg "rules" "Rules differ"
 
 // Internal rendering only: public-path and source verification are separate.
-let prettyJson value =
+let private prettyJson value =
     let source = stringify value
     let output = StringBuilder()
     let mutable depth = 0
@@ -242,16 +262,21 @@ let prettyJson value =
             | _ -> output.Append(c) |> ignore
     output.ToString()
 
-let readJsonInput () =
+let private readJsonInput () =
     use input = Console.OpenStandardInput()
     use buffer = new MemoryStream()
-    input.CopyTo(buffer)
-    resetPropertyIndexes buffer.Length
+    let chunk = Array.zeroCreate<byte> 65536
+    let mutable reading = true
+    while reading do
+        let n = input.Read(chunk, 0, chunk.Length)
+        if n = 0 then reading <- false
+        elif buffer.Length + int64 n > 8L * 1024L * 1024L then invalidArg "input" "Input exceeds 8 MiB"
+        else buffer.Write(chunk, 0, n)
     let text = Encoding.UTF8.GetString(buffer.ToArray())
     if text.Length > 0 && text[0] = '\uFEFF' then raise (JsonException("BOM"))
     JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
 
-let checkDepth (root: JsonElement) =
+let private checkDepth (root: JsonElement) =
     let stack = System.Collections.Generic.Stack<JsonElement * int>()
     stack.Push(root, 0)
     while stack.Count > 0 do
@@ -477,7 +502,7 @@ let private validateSample (sample: JsonElement) =
         if not finite || hasReason then invalidArg "sample" "Invalid sample value or reason"
     elif not hasReason || not (nonempty reason) || not (value.ValueKind = JsonValueKind.Null || (status.GetString() = "excluded" && finite)) then invalidArg "sample" "Invalid sample value or reason"
 
-let encodeRaw (header: JsonElement) (samples: JsonElement array) =
+let private encodeRaw (header: JsonElement) (samples: JsonElement array) =
     try validateHeader header with :? ArgumentException -> failRaw "raw-invalid-header"
     if samples.Length = 0 then failRaw "raw-invalid-sample"
     let plan, run = field header "planId", field header "runId"
@@ -495,7 +520,7 @@ let private withoutType (item: JsonElement) =
     let all = objectEntries item |> Seq.filter (fun (name,_) -> name <> "type") |> Seq.map (fun (name,value) -> quote name + ":" + value.GetRawText())
     JsonDocument.Parse("{" + String.concat "," all + "}", JsonDocumentOptions(MaxDepth = 8192))
 
-let readRaw path (expected: JsonElement) =
+let private readRaw path (expected: JsonElement) =
     let hash = field expected "sha256"
     let plan = field expected "planId"
     let run = field expected "runId"

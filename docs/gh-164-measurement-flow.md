@@ -2,6 +2,8 @@
 
 기준은 커밋 `50607815270809db5b43c4318d8899c06b50a67e`다. [파일 크기와 직접 참조 목록](gh-164-measurement-inventory.md)은 같은 후보의 바이트와 import를 기록한다. 아래 표의 소비자는 저장소에서 확인한 직접 소비자와 CLI 호출 경로다. 표본 결과 문서가 원본 산출물을 보관할 때 문서는 호환 입력이며 실행 소비자는 아니다. 모든 기존 JavaScript는 유지한다.
 
+MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSONL 파일 읽기 상한은 16 MiB다. 초과 시 종료 코드 1과 `invalid-input`을 반환하며, 이는 이전의 무제한 입력과 JS 구현보다 좁은 허용 범위다. 원시 `sha256` 표준 입력은 이 JSON 제한 대상이 아니다.
+
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
 | `runtimes/threejs/benchmark-browser.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.mjs` | 유지: 브라우저 계측 코드 |

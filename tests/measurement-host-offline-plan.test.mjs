@@ -22,6 +22,13 @@ test('GH-164 AC-2 compares offline plan registration with JS', () => {
     assert.equal(actual.status,expected===null?1:0,actual.stderr);
     if(expected===null) assert.equal(actual.stderr.trim(),'invalid-input'); else assert.equal(actual.stdout,expected);
   }
+  const fields=Object.fromEntries(Array.from({length:1000},(_,i)=>[`${String(i).padStart(3,'0')}${'x'.repeat(15)}`,i]));
+  const large=JSON.stringify({planBase64:bytes.toString('base64'),freeze,start,extra:Array.from({length:100},()=>fields)});
+  const started=performance.now();
+  const largeResult=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','offline-plan'],{input:large,encoding:'utf8',timeout:30000,maxBuffer:32*1024*1024});
+  assert.equal(largeResult.status,0,largeResult.stderr);
+  assert.equal(largeResult.stdout,JSON.stringify(verifyGh51Registration(bytes,freeze,start))+'\n');
+  console.log(`offline-plan bytes=${Buffer.byteLength(large)} elapsed_ms=${Math.round(performance.now()-started)}`);
 });
 
 // GH-164 AC-2: archived plans retain exact bytes and swapped plans are rejected.
