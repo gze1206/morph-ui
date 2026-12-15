@@ -14,7 +14,12 @@ test('GH-164 AC-2 evidence pair matches JS and rejects swapped files',async()=>{
     const raw=`${root}/block-${i}.jsonl`,evidence=`${raw}.processes.json`,rawBytes=await readFile(raw),evBytes=await readFile(evidence),meta=JSON.parse(evBytes);
     files.push({raw,evidence,rawSha256:hash(rawBytes),evidenceSha256:hash(evBytes),planId:meta.freeze.planId,runId:meta.runId});
   }
-  const cases=[files[0],{...files[0],evidence:files[1].evidence,evidenceSha256:files[1].evidenceSha256},...['planId','runId','rawSha256','evidenceSha256'].flatMap(key=>[null,true,'x',[]].map(value=>({...files[0],[key]:value}))),Object.fromEntries(Object.entries(files[0]).reverse())];
+  const cases=[files[0],files[1],
+    {...files[0],evidence:files[1].evidence,evidenceSha256:files[1].evidenceSha256},
+    {...files[1],evidence:files[0].evidence,evidenceSha256:files[0].evidenceSha256},
+    {...files[0],raw:files[1].raw,rawSha256:files[1].rawSha256},
+    {...files[1],raw:files[0].raw,rawSha256:files[0].rawSha256},
+    ...['planId','runId','rawSha256','evidenceSha256'].flatMap(key=>[null,true,'x',[]].map(value=>({...files[0],[key]:value}))),Object.fromEntries(Object.entries(files[0]).reverse())];
   for(let i=0;i<cases.length;i++) {
     const item=cases[i];let expected=null;
     try {
@@ -24,7 +29,8 @@ test('GH-164 AC-2 evidence pair matches JS and rejects swapped files',async()=>{
       expected=JSON.stringify({raw,evidence})+'\n';
     } catch {}
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','evidence-pair',item.raw,item.evidence],{input:JSON.stringify(item),encoding:'utf8',timeout:30000});
-    if(i===0||i===cases.length-1)assert.equal(actual.status,0,`${i}: ${actual.stderr}`);
+    if(i<2||i===cases.length-1)assert.equal(actual.status,0,`${i}: ${actual.stderr}`);
+    if(i>=2&&i<6){assert.equal(expected,null,`${i}`);assert.equal(actual.status,1,`${i}`);assert.equal(actual.stderr.trim(),'invalid-input');}
     if(actual.status===0){assert.notEqual(expected,null,`${i}`);assert.equal(actual.stdout,expected,`${i}`);}else{assert.equal(actual.status,1,`${i}`);assert.match(actual.stderr,/^(invalid-input|raw-hash-mismatch|raw-header-mismatch)\n$/,`${i}`);}
   }
   for(const [depth,accepted] of [[255,true],[256,false]]) {
