@@ -46,3 +46,57 @@ test('GH-164 AC-6 preserves escaped lone surrogate strings', async () => {
     assert.deepEqual(JSON.parse(read.stdout),{header,samples});
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
+
+// GH-164 AC-6: both readers reject damaged or mismatched evidence and the writer never overwrites.
+test('GH-164 AC-6 rejects invalid records, noncanonical bytes and overwrites', async () => {
+  const {writeFile} = await import('node:fs/promises');
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-invalid-'));
+  try {
+    const header={planId:'c'.repeat(64),runId:'run-1'};
+    const sample={engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'ok',value:1};
+    const source=join(dir,'source.jsonl'), target=join(dir,'target.jsonl');
+    await writeGh51RawSamples(source,header,[sample]);
+    const bytes=await readFile(source), runWrite=(path,body)=>spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',path],{input:JSON.stringify(body),encoding:'utf8',timeout:120000});
+    await writeFile(target,'keep');
+    assert.notEqual(runWrite(target,{header,samples:[sample]}).status,0);
+    assert.equal((await readFile(target)).toString(),'keep');
+    await assert.rejects(writeGh51RawSamples(target,header,[sample]));
+    const badSample={...sample,position:1};
+    await assert.rejects(writeGh51RawSamples(join(dir,'bad-js'),header,[badSample]));
+    assert.notEqual(runWrite(join(dir,'bad-fs'),{header,samples:[badSample]}).status,0);
+    const cases=[
+      ['no-final-newline',bytes.subarray(0,-1)],
+      ['crlf',Buffer.from(bytes.toString('utf8').replaceAll('\n','\r\n'))],
+      ['bom',Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),bytes])],
+      ['duplicate',Buffer.from(bytes.toString('utf8').replace('"value":1','"value":2,"value":1'))],
+      ['invalid-utf8',Buffer.from([0x22,0xff,0x22,0x0a])],
+    ];
+    for (const [name,data] of cases) {
+      const path=join(dir,name); await writeFile(path,data);
+      const expected={...header,sha256:createHash('sha256').update(data).digest('hex')};
+      await assert.rejects(readGh51RawSamples(path,expected),undefined,name);
+      const result=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',path],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
+      assert.notEqual(result.status,0,name);
+    }
+    const expected={...header,sha256:'0'.repeat(64)};
+    await assert.rejects(readGh51RawSamples(source,expected));
+    const mismatch=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',source],{input:JSON.stringify(expected),encoding:'utf8',timeout:120000});
+    assert.notEqual(mismatch.status,0);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+// GH-164 AC-6: JS trim and .NET whitespace classifications differ at NEL and BOM.
+test('GH-164 AC-6 uses JavaScript whitespace for required fields', async () => {
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-space-'));
+  try {
+    const header={planId:'d'.repeat(64),runId:'\u0085'};
+    const samples=[{engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'ok',value:1}];
+    await writeGh51RawSamples(join(dir,'js'),header,samples);
+    const run=spawnSync('dotnet',['run','--project','tools/MeasurementHost','--','jsonl-write',join(dir,'fs')],{input:JSON.stringify({header,samples}),encoding:'utf8',timeout:120000});
+    assert.equal(run.status,0,run.stderr);
+    assert.deepEqual(await readFile(join(dir,'fs')),await readFile(join(dir,'js')));
+    await assert.rejects(writeGh51RawSamples(join(dir,'bad-js'),{...header,runId:'\ufeff'},samples));
+    const bad=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-write',join(dir,'bad-fs')],{input:JSON.stringify({header:{...header,runId:'\ufeff'},samples}),encoding:'utf8',timeout:120000});
+    assert.notEqual(bad.status,0);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
