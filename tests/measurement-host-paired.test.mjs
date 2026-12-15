@@ -94,3 +94,17 @@ test('GH-164 AC-6 documents array planId rejection', () => {
   assert.equal(actual.status,1);
   assert.equal(actual.stderr.trim(),'invalid-input');
 });
+
+// GH-164 AC-6: scope leaves at input depth 256 pass and depth 257 fails.
+test('GH-164 AC-6 enforces the exact paired input depth boundary', () => {
+  const header={planId:'a'.repeat(64),runId:'run'};
+  const scope={engine:'threejs',workload:'hud',stage:'display',cache:'cold',metric:'frame-ms',unit:'ms'};
+  for(const [count,accepted] of [[253,true],[254,false]]) {
+    let extra=null; for(let i=0;i<count;i++) extra=[extra];
+    const config={groups:['off','on'],baseline:'off',candidate:'on',direction:'lower-is-better',attempts:1,scope:{...scope,extra}};
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,config,samples:[]}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,accepted?0:1,actual.stderr);
+    if(accepted) assert.equal(actual.stdout,JSON.stringify(gh51PairedSummary(header,config,[]))+'\n');
+    else assert.equal(actual.stderr.trim(),'depth-limit');
+  }
+});
