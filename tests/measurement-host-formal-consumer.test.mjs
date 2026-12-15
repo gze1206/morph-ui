@@ -46,6 +46,31 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
     const actual=runFormal(input);
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n');
+    // The JS formal consumer is the current prevalidation gate: F# assembly alone
+    // does not reclassify process records or authenticate per-attempt validity.
+    const prevalidated=async()=>{
+      const checked=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef});
+      const candidate=structuredClone(input),path=join(runDir,'cold-0.jsonl'),bytes=await readFile(path);
+      const record=JSON.parse(await readFile(`${path}.processes.json`,'utf8'));
+      const samples=(await readGh51RawSamples(path,{...header,sha256:hash(bytes)})).samples;
+      candidate.seriesData[0].validity[0]=record.blockValid;
+      candidate.seriesData[0].evidence[0]={processRecords:record.processRecords};
+      candidate.seriesData[0].samples=[...samples,...candidate.seriesData[0].samples.slice(samples.length)];
+      candidate.context={start:checked.start,end:checked.end,problems:checked.problems,files:checked.files};
+      return runFormal(candidate);
+    };
+    const gated=await prevalidated();
+    assert.equal(gated.status,0,gated.stderr);assert.equal(gated.stdout,JSON.stringify(report)+'\n');
+    const gateEvidence=join(runDir,'cold-0.jsonl.processes.json'),gateOriginal=await readFile(gateEvidence);
+    for(const mode of ['validity','records']) {
+      const record=JSON.parse(gateOriginal),candidate=structuredClone(input);
+      if(mode==='validity'){record.blockValid=false;candidate.seriesData[0].validity[0]=false;}
+      else {record.processRecords=[];candidate.seriesData[0].evidence[0].processRecords=[];}
+      await writeFile(gateEvidence,JSON.stringify(record)+'\n');
+      const direct=runFormal(candidate);assert.equal(direct.status,0,`${mode}: ${direct.stderr}`);
+      await assert.rejects(prevalidated(),undefined,mode);
+      await writeFile(gateEvidence,gateOriginal);
+    }
     const first=await readFile(join(runDir,'cold-0.jsonl')),second=await readFile(join(runDir,'cold-1.jsonl'));
     for(const mode of ['interrupted','withheld']) {
       const rawPath=join(runDir,'cold-0.jsonl'),evPath=`${rawPath}.processes.json`,savedEvidence=await readFile(evPath);

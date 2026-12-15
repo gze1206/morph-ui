@@ -97,3 +97,5 @@
 - `tools/gh51-pilot.mjs`와 `tools/gh51-formal.mjs`가 쓰는 블록 JSONL은 `tools/phase2-benchmark.mjs`의 raw reader를 거쳐 `tools/gh51-summary.mjs`와 `tools/gh51-formal-summary.mjs`가 소비한다. `tools/gh51-warm-pilot.mjs`도 `gh51-summary.mjs`의 블록 증거 reader를 거쳐 JSONL을 소비한다. `tools/summarize-gh51-run.mjs`, `tools/summarize-gh51-formal.mjs`, `tools/summarize-gh51-warm-pilot.mjs`는 그 결과를 출력한다. `docs/benchmarks/gh-51/`의 기존 계획과 결과는 호환성 검증 입력이다.
 
 후속 PR은 파일의 새 호출 경로나 출력 소비자가 생기면 이 목록을 갱신한다. 외부에서 임의로 호출한 CLI나 사용자가 작성한 계획은 저장소 조사만으로 열거할 수 없다. 따라서 JS 삭제 PR은 대상 파일의 실제 소비자와 고정 입력 동등성을 다시 확인한다.
+
+정식 보고서의 보관 소비 시험은 기존 JS `summarizeGh51FormalRun`으로 시도 증거를 먼저 검증한 다음 같은 실행 파일에서 구성한 자료를 F# `formal-report`에 전달한다. 두 단계는 자동화된 시험 경로이며 F# 단독 시도 재검증이나 파일 교체 경합 방지를 제공하지 않는다. `blockValid`와 표본 상태가 다르거나 유효 시도의 프로세스 기록이 없으면 JS 사전 검증은 거부하지만 `formal-report` 단독으로는 수용할 수 있다.
