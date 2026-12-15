@@ -23,7 +23,7 @@ test('GH-194 warm surrogate group and metric presence agrees with JS',()=>{
   }
 });
 
-test('GH-194 fixture surrogate path presence, order and duplicates agree with JS',()=>{
+test('GH-194 fixture surrogate paths agree with the fixture-hash JS model',()=>{
   for(const key of ['\ud800','\udc00']) for(const missing of [false,true]) for(const paths of [[key],[key,key],['x',key],[key,'x']]) {
     const files={x:'b'.repeat(64)};if(!missing)files[key]='a'.repeat(64);
     const input=JSON.stringify({paths,files});
