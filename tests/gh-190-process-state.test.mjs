@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
+
+// GH-190: process state, cleanup and sample status against the real JS classifier.
+test('GH-190 process state and cleanup cross product matches JS',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  for(const block of [0,1]) {
+    const evidence=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${block}.jsonl.processes.json`));
+    for(const status of ['ok','not-run','exit-failed','timeout',null,true,'other',[],{},undefined]) for(const cleanup of ['confirmed','not-started','unverified',null,[],undefined]) for(const method of ['windows-job','process-group']) {
+      const records=structuredClone(evidence.processRecords),record=records[0],isolation={...evidence.isolation,method};
+      if(status===undefined)delete record.status;else record.status=status;
+      if(cleanup===undefined)delete record.treeCleanup;else record.treeCleanup=cleanup;
+      record.errorCode='X';
+      const js=classifyGh51FormalAttempt(plan,plan.series[0],block,{processRecords:records,isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+      const prefix=record.group+': ',reason=js.invalidReasons.find(x=>x.startsWith(prefix));
+      const expected={cleanupUnconfirmed:js.stop==='process cleanup not confirmed',reason:reason?reason.slice(prefix.length):null,kind:js.samples.find(x=>x.group===record.group).status};
+      const input={record,isolation};
+      const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-process-state'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+      assert.equal(actual.status,0,`${block}/${String(status)}/${String(cleanup)}/${method}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+    }
+  }
+});
