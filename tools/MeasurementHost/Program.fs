@@ -1217,6 +1217,26 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
 
 let run args =
     match args with
+    | [| "evidence-pair"; rawPath; evidencePath |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        let input = doc.RootElement
+        let expected hashName =
+            "{\"sha256\":" + (field input hashName).GetRawText() + ",\"planId\":" + (field input "planId").GetRawText() + ",\"runId\":" + (field input "runId").GetRawText() + "}"
+        use rawExpected = JsonDocument.Parse(expected "rawSha256")
+        use evidenceExpected = JsonDocument.Parse(expected "evidenceSha256")
+        let raw = readRaw rawPath rawExpected.RootElement
+        let evidence = blockEvidence evidenceExpected.RootElement (readBounded evidencePath rawLimit)
+        use rawDoc = JsonDocument.Parse(raw, JsonDocumentOptions(MaxDepth = 8192))
+        use evidenceDoc = JsonDocument.Parse(evidence, JsonDocumentOptions(MaxDepth = 8192))
+        let block = (field evidenceDoc.RootElement "blockIndex").GetDouble()
+        if (field rawDoc.RootElement "samples").EnumerateArray() |> Seq.exists (fun sample -> (field sample "block").GetDouble() <> block) then invalidArg "block" "Block mismatch"
+        let result = "{\"raw\":" + raw + ",\"evidence\":" + evidence.TrimEnd() + "}"
+        use output = JsonDocument.Parse(result, JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth output.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(stringify output.RootElement + "\n")
+        0
     | [| "block-evidence" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

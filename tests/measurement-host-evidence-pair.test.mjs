@@ -25,6 +25,15 @@ test('GH-164 AC-2 evidence pair matches JS and rejects swapped files',async()=>{
     } catch {}
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','evidence-pair',item.raw,item.evidence],{input:JSON.stringify(item),encoding:'utf8',timeout:30000});
     if(i===0||i===cases.length-1)assert.equal(actual.status,0,`${i}: ${actual.stderr}`);
-    if(actual.status===0){assert.notEqual(expected,null,`${i}`);assert.equal(actual.stdout,expected,`${i}`);}else{assert.equal(actual.status,1,`${i}`);assert.match(actual.stderr,/^(invalid-input|raw-hash-mismatch)\n$/,`${i}`);}
+    if(actual.status===0){assert.notEqual(expected,null,`${i}`);assert.equal(actual.stdout,expected,`${i}`);}else{assert.equal(actual.status,1,`${i}`);assert.match(actual.stderr,/^(invalid-input|raw-hash-mismatch|raw-header-mismatch)\n$/,`${i}`);}
+  }
+  for(const [depth,accepted] of [[255,true],[256,false]]) {
+    let extra=null;for(let i=0;i<depth;i++)extra=[extra];
+    const item={...files[0],extra};
+    const raw=await readGh51RawSamples(item.raw,{sha256:item.rawSha256,planId:item.planId,runId:item.runId});
+    const evidence=await readGh51BlockEvidence({path:item.raw,processes:{path:item.evidence,sha256:item.evidenceSha256}},{planId:item.planId,runId:item.runId});
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','evidence-pair',item.raw,item.evidence],{input:JSON.stringify(item),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,accepted?0:1,actual.stderr);
+    if(accepted)assert.equal(actual.stdout,JSON.stringify({raw,evidence})+'\n');else assert.equal(actual.stderr.trim(),'depth-limit');
   }
 });
