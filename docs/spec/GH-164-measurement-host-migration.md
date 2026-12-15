@@ -39,6 +39,8 @@ JSONL 이식 [PR #167](https://github.com/gze1206/morph-ui/pull/167)의 macOS(x6
 
 ## 엣지 케이스
 
+`block-problems` 입력 JSON은 루트의 깊이를 0으로 하여 깊이 256까지 비교한다. 깊이 256을 초과하는 입력은 `depth-limit`으로 거부하며 JS와의 동등성 범위에서 제외한다.
+
 빈 목록, 단일 fixture와 여러 fixture, 경로 구분자, 유니코드와 이스케이프, 정수 키 순서, 음의 0, 지수 표기, 비유한 수와 누락 필드를 검증한다. 기존 JavaScript의 실제 결과를 기준으로 삼는다. CRLF와 LF, BOM, 마지막 개행, 이미 존재하는 출력, 읽기 실패와 시간 초과를 검증한다. 실행 중 HEAD, 추적 파일, fixture 또는 replay가 바뀌는 사례를 검증한다. 브라우저 종료 실패와 남은 자식 프로세스도 검증한다.
 
 ## 결정과 grill
