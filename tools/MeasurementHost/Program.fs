@@ -1005,6 +1005,37 @@ let private formalReport (input: JsonElement) =
         let evidence = field item "evidence"
         let samples = field item "samples"
         if validity.ValueKind <> JsonValueKind.Array || evidence.ValueKind <> JsonValueKind.Array || validity.GetArrayLength() <> evidence.GetArrayLength() then invalidArg "evidence" "Invalid evidence"
+        if samples.ValueKind <> JsonValueKind.Array then invalidArg "samples" "Expected samples"
+        let metrics = (field plan "metrics").EnumerateArray() |> Seq.map (text "name") |> Seq.toArray
+        if groups.Length = 0 || metrics.Length = 0 then invalidArg "samples" "Empty schema"
+        let perBlock = groups.Length * metrics.Length
+        if samples.GetArrayLength() <> validity.GetArrayLength() * perBlock then invalidArg "samples" "Invalid sample count"
+        let seen = System.Collections.Generic.HashSet<int * string * string>()
+        for i in 0 .. samples.GetArrayLength() - 1 do
+            let sample = samples[i]
+            let block = i / perBlock
+            let interrupted = property "interrupted" evidence[block]
+            let withheld = property "withheld" evidence[block]
+            let isInterrupted = interrupted.ValueKind = JsonValueKind.True
+            let isWithheld = withheld.ValueKind = JsonValueKind.True
+            let unordered = isInterrupted || isWithheld
+            let positionValue = field sample "position"
+            if not (safeInteger positionValue) || positionValue.GetDouble() >= float groups.Length then invalidArg "samples" "Invalid position"
+            let position = int (positionValue.GetDouble())
+            let order = field sample "order"
+            let group, metric = text "group" sample, text "metric" sample
+            if (field sample "block").GetDouble() <> float block ||
+               order.ValueKind <> JsonValueKind.Array || order.GetArrayLength() <> groups.Length ||
+               order[position].ValueKind <> JsonValueKind.String || group <> jsText order[position] ||
+               not (Array.contains group groups) || not (Array.contains metric metrics) || not (seen.Add((block,group,metric))) then
+                invalidArg "samples" "Unexpected sample order"
+            if unordered then
+                let records = field evidence[block] "processRecords"
+                let status = text "status" sample
+                if isInterrupted = isWithheld || validity[block].ValueKind <> JsonValueKind.False || records.ValueKind <> JsonValueKind.Array || records.GetArrayLength() <> 0 ||
+                   status <> (if isInterrupted then "missing" else "failed") || (field sample "value").ValueKind <> JsonValueKind.Null then invalidArg "samples" "Invalid interrupted attempt"
+            elif position <> (i % perBlock) / metrics.Length || metric <> metrics[i % metrics.Length] then
+                invalidArg "samples" "Unexpected sample order"
         let request = "{\"header\":" + stringify header + ",\"plan\":" + stringify plan + ",\"series\":" + stringify series + ",\"validity\":" + stringify validity + ",\"samples\":" + stringify samples + "}"
         use doc = JsonDocument.Parse(request, JsonDocumentOptions(MaxDepth = 8192))
         use calculated = JsonDocument.Parse(formalSeries doc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
