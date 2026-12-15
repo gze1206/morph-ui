@@ -27,3 +27,17 @@ test('GH-164 AC-6 fixed raw JSONL bytes and existing consumer round trip', async
     assert.deepEqual(JSON.parse(read.stdout),{header,samples});
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
+
+// GH-164 AC-6: valid UTF-16 values, including lone surrogates, preserve JS JSON bytes.
+test('GH-164 AC-6 preserves escaped lone surrogate strings', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'morph-jsonl-surrogate-'));
+  try {
+    const header = {planId:'b'.repeat(64), runId:'run-\ud800'};
+    const samples = [{engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'failed',value:null,reason:'\ud800'}];
+    const jsPath=join(dir,'js.jsonl'), fsPath=join(dir,'fs.jsonl');
+    await writeGh51RawSamples(jsPath,header,samples);
+    const run=spawnSync('dotnet',['run','--project','tools/MeasurementHost','--','jsonl-write',fsPath],{input:JSON.stringify({header,samples}),encoding:'utf8',timeout:120000});
+    assert.equal(run.status,0,run.stderr);
+    assert.deepEqual(await readFile(fsPath),await readFile(jsPath));
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
