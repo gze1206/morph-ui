@@ -15,9 +15,20 @@ test('GH-164 AC-6 compares warm pilot block status with JS', () => {
   ];
   for(const blocks of cases) {
     const expected=JSON.stringify(summarizeGh51WarmPilot({plan,blocks}).blockStatus)+'\n';
-    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:JSON.stringify({plan,blocks}),encoding:'utf8',timeout:30000});
+    const input=JSON.stringify({plan,blocks}).replaceAll('\"warmup\":2','\"warmup\":2.0');
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input,encoding:'utf8',timeout:30000});
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,expected);
   }
 });
 
+
+// GH-164 AC-6: invalid block lists fail in both implementations.
+test('GH-164 AC-6 rejects invalid warm pilot block lists', () => {
+  const plan={groups:['off','on'],warmup:2,rules:{...gh51WarmPilotRules,warmupPolicy:2},summary:{attempts:2,comparisons:[]}};
+  for(const blocks of [[],[{block:2,problems:[]}],[{block:0,problems:[]},{block:0,problems:[]}],[{block:0}]]) {
+    assert.throws(()=>summarizeGh51WarmPilot({plan,blocks}));
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:JSON.stringify({plan,blocks}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,1);
+  }
+});

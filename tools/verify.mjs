@@ -62,7 +62,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backe
 if (hasSdk) {
   run('Measurement host equivalence', process.execPath, ['--test', 'tests/measurement-host-equivalence.test.mjs', 'tests/measurement-host-inventory.test.mjs'], 180000);
   run('Measurement host JSONL', process.execPath, ['--test', 'tests/measurement-host-jsonl.test.mjs'], 180000);
-  run('Measurement host evidence', process.execPath, ['--test', 'tests/measurement-host-evidence.test.mjs'], 180000);
+  run('Measurement host evidence', process.execPath, ['--test', 'tests/measurement-host-evidence.test.mjs', 'tests/measurement-host-warm.test.mjs'], 180000);
 } else {
   record('Measurement host equivalence', 'SKIP', sdkRequired);
   record('Measurement host JSONL', 'SKIP', sdkRequired);
