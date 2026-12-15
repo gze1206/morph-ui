@@ -67,7 +67,7 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
       if(mode==='validity'){record.blockValid=false;candidate.seriesData[0].validity[0]=false;}
       else {record.processRecords=[];candidate.seriesData[0].evidence[0].processRecords=[];}
       await writeFile(gateEvidence,JSON.stringify(record)+'\n');
-      const direct=runFormal(candidate);assert.equal(direct.status,0,`${mode}: ${direct.stderr}`);
+      const direct=runFormal(candidate);assert.equal(direct.status,1,`${mode}: ${direct.stderr}`);assert.equal(direct.stderr.trim(),'invalid-input');
       await assert.rejects(prevalidated(),undefined,mode);
       await writeFile(gateEvidence,gateOriginal);
     }
