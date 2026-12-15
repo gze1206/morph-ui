@@ -28,7 +28,12 @@ test('GH-164 AC-6 compares pilot reports with actual JS', async () => {
     const raw=await readGh51RawSamples(rawPath,{...header,sha256:createHash('sha256').update(rawBytes).digest('hex')});
     raw.samples[0].value=null;
     await rm(rawPath); await writeGh51RawSamples(rawPath,header,raw.samples);
-    for(const dir of [original,changed,nullDir]) {
+    const failedDir=join(tmp,'failed-sample'); await cp(original,failedDir,{recursive:true});
+    const failedPath=join(failedDir,'block-0.jsonl'), failedBytes=await readFile(failedPath);
+    const failedRaw=await readGh51RawSamples(failedPath,{...header,sha256:createHash('sha256').update(failedBytes).digest('hex')});
+    Object.assign(failedRaw.samples[0],{status:'failed',value:null,reason:'fixture failure'});
+    await rm(failedPath); await writeGh51RawSamples(failedPath,header,failedRaw.samples);
+    for(const dir of [original,changed,nullDir,failedDir]) {
       const manifest=JSON.parse(await readFile(`${dir}/manifest.json`,'utf8'));
       const files=[],blocks=[];
       for(const item of manifest) {
@@ -49,6 +54,22 @@ test('GH-164 AC-6 compares pilot reports with actual JS', async () => {
       const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-report'],{input:JSON.stringify(input),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
       assert.equal(actual.status,0,actual.stderr);
       assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+      if(dir===original) {
+        const reversed={...input,files:[...files].reverse(),blocks:[...blocks].reverse()};
+        const reference=await summarizeGh51Run({planBytes,runId:header.runId,files:reversed.files});
+        const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-report'],{input:JSON.stringify(reversed),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
+        assert.equal(result.status,0,result.stderr);
+        assert.equal(result.stdout,JSON.stringify(reference)+'\n');
+      }
+      if(dir===original && process.platform==='win32') {
+        const duplicate=structuredClone(input);
+        duplicate.files[0].path=join(tmp,'k0.jsonl');
+        duplicate.files[1].path=join(tmp,'K0.jsonl');
+        await assert.rejects(summarizeGh51Run({planBytes,runId:header.runId,files:duplicate.files}),/duplicate/i);
+        const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-report'],{input:JSON.stringify(duplicate),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
+        assert.equal(result.status,1);
+        assert.equal(result.stderr.trim(),'invalid-input');
+      }
       if(dir===original) for(const value of [true,'1']) {
         const altered=structuredClone(input);
         altered.blocks[0].samples[0].value=value;

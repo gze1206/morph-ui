@@ -1026,7 +1026,11 @@ let private pilotReport (input: JsonElement) =
     let allSamples = ResizeArray<string>()
     let blockResults = ResizeArray<int * int * string>()
     let fileResults = ResizeArray<string>()
-    let seenFiles = System.Collections.Generic.HashSet<string>(if OperatingSystem.IsWindows() then StringComparer.OrdinalIgnoreCase else StringComparer.Ordinal)
+    let seenFiles = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    let pathKey (path: string) =
+        let resolved = Path.GetFullPath(path)
+        if OperatingSystem.IsWindows() then resolved.ToLowerInvariant() else resolved
+    use rawHeader = JsonDocument.Parse("{\"planId\":" + quote planId + ",\"runId\":" + quote runId + "}")
     let usedIndices = System.Collections.Generic.HashSet<int>()
     for index in 0 .. fileArray.Length - 1 do
         let file = fileArray[index]
@@ -1035,7 +1039,7 @@ let private pilotReport (input: JsonElement) =
         let processes = field file "processes"
         let processPath = text "path" processes
         let processHash = text "sha256" processes
-        if not (validHash hash && validHash processHash) || not (seenFiles.Add(Path.GetFullPath path)) || not (seenFiles.Add(Path.GetFullPath processPath)) || not (seenFiles.Add(hash)) then invalidArg "files" "Invalid or duplicate files"
+        if not (validHash hash && validHash processHash) || not (seenFiles.Add(pathKey path)) || not (seenFiles.Add(pathKey processPath)) || not (seenFiles.Add(hash)) then invalidArg "files" "Invalid or duplicate files"
         let block = blockArray[index]
         let evidence = field block "evidence"
         let rawSamples = field block "samples"
@@ -1060,6 +1064,9 @@ let private pilotReport (input: JsonElement) =
                 let json = "{" + sampleFields + ",\"status\":\"excluded\",\"reason\":" + quote reasonText + ",\"value\":" + (if numeric then stringify value else "null") + "}"
                 use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
                 allSamples.Add(stringify doc.RootElement)
+        let canonical = encodeRaw rawHeader.RootElement (rawSamples.EnumerateArray() |> Seq.toArray)
+        let actualHash = Convert.ToHexString(SHA256.HashData canonical).ToLowerInvariant()
+        if actualHash <> hash then invalidArg "files" "Raw sample hash mismatch"
         let blockText = "{\"block\":" + string blockNumber + ",\"path\":" + quote path + ",\"usable\":" + (if reasons.Length = 0 then "true" else "false") + ",\"reasons\":" + stringify reasonsDoc.RootElement + "}"
         blockResults.Add(blockNumber,index,blockText)
         fileResults.Add("{\"path\":" + quote path + ",\"sha256\":" + quote hash + ",\"processes\":{\"path\":" + quote processPath + ",\"sha256\":" + quote processHash + "}}")
