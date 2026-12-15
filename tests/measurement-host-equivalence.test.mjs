@@ -55,3 +55,15 @@ test('GH-164 AC-2 compares percentile statistics against the JS runner', async (
     assert.deepEqual(JSON.parse(run.stdout), percentiles(values));
   }
 });
+
+// GH-164 AC-3: JSON.parse keeps the last duplicate property and preserves lone UTF-16 surrogates.
+test('GH-164 AC-3 matches duplicate names and lone surrogate escaping', () => {
+  for (const input of ['{"a":1,"a":2}', '"\\ud800"']) {
+    const expected = JSON.stringify(JSON.parse(input));
+    const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'stringify'], {
+      input, encoding: 'utf8', timeout: 120000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, expected);
+  }
+});
