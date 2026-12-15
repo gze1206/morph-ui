@@ -23,3 +23,33 @@ test('GH-190 process state and cleanup cross product matches JS',()=>{
     }
   }
 });
+
+test('GH-190 process state preserves duplicate keys and boundary values',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
+  const original=evidence.processRecords[0],isolation=evidence.isolation;
+  const cases=[
+    JSON.stringify({...original,status:'not-run',errorCode:'\ud800'}),
+    JSON.stringify({...original,status:'not-run',errorCode:'\udc00'}),
+    JSON.stringify({...original,status:'not-run',errorCode:[null,1,'x']}),
+    JSON.stringify({...original,status:'not-run',errorCode:{x:1}}),
+    JSON.stringify(original).replace('"status":"ok"','"status":"not-run","sta\\u0074us":"ok"'),
+    JSON.stringify(original).replace('"status":"ok"','"sta\\u0074us":"ok","status":"not-run"'),
+    JSON.stringify(original).replace('"status":"ok"','"status":1e400'),
+  ];
+  for(const raw of cases) {
+    const record=JSON.parse(raw),records=structuredClone(evidence.processRecords);records[0]=record;
+    const js=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:records,isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+    const prefix=record.group+': ',reason=js.invalidReasons.find(x=>x.startsWith(prefix));
+    const expected={cleanupUnconfirmed:js.stop==='process cleanup not confirmed',reason:reason?reason.slice(prefix.length):null,kind:js.samples.find(x=>x.group===record.group).status};
+    const input=`{"record":${raw},"isolation":${JSON.stringify(isolation)}}`;
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-process-state'],{input,encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  }
+  for(const [depth,accepted] of [[255,true],[256,false]]) {
+    let extra=null;for(let i=0;i<depth;i++)extra=[extra];
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-process-state'],{input:JSON.stringify({record:original,isolation,extra}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,accepted?0:1,actual.stderr);
+    if(accepted)assert.equal(actual.stdout,'{"cleanupUnconfirmed":false,"reason":null,"kind":"ok"}\n');else assert.equal(actual.stderr.trim(),'depth-limit');
+  }
+});
