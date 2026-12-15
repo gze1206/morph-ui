@@ -87,18 +87,45 @@ let private objectEntries (value: JsonElement) =
     let values = value.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
     Array.zip names values
 
-// A command may read many separate documents; bound retained object indexes.
-let private propertyIndexes = System.Collections.Generic.Dictionary<JsonElement, System.Collections.Generic.Dictionary<string, JsonElement>>()
+// Bound retained indexes by an estimate proportional to the command input size.
+type private PropertyIndex = { Element: JsonElement; Values: System.Collections.Generic.Dictionary<string, JsonElement>; Cost: int64 }
+let private propertyIndexes = System.Collections.Generic.Dictionary<JsonElement, System.Collections.Generic.LinkedListNode<PropertyIndex>>()
+let private propertyLru = System.Collections.Generic.LinkedList<PropertyIndex>()
+let mutable private propertyIndexBytes = 0L
+let mutable private propertyIndexBudget = 1024L * 1024L
+
+let private resetPropertyIndexes inputBytes =
+    propertyIndexes.Clear()
+    propertyLru.Clear()
+    propertyIndexBytes <- 0L
+    propertyIndexBudget <- 1024L * 1024L + 4L * inputBytes
 
 let private property (name: string) (value: JsonElement) =
     if value.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
     else
-        let mutable index = Unchecked.defaultof<System.Collections.Generic.Dictionary<string, JsonElement>>
-        if not (propertyIndexes.TryGetValue(value, &index)) then
-            if propertyIndexes.Count >= 32 then propertyIndexes.Clear()
-            index <- System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
-            for key, item in objectEntries value do index[key] <- item
-            propertyIndexes.Add(value, index)
+        let mutable node = Unchecked.defaultof<System.Collections.Generic.LinkedListNode<PropertyIndex>>
+        let index =
+            if propertyIndexes.TryGetValue(value, &node) then
+                propertyLru.Remove(node)
+                propertyLru.AddFirst(node)
+                node.Value.Values
+            else
+                let values = System.Collections.Generic.Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                let mutable cost = 128L
+                for key, item in objectEntries value do
+                    cost <- cost + 96L + int64 key.Length * 2L
+                    values[key] <- item
+                if cost <= propertyIndexBudget then
+                    while propertyIndexBytes + cost > propertyIndexBudget do
+                        let last = propertyLru.Last
+                        propertyIndexBytes <- propertyIndexBytes - last.Value.Cost
+                        propertyIndexes.Remove(last.Value.Element) |> ignore
+                        propertyLru.RemoveLast()
+                    let entry = { Element = value; Values = values; Cost = cost }
+                    let added = propertyLru.AddFirst(entry)
+                    propertyIndexes.Add(value, added)
+                    propertyIndexBytes <- propertyIndexBytes + cost
+                values
         let mutable found = Unchecked.defaultof<JsonElement>
         if index.TryGetValue(name, &found) then found else Unchecked.defaultof<JsonElement>
 
@@ -219,6 +246,7 @@ let readJsonInput () =
     use input = Console.OpenStandardInput()
     use buffer = new MemoryStream()
     input.CopyTo(buffer)
+    resetPropertyIndexes buffer.Length
     let text = Encoding.UTF8.GetString(buffer.ToArray())
     if text.Length > 0 && text[0] = '\uFEFF' then raise (JsonException("BOM"))
     JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
