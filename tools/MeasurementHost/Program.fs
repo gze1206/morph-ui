@@ -561,7 +561,32 @@ let rec private jsString (value: JsonElement) =
         else number n
     | JsonValueKind.Array ->
         value.EnumerateArray() |> Seq.map (fun item -> if item.ValueKind = JsonValueKind.Null then "" else jsString item) |> String.concat ","
+    | JsonValueKind.Object ->
+        let mutable ownToString = Unchecked.defaultof<JsonElement>
+        if value.TryGetProperty("toString", &ownToString) then invalidArg "value" "Object cannot be converted to a primitive"
+        "[object Object]"
     | _ -> "[object Object]"
+
+// GH-190: process state and cleanup classification before collector decoding.
+let private formalProcessState (input: JsonElement) =
+    let record, isolation = field input "record", field input "isolation"
+    if record.ValueKind <> JsonValueKind.Object || isolation.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected objects"
+    let status, cleanup, methodValue = property "status" record, property "treeCleanup" record, property "method" isolation
+    let isString (expected: string) (value: JsonElement) = value.ValueKind = JsonValueKind.String && jsText value = expected
+    let unconfirmed =
+        isString "not-run" status || isString "unverified" cleanup ||
+        (if isString "windows-job" methodValue then not (isString "confirmed" cleanup || isString "not-started" cleanup)
+         else isString "exit-failed" status)
+    let reason, kind =
+        if isString "not-run" status then
+            let code = property "errorCode" record
+            let value = if code.ValueKind = JsonValueKind.Undefined || code.ValueKind = JsonValueKind.Null then "unknown" else jsString code
+            Some ("not run (" + value + ")"), "missing"
+        elif not (isString "ok" status) then
+            Some ("process " + jsString status + (if unconfirmed then ", cleanup not confirmed" else "")), "failed"
+        elif unconfirmed then Some "process cleanup not confirmed", "failed"
+        else None, "ok"
+    "{\"cleanupUnconfirmed\":" + (if unconfirmed then "true" else "false") + ",\"reason\":" + (reason |> Option.map quote |> Option.defaultValue "null") + ",\"kind\":" + quote kind + "}"
 
 let private blockProblems (evidence: JsonElement) =
     if evidence.ValueKind = JsonValueKind.Null then invalidArg "evidence" "Expected evidence"
@@ -1308,6 +1333,12 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
 
 let run args =
     match args with
+    | [| "formal-process-state" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalProcessState doc.RootElement + "\n")
+        0
     | [| "formal-collector-reasons" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
