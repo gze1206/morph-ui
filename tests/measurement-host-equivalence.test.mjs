@@ -17,7 +17,7 @@ test('GH-164 AC-2 compares SHA-256 for fixed UTF-8 input', () => {
 // GH-164 AC-3: compare JavaScript property order, escapes, Unicode and numeric rendering byte for byte.
 test('GH-164 AC-3 compares JSON.stringify bytes for fixed cases', () => {
   const values = [
-    {z: '한글<>+\n', '10': 10, '2': 2, a: -0, decimal: 1e-7, whole: 1e20},
+    {z: '한글😀<>+\n', '10': 10, '2': 2, a: -0, decimal: 1e-7, whole: 1e20},
     [null, true, 0.000001, 1e21, '"\\\t', {line: '\u2028'}],
   ];
   for (const value of values) {
