@@ -259,7 +259,7 @@ let run args =
         let digest (path: string) =
             if isNull path then invalidArg "path" "Expected a string"
             let value = files.GetProperty(path).GetString()
-            if isNull value || not (System.Text.RegularExpressions.Regex.IsMatch(value, "^[0-9a-f]{64}$")) then
+            if isNull value || value.Length <> 64 || not (System.Text.RegularExpressions.Regex.IsMatch(value, "^[0-9a-f]{64}$")) then
                 invalidArg "files" "Expected lowercase SHA-256"
             value
         if paths.Length = 1 then Console.Write(digest paths[0] + "\n")
