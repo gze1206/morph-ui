@@ -22,8 +22,14 @@ test('GH-164 AC-2 block evidence file matches JS and rejects mutations',async()=
       const bytes=Buffer.from(JSON.stringify(variants[i])),path=join(dir,`${i}.json`),sha256=hash(bytes); await writeFile(path,bytes);
       let expected;try{expected=JSON.stringify(await readGh51BlockEvidence({path:'block',processes:{path,sha256}},{planId,runId}))+'\n';}catch{expected=null;}
       const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence-file',path],{input:JSON.stringify({sha256,planId,runId}),encoding:'utf8',timeout:30000});
-      if(i<2) assert.equal(actual.status,0,`${i}: ${actual.stderr}`);
+      if(i<2 || i===variants.length-2) assert.equal(actual.status,0,`${i}: ${actual.stderr}`);
+      if(i===variants.length-1) {assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'depth-limit');}
       if(actual.status===0){assert.notEqual(expected,null,`${i}`);assert.equal(actual.stdout,expected,`${i}`);} else {assert.equal(actual.status,1,`${i}`);assert.match(actual.stderr,/^(invalid-input|depth-limit)\n$/,`${i}`);}
     }
+    const badHash=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence-file',join(dir,'0.json')],{input:JSON.stringify({sha256:'0'.repeat(64),planId,runId}),encoding:'utf8',timeout:30000});
+    assert.equal(badHash.status,1);assert.equal(badHash.stderr.trim(),'invalid-input');
+    await assert.rejects(readGh51BlockEvidence({path:'block',processes:{path:join(dir,'0.json'),sha256:'0'.repeat(64)}},{planId,runId}));
+    const directory=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence-file',dir],{input:JSON.stringify({sha256:'0'.repeat(64),planId,runId}),encoding:'utf8',timeout:30000});
+    assert.equal(directory.status,1);assert.equal(directory.stderr.trim(),'invalid-raw-file');
   } finally {await rm(dir,{recursive:true,force:true});}
 });
