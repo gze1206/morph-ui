@@ -423,8 +423,62 @@ let readRaw path (expected: JsonElement) =
         finally for doc in sampleDocs do doc.Dispose()
     finally for doc in docs do doc.Dispose()
 
+// GH-164 AC-6: keep the original process-evidence exclusions and their order.
+let private property (name: string) (value: JsonElement) =
+    let mutable item = Unchecked.defaultof<JsonElement>
+    if value.ValueKind = JsonValueKind.Object && value.TryGetProperty(name, &item) then item
+    else Unchecked.defaultof<JsonElement>
+
+let private truthy (value: JsonElement) =
+    match value.ValueKind with
+    | JsonValueKind.Undefined | JsonValueKind.Null | JsonValueKind.False -> false
+    | JsonValueKind.String -> (jsText value).Length > 0
+    | JsonValueKind.Number -> value.GetDouble() <> 0.
+    | _ -> true
+
+let rec private jsString (value: JsonElement) =
+    match value.ValueKind with
+    | JsonValueKind.Undefined -> "undefined"
+    | JsonValueKind.Null -> "null"
+    | JsonValueKind.String -> jsText value
+    | JsonValueKind.True -> "true"
+    | JsonValueKind.False -> "false"
+    | JsonValueKind.Number ->
+        let n = value.GetDouble()
+        if Double.IsPositiveInfinity n then "Infinity"
+        elif Double.IsNegativeInfinity n then "-Infinity"
+        else number n
+    | JsonValueKind.Array ->
+        value.EnumerateArray() |> Seq.map (fun item -> if item.ValueKind = JsonValueKind.Null then "" else jsString item) |> String.concat ","
+    | _ -> "[object Object]"
+
+let private blockProblems (evidence: JsonElement) =
+    if evidence.ValueKind = JsonValueKind.Null then invalidArg "evidence" "Expected evidence"
+    let problems = ResizeArray<string>()
+    let prop name = property name evidence
+    if (prop "processesComplete").ValueKind <> JsonValueKind.True then problems.Add("processesComplete is false")
+    let isolation = prop "isolationAfter"
+    if isolation.ValueKind <> JsonValueKind.String || jsText isolation <> "unchanged" then
+        let text = if isolation.ValueKind = JsonValueKind.Null || isolation.ValueKind = JsonValueKind.Undefined then "not rechecked" else jsString isolation
+        problems.Add("isolation " + text)
+    let fixedSection = prop "fixed"
+    let after = property "after" fixedSection
+    if (property "applied" fixedSection).ValueKind <> JsonValueKind.True || not (truthy after) then problems.Add("fixed section not applied")
+    else
+        for name, expected, label in ["source", "clean", "source"; "inputs", "unchanged", "inputs"; "external", "unchanged", "external files"] do
+            let value = property name after
+            if value.ValueKind <> JsonValueKind.String || jsText value <> expected then problems.Add(label + " " + jsString value)
+    if (property "authenticated" (prop "registration")).ValueKind <> JsonValueKind.True then problems.Add("registration not authenticated")
+    "[" + (problems |> Seq.map quote |> String.concat ",") + "]\n"
+
 let run args =
     match args with
+    | [| "block-problems" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(blockProblems doc.RootElement)
+        0
     | [| "compare"; "--fixtures"; directory |] -> compareFixtures directory
     | [| "jsonl-write"; path |] ->
         use doc = readJsonInput()
