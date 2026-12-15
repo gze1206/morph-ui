@@ -635,6 +635,24 @@ let private formalFrameMismatch (input: JsonElement) =
             let hashes = frames |> Array.map jsText
             not (validHash hashes[0] && (hashes |> Array.forall ((=) hashes[0])))
 
+// GH-190: compare post-attempt isolation and fixed files, then select stop precedence.
+let private formalEnvironmentState (input: JsonElement) =
+    let fixedPlan = property "fixed" input
+    let fixedAfter = property "fixedAfter" input
+    let isolationAfter = property "isolationAfter" input
+    let cleanup = field input "cleanupUnconfirmed"
+    if cleanup.ValueKind <> JsonValueKind.True && cleanup.ValueKind <> JsonValueKind.False then invalidArg "cleanupUnconfirmed" "Expected boolean"
+    let isText expected (value: JsonElement) = value.ValueKind = JsonValueKind.String && jsText value = expected
+    let reasons = ResizeArray<string>()
+    if not (isText "unchanged" isolationAfter) then reasons.Add("isolation " + jsString isolationAfter)
+    if truthy fixedPlan && not (truthy fixedAfter) then reasons.Add("fixed files not rechecked")
+    let changed =
+        truthy fixedAfter &&
+        not (isText "clean" (property "source" fixedAfter) && isText "unchanged" (property "inputs" fixedAfter) && isText "unchanged" (property "external" fixedAfter))
+    if changed then reasons.Add("fixed source, inputs or external files changed")
+    let stop = if cleanup.ValueKind = JsonValueKind.True then Some "process cleanup not confirmed" elif changed then Some "fixed source, inputs or external files changed" else None
+    "{\"invalidReasons\":[" + (reasons |> Seq.map quote |> String.concat ",") + "],\"stop\":" + (stop |> Option.map quote |> Option.defaultValue "null") + "}"
+
 let private formalProcessState (input: JsonElement) =
     let record, isolation = field input "record", field input "isolation"
     if record.ValueKind <> JsonValueKind.Object || isolation.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected objects"
@@ -1429,6 +1447,12 @@ let run args =
         use doc = readJsonInput()
         checkDepth doc.RootElement
         Console.Write(if formalFrameMismatch doc.RootElement then "true\n" else "false\n")
+        0
+    | [| "formal-environment-state" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(formalEnvironmentState doc.RootElement + "\n")
         0
     | [| "formal-process-state" |] ->
         use doc = readJsonInput()
