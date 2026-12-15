@@ -19,17 +19,30 @@ function reference(input) {
 }
 
 test('GH-190 environment and stop reasons match the JS attempt classifier',()=>{
-  const values=[undefined,null,false,true,0,1,'','changed',[],{},good,{...good,source:'dirty'},{...good,inputs:null},{...good,external:[]},{'\ud800':1,...good}];
+  const values=[undefined,null,false,true,0,-0,1,1e21,1e-7,'','changed','\ud800','\udc00',[],{},good,{...good,source:'dirty'},{...good,inputs:null},{...good,external:[]},{'\ud800':1,...good}];
   const cases=[];
-  for(const fixed of [null,{},false])for(const fixedAfter of values)cases.push({fixed,fixedAfter,isolationAfter:'unchanged',cleanupUnconfirmed:false});
+  for(const fixed of [undefined,null,{},false,0,'',[],{toString:1}])for(const fixedAfter of values)cases.push({fixed,fixedAfter,isolationAfter:'unchanged',cleanupUnconfirmed:false});
   for(const isolationAfter of values)for(const cleanupUnconfirmed of [false,true])cases.push({fixed:{},fixedAfter:good,isolationAfter,cleanupUnconfirmed});
-  for(const value of [{toString:1},{toString:null},{valueOf:1},{'Symbol.toPrimitive':1},[[{toString:1}]]])cases.push({fixed:null,fixedAfter:null,isolationAfter:value,cleanupUnconfirmed:false});
+  for(const field of ['toString','valueOf','Symbol.toPrimitive'])for(const value of [1,'x',{},null])for(const nested of [false,true]) {
+    const item={[field]:value};cases.push({fixed:null,fixedAfter:null,isolationAfter:nested?[[item]]:item,cleanupUnconfirmed:false});
+  }
   for(const input of cases) {
     let expected,threw=false;try{expected=reference(input);}catch(error){assert.ok(error instanceof TypeError);threw=true;}
     const actual=run(JSON.stringify(input));
     assert.equal(actual.status,threw?1:0,`${JSON.stringify(input)}: ${actual.stderr}`);
     if(threw)assert.equal(actual.stderr.trim(),'invalid-input');else assert.equal(actual.stdout,JSON.stringify(expected)+'\n',JSON.stringify(input));
   }
+});
+
+test('GH-190 environment input size and cleanup flag boundaries',()=>{
+  const base={fixed:{},fixedAfter:good,isolationAfter:'unchanged',cleanupUnconfirmed:false};
+  for(const flag of [undefined,null,0,'false',[],{}]) {
+    const input={...base,cleanupUnconfirmed:flag},actual=run(JSON.stringify(input));
+    assert.equal(actual.status,1,JSON.stringify(flag));assert.equal(actual.stderr.trim(),'invalid-input');
+  }
+  const json=JSON.stringify(base),atLimit=json+' '.repeat(8*1024*1024-Buffer.byteLength(json));
+  const accepted=run(atLimit);assert.equal(accepted.status,0,accepted.stderr);assert.equal(accepted.stdout,JSON.stringify(reference(base))+'\n');
+  const rejected=run(atLimit+' ');assert.equal(rejected.status,1);assert.equal(rejected.stderr.trim(),'invalid-input');
 });
 
 test('GH-190 environment preserves escaped duplicate keys and depth boundary',()=>{
