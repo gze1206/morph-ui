@@ -484,6 +484,17 @@ let private property (name: string) (value: JsonElement) =
     if value.ValueKind = JsonValueKind.Object && value.TryGetProperty(name, &item) then item
     else Unchecked.defaultof<JsonElement>
 
+// JsonElement's UTF-8 lookup rejects lone UTF-16 surrogates; JS keys retain them.
+let private jsNameProperty (name: string) (value: JsonElement) =
+    if value.ValueKind <> JsonValueKind.Object then Unchecked.defaultof<JsonElement>
+    else
+        let names = objectNames (value.GetRawText())
+        let values = value.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
+        let mutable found = Unchecked.defaultof<JsonElement>
+        for i in 0 .. names.Length - 1 do
+            if String.Equals(names[i], name, StringComparison.Ordinal) then found <- values[i]
+        found
+
 // GH-190: the collector's source and browser check; not a full attempt validator.
 let private collectorFixed (input: JsonElement) =
     let fixedPlan, data = field input "fixed", field input "data"
@@ -525,7 +536,7 @@ let private collectorReasons (input: JsonElement) =
     for metric in metrics.EnumerateArray() do
         if metric.ValueKind <> JsonValueKind.String then invalidArg "metrics" "Expected metric names"
         let name = jsText metric
-        let value = property name values
+        let value = jsNameProperty name values
         if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then reasons.Add("no valid " + name)
     "[" + (reasons |> Seq.map quote |> String.concat ",") + "]"
 

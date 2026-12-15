@@ -44,6 +44,35 @@ test('GH-190 collector reasons preserve lone surrogate metric keys',()=>{
   }
 });
 
+test('GH-190 collector reason field and numeric boundary table matches JS',()=>{
+  const original=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  const table=[
+    ...['prepare-ms','first-draw-ms','frame-ms'].flatMap(name=>[-1,'__NEGZERO__',0.5,1e-200,'__UNDER__','__POSINF__','__NEGINF__',null,true,'1',[],{},undefined].map(value=>({kind:'metric',name,value}))),
+    ...['commit','browser'].flatMap(name=>[null,true,'different',[],{},undefined].map(value=>({kind:'fixed',name,value}))),
+  ];
+  const encoded=value=>JSON.stringify(value).replaceAll('"__NEGZERO__"','-0').replaceAll('"__UNDER__"','1e-999').replaceAll('"__POSINF__"','1e400').replaceAll('"__NEGINF__"','-1e400');
+  for(const block of [0,1]) {
+    const evidence=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${block}.jsonl.processes.json`));
+    for(const recordIndex of [0,1,2]) {
+      const record=evidence.processRecords[recordIndex],base=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+      for(const row of table) {
+        const plan=structuredClone(original),data=structuredClone(base);
+        const obj=row.kind==='metric'?data.metrics:row.name==='commit'?plan.fixed.source:plan.fixed.environment.browser;
+        const key=row.kind==='metric'?row.name:row.name==='commit'?'commit':'value';
+        if(row.value===undefined)delete obj[key];else obj[key]=row.value;
+        const records=structuredClone(evidence.processRecords);records[recordIndex].stdoutBase64=Buffer.from(encoded(data)).toString('base64');
+        const referencePlan=JSON.parse(encoded(plan));
+        const reference=classifyGh51FormalAttempt(referencePlan,referencePlan.series[0],block,{processRecords:records,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+        const expected=reference.invalidReasons.filter(x=>x.startsWith(record.group+': ')).map(x=>x.slice(record.group.length+2));
+        const input={fixed:plan.fixed,data,warmup:plan.series[0].warmup,metrics:plan.metrics.map(x=>x.name)};
+        const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-reasons'],{input:encoded(input),encoding:'utf8',timeout:30000});
+        const label=`${block}/${record.group}/${row.kind}/${row.name}/${String(row.value)}`;
+        assert.equal(actual.status,0,`${label}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',label);
+      }
+    }
+  }
+});
+
 test('GH-190 collector reasons enforce depth boundaries',()=>{
   const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
   const evidence=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json'));
