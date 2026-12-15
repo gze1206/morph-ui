@@ -33,3 +33,15 @@ test('GH-164 AC-6 rejects coerced paired sample values', () => {
     assert.equal(actual.stderr.trim(),'invalid-input');
   }
 });
+
+// GH-164 AC-6: three-group schedules, numeric property names and p95 retain JS order.
+test('GH-164 AC-6 compares three-group and large paired inputs', () => {
+  const header={planId:'b'.repeat(64),runId:'run'};
+  const scope={engine:'threejs',workload:'hud',stage:'display',cache:'warm',metric:'frame-ms',unit:'ms'};
+  const config={groups:['10','2','off'],baseline:'10',candidate:'2',direction:'lower-is-better',attempts:25,scope};
+  const samples=Array.from({length:25},(_,block)=>gh51BlockOrder(config.groups,block).map((group,position)=>({...scope,group,block,position,order:gh51BlockOrder(config.groups,block),status:'ok',value:block+(group==='10'?1:0)}))).flat();
+  const expected=JSON.stringify(gh51PairedSummary(header,config,samples))+'\n';
+  const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','paired-summary'],{input:JSON.stringify({header,config,samples}),encoding:'utf8',timeout:30000});
+  assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout,expected);
+});
