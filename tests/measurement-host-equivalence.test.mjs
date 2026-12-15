@@ -127,3 +127,14 @@ test('GH-164 AC-3 serializes nested JSON beyond the default depth limit', () => 
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout, JSON.stringify(JSON.parse(input)));
 });
+
+// GH-164 AC-4: the collector branches on the original fixture path count, including duplicates.
+test('GH-164 AC-4 duplicate path uses original path count', () => {
+  const digest = 'b'.repeat(64), files = {fixture: digest};
+  const expected = createHash('sha256').update(JSON.stringify(files)).digest('hex');
+  const run = spawnSync('dotnet', ['run','--project','tools/MeasurementHost','--','fixture-hash'], {
+    input: JSON.stringify({paths: ['fixture', 'fixture'], files}), encoding: 'utf8', timeout: 120000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), expected);
+});
