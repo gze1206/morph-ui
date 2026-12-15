@@ -185,3 +185,32 @@ test('GH-164 AC-6 rejects a symbolic-link evidence path', async t => {
     assert.equal(run.status,1,run.stderr);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
+
+// GH-164 AC-6: Unix FIFO evidence must fail promptly rather than block the reader.
+test('GH-164 AC-6 rejects FIFO evidence without blocking', {skip:process.platform!=='linux'}, async () => {
+  const {execFileSync} = await import('node:child_process');
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-fifo-'));
+  try {
+    const fifo=join(dir,'fifo'); execFileSync('mkfifo',[fifo]);
+    const expected={planId:'a'.repeat(64),runId:'run-1',sha256:'a'.repeat(64)};
+    await assert.rejects(readGh51RawSamples(fifo,expected),/file/i);
+    const run=spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',fifo],{input:JSON.stringify(expected),encoding:'utf8',timeout:5000});
+    assert.equal(run.status,1,`timed out or failed abnormally: ${run.error}`);
+    assert.match(run.stderr,/invalid-raw-file/);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+// GH-164 AC-6: read failures identify the rejected property of the evidence.
+test('GH-164 AC-6 reports raw hash and canonical error categories', async () => {
+  const {writeFile}=await import('node:fs/promises');
+  const dir=await mkdtemp(join(tmpdir(),'morph-jsonl-errors-'));
+  try {
+    const header={planId:'a'.repeat(64),runId:'run-1'};
+    const samples=[{engine:'threejs',workload:'hud',stage:'display',group:'off',block:0,position:0,order:['off','on'],cache:'cold',metric:'frame-ms',unit:'ms',status:'ok',value:1}];
+    const path=join(dir,'data');await writeGh51RawSamples(path,header,samples);
+    const original=await readFile(path),cmd=expected=>spawnSync('dotnet',['run','--no-build','--project','tools/MeasurementHost','--','jsonl-read',path],{input:JSON.stringify(expected),encoding:'utf8',timeout:30000});
+    let run=cmd({...header,sha256:'0'.repeat(64)});assert.equal(run.status,1);assert.equal(run.stderr.trim(),'raw-hash-mismatch');
+    const changed=Buffer.from(original.toString('utf8').replaceAll('\n','\r\n'));await writeFile(path,changed);
+    run=cmd({...header,sha256:createHash('sha256').update(changed).digest('hex')});assert.equal(run.status,1);assert.equal(run.stderr.trim(),'raw-noncanonical');
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
