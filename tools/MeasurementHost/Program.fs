@@ -620,6 +620,31 @@ let rec private jsString (value: JsonElement) =
         "[object Object]"
     | _ -> "[object Object]"
 
+// GH-190: the shared three-group source provenance predicate.
+let private wrapperProvenance (input: JsonElement) =
+    let records = field input "records"
+    if records.ValueKind <> JsonValueKind.Array || records.GetArrayLength() <> 3 then invalidArg "records" "Expected three groups"
+    let items = records.EnumerateArray() |> Seq.toArray
+    let groupNames = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    let group item = let x = property "group" item in if x.ValueKind = JsonValueKind.String then jsText x else ""
+    if items |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.Object) then invalidArg "records" "Expected objects"
+    if groupNames |> Array.exists (fun name -> (items |> Array.filter (fun x -> group x = name) |> Array.length) <> 1) then invalidArg "groups" "Expected three distinct groups"
+    let baseline = items |> Array.find (fun x -> group x = "pass-off")
+    let commit = property "sourceCommit" baseline
+    let commitText = if commit.ValueKind = JsonValueKind.Null || commit.ValueKind = JsonValueKind.Undefined then "" else jsString commit
+    let pattern n = "\\A[a-f0-9]{" + string n + "}\\z"
+    let matches n (text: string) = System.Text.RegularExpressions.Regex.IsMatch(text, pattern n)
+    let hashKeys = [| "artifactSha256"; "fixtureSha256"; "replaySha256" |]
+    let baselineHash key = let v = property key baseline in v.ValueKind = JsonValueKind.String && matches 64 (jsText v)
+    let equalString (a: JsonElement) (b: JsonElement) = a.ValueKind = JsonValueKind.String && b.ValueKind = JsonValueKind.String && jsText a = jsText b
+    let valid = (matches 40 commitText || matches 64 commitText) && Array.forall baselineHash hashKeys &&
+                (items |> Array.forall (fun item ->
+                    let switch = property "flattenStaticWrappers" item
+                    let switchMatches = match group item with "pass-off" -> switch.ValueKind = JsonValueKind.False | "pass-on" -> switch.ValueKind = JsonValueKind.True | _ -> switch.ValueKind = JsonValueKind.Null
+                    (property "sourceClean" item).ValueKind = JsonValueKind.True && equalString (property "sourceCommit" item) commit && switchMatches &&
+                    (hashKeys |> Array.forall (fun key -> equalString (property key item) (property key baseline)))))
+    if valid then "true\n" else "false\n"
+
 // GH-190: process state and cleanup classification before collector decoding.
 // GH-190: null denotes a collector that did not produce valid decoded data.
 let private formalFrameMismatch (input: JsonElement) =
@@ -1807,6 +1832,12 @@ let run args =
         use doc = readJsonInput()
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(readRaw path doc.RootElement)
+        0
+    | [| "wrapper-provenance" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(wrapperProvenance doc.RootElement)
         0
     | [| "sha256" |] ->
         use input = Console.OpenStandardInput()
