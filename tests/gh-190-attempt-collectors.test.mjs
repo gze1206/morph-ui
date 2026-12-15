@@ -9,6 +9,31 @@ const run=(operation,input)=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debu
 const fixture=attempt=>{const ev=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`));return {plan:structuredClone(plan),series:plan.series[0],attempt,processRecords:structuredClone(ev.processRecords),isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};};
 const classify=input=>classifyGh51FormalAttempt(input.plan,input.series,input.attempt,input);
 
+test('GH-190 status triples and stop priority match JS',()=>{
+  const base=fixture(0),states=['ok','not-run','exit-failed'];
+  for(const a of states)for(const b of states)for(const c of states)for(const changed of [false,true]){
+    const input=structuredClone(base);[a,b,c].forEach((status,i)=>input.processRecords[i].status=status);
+    if(changed)input.fixedAfter={...input.fixedAfter,source:'dirty'};
+    const js=classify(input),json=JSON.stringify(input),collectors=run('formal-attempt-collectors',json),validity=run('formal-attempt-validity',json);
+    const label=`${a}/${b}/${c}/changed=${changed}`;
+    assert.equal(collectors.status,0,`${label}: ${collectors.stderr}`);assert.equal(collectors.stdout,JSON.stringify(js.collectors)+'\n',label);
+    assert.equal(validity.status,0,`${label}: ${validity.stderr}`);assert.equal(validity.stdout,JSON.stringify({blockValid:js.blockValid,invalidReasons:js.invalidReasons,stop:js.stop})+'\n',label);
+  }
+});
+
+test('GH-190 collector non-string values and coercion failures follow JS or reject explicitly',()=>{
+  const base=fixture(0);base.plan.target.workload='hud';
+  const values=[[-0,1e21,1e-7],[{toString:1}],[{toString:null}],[{valueOf:1}],[{toString:'x',valueOf:{}}],[{'\ud800':1}],[{'\udc00':1}],[[{toString:null}]]];
+  for(const value of values){
+    const input=structuredClone(base);
+    for(let i=0;i<3;i++){const record=input.processRecords[i],data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));data.workload='hud';data.unverified=i===0?value:['other'];record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');}
+    let js;try{js=classify(input);}catch(e){assert.ok(e instanceof TypeError);}
+    const json=JSON.stringify(input),actual=run('formal-attempt-collectors',json),readiness=run('formal-attempt-readiness',json);
+    if(js){assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(js.collectors)+'\n');}else{assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'invalid-input');}
+    assert.equal(readiness.status,1);assert.equal(readiness.stderr.trim(),'invalid-input');
+  }
+});
+
 test('GH-190 collectors match JS for six orders and process states',()=>{
   for(let attempt=0;attempt<6;attempt++) {
     const base=fixture(attempt),cases=[['valid',structuredClone(base)]];
@@ -35,7 +60,7 @@ test('GH-190 non-wrapper readiness matches JS and rejects non-string unverified 
     assert.equal(actual.status,supported?0:1,`${JSON.stringify(ready)}/${JSON.stringify(unverified)}: ${actual.stderr}`);
     if(supported)assert.equal(actual.stdout,JSON.stringify(js.readiness)+'\n');else assert.equal(actual.stderr.trim(),'invalid-input');
   }
-  const wrappers=fixture(0);assert.doesNotThrow(()=>classify(wrappers));const rejected=run('formal-attempt-readiness',JSON.stringify(wrappers));assert.equal(rejected.status,1);assert.equal(rejected.stderr.trim(),'invalid-input');
+  for(const status of ['ok','not-run','exit-failed']){const wrappers=fixture(0);wrappers.processRecords[0].status=status;const js=classify(wrappers);assert.equal(js.readiness.method,'compareWrapperGroups');const rejected=run('formal-attempt-readiness',JSON.stringify(wrappers));assert.equal(rejected.status,1);assert.equal(rejected.stderr.trim(),'invalid-input');}
   for(const mutation of ['isolation','not-run']) {
     const input=structuredClone(base);for(const record of input.processRecords){const data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));data.workload='hud';data.measurementReady=true;data.unverified=['z','a'];record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');}
     if(mutation==='isolation')input.isolationAfter='changed';else input.processRecords[0].status='not-run';
@@ -67,11 +92,24 @@ test('GH-190 large collector metrics and readiness arrays match JS within ten se
   const metrics=Array.from({length:1000},(_,i)=>({name:`metric-${i}-${'x'.repeat(250)}`,unit:'ms',direction:'lower-is-better'}));
   input.plan.metrics.push(...metrics);
   for(const record of input.processRecords){const data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));data.workload='hud';data.measurementReady=true;data.unverified=metrics.map(item=>item.name);for(const metric of metrics)data.metrics[metric.name]=1;record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');}
-  const json=JSON.stringify(input),expected=JSON.stringify(classify(input).readiness)+'\n';
+  const json=JSON.stringify(input);
+  const jsStarted=performance.now(),js=spawnSync(process.execPath,['--input-type=module','-e',`import {classifyGh51FormalAttempt as classify} from './tools/gh51-formal.mjs'; let s=''; for await (const c of process.stdin) s+=c; const x=JSON.parse(s); process.stdout.write(JSON.stringify(classify(x.plan,x.series,x.attempt,x).readiness)+'\\n');`],{input:json,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024}),jsElapsed=performance.now()-jsStarted;
+  assert.equal(js.status,0,js.stderr);assert.ok(jsElapsed<10000,`JS ${jsElapsed} ms`);const expected=js.stdout;
   assert.ok(Buffer.byteLength(json)>2_000_000&&Buffer.byteLength(json)<8*1024*1024);
   const started=performance.now(),actual=run('formal-attempt-readiness',json),elapsed=performance.now()-started;
   assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected);assert.ok(elapsed<10000,`${elapsed} ms`);
-  console.log(`attempt-readiness bytes=${Buffer.byteLength(json)} metrics=${input.plan.metrics.length} elapsed_ms=${Math.round(elapsed)}`);
+  console.log(`attempt-readiness bytes=${Buffer.byteLength(json)} metrics=${input.plan.metrics.length} js_ms=${Math.round(jsElapsed)} fsharp_ms=${Math.round(elapsed)}`);
+});
+
+test('GH-190 short keys and large arrays match JS within ten seconds on both paths',()=>{
+  const input=fixture(0);input.plan.target.workload='hud';
+  const metrics=Array.from({length:1500},(_,i)=>({name:`m${i}`,unit:'ms',direction:'lower-is-better'}));input.plan.metrics.push(...metrics);
+  for(const record of input.processRecords){const data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));data.workload='hud';data.measurementReady=true;data.unverified=metrics.map(x=>x.name);for(let i=0;i<30000;i++)data.metrics[`k${i}`]=i;for(const metric of metrics)data.metrics[metric.name]=1;record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');}
+  const json=JSON.stringify(input);assert.ok(Buffer.byteLength(json)<8*1024*1024);
+  const start=performance.now(),js=spawnSync(process.execPath,['--input-type=module','-e',`import {classifyGh51FormalAttempt as f} from './tools/gh51-formal.mjs';let s='';for await(const c of process.stdin)s+=c;const x=JSON.parse(s);process.stdout.write(JSON.stringify(f(x.plan,x.series,x.attempt,x).readiness)+'\\n');`],{input:json,encoding:'utf8',timeout:10000,maxBuffer:32*1024*1024}),jsMs=performance.now()-start;
+  assert.equal(js.status,0,js.stderr);assert.ok(jsMs<10000,`JS ${jsMs} ms`);
+  const startF=performance.now(),actual=run('formal-attempt-readiness',json),fMs=performance.now()-startF;assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,js.stdout);assert.ok(fMs<10000,`F# ${fMs} ms`);
+  console.log(`short keys bytes=${Buffer.byteLength(json)} js_ms=${Math.round(jsMs)} fsharp_ms=${Math.round(fMs)}`);
 });
 
 test('GH-190 readiness uses last escaped keys and rejects bad string conversions',()=>{
