@@ -1196,6 +1196,32 @@ let private offlinePlan (input: JsonElement) =
 
 let run args =
     match args with
+    | [| "block-evidence" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        let input = doc.RootElement
+        let text name item =
+            let value = field item name
+            if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+            jsText value
+        let expectedHash = text "sha256" input
+        if not (System.Text.RegularExpressions.Regex.IsMatch(expectedHash, "\\A[0-9a-f]{64}\\z")) then invalidArg "sha256" "Invalid hash"
+        let bytes = Convert.FromBase64String(text "evidenceBase64" input)
+        if Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() <> expectedHash then invalidArg "sha256" "Hash mismatch"
+        let planId, runId = text "planId" input, text "runId" input
+        let content = Encoding.UTF8.GetString bytes
+        if content.Length > 0 && content[0] = '\uFEFF' then invalidArg "evidence" "BOM"
+        use evidence = JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth evidence.RootElement
+        let root = evidence.RootElement
+        if text "planId" (field root "freeze") <> planId || text "planId" (field root "start") <> planId || text "runId" root <> runId then invalidArg "evidence" "Identity mismatch"
+        let block = field root "blockIndex"
+        if block.ValueKind <> JsonValueKind.Number then invalidArg "blockIndex" "Expected number"
+        let n = block.GetDouble()
+        if not (Double.IsFinite n) || abs n > 9007199254740991. || Math.Truncate n <> n then invalidArg "blockIndex" "Invalid integer"
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(stringify root + "\n")
+        0
     | [| "warm-assemble" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

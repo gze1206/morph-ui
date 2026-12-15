@@ -20,8 +20,25 @@ test('GH-164 AC-2 block evidence checks archived bytes and mutations',async()=>{
       const sha256=hash(bytes);let expected;
       try {expected=JSON.stringify(await readGh51BlockEvidence({path:'block',processes:{path,sha256}},{planId,runId}))+'\n';} catch {expected=null;}
       const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence'],{input:JSON.stringify({evidenceBase64:bytes.toString('base64'),sha256,planId,runId}),encoding:'utf8',timeout:30000});
-      assert.equal(actual.status,expected===null?1:0,actual.stderr);
+      assert.equal(actual.status,expected===null?1:0,`${i}: ${actual.stderr}`);
       if(expected===null)assert.equal(actual.stderr.trim(),'invalid-input');else assert.equal(actual.stdout,expected);
     }
   } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('GH-164 AC-2 evidence rejects mismatched hashes and excessive depth',async()=>{
+  const original=JSON.parse(await readFile('docs/benchmarks/gh-51/pilot-20261211/block-0.jsonl.processes.json'));
+  const planId=original.freeze.planId,runId=original.runId;
+  const run=(bytes,sha256)=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence'],{input:JSON.stringify({evidenceBase64:bytes.toString('base64'),sha256,planId,runId}),encoding:'utf8',timeout:30000});
+  const bytes=Buffer.from(JSON.stringify(original));
+  const wrong=run(bytes,'0'.repeat(64));assert.equal(wrong.status,1);assert.equal(wrong.stderr.trim(),'invalid-input');
+  const dir=await mkdtemp(join(tmpdir(),'morph-evidence-depth-'));
+  try { for(const [count,accepted] of [[255,true],[256,false]]) {
+    let extra=null;for(let i=0;i<count;i++)extra=[extra];
+    const data=Buffer.from(JSON.stringify({...original,extra}));
+    const path=join(dir,`${count}.json`),sha256=hash(data);await writeFile(path,data);
+    const reference=await readGh51BlockEvidence({path:'block',processes:{path,sha256}},{planId,runId});
+    const actual=run(data,sha256);assert.equal(actual.status,accepted?0:1,actual.stderr);
+    if(accepted)assert.equal(actual.stdout,JSON.stringify(reference)+'\n');else assert.equal(actual.stderr.trim(),'depth-limit');
+  } } finally { await rm(dir,{recursive:true,force:true}); }
 });
