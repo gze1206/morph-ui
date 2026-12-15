@@ -94,6 +94,15 @@ let main args =
             let bytes = Encoding.UTF8.GetBytes(stringify doc.RootElement)
             Console.WriteLine(Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant())
         0
+    | [| "percentiles" |] ->
+        use input = Console.OpenStandardInput()
+        use doc = JsonDocument.Parse input
+        let values = doc.RootElement.EnumerateArray() |> Seq.map (fun v -> v.GetDouble()) |> Seq.sort |> Seq.toArray
+        let at p =
+            if values.Length = 0 then "null"
+            else number values[int (Math.Ceiling(p * float values.Length)) - 1]
+        printf "{\"n\":%d,\"p50\":%s,\"p95\":%s}" values.Length (at 0.5) (at 0.95)
+        0
     | _ ->
-        eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash"
+        eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash|percentiles"
         1
