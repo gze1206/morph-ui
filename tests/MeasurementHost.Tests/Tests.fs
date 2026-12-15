@@ -16,3 +16,17 @@ let ``number formatting follows the fixed JavaScript boundary cases`` () =
 let ``duplicate properties retain JavaScript ordering`` () =
     use input = JsonDocument.Parse("{\"b\":0,\"a\":1,\"b\":2}")
     Assert.Equal("{\"b\":2,\"a\":1}", stringify input.RootElement)
+
+// GH-164 AC-3: direct library callers also get a controlled limit before stack exhaustion.
+[<Fact>]
+let ``deep values report the depth limit`` () =
+    use input = JsonDocument.Parse(System.String('[', 300) + "0" + System.String(']', 300), JsonDocumentOptions(MaxDepth = 8192))
+    Assert.Throws<DepthLimit>(fun () -> stringify input.RootElement |> ignore) |> ignore
+
+// GH-164 AC-2: comparison locates differences beyond truncated diagnostic previews.
+[<Fact>]
+let ``first differing byte is not truncated`` () =
+    let expected = Array.create 2048 65uy
+    let actual = Array.copy expected
+    actual[1500] <- 66uy
+    Assert.Equal(1500, firstDifference expected actual)
