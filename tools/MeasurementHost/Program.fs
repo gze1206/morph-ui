@@ -621,6 +621,20 @@ let rec private jsString (value: JsonElement) =
     | _ -> "[object Object]"
 
 // GH-190: process state and cleanup classification before collector decoding.
+// GH-190: null denotes a collector that did not produce valid decoded data.
+let private formalFrameMismatch (input: JsonElement) =
+    let values = field input "outputs"
+    if values.ValueKind <> JsonValueKind.Array || values.GetArrayLength() <> 3 then invalidArg "outputs" "Expected three outputs"
+    let items = values.EnumerateArray() |> Seq.toArray
+    if items |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.Object && x.ValueKind <> JsonValueKind.Null) then invalidArg "outputs" "Expected objects or null"
+    if items |> Array.exists (fun x -> x.ValueKind = JsonValueKind.Null) then false
+    else
+        let frames = items |> Array.map (property "frameSha256")
+        if frames |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.String) then true
+        else
+            let hashes = frames |> Array.map jsText
+            not (validHash hashes[0] && (hashes |> Array.forall ((=) hashes[0])))
+
 let private formalProcessState (input: JsonElement) =
     let record, isolation = field input "record", field input "isolation"
     if record.ValueKind <> JsonValueKind.Object || isolation.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected objects"
@@ -1410,6 +1424,11 @@ let run args =
            text "stage" data <> text "stage" target || (field data "metrics").ValueKind <> JsonValueKind.Object then invalidArg "stdoutBase64" "Invalid collector target"
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(stringifyTree data + "\n")
+        0
+    | [| "formal-frame-mismatch" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.Write(if formalFrameMismatch doc.RootElement then "true\n" else "false\n")
         0
     | [| "formal-process-state" |] ->
         use doc = readJsonInput()
