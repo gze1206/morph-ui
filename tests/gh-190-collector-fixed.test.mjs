@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {collectorMismatch} from '../tools/gh51-pilot.mjs';
+import {readFileSync} from 'node:fs';
 
 // GH-190: compare the fixed collector check directly with the JS implementation.
 test('GH-190 collector fixed fields match JS for mutations and depth',()=>{
@@ -13,10 +14,27 @@ test('GH-190 collector fixed fields match JS for mutations and depth',()=>{
     const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-fixed'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
     assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected);
   }
+  const shortCircuit={fixed:{source:{commit:'other'}},data:valid};
+  assert.equal(collectorMismatch(shortCircuit.fixed,shortCircuit.data),'collector source does not match the fixed clean commit');
+  const outside=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-fixed'],{input:JSON.stringify(shortCircuit),encoding:'utf8',timeout:30000});
+  assert.equal(outside.status,1);assert.equal(outside.stderr.trim(),'invalid-input');
   for(const [depth,accepted] of [[255,true],[256,false]]) {
     let extra=null;for(let i=0;i<depth;i++)extra=[extra];
     const input={fixed,data:valid,extra},actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-fixed'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
     assert.equal(actual.status,accepted?0:1,actual.stderr);
     if(accepted)assert.equal(actual.stdout,JSON.stringify(collectorMismatch(fixed,valid))+'\n');else assert.equal(actual.stderr.trim(),'depth-limit');
+  }
+});
+
+test('GH-190 collector fixed fields compare archived process outputs',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  for(const block of [0,1]) {
+    const evidence=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${block}.jsonl.processes.json`));
+    for(const record of evidence.processRecords) {
+      const data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+      const expected=JSON.stringify(collectorMismatch(plan.fixed,data))+'\n';
+      const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-collector-fixed'],{input:JSON.stringify({fixed:plan.fixed,data}),encoding:'utf8',timeout:30000});
+      assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected);
+    }
   }
 });
