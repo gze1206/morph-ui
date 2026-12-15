@@ -135,14 +135,18 @@ let invoke executable (arguments: string list) (input: string) =
     start.StandardErrorEncoding <- UTF8Encoding(false)
     for arg in arguments do start.ArgumentList.Add arg
     use child = Process.Start start
-    let output = child.StandardOutput.ReadToEndAsync()
-    let error = child.StandardError.ReadToEndAsync()
+    use stdout = new MemoryStream()
+    use stderr = new MemoryStream()
+    let output = child.StandardOutput.BaseStream.CopyToAsync(stdout)
+    let error = child.StandardError.BaseStream.CopyToAsync(stderr)
     child.StandardInput.Write input
     child.StandardInput.Close()
     if not (child.WaitForExit 30000) then
         child.Kill(true)
         failwith "Comparison process timed out"
-    child.ExitCode, output.Result, error.Result
+    output.GetAwaiter().GetResult()
+    error.GetAwaiter().GetResult()
+    child.ExitCode, stdout.ToArray(), stderr.ToArray()
 
 let compareFixtures directory =
     let files = Directory.GetFiles(directory, "*.json") |> Array.sort

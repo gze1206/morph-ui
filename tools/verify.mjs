@@ -54,10 +54,13 @@ if (!hasSdk) {
   record('.NET SDK', 'FAIL', reason ? `${sdkRequired}\n    ${reason}` : sdkRequired);
 }
 
-for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backend.Standard.Tests']) {
+for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backend.Standard.Tests', 'MeasurementHost.Tests']) {
   if (hasSdk) run(project, 'dotnet', ['test', `tests/${project}`, '--disable-build-servers']);
   else record(project, 'SKIP', sdkRequired);
 }
+
+if (hasSdk) run('Measurement host equivalence', process.execPath, ['--test', 'tests/measurement-host-equivalence.test.mjs'], 180000);
+else record('Measurement host equivalence', 'SKIP', sdkRequired);
 
 run('Three.js loader', process.execPath, ['--test', 'runtimes/threejs/uil-loader.test.js', 'runtimes/threejs/binding-analysis.test.js', 'runtimes/threejs/background-sharing.test.js', 'runtimes/threejs/browser-validation.test.mjs', 'runtimes/threejs/gh51-collector.test.js', 'runtimes/threejs/gh51-asset-tracker.test.js', 'runtimes/threejs/gh51-asset-scope.test.js', 'runtimes/threejs/gh51-runner-support.test.mjs', 'runtimes/threejs/gh51-wrapper-compare.test.js', 'runtimes/threejs/gh51-hud-compare.test.js', 'runtimes/threejs/gh51-wrapper-logical.test.js']);
 run('Three.js RPG', process.execPath, ['--test', 'games/idle-rpg-three/inventory.test.mjs', 'games/idle-rpg-three/logic.test.mjs']);
