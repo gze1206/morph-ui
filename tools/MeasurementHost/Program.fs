@@ -1,10 +1,15 @@
 module MeasurementHost.Program
 
+// Native file metadata uses explicit platform ABI layouts.
+#nowarn "9"
+
 open System
 open System.Globalization
 open System.IO
 open System.Diagnostics
 open System.Reflection
+open System.Runtime.InteropServices
+open Microsoft.Win32.SafeHandles
 open System.Security.Cryptography
 open System.Text
 open System.Text.Json
@@ -237,9 +242,207 @@ let compareFixtures directory =
         printfn "%d fixtures passed" files.Length
         0
 
+[<Struct; StructLayout(LayoutKind.Explicit, Size = 256)>]
+type LinuxStatx =
+    [<FieldOffset(0)>] val mutable Mask: uint32
+    [<FieldOffset(28)>] val mutable Mode: uint16
+
+[<Struct; StructLayout(LayoutKind.Explicit, Size = 144)>]
+type DarwinStat =
+    [<FieldOffset(4)>] val mutable Mode: uint16
+
+[<DllImport("libc", EntryPoint = "open", SetLastError = true)>]
+extern int private openUnix(string path, int flags)
+[<DllImport("libc", EntryPoint = "statx", SetLastError = true)>]
+extern int private statx(int fd, string path, int flags, uint32 mask, LinuxStatx& info)
+[<DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)>]
+extern int private fstatMacX64(int fd, DarwinStat& info)
+[<DllImport("libc", EntryPoint = "fstat", SetLastError = true)>]
+extern int private fstatMacArm(int fd, DarwinStat& info)
+[<DllImport("kernel32.dll", EntryPoint = "GetFileType", SetLastError = true)>]
+extern uint32 private getWindowsFileType(SafeFileHandle handle)
+
+exception RawError of string
+let private failRaw code = raise (RawError code)
+
+let private isLink (path: string) =
+    not (isNull (FileInfo(path).LinkTarget))
+
+let private openRegularFile (path: string) =
+    if OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() then
+        if isLink path then failRaw "invalid-raw-file"
+        let flags = if OperatingSystem.IsLinux() then 0x800 ||| 0x80000 else 0x4 ||| 0x1000000
+        let fd = openUnix(path, flags)
+        if fd < 0 then failRaw "invalid-raw-file"
+        let handle = new SafeFileHandle(nativeint fd, true)
+        try
+            let regular =
+                if OperatingSystem.IsLinux() then
+                    let mutable info = LinuxStatx()
+                    statx(fd, "", 0x1000, 1u, &info) = 0 && info.Mask &&& 1u <> 0u && info.Mode &&& 0xf000us = 0x8000us
+                else
+                    let mutable info = DarwinStat()
+                    let result = if RuntimeInformation.ProcessArchitecture = Architecture.Arm64 then fstatMacArm(fd, &info) else fstatMacX64(fd, &info)
+                    result = 0 && info.Mode &&& 0xf000us = 0x8000us
+            if not regular || isLink path then failRaw "invalid-raw-file"
+            new FileStream(handle, FileAccess.Read, 65536, false)
+        with
+        | :? EntryPointNotFoundException | :? DllNotFoundException ->
+            handle.Dispose()
+            failRaw "unsupported-raw-platform"
+        | _ -> handle.Dispose(); reraise()
+    elif OperatingSystem.IsWindows() then
+        if path.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) || path.StartsWith(@"\\?\GLOBALROOT", StringComparison.OrdinalIgnoreCase) then failRaw "invalid-raw-file"
+        let info = FileInfo(path)
+        if not info.Exists || (info.Attributes &&& (FileAttributes.ReparsePoint ||| FileAttributes.Device)) <> enum 0 then failRaw "invalid-raw-file"
+        let stream =
+            try new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite ||| FileShare.Delete)
+            with :? IOException | :? UnauthorizedAccessException -> failRaw "raw-io-error"
+        if getWindowsFileType(stream.SafeFileHandle) <> 1u then
+            stream.Dispose()
+            failRaw "invalid-raw-file"
+        stream
+    else failRaw "unsupported-raw-platform"
+
+let private readBounded (path: string) limit =
+    use input = openRegularFile path
+    use buffer = new MemoryStream()
+    let chunk = Array.zeroCreate<byte> 65536
+    let mutable reading = true
+    while reading do
+        let n = input.Read(chunk, 0, min chunk.Length (limit + 1 - int buffer.Length))
+        if n = 0 then reading <- false
+        elif buffer.Length + int64 n > int64 limit then failRaw "raw-too-large"
+        else buffer.Write(chunk, 0, n)
+    buffer.ToArray()
+
+let rawLimit = 16 * 1024 * 1024
+
+let private validHash (value: string) =
+    not (isNull value) && value.Length = 64 && (value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+
+let private jsText (v: JsonElement) = decodeString (v.GetRawText())
+
+let private jsWhitespace c =
+    let n = int c
+    (n >= 9 && n <= 13) || n = 0x20 || n = 0xa0 || n = 0x1680 ||
+    (n >= 0x2000 && n <= 0x200a) || n = 0x2028 || n = 0x2029 ||
+    n = 0x202f || n = 0x205f || n = 0x3000 || n = 0xfeff
+
+let private nonempty (v: JsonElement) =
+    v.ValueKind = JsonValueKind.String && (jsText v |> Seq.exists (jsWhitespace >> not))
+
+let private field (item: JsonElement) (name: string) =
+    let mutable value = Unchecked.defaultof<JsonElement>
+    if item.ValueKind = JsonValueKind.Object && item.TryGetProperty(name, &value) then value
+    else invalidArg name "Missing field"
+
+let private safeInteger (v: JsonElement) =
+    if v.ValueKind <> JsonValueKind.Number then false
+    else
+        let n = v.GetDouble()
+        Double.IsFinite n && n >= 0. && n <= 9007199254740991. && Math.Floor(n) = n
+
+let private validateHeader (header: JsonElement) =
+    if header.ValueKind <> JsonValueKind.Object || header.EnumerateObject() |> Seq.exists (fun p -> p.Name <> "planId" && p.Name <> "runId") then invalidArg "header" "Invalid raw header"
+    let plan = field header "planId"
+    let run = field header "runId"
+    if plan.ValueKind <> JsonValueKind.String || not (validHash (plan.GetString())) || not (nonempty run) then invalidArg "header" "Invalid raw header"
+
+let private validateSample (sample: JsonElement) =
+    let allowed = Set.ofList ["engine"; "workload"; "stage"; "group"; "block"; "position"; "order"; "cache"; "metric"; "unit"; "status"; "value"; "reason"]
+    if sample.ValueKind <> JsonValueKind.Object || sample.EnumerateObject() |> Seq.exists (fun p -> not (allowed.Contains p.Name)) then invalidArg "sample" "Invalid sample fields"
+    for name in ["engine"; "workload"; "stage"; "group"; "metric"; "unit"] do
+        if not (nonempty (field sample name)) then invalidArg name "Invalid sample field"
+    let block, position, order = field sample "block", field sample "position", field sample "order"
+    if not (safeInteger block && safeInteger position) || order.ValueKind <> JsonValueKind.Array then invalidArg "order" "Invalid sample order"
+    let names = order.EnumerateArray() |> Seq.toArray
+    let positionNumber = position.GetDouble()
+    if names.Length < 2 || names.Length > 3 || positionNumber >= float names.Length || names |> Array.exists (nonempty >> not) then invalidArg "order" "Invalid sample order"
+    let names = names |> Array.map jsText
+    if (names |> Array.distinct |> Array.length) <> names.Length || names[int positionNumber] <> jsText (field sample "group") then invalidArg "order" "Invalid sample order"
+    let cache = field sample "cache"
+    if cache.ValueKind <> JsonValueKind.String || not (Set.contains (cache.GetString()) (set ["cold"; "warm"])) then invalidArg "cache" "Invalid sample cache"
+    let status = field sample "status"
+    if status.ValueKind <> JsonValueKind.String || not (Set.contains (status.GetString()) (set ["ok"; "failed"; "missing"; "excluded"; "not-applicable"])) then invalidArg "status" "Invalid sample status"
+    let value = field sample "value"
+    let finite = value.ValueKind = JsonValueKind.Number && Double.IsFinite(value.GetDouble())
+    let mutable reason = Unchecked.defaultof<JsonElement>
+    let hasReason = sample.TryGetProperty("reason", &reason)
+    if status.GetString() = "ok" then
+        if not finite || hasReason then invalidArg "sample" "Invalid sample value or reason"
+    elif not hasReason || not (nonempty reason) || not (value.ValueKind = JsonValueKind.Null || (status.GetString() = "excluded" && finite)) then invalidArg "sample" "Invalid sample value or reason"
+
+let encodeRaw (header: JsonElement) (samples: JsonElement array) =
+    try validateHeader header with :? ArgumentException -> failRaw "raw-invalid-header"
+    if samples.Length = 0 then failRaw "raw-invalid-sample"
+    let plan, run = field header "planId", field header "runId"
+    let lines = ResizeArray<string>()
+    lines.Add("{\"type\":\"header\",\"planId\":" + stringify plan + ",\"runId\":" + stringify run + "}")
+    for sample in samples do
+        try validateSample sample with :? ArgumentException | :? InvalidOperationException -> failRaw "raw-invalid-sample"
+        let body = stringify sample
+        lines.Add("{\"type\":\"sample\"," + body.Substring(1))
+    let bytes = Encoding.UTF8.GetBytes(String.concat "\n" lines + "\n")
+    if bytes.Length > rawLimit then failRaw "raw-too-large"
+    bytes
+
+let private withoutType (item: JsonElement) =
+    let all = item.EnumerateObject() |> Seq.filter (fun p -> p.Name <> "type") |> Seq.map (fun p -> quote p.Name + ":" + p.Value.GetRawText())
+    JsonDocument.Parse("{" + String.concat "," all + "}", JsonDocumentOptions(MaxDepth = 8192))
+
+let readRaw path (expected: JsonElement) =
+    let hash = field expected "sha256"
+    let plan = field expected "planId"
+    let run = field expected "runId"
+    if hash.ValueKind <> JsonValueKind.String || not (validHash (hash.GetString())) || plan.ValueKind <> JsonValueKind.String || not (validHash (plan.GetString())) || not (nonempty run) then invalidArg "expected" "Invalid expected raw evidence"
+    let bytes = readBounded path rawLimit
+    if Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() <> hash.GetString() then failRaw "raw-hash-mismatch"
+    let text =
+        try UTF8Encoding(false, true).GetString bytes
+        with :? DecoderFallbackException -> failRaw "raw-invalid-jsonl"
+    let text = if text.Length > 0 && text[0] = '\uFEFF' then text.Substring(1) else text
+    if not (text.EndsWith("\n", StringComparison.Ordinal)) then failRaw "raw-invalid-jsonl"
+    let lines = text.Substring(0, text.Length - 1).Split('\n')
+    if lines.Length < 2 then failRaw "raw-header-mismatch"
+    let docs =
+        try lines |> Array.map (fun line -> JsonDocument.Parse(line, JsonDocumentOptions(MaxDepth = 8192)))
+        with :? JsonException -> failRaw "raw-invalid-jsonl"
+    try
+        let head = docs[0].RootElement
+        if (field head "type").GetString() <> "header" || (field head "planId").GetString() <> plan.GetString() || jsText (field head "runId") <> jsText run then failRaw "raw-header-mismatch"
+        use header = withoutType head
+        let sampleDocs = docs[1..] |> Array.map (fun doc ->
+            if (field doc.RootElement "type").GetString() <> "sample" then failRaw "raw-invalid-sample"
+            withoutType doc.RootElement)
+        try
+            let samples = sampleDocs |> Array.map (fun doc -> doc.RootElement)
+            let canonical = encodeRaw header.RootElement samples
+            if canonical <> bytes then failRaw "raw-noncanonical"
+            "{\"header\":" + stringify header.RootElement + ",\"samples\":[" + (samples |> Array.map stringify |> String.concat ",") + "]}"
+        finally for doc in sampleDocs do doc.Dispose()
+    finally for doc in docs do doc.Dispose()
+
 let run args =
     match args with
     | [| "compare"; "--fixtures"; directory |] -> compareFixtures directory
+    | [| "jsonl-write"; path |] ->
+        use doc = readJsonInput()
+        let header = field doc.RootElement "header"
+        let samples = (field doc.RootElement "samples").EnumerateArray() |> Seq.toArray
+        let bytes = encodeRaw header samples
+        if isLink path then failRaw "raw-output-exists"
+        let output =
+            try new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+            with :? IOException when File.Exists(path) || Directory.Exists(path) || isLink path -> failRaw "raw-output-exists"
+        use output = output
+        output.Write(bytes, 0, bytes.Length)
+        0
+    | [| "jsonl-read"; path |] ->
+        use doc = readJsonInput()
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(readRaw path doc.RootElement)
+        0
     | [| "sha256" |] ->
         use input = Console.OpenStandardInput()
         let digest = SHA256.HashData input
@@ -286,6 +489,7 @@ let run args =
 let main args =
     try run args with
     | DepthLimit -> Console.Error.Write("depth-limit\n"); 1
+    | RawError code -> Console.Error.Write(code + "\n"); 1
     | :? JsonException -> Console.Error.Write("invalid-json\n"); 1
     | :? ArgumentException | :? InvalidOperationException | :? Collections.Generic.KeyNotFoundException | :? FormatException ->
         Console.Error.Write("invalid-input\n"); 1
