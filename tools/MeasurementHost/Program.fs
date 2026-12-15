@@ -244,8 +244,14 @@ let private validHash (value: string) =
 
 let private jsText (v: JsonElement) = decodeString (v.GetRawText())
 
+let private jsWhitespace c =
+    let n = int c
+    (n >= 9 && n <= 13) || n = 0x20 || n = 0xa0 || n = 0x1680 ||
+    (n >= 0x2000 && n <= 0x200a) || n = 0x2028 || n = 0x2029 ||
+    n = 0x202f || n = 0x205f || n = 0x3000 || n = 0xfeff
+
 let private nonempty (v: JsonElement) =
-    v.ValueKind = JsonValueKind.String && not (String.IsNullOrWhiteSpace(jsText v))
+    v.ValueKind = JsonValueKind.String && (jsText v |> Seq.exists (jsWhitespace >> not))
 
 let private field (item: JsonElement) (name: string) =
     let mutable value = Unchecked.defaultof<JsonElement>
