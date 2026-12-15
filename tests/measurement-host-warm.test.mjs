@@ -44,3 +44,30 @@ test('GH-164 AC-6 rejects non-string group and metric names', () => {
     assert.equal(actual.stderr.trim(),'invalid-input');
   }
 });
+
+// GH-164 AC-6: raw JSON fixtures preserve Unicode, numeric edges and reason values.
+test('GH-164 AC-6 compares warm status for raw JSON edge cases', () => {
+  const plan={groups:['한글\n😀'],warmup:1,rules:{...gh51WarmPilotRules,primary:'값',guards:[],warmupPolicy:1},summary:{attempts:1,comparisons:[]}};
+  const output={warmup:1,warmupTrace:[{'값':0}],metrics:{'값':0}};
+  const base=JSON.stringify({plan,blocks:[{block:0,problems:[null,42,{x:'문자'}],outputs:{'한글\n😀':output}}]});
+  for(const raw of [base,base.replaceAll('"값":0','"값":-0'),base.replace('"값":0','"값":1e-7'),base.replace('"값":0','"값":1e400'),base.replace('"metrics":{"값":0}','"metrics":{}')]) {
+    const expected=JSON.stringify(summarizeGh51WarmPilot(JSON.parse(raw)).blockStatus)+'\n';
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:raw,encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,actual.stderr);
+    assert.equal(actual.stdout,expected);
+  }
+});
+
+// GH-164 AC-6: invalid counts and block containers report an input error.
+test('GH-164 AC-6 rejects invalid warm plan counts and containers', () => {
+  const base={groups:['off'],warmup:2,rules:{...gh51WarmPilotRules,warmupPolicy:2},summary:{attempts:2,comparisons:[]}};
+  const block=[{block:0,problems:[]}];
+  const inputs=[...[0,1.5,'2',2147483648].map(warmup=>({plan:{...base,warmup},blocks:block})),
+    ...[0,1.5,'2'].map(attempts=>({plan:{...base,summary:{...base.summary,attempts}},blocks:block})),
+    ...[0,1.5,'2',3].map(warmupPolicy=>({plan:{...base,rules:{...base.rules,warmupPolicy}},blocks:block})),{plan:base,blocks:{}}];
+  for (const input of inputs) {
+    const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-block-status'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+    assert.equal(result.status,1);
+    assert.equal(result.stderr.trim(),'invalid-input');
+  }
+});

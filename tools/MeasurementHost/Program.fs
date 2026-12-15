@@ -487,8 +487,11 @@ let private warmBlockStatus (input: JsonElement) =
     let attempts = positiveInt attemptsValue
     let policy = property "warmupPolicy" rules
     if policy.ValueKind <> JsonValueKind.Undefined && positiveInt policy > warmup then invalidArg "policy" "Invalid warmup policy"
-    let groups = (field plan "groups").EnumerateArray() |> Seq.map jsText |> Seq.toArray
-    let judged = Array.append [| jsText (field rules "primary") |] ((field rules "guards").EnumerateArray() |> Seq.map (fun x -> jsText (field x "metric")) |> Seq.toArray)
+    let name (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.String then invalidArg "name" "Expected a string"
+        jsText value
+    let groups = (field plan "groups").EnumerateArray() |> Seq.map name |> Seq.toArray
+    let judged = Array.append [| name (field rules "primary") |] ((field rules "guards").EnumerateArray() |> Seq.map (fun x -> name (field x "metric")) |> Seq.toArray)
     if blocks.ValueKind <> JsonValueKind.Array || blocks.GetArrayLength() = 0 then invalidArg "blocks" "No blocks"
     let byIndex = System.Collections.Generic.Dictionary<int, JsonElement>()
     for block in blocks.EnumerateArray() do
@@ -520,12 +523,17 @@ let private warmBlockStatus (input: JsonElement) =
                             reasons.Add(quote (group + ": warm-up trace does not match the plan"))
                         else
                             let mutable bad = None
-                            for i in 0 .. warmup do
-                                for metric in judged do
-                                    if Option.isNone bad then
-                                        let row = if i < warmup then trace[i] else property "metrics" output
-                                        let value = property metric row
-                                        if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then bad <- Some (i, metric)
+                            let mutable i = 0
+                            let mutable finished = false
+                            while not finished && Option.isNone bad do
+                                let mutable j = 0
+                                while j < judged.Length && Option.isNone bad do
+                                    let metric = judged[j]
+                                    let row = if i < warmup then trace[i] else property "metrics" output
+                                    let value = property metric row
+                                    if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then bad <- Some (i, metric)
+                                    j <- j + 1
+                                if i = warmup then finished <- true else i <- i + 1
                             match bad with
                             | Some (i, metric) -> reasons.Add(quote (group + ": no valid " + metric + " at iteration " + string i))
                             | None -> ()
