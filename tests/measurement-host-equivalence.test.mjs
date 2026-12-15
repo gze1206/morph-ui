@@ -29,3 +29,17 @@ test('GH-164 AC-3 compares JSON.stringify bytes for fixed cases', () => {
     assert.equal(run.stdout, expected);
   }
 });
+
+// GH-164 AC-4: one fixture uses its file digest; multiple fixtures hash the serialized path map.
+test('GH-164 AC-4 matches single and multiple fixture hash rules', () => {
+  const a = createHash('sha256').update('alpha').digest('hex');
+  const b = createHash('sha256').update('beta').digest('hex');
+  for (const map of [{'fixtures/a': a}, {'fixtures/a': a, 'fixtures/b': b}]) {
+    const expected = Object.keys(map).length === 1 ? a : createHash('sha256').update(JSON.stringify(map)).digest('hex');
+    const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'fixture-hash'], {
+      input: JSON.stringify(map), encoding: 'utf8', timeout: 120000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), expected);
+  }
+});
