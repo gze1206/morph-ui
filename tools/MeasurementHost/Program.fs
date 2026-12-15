@@ -1108,8 +1108,45 @@ let private pilotReport (input: JsonElement) =
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
     stringify doc.RootElement + "\n"
 
+// GH-164 AC-2: verify the offline plan freeze and return its JSON value.
+let private offlinePlan (input: JsonElement) =
+    let asText name item =
+        let value = field item name
+        if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        jsText value
+    let freeze = field input "freeze"
+    let start = field input "start"
+    let bytes = Convert.FromBase64String(asText "planBase64" input)
+    let planId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
+    if asText "planId" freeze <> planId || asText "planId" start <> planId then invalidArg "planId" "Plan hash mismatch"
+    let commit = asText "commit" freeze
+    let matches (pattern: string) (value: string) = System.Text.RegularExpressions.Regex.IsMatch(value, pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+    if not (matches "\\A[0-9a-f]{40}\\z" commit) then invalidArg "commit" "Invalid commit"
+    let expectedPlan = "\\Ahttps://github\\.com/gze1206/morph-ui/blob/" + commit + "/docs/benchmarks/gh-51/[A-Za-z0-9._-]+\\.json\\z"
+    if not (matches expectedPlan (asText "planUrl" freeze)) then invalidArg "planUrl" "Invalid plan URL"
+    if not (matches "\\Ahttps://github\\.com/gze1206/morph-ui/pull/[1-9][0-9]*#issuecomment-[1-9][0-9]*\\z" (asText "recordUrl" freeze)) then invalidArg "recordUrl" "Invalid record URL"
+    let utc name item =
+        let value = asText name item
+        let mutable parsed = DateTime.MinValue
+        let formats = [| "yyyy-MM-dd'T'HH:mm:ss'Z'"; "yyyy-MM-dd'T'HH:mm:ss.fff'Z'" |]
+        let styles = DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal
+        if not (DateTime.TryParseExact(value, formats, CultureInfo.InvariantCulture, styles, &parsed)) then invalidArg name "Invalid UTC timestamp"
+        parsed
+    if utc "timestamp" freeze >= utc "timestamp" start then invalidArg "timestamp" "Freeze must precede start"
+    let content = Encoding.UTF8.GetString bytes
+    if content.Length > 0 && content[0] = '\uFEFF' then raise (JsonException("BOM"))
+    use doc = JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
+    checkDepth doc.RootElement
+    stringify doc.RootElement + "\n"
+
 let run args =
     match args with
+    | [| "offline-plan" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(offlinePlan doc.RootElement)
+        0
     | [| "pilot-report" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
