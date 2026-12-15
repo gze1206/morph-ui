@@ -185,13 +185,13 @@ let main args =
         0
     | [| "stringify" |] ->
         use input = Console.OpenStandardInput()
-        use doc = JsonDocument.Parse input
+        use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(stringify doc.RootElement)
         0
     | [| "fixture-hash" |] ->
         use input = Console.OpenStandardInput()
-        use doc = JsonDocument.Parse input
+        use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
         let names = objectNames (doc.RootElement.GetRawText())
         let values = doc.RootElement.EnumerateObject() |> Seq.map (fun p -> p.Value) |> Seq.toArray
         let entries = Array.zip names values
@@ -205,7 +205,7 @@ let main args =
         0
     | [| "percentiles" |] ->
         use input = Console.OpenStandardInput()
-        use doc = JsonDocument.Parse input
+        use doc = JsonDocument.Parse(input, JsonDocumentOptions(MaxDepth = 8192))
         let values = doc.RootElement.EnumerateArray() |> Seq.map (fun v -> v.GetDouble()) |> Seq.sort |> Seq.toArray
         let at p =
             if values.Length = 0 then "null"
