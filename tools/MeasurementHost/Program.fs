@@ -134,6 +134,37 @@ let rec private stringifyAt depth (v: JsonElement) =
 
 let stringify value = stringifyAt 0 value
 
+// Internal rendering only: public-path and source verification are separate.
+let prettyJson value =
+    let source = stringify value
+    let output = StringBuilder()
+    let mutable depth = 0
+    let mutable inString = false
+    let mutable escaped = false
+    let indent () = output.Append('\n').Append(String(' ', depth * 2)) |> ignore
+    for i in 0 .. source.Length - 1 do
+        let c = source[i]
+        if inString then
+            output.Append(c) |> ignore
+            if escaped then escaped <- false
+            elif c = '\\' then escaped <- true
+            elif c = '"' then inString <- false
+        else
+            match c with
+            | '"' -> output.Append(c) |> ignore; inString <- true
+            | '{' | '[' ->
+                output.Append(c) |> ignore
+                depth <- depth + 1
+                if i + 1 < source.Length && source[i + 1] <> '}' && source[i + 1] <> ']' then indent ()
+            | '}' | ']' ->
+                depth <- depth - 1
+                if i > 0 && source[i - 1] <> '{' && source[i - 1] <> '[' then indent ()
+                output.Append(c) |> ignore
+            | ',' -> output.Append(c) |> ignore; indent ()
+            | ':' -> output.Append(": ") |> ignore
+            | _ -> output.Append(c) |> ignore
+    output.ToString()
+
 let readJsonInput () =
     use input = Console.OpenStandardInput()
     use buffer = new MemoryStream()
@@ -1141,6 +1172,12 @@ let private offlinePlan (input: JsonElement) =
 
 let run args =
     match args with
+    | [| "warm-format" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(prettyJson doc.RootElement + "\n")
+        0
     | [| "offline-plan" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
