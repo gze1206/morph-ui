@@ -471,8 +471,83 @@ let private blockProblems (evidence: JsonElement) =
     if (property "authenticated" (prop "registration")).ValueKind <> JsonValueKind.True then problems.Add("registration not authenticated")
     "[" + (problems |> Seq.map quote |> String.concat ",") + "]\n"
 
+// GH-164 AC-6: classify each planned warm-pilot block in the original order.
+let private warmBlockStatus (input: JsonElement) =
+    let plan = field input "plan"
+    let blocks = field input "blocks"
+    let rules = field plan "rules"
+    let warmupValue = field plan "warmup"
+    let attemptsValue = property "attempts" (field plan "summary")
+    let positiveInt (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.Number then invalidArg "plan" "Invalid count"
+        let n = value.GetDouble()
+        if not (Double.IsFinite n) || n < 1. || n > float Int32.MaxValue || Math.Truncate n <> n then invalidArg "plan" "Invalid count"
+        int n
+    let warmup = positiveInt warmupValue
+    let attempts = positiveInt attemptsValue
+    let policy = property "warmupPolicy" rules
+    if policy.ValueKind <> JsonValueKind.Undefined && positiveInt policy > warmup then invalidArg "policy" "Invalid warmup policy"
+    let name (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.String then invalidArg "name" "Expected a string"
+        jsText value
+    let groups = (field plan "groups").EnumerateArray() |> Seq.map name |> Seq.toArray
+    let judged = Array.append [| name (field rules "primary") |] ((field rules "guards").EnumerateArray() |> Seq.map (fun x -> name (field x "metric")) |> Seq.toArray)
+    if blocks.ValueKind <> JsonValueKind.Array || blocks.GetArrayLength() = 0 then invalidArg "blocks" "No blocks"
+    let byIndex = System.Collections.Generic.Dictionary<int, JsonElement>()
+    for block in blocks.EnumerateArray() do
+        let blockValue = field block "block"
+        if blockValue.ValueKind <> JsonValueKind.Number then invalidArg "block" "Invalid block index"
+        let rawIndex = blockValue.GetDouble()
+        if not (Double.IsFinite rawIndex) || rawIndex < 0. || rawIndex >= float attempts || Math.Truncate rawIndex <> rawIndex then invalidArg "block" "Invalid block index"
+        let index = int rawIndex
+        if byIndex.ContainsKey index then invalidArg "block" "Invalid block index"
+        if (field block "problems").ValueKind <> JsonValueKind.Array then invalidArg "problems" "Invalid problems"
+        byIndex.Add(index, block)
+    let statuses = ResizeArray<string>()
+    for index in 0 .. attempts - 1 do
+        let reasons = ResizeArray<string>()
+        match byIndex.TryGetValue index with
+        | false, _ -> reasons.Add(quote "no block record")
+        | true, block ->
+            for problem in (field block "problems").EnumerateArray() do reasons.Add(stringify problem)
+            for group in groups do
+                let output = property group (property "outputs" block)
+                if not (truthy output) then reasons.Add(quote (group + ": no output"))
+                else
+                    let count = property "warmup" output
+                    if count.ValueKind <> JsonValueKind.Number || count.GetDouble() <> float warmup then
+                        reasons.Add(quote (group + ": warm-up count " + jsString count + " does not match the plan"))
+                    else
+                        let trace = property "warmupTrace" output
+                        if trace.ValueKind <> JsonValueKind.Array || trace.GetArrayLength() <> warmup then
+                            reasons.Add(quote (group + ": warm-up trace does not match the plan"))
+                        else
+                            let mutable bad = None
+                            let mutable i = 0
+                            let mutable finished = false
+                            while not finished && Option.isNone bad do
+                                let mutable j = 0
+                                while j < judged.Length && Option.isNone bad do
+                                    let metric = judged[j]
+                                    let row = if i < warmup then trace[i] else property "metrics" output
+                                    let value = property metric row
+                                    if value.ValueKind <> JsonValueKind.Number || not (Double.IsFinite(value.GetDouble())) || value.GetDouble() < 0. then bad <- Some (i, metric)
+                                    j <- j + 1
+                                if i = warmup then finished <- true else i <- i + 1
+                            match bad with
+                            | Some (i, metric) -> reasons.Add(quote (group + ": no valid " + metric + " at iteration " + string i))
+                            | None -> ()
+        statuses.Add("{\"block\":" + string index + ",\"usable\":" + (if reasons.Count = 0 then "true" else "false") + ",\"reasons\":[" + String.concat "," reasons + "]}")
+    "[" + String.concat "," statuses + "]\n"
+
 let run args =
     match args with
+    | [| "warm-block-status" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(warmBlockStatus doc.RootElement)
+        0
     | [| "block-problems" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

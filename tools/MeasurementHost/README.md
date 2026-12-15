@@ -21,3 +21,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 읽기 오류는 `invalid-raw-file`(일반 파일이 아님), `raw-too-large`, `raw-hash-mismatch`, `raw-invalid-jsonl`, `raw-header-mismatch`, `raw-invalid-sample`, `raw-invalid-header`, `raw-noncanonical`로 구분한다. 이미 존재하는 출력은 `raw-output-exists`로 보고한다. Unix는 최종 경로의 링크 여부를 열기 전후에 검사하고 비차단으로 열린 파일의 종류를 확인한다. 검사와 열기 사이에 경로가 교체되는 경합은 남는다. Windows는 경로 속성과 열린 핸들의 종류를 확인한다. 어느 플랫폼에서도 읽기는 16 MiB를 넘지 않도록 제한한다. 열린 파일의 종류를 확인할 수 없는 플랫폼은 `unsupported-raw-platform`으로 거부한다. macOS의 파일 확인은 아직 실기 검증하지 않았다.
 
 `block-problems`는 블록 증거의 제외 사유 배열을 출력한다. 입력 JSON의 최대 깊이는 루트부터 256이며 넘으면 `depth-limit`으로 거부한다. 이보다 깊은 입력은 JS와 동등하다고 주장하지 않는다.
+
+`warm-block-status`는 계획된 블록마다 사용 가능 여부와 제외 사유를 출력한다. 전체 웜 통계와 보고서는 계산하지 않는다. 입력 JSON의 깊이가 루트부터 256을 넘으면 `depth-limit`으로 거부한다. 블록 수, 워밍업 수와 정책은 32비트 양의 정수만 지원하며 초과하면 `invalid-input`으로 거부한다. 그룹과 지표 이름이 문자열이 아니어도 `invalid-input`으로 거부한다. JS가 프로토타입 체인이나 배열·문자열의 색인과 속성을 조회하는 입력은 동등성 범위 밖이다. 오류 문구의 JS 동등성은 주장하지 않는다.
