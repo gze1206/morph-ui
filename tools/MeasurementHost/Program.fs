@@ -134,6 +134,30 @@ let rec private stringifyAt depth (v: JsonElement) =
 
 let stringify value = stringifyAt 0 value
 
+// GH-164 AC-2: the registered warm CLI rules are compared without coercion.
+let private warmRules (value: JsonElement) =
+    let expected = """{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.10,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}"""
+    use doc = JsonDocument.Parse(expected)
+    let rec equal (a: JsonElement) (b: JsonElement) =
+        if a.ValueKind <> b.ValueKind then false
+        else
+            match a.ValueKind with
+            | JsonValueKind.Object ->
+                let names = objectNames (a.GetRawText()) |> Array.distinct
+                let expectedNames = objectNames (b.GetRawText()) |> Array.distinct
+                names.Length = expectedNames.Length &&
+                    (names |> Array.forall (fun name ->
+                        let mutable v = Unchecked.defaultof<JsonElement>
+                        b.TryGetProperty(name, &v) && equal (a.GetProperty(name)) v))
+            | JsonValueKind.Array ->
+                let aa = a.EnumerateArray() |> Seq.toArray
+                let bb = b.EnumerateArray() |> Seq.toArray
+                aa.Length = bb.Length && Array.forall2 equal aa bb
+            | JsonValueKind.Number -> BitConverter.DoubleToInt64Bits(a.GetDouble()) = BitConverter.DoubleToInt64Bits(b.GetDouble())
+            | JsonValueKind.String -> decodeString (a.GetRawText()) = decodeString (b.GetRawText())
+            | _ -> true
+    if not (equal value doc.RootElement) then invalidArg "rules" "Rules differ"
+
 // Internal rendering only: public-path and source verification are separate.
 let prettyJson value =
     let source = stringify value
@@ -1172,6 +1196,12 @@ let private offlinePlan (input: JsonElement) =
 
 let run args =
     match args with
+    | [| "warm-rules" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        warmRules doc.RootElement
+        Console.Write("true\n")
+        0
     | [| "warm-format" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
