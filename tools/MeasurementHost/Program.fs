@@ -484,6 +484,29 @@ let private property (name: string) (value: JsonElement) =
     if value.ValueKind = JsonValueKind.Object && value.TryGetProperty(name, &item) then item
     else Unchecked.defaultof<JsonElement>
 
+// GH-190: the collector's source and browser check; not a full attempt validator.
+let private collectorFixed (input: JsonElement) =
+    let fixedPlan, data = field input "fixed", field input "data"
+    if fixedPlan.ValueKind <> JsonValueKind.Object || data.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected objects"
+    let source = field fixedPlan "source"
+    let environment = field fixedPlan "environment"
+    let browser = field environment "browser"
+    if source.ValueKind <> JsonValueKind.Object || browser.ValueKind <> JsonValueKind.Object then invalidArg "fixed" "Expected objects"
+    let strictEqual (a: JsonElement) (b: JsonElement) =
+        if a.ValueKind <> b.ValueKind then false
+        else
+            match a.ValueKind with
+            | JsonValueKind.String -> jsText a = jsText b
+            | JsonValueKind.Number -> a.GetDouble() = b.GetDouble()
+            | JsonValueKind.True | JsonValueKind.False | JsonValueKind.Null | JsonValueKind.Undefined -> true
+            | _ -> false
+    let clean = property "sourceClean" data
+    if not (strictEqual (property "sourceCommit" data) (property "commit" source)) || clean.ValueKind <> JsonValueKind.True then
+        quote "collector source does not match the fixed clean commit"
+    elif not (strictEqual (property "browser" data) (property "value" browser)) then
+        quote "collector browser does not match the fixed environment"
+    else "null"
+
 let private truthy (value: JsonElement) =
     match value.ValueKind with
     | JsonValueKind.Undefined | JsonValueKind.Null | JsonValueKind.False -> false
@@ -1252,6 +1275,12 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
 
 let run args =
     match args with
+    | [| "formal-collector-fixed" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(collectorFixed doc.RootElement + "\n")
+        0
     | [| "evidence-pair"; rawPath; evidencePath |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
