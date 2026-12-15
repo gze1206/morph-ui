@@ -2,6 +2,9 @@ module MeasurementHost.Program
 
 open System
 open System.Globalization
+open System.IO
+open System.Diagnostics
+open System.Reflection
 open System.Security.Cryptography
 open System.Text
 open System.Text.Json
@@ -121,13 +124,57 @@ let rec stringify (v: JsonElement) =
         Array.append indexed others |> Array.map (fun (name, value) -> quote name + ":" + stringify value) |> String.concat "," |> fun s -> "{" + s + "}"
     | _ -> invalidArg "v" "Unsupported JSON value"
 
+let invoke executable (arguments: string list) (input: string) =
+    let start = ProcessStartInfo(executable)
+    start.UseShellExecute <- false
+    start.RedirectStandardInput <- true
+    start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
+    start.StandardInputEncoding <- UTF8Encoding(false)
+    start.StandardOutputEncoding <- UTF8Encoding(false)
+    start.StandardErrorEncoding <- UTF8Encoding(false)
+    for arg in arguments do start.ArgumentList.Add arg
+    use child = Process.Start start
+    let output = child.StandardOutput.ReadToEndAsync()
+    let error = child.StandardError.ReadToEndAsync()
+    child.StandardInput.Write input
+    child.StandardInput.Close()
+    if not (child.WaitForExit 30000) then
+        child.Kill(true)
+        failwith "Comparison process timed out"
+    child.ExitCode, output.Result, error.Result
+
+let compareFixtures directory =
+    let files = Directory.GetFiles(directory, "*.json") |> Array.sort
+    if files.Length = 0 then failwith "No comparison fixtures"
+    let executable = Environment.ProcessPath
+    let selfArgs =
+        if Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase) then
+            [Assembly.GetExecutingAssembly().Location]
+        else []
+    let mutable failures = 0
+    for file in files do
+        use fixture = JsonDocument.Parse(File.ReadAllBytes file)
+        let operation = fixture.RootElement.GetProperty("operation").GetString()
+        let input = fixture.RootElement.GetProperty("input").GetString()
+        let reference = invoke "node" ["tools/measurement-host-reference.mjs"; operation] input
+        let candidate = invoke executable (selfArgs @ [operation]) input
+        if reference <> candidate then
+            failures <- failures + 1
+            eprintfn "%s: reference %A, candidate %A" file reference candidate
+    if failures > 0 then 1
+    else
+        printfn "%d fixtures passed" files.Length
+        0
+
 [<EntryPoint>]
 let main args =
     match args with
+    | [| "compare"; "--fixtures"; directory |] -> compareFixtures directory
     | [| "sha256" |] ->
         use input = Console.OpenStandardInput()
         let digest = SHA256.HashData input
-        Console.WriteLine(Convert.ToHexString(digest).ToLowerInvariant())
+        Console.Write(Convert.ToHexString(digest).ToLowerInvariant() + "\n")
         0
     | [| "stringify" |] ->
         use input = Console.OpenStandardInput()
@@ -156,3 +203,4 @@ let main args =
     | _ ->
         eprintfn "Usage: MeasurementHost sha256|stringify|fixture-hash|percentiles"
         1
+

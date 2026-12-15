@@ -76,3 +76,20 @@ test('GH-164 AC-2 comparison command checks JS and F# fixed fixtures', () => {
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /3.*passed/i);
 });
+
+// GH-164 AC-2: differences in exit code or error output must make comparison fail.
+test('GH-164 AC-2 comparison reports errors that differ', async () => {
+  const {mkdtemp, writeFile, rm} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'morph-compare-'));
+  try {
+    await writeFile(join(dir, 'invalid.json'), JSON.stringify({operation: 'unknown', input: ''}));
+    const run = spawnSync('dotnet', ['run', '--project', 'tools/MeasurementHost', '--', 'compare', '--fixtures', dir], {
+      encoding: 'utf8', timeout: 120000,
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /invalid\.json.*reference.*candidate/s);
+  } finally { await rm(dir, {recursive: true, force: true}); }
+});
+
