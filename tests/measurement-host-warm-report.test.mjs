@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {summarizeGh51WarmPilot,gh51WarmPilotRules} from '../tools/gh51-warm-pilot.mjs';
+
+// GH-164 AC-6: complete warm reports retain the JS schema and output bytes.
+test('GH-164 AC-6 compares complete warm reports with JS', () => {
+  for(const scenario of ['all','mixed','none','gated']) {
+    const rules={...gh51WarmPilotRules,warmupPolicy:1,guards:[{metric:'prepare-ms',statistic:'p95'}],tailIterations:2};
+    if(scenario==='gated') delete rules.warmupPolicy;
+    const plan={groups:['off','on'],warmup:3,rules,summary:{attempts:4,comparisons:[{baseline:'off',candidate:'on'}]}};
+    const blocks=[2,0,1].map(block=>{
+      const output=offset=>{const metric=i=>({'frame-ms':10+offset+i/10,'prepare-ms':3+offset,'read-ms':0.2,'parse-ms':0.3});return {warmup:3,warmupTrace:[0,1,2].map(metric),metrics:metric(3)}};
+      return {block,problems:scenario==='none'||(scenario==='mixed'&&block===1)?['failed']:[],outputs:{off:output(block),on:output(block+1)}};
+    });
+    const expected=JSON.stringify(summarizeGh51WarmPilot({plan,blocks}))+'\n';
+    const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-report'],{input:JSON.stringify({plan,blocks}),encoding:'utf8',timeout:30000});
+    assert.equal(actual.status,0,actual.stderr);
+    assert.equal(actual.stdout,expected,scenario);
+  }
+});
