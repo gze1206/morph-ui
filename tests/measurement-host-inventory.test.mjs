@@ -31,3 +31,20 @@ test('GH-164 AC-1 flow ledger covers dynamic dispatch and every candidate', () =
   for (const row of rows) { const columns = row.split('|'); assert.equal(columns.length,7,row.slice(0,100)); for (const value of columns.slice(1,-1)) assert.ok(value.trim()); }
   for (const marker of ['gh51-browser-runner.mjs','gh51-pilot-process.mjs','gh51-job-process.mjs','playwrightPath','commands[group]','GODOT_BIN']) assert.ok(text.includes(marker),marker);
 });
+
+// GH-164 AC-1: the flow ledger must include every tracked static import consumer.
+test('GH-164 AC-1 flow ledger includes tracked static import consumers', async () => {
+  const {posix} = await import('node:path');
+  const files=execFileSync('git',['ls-files','tools','tests','runtimes'],{encoding:'utf8'}).trim().split(/\r?\n/).filter(p=>/\.(?:js|mjs|cjs)$/.test(p));
+  const text=readFileSync('docs/gh-164-measurement-flow.md','utf8');
+  const rows=new Map(text.split(/\r?\n/).filter(line=>line.startsWith('| `')).map(line=>{const c=line.split('|');return [c[1].trim().slice(1,-1),c[4]];}));
+  for (const importer of files) {
+    const source=readFileSync(importer,'utf8');
+    for (const match of source.matchAll(/\b(?:import|export)\s+(?:[^;'"`]*?\s+from\s*)?['"]([^'"]+)['"]/g)) {
+      if (!match[1].startsWith('.')) continue;
+      const target=posix.normalize(posix.join(posix.dirname(importer),match[1]));
+      if (rows.has(target)) assert.ok(rows.get(target).includes(importer),`${target} missing consumer ${importer}`);
+    }
+  }
+  assert.ok(rows.get('tools/gh51-summary.mjs').includes('tools/gh51-warm-pilot.mjs'),'warm pilot raw consumer');
+});
