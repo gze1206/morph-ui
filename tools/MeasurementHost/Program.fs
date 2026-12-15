@@ -1001,8 +1001,121 @@ let private formalReport (input: JsonElement) =
     use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
     stringify doc.RootElement + "\n"
 
+// GH-164 AC-6: assemble the pilot summary from preverified raw files and evidence.
+let private pilotReport (input: JsonElement) =
+    let header = field input "header"
+    let plan = field input "plan"
+    let files = field input "files"
+    let blocks = field input "blocks"
+    let text name item = let v = field item name in if v.ValueKind <> JsonValueKind.String then invalidArg name "Expected string" else jsText v
+    let planId = text "planId" header
+    let runId = text "runId" header
+    if not (validHash planId) || not (nonempty (field header "runId")) then invalidArg "header" "Invalid header"
+    if files.ValueKind <> JsonValueKind.Array || blocks.ValueKind <> JsonValueKind.Array || files.GetArrayLength() = 0 || files.GetArrayLength() <> blocks.GetArrayLength() then invalidArg "files" "Invalid files"
+    let fileArray = files.EnumerateArray() |> Seq.toArray
+    let blockArray = blocks.EnumerateArray() |> Seq.toArray
+    let summary = field plan "summary"
+    let attempts = field summary "attempts"
+    if not (safeInteger attempts) || attempts.GetDouble() < 1. || attempts.GetDouble() > 100000. then invalidArg "attempts" "Invalid attempts"
+    let comparisons = field summary "comparisons"
+    let metrics = field plan "metrics"
+    if comparisons.ValueKind <> JsonValueKind.Array || comparisons.GetArrayLength() = 0 || metrics.ValueKind <> JsonValueKind.Array || metrics.GetArrayLength() = 0 then invalidArg "plan" "Invalid summary plan"
+    let kind = text "kind" plan
+    let target = field plan "target"
+    let cache = text "cache" plan
+    let allSamples = ResizeArray<string>()
+    let blockResults = ResizeArray<int * int * string>()
+    let fileResults = ResizeArray<string>()
+    let seenFiles = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    let pathKey (path: string) =
+        let resolved = Path.GetFullPath(path)
+        if OperatingSystem.IsWindows() then resolved.ToLowerInvariant() else resolved
+    use rawHeader = JsonDocument.Parse("{\"planId\":" + quote planId + ",\"runId\":" + quote runId + "}")
+    let usedIndices = System.Collections.Generic.HashSet<int>()
+    for index in 0 .. fileArray.Length - 1 do
+        let file = fileArray[index]
+        let path = text "path" file
+        let hash = text "sha256" file
+        let processes = field file "processes"
+        let processPath = text "path" processes
+        let processHash = text "sha256" processes
+        if not (validHash hash && validHash processHash) || not (seenFiles.Add(pathKey path)) || not (seenFiles.Add(pathKey processPath)) || not (seenFiles.Add(hash)) then invalidArg "files" "Invalid or duplicate files"
+        let block = blockArray[index]
+        let evidence = field block "evidence"
+        let rawSamples = field block "samples"
+        let blockIndex = field evidence "blockIndex"
+        if not (safeInteger blockIndex) || blockIndex.GetDouble() > float Int32.MaxValue then invalidArg "block" "Invalid block"
+        let blockNumber = int (blockIndex.GetDouble())
+        if not (usedIndices.Add blockNumber) then invalidArg "block" "Duplicate block"
+        if text "planId" (field evidence "freeze") <> planId || text "planId" (field evidence "start") <> planId || text "runId" evidence <> runId then invalidArg "evidence" "Evidence mismatch"
+        if rawSamples.ValueKind <> JsonValueKind.Array || rawSamples.GetArrayLength() = 0 then invalidArg "samples" "Invalid raw samples"
+        use reasonsDoc = JsonDocument.Parse(blockProblems evidence, JsonDocumentOptions(MaxDepth = 256))
+        let reasons = reasonsDoc.RootElement.EnumerateArray() |> Seq.map jsText |> Seq.toArray
+        let reasonText = "block evidence: " + String.concat "; " reasons
+        for sample in rawSamples.EnumerateArray() do
+            validateSample sample
+            let sampleBlock = field sample "block"
+            if not (safeInteger sampleBlock) || sampleBlock.GetDouble() <> float blockNumber then invalidArg "sample" "Block mismatch"
+            if reasons.Length = 0 then allSamples.Add(stringify sample)
+            else
+                let value = property "value" sample
+                let numeric = value.ValueKind = JsonValueKind.Number && Double.IsFinite(value.GetDouble())
+                let sampleFields = sample.EnumerateObject() |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
+                let json = "{" + sampleFields + ",\"status\":\"excluded\",\"reason\":" + quote reasonText + ",\"value\":" + (if numeric then stringify value else "null") + "}"
+                use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
+                allSamples.Add(stringify doc.RootElement)
+        let canonical = encodeRaw rawHeader.RootElement (rawSamples.EnumerateArray() |> Seq.toArray)
+        let actualHash = Convert.ToHexString(SHA256.HashData canonical).ToLowerInvariant()
+        if actualHash <> hash then invalidArg "files" "Raw sample hash mismatch"
+        let blockText = "{\"block\":" + string blockNumber + ",\"path\":" + quote path + ",\"usable\":" + (if reasons.Length = 0 then "true" else "false") + ",\"reasons\":" + stringify reasonsDoc.RootElement + "}"
+        blockResults.Add(blockNumber,index,blockText)
+        fileResults.Add("{\"path\":" + quote path + ",\"sha256\":" + quote hash + ",\"processes\":{\"path\":" + quote processPath + ",\"sha256\":" + quote processHash + "}}")
+    let summaries = ResizeArray<string>()
+    let metricRows = metrics.EnumerateArray() |> Seq.toArray
+    let comparisonRows = comparisons.EnumerateArray() |> Seq.toArray
+    for metric in metricRows do
+        let metricName, unit, direction = text "name" metric, text "unit" metric, text "direction" metric
+        if direction <> "lower-is-better" && direction <> "higher-is-better" then invalidArg "direction" "Invalid direction"
+        let selected = ResizeArray<string>()
+        let descriptive = ResizeArray<string>()
+        for sampleText in allSamples do
+            use sampleDoc = JsonDocument.Parse(sampleText, JsonDocumentOptions(MaxDepth = 8192))
+            let sample = sampleDoc.RootElement
+            let name = property "metric" sample
+            if name.ValueKind = JsonValueKind.String && jsText name = metricName then
+                selected.Add(sampleText)
+                let sampleStatus = property "status" sample
+                let reason = property "reason" sample
+                let value = property "value" sample
+                if sampleStatus.ValueKind = JsonValueKind.String && jsText sampleStatus = "excluded" && reason.ValueKind = JsonValueKind.String && jsText reason = "pilot sample; not a registered formal measurement" && value.ValueKind = JsonValueKind.Number && Double.IsFinite(value.GetDouble()) then
+                    let fields = sample.EnumerateObject() |> Seq.filter (fun p -> p.Name <> "reason") |> Seq.map (fun p -> quote p.Name + ":" + stringify p.Value) |> String.concat ","
+                    use doc = JsonDocument.Parse("{" + fields + ",\"status\":\"ok\"}", JsonDocumentOptions(MaxDepth = 8192))
+                    descriptive.Add(stringify doc.RootElement)
+                else descriptive.Add(sampleText)
+        for comparison in comparisonRows do
+            if (property "direction" comparison).ValueKind <> JsonValueKind.Undefined then invalidArg "comparison" "Direction belongs to metric"
+            let baseline, candidate = text "baseline" comparison, text "candidate" comparison
+            let scope = "{\"engine\":" + stringify (field target "engine") + ",\"workload\":" + stringify (field target "workload") + ",\"stage\":" + stringify (field target "stage") + ",\"cache\":" + quote cache + ",\"metric\":" + quote metricName + ",\"unit\":" + quote unit + "}"
+            let getSummary (rows: ResizeArray<string>) =
+                let args = "{\"header\":" + stringify header + ",\"config\":{\"groups\":" + stringify (field plan "groups") + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"direction\":" + quote direction + ",\"attempts\":" + stringify attempts + ",\"scope\":" + scope + "},\"samples\":[" + String.concat "," rows + "]}"
+                use doc = JsonDocument.Parse(args, JsonDocumentOptions(MaxDepth = 8192))
+                (pairedSummary doc.RootElement).TrimEnd()
+            let formal = getSummary selected
+            let pilot = if kind <> "pilot" then "null" else let result = getSummary descriptive in "{\"forJudgment\":false,\"reason\":\"pilot samples are excluded; descriptive statistics for planning only\"," + result.Substring(1)
+            summaries.Add("{\"metric\":" + quote metricName + ",\"unit\":" + quote unit + ",\"direction\":" + quote direction + ",\"baseline\":" + quote baseline + ",\"candidate\":" + quote candidate + ",\"formal\":" + formal + ",\"pilotDescriptive\":" + pilot + "}")
+    let sortedBlocks = blockResults |> Seq.sortBy (fun (block,index,_) -> block,index) |> Seq.map (fun (_,_,json) -> json) |> String.concat ","
+    let json = "{\"planId\":" + quote planId + ",\"runId\":" + quote runId + ",\"kind\":" + quote kind + ",\"files\":[" + String.concat "," fileResults + "],\"blocks\":[" + sortedBlocks + "],\"summaries\":[" + String.concat "," summaries + "]}"
+    use doc = JsonDocument.Parse(json, JsonDocumentOptions(MaxDepth = 8192))
+    stringify doc.RootElement + "\n"
+
 let run args =
     match args with
+    | [| "pilot-report" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(pilotReport doc.RootElement)
+        0
     | [| "formal-report" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
