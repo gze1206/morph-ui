@@ -128,3 +128,36 @@ test('GH-164 AC-4 duplicate path uses original path count', () => {
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), expected);
 });
+
+// GH-164 AC-3: BOM rejection, UTF-8 replacement and deep input have controlled behavior.
+test('GH-164 AC-3 normalizes BOM and malformed UTF-8 and rejects excessive depth safely', () => {
+  const run = input => spawnSync('dotnet', ['run','--project','tools/MeasurementHost','--','stringify'], {input, encoding: 'utf8', timeout: 120000});
+  const bom = run(Buffer.from([0xef,0xbb,0xbf,0x7b,0x7d]));
+  assert.equal(bom.status, 1);
+  assert.equal(bom.stderr.trim(), 'invalid-json');
+  const malformed = run(Buffer.from([0x22,0xff,0x22]));
+  assert.equal(malformed.status, 0, malformed.stderr);
+  assert.equal(malformed.stdout, '"�"');
+  const deep = run('['.repeat(2000) + ']'.repeat(2000));
+  assert.equal(deep.status, 1);
+  assert.equal(deep.stderr.trim(), 'depth-limit');
+});
+
+// GH-164 AC-2: equivalent failures compare equal; different output identifies its field and byte offset.
+test('GH-164 AC-2 compares matching failures and reports the first differing byte', async () => {
+  const {mkdtemp, writeFile, rm} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'morph-errors-'));
+  const compare = () => spawnSync('dotnet', ['run','--project','tools/MeasurementHost','--','compare','--fixtures',dir], {encoding:'utf8',timeout:120000});
+  try {
+    await writeFile(join(dir,'invalid.json'), JSON.stringify({operation:'stringify',input:'{'}));
+    let run = compare();
+    assert.equal(run.status, 0, run.stderr);
+    await writeFile(join(dir,'deep.json'), JSON.stringify({operation:'stringify',input:'['.repeat(2000)+']'.repeat(2000)}));
+    run = compare();
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /deep\.json.*(exit|stdout|stderr)/s);
+    assert.match(run.stderr, /byte (offset|0|[0-9]+)/i);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
