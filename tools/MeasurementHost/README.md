@@ -75,3 +75,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `formal-frame-mismatch`는 세 그룹의 이미 검증·디코딩된 수집기 객체 또는 디코딩 실패를 뜻하는 `null`을 `outputs` 배열로 받는다. 세 객체가 모두 존재할 때 프레임 해시가 동일한 64자리 소문자 SHA-256이 아니면 `true`, 하나라도 `null`이면 비교를 수행하지 않고 `false`를 출력한다. 배열 길이나 항목 형식이 다르면 `invalid-input`, 입력 JSON의 컨테이너 깊이가 256을 넘으면 `depth-limit`으로 거부한다. 출력 디코딩, 수집기 유효성·래퍼 비교와 정식 보고서에서의 재검증은 수행하지 않는다.
 
 `formal-collector-decode`는 수집기 프로세스의 `stdoutBase64`를 디코딩해 JSON 객체의 그룹·엔진·workload·stage와 지표 객체를 확인한다. 표준 패딩 base64 문자열만 지원하며 JS가 수용하는 숫자 배열·URL-safe·패딩 없는 입력 등은 `invalid-input`으로 거부한다. 입력과 출력 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·유효성·래퍼 비교와 전체 시도 검증을 수행하지 않으므로 JS 사전 검증이 필요하다.
+
+`wrapper-provenance`는 `records` 배열의 세 그룹 출처와 해시를 비교한다. 그룹은 pass-off, pass-on, manual-optimized가 정확히 한 번씩이어야 하며 잘못된 구조는 `invalid-input`으로 거부한다. 이 명령은 래퍼 전체 비교나 formal-report 검증을 수행하지 않는다. 표준 입력은 8 MiB와 컨테이너 깊이 256으로 제한된다.

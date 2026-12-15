@@ -18,7 +18,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `runtimes/threejs/gh51-browser-runner.mjs` | Node 호스트와 브라우저 | 군 측정 JSON 및 출처 해시 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs` (명령 인자) | 유지: 호스트와 페이지 계측 혼합 파일; AC-11 artifactPaths |
 | `runtimes/threejs/gh51-collector.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-collector.test.js`; `runtimes/threejs/gh51-threejs.js` | 유지: 브라우저 계측 코드 |
 | `runtimes/threejs/gh51-collector.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
-| `runtimes/threejs/gh51-group-checks.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-compare.js`; `runtimes/threejs/gh51-wrapper-compare.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-group-checks.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-compare.js`; `runtimes/threejs/gh51-wrapper-compare.js`; `tests/gh-190-wrapper-provenance.test.mjs` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
 | `runtimes/threejs/gh51-hud-compare.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-compare.test.js`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
 | `runtimes/threejs/gh51-hud-compare.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
 | `runtimes/threejs/gh51-hud-group.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
