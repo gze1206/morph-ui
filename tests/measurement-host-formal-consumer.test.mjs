@@ -47,6 +47,22 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n');
     const first=await readFile(join(runDir,'cold-0.jsonl')),second=await readFile(join(runDir,'cold-1.jsonl'));
+    for(const mode of ['interrupted','withheld']) {
+      const rawPath=join(runDir,'cold-0.jsonl'),evPath=`${rawPath}.processes.json`,savedEvidence=await readFile(evPath);
+      const originalRecord=JSON.parse(savedEvidence),record={...originalRecord,blockValid:false,processRecords:[],[mode]:true};
+      const originalRaw=await readGh51RawSamples(rawPath,{...header,sha256:hash(first)});
+      const rows=originalRaw.samples.map(row=>({...row,status:mode==='interrupted'?'missing':'failed',value:null,reason:mode})).reverse();
+      await rm(rawPath);await writeGh51RawSamples(rawPath,originalRaw.header,rows);await writeFile(evPath,JSON.stringify(record)+'\n');
+      const jsReport=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef});
+      const modified=structuredClone(input);modified.seriesData[0].validity[0]=false;
+      modified.seriesData[0].evidence[0]={processRecords:[],[mode]:true};
+      modified.seriesData[0].samples=[...rows,...modified.seriesData[0].samples.slice(rows.length)];
+      modified.context={start:jsReport.start,end:jsReport.end,problems:jsReport.problems,files:jsReport.files};
+      const result=runFormal(modified);
+      assert.equal(result.status,0,`${mode}: ${result.stderr}`);
+      assert.equal(result.stdout,JSON.stringify(jsReport)+'\n',mode);
+      await writeFile(rawPath,first);await writeFile(evPath,savedEvidence);
+    }
     for(const mode of ['reverse','duplicate']) {
       const path=join(runDir,'cold-0.jsonl');
       const lines=first.toString('utf8').trimEnd().split('\n'),rows=lines.slice(1);
