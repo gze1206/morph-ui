@@ -27,3 +27,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `warm-comparison`은 단일 비교의 주 지표와 가드 통계를 출력한다. 표준 입력 JSON은 문자열 `baseline`, `candidate`와 `rules`, `primary`, `guards`를 담는다. `rules`에는 문자열 `primary`, 양의 유한 수 `validTarget`, 음수가 아닌 유한 수 `floorMs`, `gainShare`, `guardShare`와 `guards` 배열이 필요하다. 각 규칙 가드는 문자열 `metric`과 `p50` 또는 `p95`인 `statistic`을 담는다. 입력 `primary`와 각 `guards` 항목은 `baseline`과 `candidate` 숫자 배열을 담는다. 모든 배열은 길이가 같고 비어 있지 않으며 값이 유한하고 음수가 아니어야 한다. 입력 가드와 규칙 가드는 개수와 순서가 일치해야 한다.
 
 입력 깊이가 루트부터 256을 넘으면 `depth-limit`, 지원하지 않는 입력은 `invalid-input`으로 거부한다. 오류 문구의 JS 동등성은 주장하지 않는다. 계산 결과가 넘쳐 비유한 수가 되면 JS JSON 출력처럼 `null`을 쓴다. 블록 수집, 워밍업 정착 판정, 부대 비용과 전체 보고서 조립은 수행하지 않는다.
+
+`warm-settle`은 계획과 블록에서 워밍업 반복의 백분위수, 꼬리 안정성과 정착 후보를 계산한다. 블록 수와 워밍업 수는 각각 1–4096, JSON 깊이는 256 이하이며 초과 입력은 동등성 범위 밖이다. `warm-block-status`의 입력 제한도 따른다. 전체 보고서와 부대 비용은 계산하지 않는다.

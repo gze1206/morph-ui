@@ -23,3 +23,19 @@ test('GH-164 AC-6 compares warm-up settling with JS', () => {
     assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
   }
 });
+
+// GH-164 AC-6: unusable blocks have no settling result; oversized plans are rejected.
+test('GH-164 AC-6 handles no usable blocks and bounded plans', () => {
+  const rules={...gh51WarmPilotRules,warmupPolicy:1,guards:[]};
+  const plan={groups:['off'],warmup:1,rules,summary:{attempts:1,comparisons:[]}};
+  const blocks=[{block:0,problems:['failed'],outputs:{}}];
+  const summary=summarizeGh51WarmPilot({plan,blocks});
+  const expected={iterations:summary.iterations,settle:summary.settle,warmup:summary.candidates.warmup};
+  const run=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-settle'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+  const actual=run({plan,blocks});
+  assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+  const tooLarge=run({plan:{...plan,warmup:4097},blocks});
+  assert.equal(tooLarge.status,1);
+  assert.equal(tooLarge.stderr.trim(),'invalid-input');
+});
