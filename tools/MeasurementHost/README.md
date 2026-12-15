@@ -66,6 +66,8 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 
 `formal-environment-state`는 `fixed`, `fixedAfter`, `isolationAfter`와 사전에 계산한 불리언 `cleanupUnconfirmed`로 정식 시도의 격리·고정 파일 제외 사유와 중단 사유를 출력한다. 누락된 선택 필드는 JS처럼 처리하며 중단 사유는 프로세스 정리 미확인, 고정 파일 변경 순으로 우선한다. `cleanupUnconfirmed`가 불리언이 아니면 `invalid-input`, 컨테이너 깊이가 256을 넘으면 `depth-limit`으로 거부한다. 이 명령은 파일을 직접 확인하거나 전체 시도·래퍼 비교를 수행하지 않으며 `formal-report`에 연결되지 않았다.
 
+`formal-attempt-validity`는 `plan`, `series`, `attempt`, `processRecords`, `isolation`과 선택적인 `isolationAfter`, `fixedAfter`로 세 그룹의 프로세스 상태, 수집기 사유, 프레임과 환경을 결합해 `blockValid`, `invalidReasons`, `stop`을 출력한다. 정식 그룹 `pass-off`, `pass-on`, `manual-optimized`와 객체인 `plan.fixed`가 필요하고, 예상 순서와 다른 기록은 `invalid-input`이다. JS가 허용하는 `plan.fixed` 누락이나 null도 명시적으로 거부한다. JS가 허용하는 배열·URL-safe·패딩 없는 base64나 잘못된 출력 등 이 호스트의 수집기 디코딩 범위 밖 입력은 불일치를 조용히 집계하지 않고 `invalid-input` 또는 `depth-limit`으로 거부한다. 이 명령은 표본·collector·readiness·래퍼 그룹 비교와 `formal-report` 연결을 수행하지 않으며 JS 사전 검증을 대체하지 않는다.
+
 `formal-frame-mismatch`는 세 그룹의 이미 검증·디코딩된 수집기 객체 또는 디코딩 실패를 뜻하는 `null`을 `outputs` 배열로 받는다. 세 객체가 모두 존재할 때 프레임 해시가 동일한 64자리 소문자 SHA-256이 아니면 `true`, 하나라도 `null`이면 비교를 수행하지 않고 `false`를 출력한다. 배열 길이나 항목 형식이 다르면 `invalid-input`, 입력 JSON의 컨테이너 깊이가 256을 넘으면 `depth-limit`으로 거부한다. 출력 디코딩, 수집기 유효성·래퍼 비교와 정식 보고서에서의 재검증은 수행하지 않는다.
 
 `formal-collector-decode`는 수집기 프로세스의 `stdoutBase64`를 디코딩해 JSON 객체의 그룹·엔진·workload·stage와 지표 객체를 확인한다. 표준 패딩 base64 문자열만 지원하며 JS가 수용하는 숫자 배열·URL-safe·패딩 없는 입력 등은 `invalid-input`으로 거부한다. 입력과 출력 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·유효성·래퍼 비교와 전체 시도 검증을 수행하지 않으므로 JS 사전 검증이 필요하다.
