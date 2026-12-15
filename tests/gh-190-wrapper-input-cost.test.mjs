@@ -28,6 +28,25 @@ test('GH-190 archived classifications and wrapper comparisons use matching input
   }
 });
 
+test('GH-190 archived process states control comparison and cleanup stop priority',()=>{
+  const plan=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-2026-12-14.json'));
+  for(let attempt=0;attempt<6;attempt++)for(let index=0;index<3;index++)for(const variant of ['not-run','exit-failed','cleanup','invalid-output'])for(const changed of [false,true]){
+    const ev=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`));
+    const records=ev.processRecords.map(x=>JSON.parse(Buffer.from(x.stdoutBase64,'base64').toString('utf8'))),processRecords=structuredClone(ev.processRecords),process=processRecords[index],label=`${attempt}/${index}/${variant}/changed=${changed}`;
+    process.stdoutBase64=Buffer.from('{invalid').toString('base64');
+    if(variant==='not-run'){process.status='not-run';process.treeCleanup='unverified';process.errorCode='stopped';}
+    if(variant==='exit-failed'){process.status='exit-failed';process.treeCleanup='unverified';}
+    if(variant==='cleanup')process.treeCleanup='unverified';
+    const fixedAfter=changed?{...ev.fixedAfter,source:'dirty'}:ev.fixedAfter;
+    const classified=classifyGh51FormalAttempt(plan,plan.series[0],attempt,{...ev,processRecords,fixedAfter}),group=process.group;
+    assert.equal(classified.blockValid,false,label);assert.equal(classified.readiness.status,'not-compared',label);assert.deepEqual(classified.readiness.unverified,[],label);
+    const reason=classified.invalidReasons.find(x=>x.startsWith(`${group}: `));
+    const expectedReason={ 'not-run':`${group}: not run (stopped)`, 'exit-failed':`${group}: process exit-failed, cleanup not confirmed`, cleanup:`${group}: process cleanup not confirmed`, 'invalid-output':`${group}: invalid collector output` }[variant];
+    assert.equal(reason,expectedReason,label);assert.equal(classified.stop,variant==='invalid-output'?(changed?'fixed source, inputs or external files changed':null):'process cleanup not confirmed',label);
+    const compared=compareWrapperGroups(records),actual=run({records});assert.equal(compared.checks.inputCost,inputCostCheck(records),label);assert.deepEqual(compared.inputCosts,inputCostSummary(records),label);assert.equal(actual.status,0,`${label}: ${actual.stderr}`);assert.equal(actual.stdout,expected(records),label);
+  }
+});
+
 test('GH-190 input cost size, depth, escaped duplicate and numeric boundaries',()=>{
   const records=fixture();records[0]['\ud800']=1;records[1]['\udc00']=2;
   const raw=JSON.stringify({records}).replace('"read-ms":1','"read-ms":1,"read-\\u006ds":1e400'),parsed=JSON.parse(raw);
