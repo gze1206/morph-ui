@@ -63,6 +63,29 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n',run);
     if(run==='formal-20261212a' && !changed) {
+      // GH-164 AC-6: accepted JS collector outputs outside this host's range must fail explicitly.
+      const original=JSON.parse(await readFile(`${dir}/cold-0.jsonl.processes.json`,'utf8'));
+      const rejectionResults=[];
+      for(const mode of ['deep-stdout','byte-array','unpadded-url']) {
+        const altered=structuredClone(input);
+        const record=altered.seriesData[0].evidence[0].processRecords.find(item=>item.group==='pass-on');
+        const output=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));
+        if(mode==='deep-stdout') { let extra=null; for(let i=0;i<257;i++) extra=[extra]; output.extra=extra; }
+        let bytes=Buffer.from(JSON.stringify(output));
+        if(mode==='unpadded-url') {
+          for(let i=0;i<20 && (!/[-_]/.test(bytes.toString('base64url')) || bytes.length%3===0);i++) { output.extra='ÿ'.repeat(i+1); bytes=Buffer.from(JSON.stringify(output)); }
+          assert.match(bytes.toString('base64url'),/[-_]/);
+          assert.notEqual(bytes.length%3,0);
+        }
+        record.stdoutBase64=mode==='byte-array'?[...bytes]:mode==='unpadded-url'?bytes.toString('base64url'):bytes.toString('base64');
+        const evidence=structuredClone(original);
+        evidence.processRecords.find(item=>item.group==='pass-on').stdoutBase64=record.stdoutBase64;
+        const judged=classifyGh51FormalAttempt(plan,plan.series[0],0,{processRecords:evidence.processRecords,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter});
+        assert.equal(judged.blockValid,true,`${mode} is accepted by JS`);
+        const rejected=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:JSON.stringify(altered),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
+        rejectionResults.push([mode,rejected.status,rejected.stderr.trim()]);
+      }
+      assert.deepEqual(rejectionResults,['deep-stdout','byte-array','unpadded-url'].map(mode=>[mode,1,'invalid-input']));
       for(const [count,accepted] of [[255,true],[256,false]]) {
         let extra=null; for(let i=0;i<count;i++) extra=[extra];
         const edge=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-report'],{input:JSON.stringify({...input,extra}),encoding:'utf8',timeout:60000,maxBuffer:32*1024*1024});
