@@ -66,7 +66,7 @@ test('public series checks committed approval before registration or observation
   git('add','-A');git('commit','-qm','source');const sourceCommit=git('rev-parse','HEAD');
   const bindir=join(root,'.git','host');mkdirSync(bindir);for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(bindir,file));
   const host=join(bindir,'MeasurementHost.dll'),browserDll=join(bindir,'MeasurementBrowser.dll');writeFileSync(browserDll,'fixture browser assembly');
-  const p=structuredClone(plan);p.source.commit=sourceCommit;const planBytes=Buffer.from(JSON.stringify(p)),planPath=join(data,'plan.json');writeFileSync(planPath,planBytes);
+  const p=structuredClone(plan);p.source.commit=sourceCommit;p.browser.platform=`${process.platform}-${process.arch}`;const planBytes=Buffer.from(JSON.stringify(p)),planPath=join(data,'plan.json');writeFileSync(planPath,planBytes);
   const digest=x=>createHash('sha256').update(x).digest('hex');
   const planId=digest(planBytes),platform=`${process.platform}-${process.arch}`;
   const entry={planId,sourceCommit,platforms:{[platform]:{measurementHost:digest(readFileSync(host)),measurementBrowser:digest(readFileSync(browserDll))}}};
