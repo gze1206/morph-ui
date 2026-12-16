@@ -14,15 +14,15 @@ test('GH-174 checks duplicate keys against earlier files, not the same manifest 
   const root=mkdtempSync(join(tmpdir(),'gh174-duplicate-'));
   try{
     const planBytes=Buffer.from('{"groups":[]}'),planId=sha(planBytes),runId='r';
-    const path=join(root,'shared.json'),second=join(root,'second.json');
+    const path=join(root,'shared.json'),second=join(root,'second.json'),different=join(root,'different.json');
     const evidence=Buffer.from(JSON.stringify({blockIndex:0,runId,freeze:{planId},start:{planId},pilot:true,processRecords:[]}));
-    writeFileSync(path,evidence);writeFileSync(second,evidence);
+    writeFileSync(path,evidence);writeFileSync(second,evidence);writeFileSync(different,'different');
     const hash=sha(evidence),entry={path,sha256:hash,processes:{path,sha256:hash}};
     const cases=[
       ['same path in one item',[entry],true],
       ['equivalent paths in one item',[{...entry,processes:{...entry.processes,path:`${root}/./shared.json`}}],true],
       ['same item repeated',[entry,entry],false],
-      ['earlier evidence path reused as raw',[entry,{...entry,path:second}],false],
+      ['earlier path reused as evidence',[entry,{path:different,sha256:sha(Buffer.from('different')),processes:{path,sha256:hash}}],false],
       ['earlier raw hash reused by distinct files',[entry,{path:second,sha256:hash,processes:{path:second,sha256:hash}}],false]
     ];
     for(const [label,files,accepted] of cases){

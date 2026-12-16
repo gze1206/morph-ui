@@ -1710,7 +1710,9 @@ let private warmFiles (input: JsonElement) =
         let processes = field file "processes"
         let evidencePath = text "path" processes
         let evidenceHash = text "sha256" processes
-        if not (seen.Add(pathKey path)) || not (seen.Add(pathKey evidencePath)) || not (seen.Add(rawHash)) then invalidArg "files" "Duplicate files"
+        let keys = [| pathKey path; pathKey evidencePath; rawHash |]
+        if keys |> Array.exists seen.Contains then invalidArg "files" "Duplicate files"
+        for key in keys do seen.Add(key) |> ignore
         let rawBytes = readBounded (osPath path) rawLimit
         if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
         let evidenceBytes = readBounded (osPath evidencePath) rawLimit
