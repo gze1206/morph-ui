@@ -707,6 +707,45 @@ let private wrapperObservations (input: JsonElement) =
     let boolean x = if x then "true" else "false"
     "{\"frame\":" + boolean frameCheck + ",\"events\":" + boolean eventsCheck + ",\"hidden\":" + boolean hiddenCheck + ",\"replay\":" + boolean replayCheck + ",\"intervals\":" + boolean intervalsCheck + ",\"logical\":" + boolean logicalCheck + "}\n"
 
+// GH-190: focus and asset applicability checks independently of the wrapper verdict.
+let private wrapperApplicability (input: JsonElement) =
+    let values = field input "records"
+    if values.ValueKind <> JsonValueKind.Array || values.GetArrayLength() <> 3 then invalidArg "records" "Expected three groups"
+    let records = values.EnumerateArray() |> Seq.toArray
+    if records |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.Object) then invalidArg "records" "Expected objects"
+    let group item = let v = property "group" item in if v.ValueKind = JsonValueKind.String then jsText v else ""
+    let groups = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    if groups |> Array.exists (fun name -> (records |> Array.filter (fun x -> group x = name) |> Array.length) <> 1) then invalidArg "groups" "Expected three distinct groups"
+    let unverifiedHas (name: string) item =
+        let value = property "unverified" item
+        match value.ValueKind with
+        | JsonValueKind.Null | JsonValueKind.Undefined -> false
+        | JsonValueKind.String -> (jsText value).Contains(name, StringComparison.Ordinal)
+        | JsonValueKind.Array -> value.EnumerateArray() |> Seq.exists (fun x -> x.ValueKind = JsonValueKind.String && jsText x = name)
+        | _ -> invalidArg "unverified" "Expected an array or string"
+    let checkedOrUnverified name recorded check =
+        let count = records |> Array.filter recorded |> Array.length
+        if count = records.Length then if check() then "true" else "false"
+        elif count = 0 && (records |> Array.forall (unverifiedHas name)) then "null"
+        else "false"
+    let notApplicable key item = property key (property "notApplicable" item)
+    let focus = checkedOrUnverified "focus" (fun item -> (notApplicable "focus" item).ValueKind = JsonValueKind.String) (fun () -> true)
+    let hostPresent item = (property "hostFocus" item).ValueKind <> JsonValueKind.Undefined
+    let hostCount = records |> Array.filter hostPresent |> Array.length
+    let host =
+        if hostCount = 0 then "null"
+        elif hostCount <> records.Length then "false"
+        elif records |> Array.forall (fun item ->
+            let probe = property "hostFocus" item
+            let forward, backward = property "forward" probe, property "backward" probe
+            (property "canvasAttached" probe).ValueKind = JsonValueKind.True && forward.ValueKind = JsonValueKind.String && jsText forward = "gh51-after" && backward.ValueKind = JsonValueKind.String && jsText backward = "gh51-before") then "true"
+        else "false"
+    let hasAssets item = (property "assets" item).ValueKind <> JsonValueKind.Undefined || (notApplicable "asset-fallback" item).ValueKind = JsonValueKind.String
+    let assets = checkedOrUnverified "asset-fallback" hasAssets (fun () -> records |> Array.forall (fun item ->
+        let references = property "references" (property "assets" item)
+        references.ValueKind = JsonValueKind.Array && references.GetArrayLength() = 0 && (notApplicable "asset-fallback" item).ValueKind = JsonValueKind.String))
+    "{\"focus\":" + focus + ",\"hostFocus\":" + host + ",\"assets\":" + assets + "}\n"
+
 // GH-190: process state and cleanup classification before collector decoding.
 // GH-190: null denotes a collector that did not produce valid decoded data.
 let private formalFrameMismatch (input: JsonElement) =
@@ -1894,6 +1933,12 @@ let run args =
         use doc = readJsonInput()
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(readRaw path doc.RootElement)
+        0
+    | [| "wrapper-applicability" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(wrapperApplicability doc.RootElement)
         0
     | [| "wrapper-observations" |] ->
         use doc = readJsonInput()
