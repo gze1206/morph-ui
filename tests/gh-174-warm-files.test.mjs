@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {readGh51WarmPilotBlocks} from '../tools/gh51-warm-pilot.mjs';
+
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const host=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-files'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+
+test('GH-174 warm files match the actual JS reader across evidence and process states',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'gh174-files-'));
+  try{
+    const planBytes=Buffer.from(JSON.stringify({groups:['off','on','manual','\ud800','\udc00']})),planId=sha(planBytes),runId='test-run';
+    const build=(block,change)=>{
+      const raw=join(root,`b${block}.jsonl`),ep=raw+'.processes.json',rawBytes=Buffer.from(`raw ${block}\n`);
+      const evidence={blockIndex:block,runId,freeze:{planId},start:{planId},pilot:true,processesComplete:true,isolationAfter:'unchanged',fixed:{applied:true,after:{source:'clean',inputs:'unchanged',external:'unchanged'}},registration:{authenticated:true},processRecords:[{group:'off',status:'ok',stdoutBase64:Buffer.from('{"metrics":{"frame":1}}').toString('base64')},{group:'on',status:'ok',stdoutBase64:Buffer.from('{"v":2}').toString('base64')}]};
+      change?.(evidence);const bytes=Buffer.from(JSON.stringify(evidence));writeFileSync(raw,rawBytes);writeFileSync(ep,bytes);
+      return {path:raw,sha256:sha(rawBytes),processes:{path:ep,sha256:sha(bytes)}};
+    };
+    const compare=async(files,label)=>{
+      let expected,failed=false;try{expected=await readGh51WarmPilotBlocks({planBytes,runId,files});}catch{failed=true;}
+      const actual=host({planBase64:planBytes.toString('base64'),runId,files});
+      if(failed)assert.notEqual(actual.status,0,label);else{assert.equal(actual.status,0,`${label}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',label);}
+    };
+    const first=build(0),second=build(1);for(const files of [[first,second],[second,first],[first],[first,first],[]])await compare(files,JSON.stringify(files));
+    for(const [name,change] of [
+      ['not pilot',e=>delete e.pilot],['not complete',e=>e.processesComplete=false],['dirty source',e=>e.fixed.after.source='dirty'],['unauthenticated',e=>e.registration.authenticated=false],
+      ['not run',e=>e.processRecords[0].status='not-run'],['invalid json',e=>e.processRecords[0].stdoutBase64=Buffer.from('{').toString('base64')],
+      ['missing output',e=>delete e.processRecords[0].stdoutBase64],['unmatched group',e=>e.processRecords[0].group='unknown'],
+      ['surrogate group',e=>e.processRecords[0].group='\ud800'],['numeric json',e=>e.processRecords[0].stdoutBase64=Buffer.from('42').toString('base64')],
+      ['repeated group',e=>e.processRecords.push({...e.processRecords[0],stdoutBase64:Buffer.from('{"other":1}').toString('base64')})],
+      ['wrong run',e=>e.runId='wrong'],['wrong block',e=>e.blockIndex=0.5],['absent freeze',e=>delete e.freeze]
+    ])await compare([build(3,change)],name);
+    const ok=build(4);for(const file of [{...ok,sha256:'f'.repeat(64)},{...ok,processes:{...ok.processes,sha256:'f'.repeat(64)}},{...ok,processes:{}},{...ok,path:join(root,'missing')}])await compare([file],'bad file');
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+test('GH-174 archived warm files and their order match the JS reader',async()=>{
+  for(const [runId,planName] of [['pilot-20261212w','pilot-2026-12-12-warm'],['pilot-20261212w60','pilot-2026-12-12-warm60']]){
+    const planBytes=readFileSync(`docs/benchmarks/gh-51/${planName}.json`);
+    const files=[0,1].map(block=>{const path=`docs/benchmarks/gh-51/${runId}/block-${block}.jsonl`,processPath=path+'.processes.json';return {path,sha256:sha(readFileSync(path)),processes:{path:processPath,sha256:sha(readFileSync(processPath))}};});
+    for(const order of [files,[...files].reverse()]){
+      const expected=await readGh51WarmPilotBlocks({planBytes,runId,files:order});
+      const actual=host({planBase64:planBytes.toString('base64'),runId,files:order});
+      assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');
+    }
+  }
+});
