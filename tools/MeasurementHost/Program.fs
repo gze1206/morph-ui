@@ -328,8 +328,9 @@ let private warmSource root (input: JsonElement) =
                 if key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then start.Environment.Remove key |> ignore
             for arg in args do start.ArgumentList.Add arg
             use child = Process.Start start
-            // execFileSync limits each output stream to 1 MiB. Read both streams
-            // concurrently, and stop the child as soon as either exceeds the limit.
+            // execFileSync limits the combined output to 1 MiB. Read both streams
+            // concurrently and stop the child as soon as their total exceeds it.
+            let mutable totalBytes = 0L
             let collect (source: Stream) = task {
                 use buffer = new MemoryStream()
                 let chunk = Array.zeroCreate<byte> 8192
@@ -338,7 +339,7 @@ let private warmSource root (input: JsonElement) =
                 while reading do
                     let! count = source.ReadAsync(chunk.AsMemory())
                     if count = 0 then reading <- false
-                    elif buffer.Length + int64 count > 1048576L then
+                    elif System.Threading.Interlocked.Add(&totalBytes, int64 count) > 1048576L then
                         exceeded <- true
                         try child.Kill(true) with :? InvalidOperationException -> ()
                         reading <- false

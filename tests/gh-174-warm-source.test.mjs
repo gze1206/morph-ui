@@ -99,7 +99,7 @@ test('GH-174 counts simultaneous Git stdout and stderr together at the 1 MiB bou
     const script=join(shim,'preload.cjs');writeFileSync(script,`const cp=require('node:child_process');const args=process.argv.slice(1);args[0]=require('node:path').basename(args[0]);process.argv[1]=process.env.WARM_SHIM_ENTRY;const run=cp.spawnSync(process.env.WARM_SHIM_REAL,args,{encoding:'buffer'});let out=run.stdout,err=run.stderr;if(args[0]==='rev-parse'){out=Buffer.alloc(Number(process.env.WARM_SHIM_OUT),32);run.stdout.copy(out);err=Buffer.alloc(Number(process.env.WARM_SHIM_ERR),120);}let done=0;const finish=()=>{if(++done===2)process.exit(run.status??1);};process.stdout.write(out,finish);process.stderr.write(err,finish);`);
     process.env.WARM_SHIM_ENTRY=join(shim,'empty.cjs');writeFileSync(process.env.WARM_SHIM_ENTRY,'');
     process.env.PATH=shim+(process.platform==='win32'?';':':')+previous.PATH;process.env.NODE_OPTIONS=`--require=${JSON.stringify(script)}`;process.env.WARM_SHIM_REAL=realGit;
-    for(const [out,err,accepted] of [[524288,524287,true],[524288,524288,true],[524289,524289,false]]){
+    for(const [out,err,accepted] of [[524288,524287,true],[524288,524288,true],[524288,524289,false],[524289,524288,false],[524289,524289,false]]){
       process.env.WARM_SHIM_OUT=String(out);process.env.WARM_SHIM_ERR=String(err);
       let expected,failed=false,reason;try{expected=verifyGh51WarmPilotSummarizer(root,commit);}catch(error){failed=true;reason=error.message.slice(0,200);}
       assert.equal(failed,!accepted,`JS ${out}+${err}: ${reason}`);
