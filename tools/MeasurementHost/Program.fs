@@ -1890,8 +1890,8 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
         | JsonValueKind.Array -> for value in v.EnumerateArray() do noAbsolutePaths value
         | JsonValueKind.String ->
             let value = v.GetString()
-            let decoded = try Uri.UnescapeDataString(value) with _ -> fail (); ""
-            if System.Text.RegularExpressions.Regex.IsMatch(decoded, @"[A-Za-z]:[\\/]|\\\\|(?<![A-Za-z0-9/])/") then fail ()
+            if System.Text.RegularExpressions.Regex.IsMatch(value, @"%[0-9A-Fa-f]{2}") then fail ()
+            if System.Text.RegularExpressions.Regex.IsMatch(value, @"[A-Za-z]:[\\/]|\\\\|(?<![A-Za-z0-9/])/") then fail ()
         | _ -> ()
     noAbsolutePaths plan.RootElement
     let planId = asText "planId" freeze
@@ -1920,7 +1920,7 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     if ids.Count <> 1 || ids[0].Value <> planId || links.Count <> 1 || links[0].Value <> planUrl then fail ()
     let created = asText "created_at" comment
     if created <> asText "timestamp" freeze || asText "updated_at" comment <> created then fail ()
-    "{\"planId\":" + quote planId + ",\"raw\":{\"comment\":" + stringifyTree comment + ",\"contents\":" + stringifyTree contents + "}}\n"
+    "{\"planId\":" + quote planId + ",\"planUrl\":" + quote planUrl + ",\"recordUrl\":" + quote recordUrl + ",\"commit\":" + quote commit + ",\"createdAt\":" + quote created + ",\"authorAssociation\":" + quote (asText "author_association" comment) + "}\n"
 
 type private RegistrationFixtureStream(bytes: byte array) =
     inherit Stream()
@@ -2858,7 +2858,7 @@ let run args =
                 for response in documents do response.Dispose()
         with
         | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
-    | [| "pilot-registration-fixture" |] ->
+    | [| ("pilot-registration-fixture" | "pilot-registration-evidence-fixture") as operation |] ->
         try
             use doc = readPilotJson()
             checkDepth doc.RootElement
@@ -2866,8 +2866,8 @@ let run args =
             if responses.ValueKind <> JsonValueKind.Object then invalidArg "responses" "Expected object"
             let names = objectEntries responses |> Array.map fst
             if names.Length <> (Array.distinct names).Length then invalidArg "responses" "Duplicate lookup"
-            pilotRegistration (fun path -> field responses path) doc.RootElement |> ignore
-            Console.Write("true\n")
+            let evidence = pilotRegistration (fun path -> field responses path) doc.RootElement
+            Console.Write(if operation = "pilot-registration-evidence-fixture" then evidence else "true\n")
             0
         with
         | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
