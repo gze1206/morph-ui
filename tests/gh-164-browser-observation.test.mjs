@@ -4,6 +4,9 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {chromium} from '../public-playground/node_modules/playwright-core/index.mjs';
 const dll=resolve('tools/MeasurementBrowser/bin/Debug/net11.0/MeasurementBrowser.dll');
 const browser=process.env.GH164_BROWSER;
@@ -17,8 +20,10 @@ test('F# browser observation matches real JS Playwright on the same Chromium',as
  assert.deepEqual(actual,{version,sha256:createHash('sha256').update(await readFile(browser)).digest('hex'),playwright:'1.56.0'});
 });
 test('browser observation rejects invalid paths without output',()=>{
- for(const path of ['relative-browser',resolve('missing-browser')]){
+ const temp=mkdtempSync(join(tmpdir(),'gh164-browser-'));
+ const bad=join(temp,'not-a-browser');writeFileSync(bad,'not an executable');
+ try { for(const path of ['relative-browser',resolve('missing-browser'),temp,bad]){
   const result=spawnSync('dotnet',[dll,'observe-browser',path],{encoding:'utf8',timeout:60000});
   assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');assert.equal(result.stderr,'invalid-input\n');
- }
+ }} finally {rmSync(temp,{recursive:true,force:true});}
 });

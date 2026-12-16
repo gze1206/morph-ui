@@ -51,3 +51,16 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx --no-install playwright-core install --with-deps --only-shell chromium
       - run: npm test
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build F# browser observation
+        working-directory: .
+        run: dotnet build tools/MeasurementBrowser/MeasurementBrowser.fsproj --nologo
+      - name: Compare JS and F# browser observation
+        working-directory: .
+        shell: bash
+        run: |
+          browser_path="$(find "$HOME/.cache/ms-playwright/chromium_headless_shell-1194" -type f -name chrome-headless-shell -print -quit)"
+          test -n "$browser_path"
+          GH164_BROWSER="$browser_path" node --test tests/gh-164-browser-observation.test.mjs
