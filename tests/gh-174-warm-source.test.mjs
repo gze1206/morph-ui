@@ -87,3 +87,25 @@ test('GH-174 stops a Git process that exceeds either stream limit and keeps runn
     }
   } finally {for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}rmSync(shim,{recursive:true,force:true});}
 });
+
+test('GH-174 counts simultaneous Git stdout and stderr together at the 1 MiB boundary', {timeout:60000}, () => {
+  const root=mkdtempSync(join(tmpdir(),'gh174-combined-')),shim=mkdtempSync(join(tmpdir(),'gh174-git-'));
+  const realGit=execFileSync(process.platform==='win32'?'where.exe':'which',['git'],{encoding:'utf8'}).split(/\r?\n/)[0];
+  const git=(...args)=>execFileSync(realGit,['-c','user.name=test','-c','user.email=test@example.invalid',...args],{cwd:root,encoding:'utf8'}).trim();
+  const previous={PATH:process.env.PATH,NODE_OPTIONS:process.env.NODE_OPTIONS,WARM_SHIM_REAL:process.env.WARM_SHIM_REAL,WARM_SHIM_OUT:process.env.WARM_SHIM_OUT,WARM_SHIM_ERR:process.env.WARM_SHIM_ERR,WARM_SHIM_ENTRY:process.env.WARM_SHIM_ENTRY};
+  try {
+    git('init','-q');for(const name of ['file','rev-parse','ls-files','status','cat-file','diff'])writeFileSync(join(root,name),'');git('add','-A');git('commit','-qm','source');const commit=git('rev-parse','HEAD');
+    const fake=join(shim,process.platform==='win32'?'git.exe':'git');try{linkSync(process.execPath,fake);}catch{copyFileSync(process.execPath,fake);}
+    const script=join(shim,'preload.cjs');writeFileSync(script,`const cp=require('node:child_process');const args=process.argv.slice(1);args[0]=require('node:path').basename(args[0]);process.argv[1]=process.env.WARM_SHIM_ENTRY;const run=cp.spawnSync(process.env.WARM_SHIM_REAL,args,{encoding:'buffer'});let out=run.stdout,err=run.stderr;if(args[0]==='rev-parse'){out=Buffer.alloc(Number(process.env.WARM_SHIM_OUT),32);run.stdout.copy(out);err=Buffer.alloc(Number(process.env.WARM_SHIM_ERR),120);}let done=0;const finish=()=>{if(++done===2)process.exit(run.status??1);};process.stdout.write(out,finish);process.stderr.write(err,finish);`);
+    process.env.WARM_SHIM_ENTRY=join(shim,'empty.cjs');writeFileSync(process.env.WARM_SHIM_ENTRY,'');
+    process.env.PATH=shim+(process.platform==='win32'?';':':')+previous.PATH;process.env.NODE_OPTIONS=`--require=${JSON.stringify(script)}`;process.env.WARM_SHIM_REAL=realGit;
+    for(const [out,err,accepted] of [[524288,524287,true],[524288,524288,true],[524289,524289,false]]){
+      process.env.WARM_SHIM_OUT=String(out);process.env.WARM_SHIM_ERR=String(err);
+      let expected,failed=false,reason;try{expected=verifyGh51WarmPilotSummarizer(root,commit);}catch(error){failed=true;reason=error.message.slice(0,200);}
+      assert.equal(failed,!accepted,`JS ${out}+${err}: ${reason}`);
+      const host=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-source',root],{input:JSON.stringify({planCommit:commit}),encoding:'utf8',timeout:15000});
+      if(failed){assert.equal(host.status,1,`${out}+${err}`);assert.equal(host.stderr.trim(),'invalid-input');}
+      else{assert.equal(host.status,0,host.stderr);assert.equal(host.stdout,JSON.stringify(expected)+'\n');}
+    }
+  } finally {for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}rmSync(root,{recursive:true,force:true});rmSync(shim,{recursive:true,force:true});}
+});
