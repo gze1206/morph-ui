@@ -27,6 +27,7 @@ test('GH-174 public warm CLI requires a committed per-plan approved host hash', 
   const setMap=entries=>{writeFileSync(mapping,JSON.stringify({version:1,entries}));git('add',mapping);git('commit','-qm','mapping');};
   const run=()=>spawnSync('dotnet',[dll,'warm-pilot',plan,'run',missing],{cwd:root,encoding:'utf8',timeout:30000});
   const rejected=label=>{const result=run();assert.equal(result.status,1,label);assert.equal(result.stdout,'',label);assert.equal(result.stderr,'unapproved-implementation\n',label);};
+  rejected('missing committed mapping');
   setMap([]);rejected('missing plan');
   setMap([{planId,jsCommit:commit,fsharp:{}}]);rejected('unapproved F#');
   setMap([{planId,jsCommit:commit,fsharp:{[platform]:'0'.repeat(64)}}]);rejected('wrong hash');
