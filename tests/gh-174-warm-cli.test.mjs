@@ -97,6 +97,13 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       const jse=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fse=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
       assert.equal(jse.status,0,jse.stderr);assert.equal(fse.status,1);assert.equal(fse.stderr,'invalid-input\n');assert.equal(fse.stdout,'');
       const uncasedRaw=join(data,'raw-한글.jsonl'),uncasedFiles=prepare(base);copyFileSync(raw,uncasedRaw);uncasedFiles[0].path=uncasedRaw;writeFileSync(manifest,JSON.stringify(uncasedFiles));compare('uncased Unicode path',true);
+      for(const target of ['raw','evidence']){
+        const files=prepare(base),pairPath=join(data,`${target}-😀.jsonl`);
+        if(target==='raw'){copyFileSync(raw,pairPath);files[0].path=pairPath;}else{copyFileSync(evidencePath,pairPath);files[0].processes.path=pairPath;}
+        writeFileSync(manifest,JSON.stringify(files));
+        const jsPair=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),hostPair=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+        assert.equal(jsPair.status,0,`${target}: ${jsPair.stderr}`);assert.equal(hostPair.status,1,target);assert.equal(hostPair.stderr,'invalid-input\n',target);assert.equal(hostPair.stdout,'',target);
+      }
       const unicodeCwd=join(data,'cwd-İ');mkdirSync(unicodeCwd);prepare(base);writeFileSync(manifest,JSON.stringify([{...missing,path:'missing-relative'}]));
       const jsc=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:unicodeCwd,encoding:'utf8',timeout:30000}),fsc=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:unicodeCwd,encoding:'utf8',timeout:30000});
       assert.equal(jsc.status,1);assert.match(jsMessage(jsc),/^ENOENT:/);assert.equal(fsc.status,1);assert.equal(fsc.stderr,'invalid-input\n');
