@@ -28,3 +28,9 @@ test('new pilot schema accepts valid boundaries and rejects invalid fields',()=>
  reject(Buffer.from([0xff]));
  reject(Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from(JSON.stringify(plan))]));
 });
+
+test('plan numbers retain exact decimal values',()=>{
+ const json=JSON.stringify(plan);
+ for(const [from,to] of [['"warmup":60','"warmup":60.0000000000000001'],['"attempts":1','"attempts":1.00000000000000001'],['"validTarget":30','"validTarget":30.0000000000000001'],['"floorMs":0.01','"floorMs":0.01000000000000000001']]) reject(json.replace(from,to));
+ for(const [from,to] of [['"warmup":60','"warmup":6.0e1'],['"warmup":60','"warmup":1e2'],['"validTarget":30','"validTarget":3e1'],['"floorMs":0.01','"floorMs":1e-2']]) {const r=run(json.replace(from,to));assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'true\n');}
+});
