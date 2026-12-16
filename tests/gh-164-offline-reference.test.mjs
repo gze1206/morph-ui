@@ -75,3 +75,15 @@ test('GH-164 reference restore refuses a modified archive before extraction',()=
   assert.deepEqual(readdirSync(dest),[]);
  } finally {rmSync(dest,{recursive:true,force:true});rmSync(source,{recursive:true,force:true});}
 });
+
+test('GH-164 extraction uses the verified bytes after archive replacement',()=>{
+ const dest=mkdtempSync(join(tmpdir(),'gh164-race-dest-')),source=mkdtempSync(join(tmpdir(),'gh164-race-src-'));
+ try {
+  for(const name of ['manifest.json','ec20b5d.tar.gz','playwright-core-1.56.1.tgz'])copyFileSync(join('tests/fixtures/measurement-host/js-reference',name),join(source,name));
+  const seen=[];
+  restoreReference(dest,source,{afterVerified:(name)=>{seen.push(name);writeFileSync(join(source,name),'replaced after verification');}});
+  assert.deepEqual(seen,['ec20b5d.tar.gz','playwright-core-1.56.1.tgz']);
+  assert.equal(JSON.parse(readFileSync(join(dest,'node_modules/playwright-core/package.json'))).version,'1.56.1');
+  assert.ok(readFileSync(join(dest,'tools/gh51-formal.mjs')).length>0);
+ } finally {rmSync(dest,{recursive:true,force:true});rmSync(source,{recursive:true,force:true});}
+});
