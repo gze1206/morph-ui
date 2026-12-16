@@ -2107,7 +2107,7 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
     let requestBytes = readBounded requestPath rawLimit
     let requestText = UTF8Encoding(false, true).GetString(requestBytes)
-    if requestText.StartsWith("\uFEFF") then invalidArg "request" "BOM"
+    if requestText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "request" "BOM"
     use requestDoc = JsonDocument.Parse(requestText, JsonDocumentOptions(MaxDepth = 8192))
     let request = requestDoc.RootElement
     checkDepth request
