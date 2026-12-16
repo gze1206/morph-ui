@@ -18,7 +18,6 @@ export function createBrowserTextHost(context, fonts = globalThis.document?.font
         );
       } catch (error) { entry.state = 'failed'; entry.cause = String(error); entry.promise = Promise.resolve(); }
       entries.set(key, entry);
-      if (entries.size > 128) entries.delete(entries.keys().next().value);
     }
     return entry;
   }
