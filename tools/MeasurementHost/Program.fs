@@ -231,6 +231,20 @@ let private warmRules (value: JsonElement) =
 // GH-164: validate the new plan shape without observing files or authenticating registration.
 let private validateFsharpPilotPlan (root: JsonElement) =
     let fail () = invalidArg "plan" "Invalid pilot plan"
+    // Canonical decimal coefficient and power of ten, without binary floating-point rounding.
+    let decimalParts (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.Number then None else
+        let m = System.Text.RegularExpressions.Regex.Match(value.GetRawText(), "\\A(-?)([0-9]+)(?:\\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?\\z")
+        if not m.Success then None else
+        let fraction = m.Groups[3].Value
+        let digits = (m.Groups[2].Value + fraction).TrimStart('0')
+        if digits.Length = 0 then Some ("0", 0L) else
+        let mutable exponent = 0L
+        let text = m.Groups[4].Value
+        if text <> "" && (not (Int64.TryParse(text, &exponent)) || exponent > 10000000L || exponent < -10000000L) then None else
+        let trimmed = digits.TrimEnd('0')
+        let power = exponent - int64 fraction.Length + int64 (digits.Length - trimmed.Length)
+        Some ((if m.Groups[1].Value = "-" then "-" else "") + trimmed, power)
     let rec unique (v: JsonElement) =
         match v.ValueKind with
         | JsonValueKind.Object ->
@@ -255,9 +269,13 @@ let private validateFsharpPilotPlan (root: JsonElement) =
     let hash v = pattern "sha256" "\\A[0-9a-f]{64}\\z" v
     let integral name low high v =
         let n = get name v
-        if n.ValueKind <> JsonValueKind.Number then fail ()
-        let x = n.GetDouble()
-        if not (Double.IsFinite x) || Math.Truncate x <> x || x < float low || x > float high then fail ()
+        match decimalParts n with
+        | Some (digits, power) when power >= 0L && power <= 4L && digits.Length <= 5 ->
+            let mutable coefficient = 0L
+            if not (Int64.TryParse(digits, &coefficient)) then fail ()
+            let x = coefficient * pown 10L (int power)
+            if x < int64 low || x > int64 high then fail ()
+        | _ -> fail ()
     let array name v =
         let a = get name v
         if a.ValueKind <> JsonValueKind.Array then fail ()
@@ -294,7 +312,15 @@ let private validateFsharpPilotPlan (root: JsonElement) =
         shape ["name";"unit";"direction"] metrics[i]
         exact "name" names[i] metrics[i]; exact "unit" "ms" metrics[i]; exact "direction" "lower-is-better" metrics[i]
     exact "cache" "warm" root; integral "warmup" 60 1000 root; integral "attempts" 1 4096 root
-    warmRules (get "rules" root)
+    let rules = get "rules" root
+    warmRules rules
+    let expected = """{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.1,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}"""
+    use expectedRules = JsonDocument.Parse(expected)
+    for name, value in objectEntries expectedRules.RootElement do
+        if value.ValueKind = JsonValueKind.Number then
+            match decimalParts (get name rules), decimalParts value with
+            | Some actual, Some wanted when actual = wanted -> ()
+            | _ -> fail ()
     let environment = get "environment" root
     shape ["os";"cpu"] environment; str (get "os" environment) |> ignore; str (get "cpu" environment) |> ignore
 

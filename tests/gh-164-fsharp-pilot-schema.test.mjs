@@ -21,9 +21,20 @@ test('new pilot schema accepts valid boundaries and rejects invalid fields',()=>
  for(const key of ['path','sha256']) {const p=structuredClone(plan);delete p.inputs[0][key];reject(JSON.stringify(p));}
  for(const key of ['name','unit','direction']) {const p=structuredClone(plan);delete p.metrics[0][key];reject(JSON.stringify(p));}
  for(const key of Object.keys(rules)) {const p=structuredClone(plan);delete p.rules[key];reject(JSON.stringify(p));}
+ const leaves=(v,path=[])=>Object.entries(v).flatMap(([k,x])=>x!==null&&typeof x==='object'&&!Array.isArray(x)?leaves(x,[...path,k]):[[...path,k]]);
+ for(const path of leaves(plan)) {const p=structuredClone(plan);let target=p;for(const key of path.slice(0,-1)) target=target[key];target[path.at(-1)]=null;reject(JSON.stringify(p));}
+ for(const key of ['inputs','metrics']) {const p=structuredClone(plan);p[key][0].unknown=true;reject(JSON.stringify(p));}
+ {const p=structuredClone(plan);p.rules.guards[1].unknown=true;reject(JSON.stringify(p));}
+ {const p=structuredClone(plan);p.inputs=Array.from({length:4097},(_,i)=>({path:String(i),sha256:hash}));reject(JSON.stringify(p));}
  for(const value of [null,[],true,3,'x']) reject(JSON.stringify(value));
  reject(JSON.stringify(plan).replace('"schema":','"schema":"x","schema":'));
  reject(JSON.stringify(plan).replace('"runtime":','"runtim\\u0065":"x","runtime":'));
+ reject(JSON.stringify(plan).replace('"os":','"o\\u0073":"x","os":'));
+ reject(JSON.stringify(plan).replace('"os":','"OS":"x","os":'));
+ reject(JSON.stringify(plan).replace('"os":','"\u00f8":"x","os":'));
+ reject(JSON.stringify(plan).replace('"metric":"prepare-ms"','"metric":"prepare-ms","metric":"prepare-ms"'));
+ for(const depth of [255,256,257]) reject(JSON.stringify({...plan,extra:'['.repeat(depth)+'0'+']'.repeat(depth)}).replace(/"extra":"(\[+0\]+)"/,'"extra":$1'));
+ {const p=structuredClone(plan);p.environment.os='운영체제';const r=run(JSON.stringify(p));assert.equal(r.status,0,r.stderr);}
  reject('{');
  reject(Buffer.from([0xff]));
  reject(Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from(JSON.stringify(plan))]));
@@ -33,4 +44,5 @@ test('plan numbers retain exact decimal values',()=>{
  const json=JSON.stringify(plan);
  for(const [from,to] of [['"warmup":60','"warmup":60.0000000000000001'],['"attempts":1','"attempts":1.00000000000000001'],['"validTarget":30','"validTarget":30.0000000000000001'],['"floorMs":0.01','"floorMs":0.01000000000000000001']]) reject(json.replace(from,to));
  for(const [from,to] of [['"warmup":60','"warmup":6.0e1'],['"warmup":60','"warmup":1e2'],['"validTarget":30','"validTarget":3e1'],['"floorMs":0.01','"floorMs":1e-2']]) {const r=run(json.replace(from,to));assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'true\n');}
+ for(const token of ['1e999999999999999999999999','1e-999999999999999999999999','59.99999999999999999999']) reject(json.replace('"warmup":60',`"warmup":${token}`));
 });
