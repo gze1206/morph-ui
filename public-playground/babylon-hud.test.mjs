@@ -30,4 +30,11 @@ test('GH-157 AC-7 Babylon overlay maps input and preserves game input after resi
   assert.equal(await page.evaluate(() => window.example.ui.getState('paused')), 'false');
   await click(150,150);
   assert.equal(await page.evaluate(() => window.gameEvents), 1);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width:500, height:500, deviceScaleFactor:1, mobile:false});
+  await page.evaluate(() => window.example.resize());
+  assert.equal(await page.locator('#overlay').evaluate(canvas => canvas.width), 320);
+  await click(275,15);
+  assert.equal(await page.evaluate(() => window.example.ui.getState('paused')), 'true');
+  assert.equal(await page.evaluate(() => window.gameEvents), 1);
 });
