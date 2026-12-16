@@ -19,7 +19,7 @@ export function restoreReference(destination, source = referenceDir, {afterVerif
   const archive=join(source,'ec20b5d.tar.gz'),bytes=readFileSync(archive);
   if(digest(bytes)!==manifest.archiveSha256)throw new Error('Reference archive hash mismatch');
   afterVerified('ec20b5d.tar.gz');
-  execFileSync('tar',['-xf','-','-C',root],{timeout:30000,stdio:'pipe',input:bytes});
+  execFileSync('tar',['-xzf','-','-C',root],{timeout:30000,stdio:'pipe',input:bytes});
   const expected=new Map(manifest.files.map(file=>[file.path,file]));
   if(expected.size!==manifest.files.length)throw new Error('Duplicate reference path');
   let count=0;
@@ -39,6 +39,6 @@ export function restoreReference(destination, source = referenceDir, {afterVerif
   if(digest(packageBytes)!==packagePin)throw new Error('Playwright package hash mismatch');
   afterVerified('playwright-core-1.56.1.tgz');
   const packageDir=join(root,'node_modules','playwright-core');mkdirSync(packageDir,{recursive:true});
-  execFileSync('tar',['-xf','-','--strip-components=1','-C',packageDir],{timeout:30000,stdio:'pipe',input:packageBytes});
+  execFileSync('tar',['-xzf','-','--strip-components=1','-C',packageDir],{timeout:30000,stdio:'pipe',input:packageBytes});
   return manifest;
 }
