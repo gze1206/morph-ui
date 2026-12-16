@@ -19,7 +19,7 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 | 계획 `schema`, `seriesId` | `schema`는 정확히 `gh164-fsharp-pilot-v1` 문자열이다. `seriesId`는 검증한 요청 값이다. |
 | 계획 `generator` | 객체의 필수 필드는 `sha256`, `runtime`이다. `sha256`은 실행한 F# DLL의 소문자 64자리 SHA-256이다. `runtime`은 실제 .NET 버전 문자열이며 빈 문자열은 거부한다. |
 | 계획 `source` | 객체의 필수 필드는 `commit`, `clean`이다. `commit`은 확인한 HEAD의 소문자 40자리 Git 커밋이다. `clean`은 `true`만 허용한다. |
-| 계획 `browser`, `collector` | `browser`는 `revision` (`1194`), `platform` (`win32-x64` 또는 `linux-x64`), `sha256`, 실제 관측한 `version`을 가진다. 공개 계획에는 브라우저 경로를 기록하지 않으며 관측기는 로컬 경로와 해시를 별도로 검증한다. `collector`는 검증된 절대 일반 파일 `path`와 직접 읽은 바이트의 소문자 64자리 `sha256`을 가진다. |
+| 계획 `browser`, `collector` | `browser`는 `revision` (`1194`), `platform` (`win32-x64` 또는 `linux-x64`), `sha256`, 실제 관측한 `version`을 가진다. 공개 계획에는 브라우저 경로를 기록하지 않으며 관측기는 로컬 경로와 해시를 별도로 검증한다. `collector`는 비개인 식별자 `id` (`measurement-collector-v1`)와 직접 읽은 바이트의 소문자 64자리 `sha256`을 가진다. 수집기 로컬 경로는 공개 계획에 기록하지 않고 별도 인자로 받아 링크 없는 절대 일반 파일과 해시를 검증한다. |
 | 계획 `playwright` | 객체의 `package`는 `Microsoft.Playwright`, `version`은 `1.56.0` 문자열만 허용한다. |
 | 계획 `inputs` | 1–4096개 배열이다. 각 원소는 `path`, `sha256` 문자열만 갖는다. 경로는 비어 있지 않고 중복되지 않아야 한다. 해시는 직접 읽은 파일 바이트의 소문자 64자리 SHA-256이다. |
 | 계획 `groups`, `metrics` | `groups`는 `pass-off`, `pass-on`, `manual-optimized` 순서의 문자열 배열이다. `metrics`는 `name`, `unit`, `direction`만 갖는 객체 배열이다. 세 항목의 이름은 `prepare-ms`, `first-draw-ms`, `frame-ms` 순서이며 단위는 `ms`, 방향은 `lower-is-better`다. |
@@ -56,11 +56,11 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 검증기는 GitHub REST에서 지정 커밋과 경로의 파일을 조회한다. 응답의 타입·경로·base64 인코딩을 확인한다. 디코딩한 blob의 SHA-256이 계획 바이트와 같아야 한다. 검증기는 지정 댓글을 조회한다. 댓글 ID, HTML URL과 PR issue URL이 `recordUrl`과 같아야 한다. 작성자의 association은 `OWNER`, `MEMBER`, `COLLABORATOR` 중 하나여야 한다. 댓글 전체에서 연속된 16진수 64자리 이상의 문자열은 정확히 하나여야 하며 그 값은 계획 ID와 같아야 한다. 댓글 전체의 GitHub blob 링크도 정확히 하나여야 하며 그 값은 계획 blob URL과 같아야 한다. 댓글 생성 시각은 `freeze.timestamp`와 같고 수정 시각은 생성 시각과 같아야 한다. 이 조건은 [기존 인증 구현](../tools/gh51-registration.mjs)과 [기존 메타데이터 검증](../tools/phase2-benchmark.mjs)을 기준으로 한다.
 
-조회 실패, 응답 JSON 오류, 권한 부족, 미등록, 다른 blob, 다른 PR·댓글, 중복 ID·링크, 같은 댓글에 다른 ID나 다른 blob 링크가 함께 있는 경우, 댓글 수정, 잘못된 날짜와 사후 등록은 모두 실패로 처리한다. 검증기는 실패 시 실행을 허용하지 않는다. 원본 응답·계획 SHA-256·검증 결과를 증거로 남기고 재검증한다. 새 스키마 검증과 GitHub 원본 인증이 구현되고 이 실패 사례가 통과하기 전까지 새 계획은 실행 승인할 수 없다. `offline-plan`의 메타데이터 검사는 실행 승인으로 취급하지 않는다.
+계획의 모든 문자열에서 절대 경로를 거부하고 입력 경로는 저장소 상대 경로만 허용한다. 등록 경계에서 기존 공개 검사기로 사용자·홈 경로도 거부한다. 조회 실패, 응답 JSON 오류, 권한 부족, 미등록, 다른 blob, 다른 PR·댓글, 중복 ID·링크, 같은 댓글에 다른 ID나 다른 blob 링크가 함께 있는 경우, 댓글 수정, 잘못된 날짜와 사후 등록은 모두 실패로 처리한다. 검증기는 실패 시 실행을 허용하지 않는다. 원본 응답·계획 SHA-256·검증 결과를 증거로 남기고 재검증한다. 새 스키마 검증과 GitHub 원본 인증이 구현되고 이 실패 사례가 통과하기 전까지 새 계획은 실행 승인할 수 없다. `offline-plan`의 메타데이터 검사는 실행 승인으로 취급하지 않는다.
 
 기존 계획의 F# 재현에는 별도의 [승인 매핑](../tools/measurement-host-approvals.json)이 적용된다. 매핑은 계획 SHA-256, 원래 JS 커밋과 플랫폼별 F# DLL SHA-256을 결합한다. 새 계열은 같은 파일의 별도 `fsharpSeries` 배열에 계획 SHA-256(`planId`), F# 소스 커밋(`sourceCommit`), 플랫폼별 `measurementHost`와 `measurementBrowser` DLL SHA-256을 기록한다. 새 계열의 공개 등록은 기존 계약을 대체하거나 우회하지 않는다. 현재 실제 새 계열 승인 항목은 없다. 플랫폼별 CI 산출물의 해시를 검토한 운영자의 커밋 또는 PR 승인 후 등록한다.
 
-`pilot-series-check`는 저장소 HEAD에 커밋된 매핑, 두 DLL 해시와 깨끗한 F# 소스 출처를 확인하고 공개 등록과 실제 브라우저 관측을 검사한다. 로컬 브라우저 경로는 별도 CLI 인자로 전달하며 계획 또는 결과 증거에 포함하지 않는다. 관측한 바이너리 해시·버전과 실행 플랫폼을 계획 식별자와 비교한다. 등록되지 않은 계획은 `unapproved-implementation`으로 거부한다. 이 검사는 계획 생성, 입력 파일 전부의 재검증, 실행기 격리 또는 실행 승인을 대신하지 않는다. 생성기 어셈블리의 실제 출처를 검증하는 공개 계획 생성기는 아직 구현되지 않았다.
+`pilot-series-check`는 저장소 HEAD에 커밋된 매핑, 두 DLL 해시와 깨끗한 F# 소스 출처를 확인하고 공개 등록과 실제 브라우저 관측을 검사한다. 로컬 브라우저와 수집기 경로는 별도 CLI 인자로 전달하며 계획 또는 결과 증거에 포함하지 않는다. 관측한 바이너리 해시·버전과 실행 플랫폼을 계획 식별자와 비교한다. 등록되지 않은 계획은 `unapproved-implementation`으로 거부한다. 이 검사는 계획 생성, 입력 파일 전부의 재검증, 실행기 격리 또는 실행 승인을 대신하지 않는다. 생성기 어셈블리의 실제 출처를 검증하는 공개 계획 생성기는 아직 구현되지 않았다.
 
 새 항목은 `{"planId":"<계획 SHA-256>","sourceCommit":"<F# 소스 커밋>","platforms":{"win32-x64":{"measurementHost":"<DLL SHA-256>","measurementBrowser":"<DLL SHA-256>"}}}` 형태다. `linux-x64`도 같은 두 해시 필드를 사용한다. 플랫폼이나 해시가 없거나 계획 ID가 중복되면 거부한다. 예시는 형식 설명이며 승인 항목이 아니다.
 
