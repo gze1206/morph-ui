@@ -22,7 +22,9 @@ test('GH-174 public warm CLI requires a committed per-plan approved host hash', 
  const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();
  try{
   const ruleCheck=spawnSync('dotnet',[resolve('tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll'),'warm-rules'],{input:JSON.stringify(rules),encoding:'utf8',timeout:30000});assert.equal(ruleCheck.status,0,ruleCheck.stderr);assert.equal(ruleCheck.stdout,'true\n');
-  git('init','-q');mkdirSync(join(root,'tools'));for(const file of sourceFiles)copyFileSync(resolve(file),join(root,file));
+  // The approval contract depends on tracked paths and Git history, not their JS contents.
+  // The separate warm-source and CLI differential tests retain the real JS as their oracle.
+  git('init','-q');mkdirSync(join(root,'tools'));for(const file of sourceFiles)writeFileSync(join(root,file),`fixture source: ${file}\n`);
   git('add','-A');git('commit','-qm','source');const commit=git('rev-parse','HEAD');
   const binary=join(root,'.git','host');mkdirSync(binary);for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(binary,file));
   const dll=join(binary,'MeasurementHost.dll'), plan=join(data,'plan.json'), missing=join(data,'missing.json');
