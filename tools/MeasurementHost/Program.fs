@@ -59,6 +59,7 @@ let decodeString (raw: string) =
     b.ToString()
 
 exception DepthLimit
+exception RawError of string
 
 let private exceedsDepth depth kind =
     depth > 256 || (depth = 256 && (kind = JsonValueKind.Object || kind = JsonValueKind.Array))
@@ -312,7 +313,7 @@ let reportBytes file field (left: byte array) (right: byte array) =
         eprintfn "%s: %s byte offset %d (reference length %d hex %s; candidate length %d hex %s)" file field offset left.Length (preview left) right.Length (preview right)
 
 // GH-174: source verification uses the same Git state and path list as the JS summarizer.
-let private warmSource root (input: JsonElement) =
+let private warmSourceChecked root (input: JsonElement) (checkApproval: (string -> unit) option) =
     let planCommit = field input "planCommit"
     if planCommit.ValueKind <> JsonValueKind.String then invalidArg "planCommit" "Invalid source commit"
     let commit = planCommit.GetString()
@@ -358,6 +359,13 @@ let private warmSource root (input: JsonElement) =
         with
         | :? System.ComponentModel.Win32Exception | :? IOException -> invalidArg "root" "Git failed"
     let head = (git ["rev-parse"; "--verify"; "HEAD"]).Trim()
+    match checkApproval with
+    | None -> ()
+    | Some check ->
+        let approvalText =
+            try git ["show"; head + ":tools/measurement-host-approvals.json"]
+            with _ -> raise (RawError "unapproved-implementation")
+        check approvalText
     let checkedHead = (git ["rev-parse"; "--verify"; "HEAD"]).Trim()
     if checkedHead <> head then invalidArg "root" "HEAD changed"
     let flags = git ["ls-files"; "-v"; "-z"]
@@ -366,6 +374,8 @@ let private warmSource root (input: JsonElement) =
     git ["cat-file"; "-e"; commit + "^{commit}"] |> ignore
     git ["diff"; "--quiet"; commit; head; "--"; "tools/gh51-warm-pilot.mjs"; "tools/summarize-gh51-warm-pilot.mjs"; "tools/gh51-summary.mjs"; "tools/phase2-benchmark.mjs"; "tools/gh51-public.mjs"] |> ignore
     "{\"commit\":" + quote head + ",\"planCommit\":" + quote commit + "}\n"
+
+let private warmSource root input = warmSourceChecked root input None
 
 let invoke executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
@@ -448,7 +458,6 @@ extern int private fstatMacArm(int fd, DarwinStat& info)
 [<DllImport("kernel32.dll", EntryPoint = "GetFileType", SetLastError = true)>]
 extern uint32 private getWindowsFileType(SafeFileHandle handle)
 
-exception RawError of string
 let private failRaw code = raise (RawError code)
 
 let private isLink (path: string) =
@@ -1877,7 +1886,30 @@ let private warmPilotCli planPath runId manifestPath =
     warmRules (field plan.RootElement "rules")
     let commit = field (field (field plan.RootElement "fixed") "source") "commit"
     use sourceInput = JsonDocument.Parse("{\"planCommit\":" + stringifyTree commit + "}")
-    use source = JsonDocument.Parse(warmSource root sourceInput.RootElement)
+    // Read the committed mapping first, so an unapproved plan wins over source verification errors.
+    let checkApproval (approvalText: string) =
+      let approved =
+        try
+            use mapping = JsonDocument.Parse(approvalText, JsonDocumentOptions(MaxDepth = 8192))
+            let entries = field mapping.RootElement "entries"
+            let version = field mapping.RootElement "version"
+            let planId = Convert.ToHexString(SHA256.HashData planBytes).ToLowerInvariant()
+            let os = if System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows) then "win32" elif System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux) then "linux" elif System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX) then "darwin" else "unknown"
+            let arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+            let platform = os + "-" + arch
+            let actual = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Assembly.GetExecutingAssembly().Location))).ToLowerInvariant()
+            if version.ValueKind <> JsonValueKind.Number || version.GetDouble() <> 1.0 || entries.ValueKind <> JsonValueKind.Array then false
+            else
+                let matching = entries.EnumerateArray() |> Seq.filter (fun e -> let id = field e "planId" in id.ValueKind = JsonValueKind.String && id.GetString() = planId) |> Seq.toArray
+                if matching.Length <> 1 then false
+                else
+                    let entry = matching[0]
+                    let original = field entry "jsCommit"
+                    let permitted = property platform (field entry "fsharp")
+                    original.ValueKind = JsonValueKind.String && original.GetString() = commit.GetString() && permitted.ValueKind = JsonValueKind.String && permitted.GetString() = actual
+        with _ -> false
+      if not approved then raise (RawError "unapproved-implementation")
+    use source = JsonDocument.Parse(warmSourceChecked root sourceInput.RootElement (Some checkApproval))
     let manifestBytes = readBounded manifestPath rawLimit
     let manifestText = Encoding.UTF8.GetString manifestBytes
     if manifestText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "manifest" "BOM"
