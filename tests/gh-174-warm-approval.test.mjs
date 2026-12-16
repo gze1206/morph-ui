@@ -7,6 +7,13 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {gh51WarmPilotPlanRules,gh51WarmPilotSummarizerFiles} from '../tools/gh51-warm-pilot.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
+test('GH-174 archived plans retain their original JS commit and have no F# approval',()=>{
+ const mapping=JSON.parse(readFileSync('tools/measurement-host-approvals.json','utf8'));
+ for(const name of ['pilot-2026-12-12-warm.json','pilot-2026-12-12-warm60.json']){
+  const bytes=readFileSync(join('docs/benchmarks/gh-51',name)),plan=JSON.parse(bytes),entries=mapping.entries.filter(entry=>entry.planId===sha(bytes));
+  assert.equal(entries.length,1,name);assert.equal(entries[0].jsCommit,plan.fixed.source.commit,name);assert.deepEqual(entries[0].fsharp,{},name);
+ }
+});
 test('GH-174 public warm CLI requires a committed per-plan approved host hash', {timeout:120000},()=>{
  const root=mkdtempSync(join(tmpdir(),'gh174-approval-')), data=mkdtempSync(join(tmpdir(),'gh174-plan-'));
  const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();

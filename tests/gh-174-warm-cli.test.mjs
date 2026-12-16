@@ -24,10 +24,16 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     const apphost=process.platform==='win32'?'MeasurementHost.exe':'MeasurementHost';copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',apphost),join(projectBinary,apphost));
     const cli=join(root,'tools','summarize-gh51-warm-pilot.mjs'),dll=join(binary,'MeasurementHost.dll'),planPath=join(data,'plan-\ud800.json'),manifest=join(data,'manifest.json'),raw=join(data,'raw.jsonl'),evidencePath=join(data,'evidence.json');
     const rules=gh51WarmPilotPlanRules(),base={groups:['off','on'],warmup:60,rules,summary:{attempts:1,comparisons:[{baseline:'off',candidate:'on'}]},fixed:{source:{commit}}};
+    const approvals=new Map(),approvalPath=join(root,'tools','measurement-host-approvals.json');
+    const approve=bytes=>{
+      const planId=sha(bytes);if(approvals.has(planId))return;
+      approvals.set(planId,{planId,jsCommit:commit,fsharp:{[`${process.platform}-${process.arch}`]:sha(readFileSync(dll))}});
+      writeFileSync(approvalPath,JSON.stringify({version:1,entries:[...approvals.values()]}));git('add','--','tools/measurement-host-approvals.json');git('commit','-qm','test approval');
+    };
     const metric={'frame-ms':10,'prepare-ms':2,'first-draw-ms':3,'read-ms':0.1,'parse-ms':0.2};
     const output={warmup:60,warmupTrace:Array.from({length:60},()=>metric),metrics:metric};
     const prepare=(plan,mutate,planText=JSON.stringify(plan))=>{
-      const planBytes=Buffer.from(planText),planId=sha(planBytes),rawBytes=Buffer.from('raw\n');
+      const planBytes=Buffer.from(planText),planId=sha(planBytes),rawBytes=Buffer.from('raw\n');approve(planBytes);
       const evidence={blockIndex:0,runId:'run',freeze:{planId},start:{planId},pilot:true,processesComplete:true,isolationAfter:'unchanged',fixed:{applied:true,after:{source:'clean',inputs:'unchanged',external:'unchanged'}},registration:{authenticated:true},processRecords:plan.groups.slice(0,2).map(group=>({group,status:'ok',stdoutBase64:Buffer.from(JSON.stringify(output)).toString('base64')}))};
       mutate?.(evidence);const evidenceBytes=Buffer.from(JSON.stringify(evidence));writeFileSync(planPath,planBytes);writeFileSync(raw,rawBytes);writeFileSync(evidencePath,evidenceBytes);
       const files=[{path:raw,sha256:sha(rawBytes),processes:{path:evidencePath,sha256:sha(evidenceBytes)}}];writeFileSync(manifest,JSON.stringify(files));return files;
@@ -88,7 +94,7 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     writeFileSync(manifest,JSON.stringify([missing]));compare('missing file',false);
     const noEvidence={path:missing.path,sha256:missing.sha256};writeFileSync(manifest,JSON.stringify([noEvidence]));compare('missing file without evidence metadata',false);
     writeFileSync(manifest,JSON.stringify([noEvidence,noEvidence]));compare('duplicate without evidence metadata',false);
-    writeFileSync(planPath,JSON.stringify({...base,groups:null}));writeFileSync(manifest,JSON.stringify([missing]));compare('groups after missing raw',false);
+    const noGroups=JSON.stringify({...base,groups:null});approve(Buffer.from(noGroups));writeFileSync(planPath,noGroups);writeFileSync(manifest,JSON.stringify([missing]));compare('groups after missing raw',false);
     const badEvidence=prepare(base);badEvidence[0].processes={path:join(data,'missing2'),sha256:'bad'};writeFileSync(manifest,JSON.stringify(badEvidence));compare('invalid evidence metadata before missing evidence',false);
     const coerced=prepare(base);coerced[0].processes={path:join(data,'missing2'),sha256:[coerced[0].processes.sha256]};writeFileSync(manifest,JSON.stringify(coerced));compare('coerced evidence hash before missing evidence',false);
     const coercedExisting=prepare(base);coercedExisting[0].processes.sha256=[coercedExisting[0].processes.sha256];writeFileSync(manifest,JSON.stringify(coercedExisting));compare('coerced evidence hash with existing evidence',false);
