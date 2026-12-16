@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, linkSync, copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync, execFileSync} from 'node:child_process';
@@ -28,4 +28,46 @@ test('GH-174 warm source verifies real Git history and worktree against JS', () 
     git('update-index','--skip-worktree','README.md'); compare(commit,'skip worktree'); git('update-index','--no-skip-worktree','README.md');
     writeFileSync(join(root,'tools/gh51-warm-pilot.mjs'),'changed\n'); compare(commit,'dirty code'); git('commit','-qam','changed code'); compare(commit,'changed code committed');
   } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+test('GH-174 Git output limit agrees with JS on both sides of 1 MiB', {timeout:180000}, () => {
+  const root=mkdtempSync(join(tmpdir(),'gh174-limit-'));
+  const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8',maxBuffer:4*1024*1024}).trim();
+  const compare=(commit,label)=>{
+    let expected,failed=false; try { expected=verifyGh51WarmPilotSummarizer(root,commit); } catch { failed=true; }
+    const host=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-source',root],{input:JSON.stringify({planCommit:commit}),encoding:'utf8',timeout:30000});
+    if(failed){assert.equal(host.status,1,label);assert.equal(host.stderr.trim(),'invalid-input',label);}
+    else {assert.equal(host.status,0,`${label}: ${host.stderr}`);assert.equal(host.stdout,JSON.stringify(expected)+'\n',label);}
+    return failed;
+  };
+  try {
+    git('init','-q');
+    for(let i=0;i<6800;i++)writeFileSync(join(root,String(i).padStart(5,'0')+'x'.repeat(145)),'x');
+    git('add','-A');git('commit','-qm','below');let commit=git('rev-parse','HEAD');
+    let bytes=Buffer.byteLength(execFileSync('git',['ls-files','-v','-z'],{cwd:root,maxBuffer:4*1024*1024}));
+    assert.ok(bytes < 1048576 && bytes > 1000000,`below: ${bytes}`);assert.equal(compare(commit,'below'),false);
+    for(let i=6800;i<6900;i++)writeFileSync(join(root,String(i).padStart(5,'0')+'x'.repeat(145)),'x');
+    git('add','-A');git('commit','-qm','above');commit=git('rev-parse','HEAD');
+    bytes=Buffer.byteLength(execFileSync('git',['ls-files','-v','-z'],{cwd:root,maxBuffer:4*1024*1024}));
+    assert.ok(bytes > 1048576 && bytes < 1100000,`above: ${bytes}`);assert.equal(compare(commit,'above'),true);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+test('GH-174 rejects HEAD changed between the two rev-parse calls like JS', {timeout:60000}, () => {
+  const root=mkdtempSync(join(tmpdir(),'gh174-race-')), shim=mkdtempSync(join(tmpdir(),'gh174-git-'));
+  const realGit=execFileSync(process.platform==='win32'?'where.exe':'which',['git'],{encoding:'utf8'}).split(/\r?\n/)[0];
+  const git=(...args)=>execFileSync(realGit,['-c','user.name=test','-c','user.email=test@example.invalid',...args],{cwd:root,encoding:'utf8'}).trim();
+  const previous={PATH:process.env.PATH,NODE_OPTIONS:process.env.NODE_OPTIONS,WARM_SHIM_REAL:process.env.WARM_SHIM_REAL,WARM_SHIM_MARK:process.env.WARM_SHIM_MARK,WARM_SHIM_HEAD:process.env.WARM_SHIM_HEAD};
+  try {
+    git('init','-q');writeFileSync(join(root,'file'),'a');git('add','-A');git('commit','-qm','first');const first=git('rev-parse','HEAD');
+    git('commit','--allow-empty','-qm','second');const second=git('rev-parse','HEAD');git('reset','--hard',first);
+    const fake=join(shim,process.platform==='win32'?'git.exe':'git');try{linkSync(process.execPath,fake);}catch{copyFileSync(process.execPath,fake);}
+    const script=join(shim,'preload.cjs');writeFileSync(script,`const fs=require('node:fs'),cp=require('node:child_process');const args=process.argv.slice(1);args[0]=require('node:path').basename(args[0]);const run=cp.spawnSync(process.env.WARM_SHIM_REAL,args,{encoding:'buffer'});process.stdout.write(run.stdout);process.stderr.write(run.stderr);if(args[0]==='rev-parse'&&!fs.existsSync(process.env.WARM_SHIM_MARK)){fs.writeFileSync(process.env.WARM_SHIM_MARK,'1');cp.spawnSync(process.env.WARM_SHIM_REAL,['update-ref','HEAD',process.env.WARM_SHIM_HEAD]);}process.exit(run.status??1);`);
+    process.env.PATH=shim+(process.platform==='win32'?';':':')+previous.PATH;
+    process.env.NODE_OPTIONS=`--require=${JSON.stringify(script)}`;process.env.WARM_SHIM_REAL=realGit;process.env.WARM_SHIM_MARK=join(shim,'seen');process.env.WARM_SHIM_HEAD=second;
+    assert.throws(()=>verifyGh51WarmPilotSummarizer(root,first),error=>{assert.match(error.message,/Source commit does not match HEAD/);return true;});
+    rmSync(process.env.WARM_SHIM_MARK);git('reset','--hard',first);
+    const host=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-source',root],{input:JSON.stringify({planCommit:first}),encoding:'utf8',timeout:20000});
+    assert.equal(host.status,1,host.stderr);assert.equal(host.stderr.trim(),'invalid-input');
+  } finally {for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}rmSync(root,{recursive:true,force:true});rmSync(shim,{recursive:true,force:true});}
 });
