@@ -2,6 +2,8 @@ import { validateUil } from '../threejs/uil-loader.js';
 import { createResourceSlot } from './resources.mjs';
 import { captureRequirements, isValidCapabilityName } from './capabilities.mjs';
 
+const textFrameHooks = Symbol.for('morph.canvas.text.frame');
+
 // Experimental internal prototype. This is not a stable public API.
 const failure = (code, field, cause, nodeId = null) => ({
   ok: false,
@@ -122,6 +124,7 @@ function createCanvasBackendCore(document, options, sink, required) {
   let focusedId = null;
   let textGeneration = 0;
   const state = new Map();
+  const textFrameOwner = {};
   const resourceSlots = new Map();
   const check = () => {
     if (busy) throw new Error('Canvas instance does not support reentrant calls.');
@@ -366,7 +369,13 @@ function createCanvasBackendCore(document, options, sink, required) {
           for (const child of node.children || []) draw(child, x, y, prepared);
         } finally { context.restore(); }
       }
+      let finishTextFrame;
       try {
+        const hooks = textOptions?.host?.[textFrameHooks];
+        if (hooks) {
+          const frameToken = hooks.begin(textFrameOwner);
+          finishTextFrame = () => hooks.end(frameToken);
+        }
         const prepared = { text: new Map(), images: new Map() };
         if (images) {
           for (const item of frame()) {
@@ -440,7 +449,11 @@ function createCanvasBackendCore(document, options, sink, required) {
       } catch (error) {
         try { if (error instanceof RenderFailure) return error.diagnostic.diagnostic.code === 'diagnostic-sink-failed' ? error.diagnostic : reportFailure(sink, error.diagnostic); } catch { /* Thrown proxies can reject prototype access. */ }
         return reportFailure(sink, failure('render-failed', 'context', errorCause(error)));
-      } finally { busy = false; }
+      } finally {
+        try { if (finishTextFrame) finishTextFrame(); }
+        catch (error) { return reportFailure(sink, failure('text-frame-failed', 'text', errorCause(error))); }
+        finally { busy = false; }
+      }
     },
     clickAt(x, y) {
       check();
@@ -489,7 +502,10 @@ function createCanvasBackendCore(document, options, sink, required) {
       busy = true;
       disposed = true;
       try { return clearResources(true) ?? undefined; }
-      finally { state.clear(); sink = null; busy = false; }
+      finally {
+        try { textOptions?.host?.[textFrameHooks]?.release(textFrameOwner); }
+        finally { state.clear(); sink = null; busy = false; }
+      }
     },
   };
   return { ok: true, instance };

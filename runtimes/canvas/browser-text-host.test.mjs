@@ -162,5 +162,44 @@ test('GH-157 AC-1 failed primary font fallback renders over 128 distinct texts r
   assert.equal(created.instance.render().ok, true, 'the next unchanged frame must render');
   assert.equal(drawn, 320);
   assert.ok([...failures.values()].every(count => count === 1));
+  assert.ok(host.cacheSize > 128, 'visible requests remain protected');
+  assert.equal(created.instance.replace({...doc, root:{...doc.root, children:[nodes[0]]}}).ok, true);
+  assert.equal(created.instance.render().ok, true);
+  assert.ok(host.cacheSize <= 128, 'unreferenced requests are evicted');
   created.instance.dispose();
+  assert.ok(host.cacheSize > 0, 'disposing an instance does not clear the borrowed host');
+  host.clear();
+  assert.equal(host.cacheSize, 0);
+});
+
+test('GH-157 AC-1 shared text host preserves visible fallback requests for both instances', async () => {
+  const {createCanvasBackend} = await import('./backend.mjs');
+  const {createBrowserTextHost} = await import('./browser-text-host.mjs');
+  const counts = new Map();
+  const fonts = {check(font){return font.endsWith('fallback');},load(font,text){counts.set(text,(counts.get(text)??0)+1);return Promise.reject(new Error('unavailable'));}};
+  const context = {save(){},restore(){},clearRect(){},beginPath(){},rect(){},clip(){},fillRect(){},measureText(){return {width:1};},fillText(){}};
+  const host = createBrowserTextHost(context,fonts);
+  const make = prefix => {
+    const children=Array.from({length:160},(_,i)=>({id:`${prefix}-${i}`,kind:'label',text:`${prefix}-${i}`,layout:{x:0,y:0,width:100,height:20},children:[]}));
+    const doc={version:1,name:prefix,viewport:{width:100,height:20},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:20},children}};
+    return createCanvasBackend(doc,{context,diagnosticSink(){},text:{host,fontId:'primary',fallbackFontId:'fallback'}}).instance;
+  };
+  const first=make('first'), second=make('second');
+  let a,b;
+  for(let i=0;i<350;i++) {
+    a=first.render(); b=second.render();
+    if(a.ok && b.ok) break;
+    await Promise.resolve();
+  }
+  assert.equal(a.ok && b.ok, true, 'both shared instances must progress');
+  assert.equal(first.render().ok, true);
+  assert.equal(second.render().ok, true);
+  assert.ok([...counts.values()].every(count => count === 1));
+  assert.ok(host.cacheSize >= 320);
+  first.dispose();
+  assert.equal(second.render().ok, true, 'disposing one instance must not unpin the other');
+  assert.ok(host.cacheSize >= 160);
+  second.dispose();
+  assert.ok(host.cacheSize <= 128, 'disposing both instances releases their frame protection');
+  host.clear();
 });

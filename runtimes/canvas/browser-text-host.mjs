@@ -1,3 +1,5 @@
+const frameHooks = Symbol.for('morph.canvas.text.frame');
+
 /** Browser Canvas text host. Font IDs are CSS font-family expressions. */
 export function createBrowserTextHost(context, fonts = globalThis.document?.fonts) {
   if (!context || typeof context.measureText !== 'function' || !fonts || typeof fonts.check !== 'function' || typeof fonts.load !== 'function') {
@@ -6,12 +8,15 @@ export function createBrowserTextHost(context, fonts = globalThis.document?.font
   const font = policy => `${(policy.fontSize ?? 16) * (policy.scale ?? 1)}px ${policy.fontId}`;
   const entries = new Map();
   const maxCompleted = 128;
+  const lastFrames = new Map();
+  const frames = [];
+  const pinned = key => [...lastFrames.values()].some(frame => frame.has(key)) || frames.some(frame => frame.keys.has(key));
   function trim() {
     let completed = 0;
     for (const entry of entries.values()) if (entry.state !== 'pending') completed++;
     for (const [key, entry] of entries) {
       if (completed <= maxCompleted) break;
-      if (entry.state !== 'pending') { entries.delete(key); completed--; }
+      if (entry.state !== 'pending' && !pinned(key)) { entries.delete(key); completed--; }
     }
   }
   function keyFor(fontId, text, policy) {
@@ -20,6 +25,7 @@ export function createBrowserTextHost(context, fonts = globalThis.document?.font
   }
   function request(fontId, text, policy = {}) {
     const { descriptor, key } = keyFor(fontId, text, policy);
+    if (frames.length) frames.at(-1).keys.add(key);
     let entry = entries.get(key);
     if (entry) { entries.delete(key); entries.set(key, entry); }
     if (!entry) {
@@ -37,7 +43,15 @@ export function createBrowserTextHost(context, fonts = globalThis.document?.font
   }
   return {
     get cacheSize() { return entries.size; },
-    clear() { entries.clear(); },
+    clear() { entries.clear(); for (const frame of lastFrames.values()) frame.clear(); for (const frame of frames) frame.keys.clear(); },
+    [frameHooks]: {
+      begin(owner) { const frame = {owner, keys:new Set()}; frames.push(frame); return frame; },
+      end(frame) {
+        if (frames.at(-1) !== frame) throw new Error('Text host frame order mismatch.');
+        frames.pop(); lastFrames.set(frame.owner, frame.keys); trim();
+      },
+      release(owner) { lastFrames.delete(owner); trim(); },
+    },
     prepare(fontId, text, policy = {}) { return request(fontId, text, policy).promise; },
     status(fontId, text, policy = {}) {
       if (typeof text !== 'string') throw new TypeError('Font readiness requires the displayed text.');
