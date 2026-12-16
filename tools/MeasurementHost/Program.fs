@@ -328,19 +328,35 @@ let private warmSource root (input: JsonElement) =
                 if key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then start.Environment.Remove key |> ignore
             for arg in args do start.ArgumentList.Add arg
             use child = Process.Start start
-            let output = child.StandardOutput.ReadToEndAsync()
-            let error = child.StandardError.ReadToEndAsync()
-            if not (child.WaitForExit 30000) then
-                child.Kill(true)
-                child.WaitForExit()
-                invalidArg "root" "Git timed out"
-            let text = output.GetAwaiter().GetResult()
-            error.GetAwaiter().GetResult() |> ignore
-            if child.ExitCode <> 0 then invalidArg "root" "Git failed"
-            text
+            // execFileSync limits each output stream to 1 MiB. Read both streams
+            // concurrently, and stop the child as soon as either exceeds the limit.
+            let collect (source: Stream) = task {
+                use buffer = new MemoryStream()
+                let chunk = Array.zeroCreate<byte> 8192
+                let mutable exceeded = false
+                let mutable reading = true
+                while reading do
+                    let! count = source.ReadAsync(chunk.AsMemory())
+                    if count = 0 then reading <- false
+                    elif buffer.Length + int64 count > 1048576L then
+                        exceeded <- true
+                        try child.Kill(true) with :? InvalidOperationException -> ()
+                        reading <- false
+                    else buffer.Write(chunk, 0, count)
+                return buffer.ToArray(), exceeded
+            }
+            let output = collect child.StandardOutput.BaseStream
+            let error = collect child.StandardError.BaseStream
+            child.WaitForExit()
+            let bytes, outputExceeded = output.GetAwaiter().GetResult()
+            let _, errorExceeded = error.GetAwaiter().GetResult()
+            if outputExceeded || errorExceeded || child.ExitCode <> 0 then invalidArg "root" "Git failed"
+            Encoding.UTF8.GetString bytes
         with
         | :? System.ComponentModel.Win32Exception | :? IOException -> invalidArg "root" "Git failed"
     let head = (git ["rev-parse"; "--verify"; "HEAD"]).Trim()
+    let checkedHead = (git ["rev-parse"; "--verify"; "HEAD"]).Trim()
+    if checkedHead <> head then invalidArg "root" "HEAD changed"
     let flags = git ["ls-files"; "-v"; "-z"]
     if flags.Split('\000', StringSplitOptions.RemoveEmptyEntries) |> Array.exists (fun item -> item[0] = 'S' || (item[0] >= 'a' && item[0] <= 'z')) then invalidArg "root" "Hidden index changes"
     if (git ["status"; "--porcelain=v1"; "-z"; "--untracked-files=all"; "--ignore-submodules=none"]).Length <> 0 then invalidArg "root" "Unclean worktree"

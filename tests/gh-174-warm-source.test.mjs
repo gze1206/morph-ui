@@ -42,14 +42,14 @@ test('GH-174 Git output limit agrees with JS on both sides of 1 MiB', {timeout:1
   };
   try {
     git('init','-q');
-    for(let i=0;i<6800;i++)writeFileSync(join(root,String(i).padStart(5,'0')+'x'.repeat(145)),'x');
+    for(let i=0;i<6853;i++)writeFileSync(join(root,String(i).padStart(5,'0')+'x'.repeat(145)),'x');
     git('add','-A');git('commit','-qm','below');let commit=git('rev-parse','HEAD');
     let bytes=Buffer.byteLength(execFileSync('git',['ls-files','-v','-z'],{cwd:root,maxBuffer:4*1024*1024}));
-    assert.ok(bytes < 1048576 && bytes > 1000000,`below: ${bytes}`);assert.equal(compare(commit,'below'),false);
-    for(let i=6800;i<6900;i++)writeFileSync(join(root,String(i).padStart(5,'0')+'x'.repeat(145)),'x');
+    assert.ok(bytes < 1048576 && bytes > 1048576-153,`below: ${bytes}`);assert.equal(compare(commit,'below'),false);
+    writeFileSync(join(root,'06853'+'x'.repeat(145)),'x');
     git('add','-A');git('commit','-qm','above');commit=git('rev-parse','HEAD');
     bytes=Buffer.byteLength(execFileSync('git',['ls-files','-v','-z'],{cwd:root,maxBuffer:4*1024*1024}));
-    assert.ok(bytes > 1048576 && bytes < 1100000,`above: ${bytes}`);assert.equal(compare(commit,'above'),true);
+    assert.ok(bytes > 1048576 && bytes < 1048576+153,`above: ${bytes}`);assert.equal(compare(commit,'above'),true);
   } finally {rmSync(root,{recursive:true,force:true});}
 });
 
@@ -70,4 +70,20 @@ test('GH-174 rejects HEAD changed between the two rev-parse calls like JS', {tim
     const host=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-source',root],{input:JSON.stringify({planCommit:first}),encoding:'utf8',timeout:20000});
     assert.equal(host.status,1,host.stderr);assert.equal(host.stderr.trim(),'invalid-input');
   } finally {for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}rmSync(root,{recursive:true,force:true});rmSync(shim,{recursive:true,force:true});}
+});
+
+test('GH-174 stops a Git process that exceeds either stream limit and keeps running', {timeout:30000}, () => {
+  const shim=mkdtempSync(join(tmpdir(),'gh174-flood-'));
+  const previous={PATH:process.env.PATH,NODE_OPTIONS:process.env.NODE_OPTIONS,WARM_SHIM_STREAM:process.env.WARM_SHIM_STREAM};
+  try {
+    const fake=join(shim,process.platform==='win32'?'git.exe':'git');try{linkSync(process.execPath,fake);}catch{copyFileSync(process.execPath,fake);}
+    const script=join(shim,'preload.cjs');writeFileSync(script,"process[process.env.WARM_SHIM_STREAM].write(Buffer.alloc(1048577,120));setInterval(()=>{},1000);");
+    process.env.PATH=shim+(process.platform==='win32'?';':':')+previous.PATH;process.env.NODE_OPTIONS=`--require=${JSON.stringify(script)}`;
+    for(const stream of ['stdout','stderr']){
+      process.env.WARM_SHIM_STREAM=stream;
+      assert.throws(()=>verifyGh51WarmPilotSummarizer(shim,'a'.repeat(40)));
+      const host=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-source',shim],{input:JSON.stringify({planCommit:'a'.repeat(40)}),encoding:'utf8',timeout:10000});
+      assert.equal(host.error,undefined,stream);assert.equal(host.status,1,stream);assert.equal(host.stderr.trim(),'invalid-input',stream);
+    }
+  } finally {for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}rmSync(shim,{recursive:true,force:true});}
 });
