@@ -128,3 +128,39 @@ test('GH-157 AC-1 pending font requests are protected and completed entries are 
   host.clear();
   assert.equal(host.cacheSize, 0);
 });
+
+test('GH-157 AC-1 failed primary font fallback renders over 128 distinct texts repeatedly', async () => {
+  const {createCanvasBackend} = await import('./backend.mjs');
+  const {createBrowserTextHost} = await import('./browser-text-host.mjs');
+  const failures = new Map();
+  const fonts = {
+    check(font) { return font.endsWith('fallback'); },
+    load(font, text) {
+      if (font.endsWith('primary')) {
+        failures.set(text, (failures.get(text) ?? 0) + 1);
+        return Promise.reject(new Error('primary unavailable'));
+      }
+      return Promise.resolve([]);
+    },
+  };
+  let drawn = 0;
+  const context = {save(){},restore(){},clearRect(){},beginPath(){},rect(){},clip(){},fillRect(){},measureText(){return {width:1};},fillText(){drawn++;}};
+  const host = createBrowserTextHost(context, fonts);
+  const nodes = Array.from({length:160}, (_, i) => ({id:`fallback-${i}`,kind:'label',text:`text-${i}`,layout:{x:0,y:0,width:100,height:20},children:[]}));
+  const doc = {version:1,name:'fallbacks',viewport:{width:100,height:20},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:20},children:nodes}};
+  const created = createCanvasBackend(doc,{context,diagnosticSink(){},text:{host,fontId:'primary',fallbackFontId:'fallback'}});
+  assert.equal(created.ok, true);
+  let result;
+  for (let frame=0; frame<350; frame++) {
+    result = created.instance.render();
+    if (result.ok) break;
+    assert.equal(result.diagnostic.code, 'font-pending');
+    await Promise.resolve();
+  }
+  assert.equal(result.ok, true, 'all fallback text must eventually render');
+  assert.equal(drawn, 160);
+  assert.equal(created.instance.render().ok, true, 'the next unchanged frame must render');
+  assert.equal(drawn, 320);
+  assert.ok([...failures.values()].every(count => count === 1));
+  created.instance.dispose();
+});
