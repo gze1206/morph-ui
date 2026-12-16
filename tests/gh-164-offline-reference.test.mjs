@@ -87,3 +87,16 @@ test('GH-164 extraction uses the verified bytes after archive replacement',()=>{
   assert.ok(readFileSync(join(dest,'tools/gh51-formal.mjs')).length>0);
  } finally {rmSync(dest,{recursive:true,force:true});rmSync(source,{recursive:true,force:true});}
 });
+
+test('GH-164 path reopening fails after the same post-verification replacement',()=>{
+ const dest=mkdtempSync(join(tmpdir(),'gh164-legacy-dest-')),source=mkdtempSync(join(tmpdir(),'gh164-legacy-src-'));
+ try {
+  const original='tests/fixtures/measurement-host/js-reference/ec20b5d.tar.gz',path=join(source,'ec20b5d.tar.gz');
+  copyFileSync(original,path);
+  const bytes=readFileSync(path),manifest=JSON.parse(readFileSync('tests/fixtures/measurement-host/js-reference/manifest.json'));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),manifest.archiveSha256);
+  writeFileSync(path,'replaced after verification');
+  const legacy=spawnSync('tar',['-xzf',path,'-C',dest],{encoding:'utf8',timeout:30000});
+  assert.ifError(legacy.error);assert.ok(Number.isInteger(legacy.status)&&legacy.status!==0);assert.deepEqual(readdirSync(dest),[]);
+ } finally {rmSync(dest,{recursive:true,force:true});rmSync(source,{recursive:true,force:true});}
+});
