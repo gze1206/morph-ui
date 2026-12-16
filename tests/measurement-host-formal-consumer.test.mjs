@@ -46,31 +46,25 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
     const actual=runFormal(input);
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n');
+    const reorderedPath=join(runDir,'cold-0.jsonl.processes.json'),reorderedOriginal=await readFile(reorderedPath),reverseKeys=x=>Array.isArray(x)?x.map(reverseKeys):x&&typeof x==='object'?Object.fromEntries(Object.entries(x).reverse().map(([k,v])=>[k,reverseKeys(v)])):x;
+    const reorderedEvidence=reverseKeys(JSON.parse(reorderedOriginal));await writeFile(reorderedPath,JSON.stringify(reorderedEvidence)+'\n');const reorderedReport=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}),reorderedInput=structuredClone(input);reorderedInput.seriesData[0].evidence[0]=reorderedEvidence;reorderedInput.context={start:reorderedReport.start,end:reorderedReport.end,problems:reorderedReport.problems,files:reorderedReport.files};const reorderedResult=runFormal(reorderedInput);assert.equal(reorderedResult.status,0,reorderedResult.stderr);assert.equal(reorderedResult.stdout,JSON.stringify(reorderedReport)+'\n');await writeFile(reorderedPath,reorderedOriginal);
     // GH-190: a valid report must not trust edited readiness or collectors.
     const redPath=join(runDir,'cold-0.jsonl.processes.json'),redOriginal=await readFile(redPath);
-    for(const field of ['readiness','collectors']) {
+    for(const field of ['readiness','collectors','invalidReasons','stop','attempt','order','processOutput']) {
       const changed=JSON.parse(redOriginal),candidate=structuredClone(input);
-      if(field==='readiness')changed.readiness.status='tampered';else changed.collectors[0].measurementReady=!changed.collectors[0].measurementReady;
+      if(field==='readiness')changed.readiness.status='tampered';
+      if(field==='collectors')changed.collectors[0].measurementReady=!changed.collectors[0].measurementReady;
+      if(field==='invalidReasons')changed.invalidReasons.push('tampered');if(field==='stop')changed.stop='tampered';if(field==='attempt')changed.attempt=1;if(field==='order')changed.order.reverse();
+      if(field==='processOutput'){const record=changed.processRecords[0],data=JSON.parse(Buffer.from(record.stdoutBase64,'base64').toString('utf8'));data.replayPass=false;record.stdoutBase64=Buffer.from(JSON.stringify(data)).toString('base64');}
       candidate.seriesData[0].evidence[0]=changed;await writeFile(redPath,JSON.stringify(changed)+'\n');
       await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}));
       const rejected=runFormal(candidate);assert.equal(rejected.status,1,`${field}: ${rejected.stderr}`);assert.equal(rejected.stderr.trim(),'invalid-input');
       await writeFile(redPath,redOriginal);
     }
-    // The JS formal consumer is the current prevalidation gate: F# assembly alone
-    // does not reclassify process records or authenticate per-attempt validity.
-    const prevalidated=async()=>{
-      const checked=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef});
-      const candidate=structuredClone(input),path=join(runDir,'cold-0.jsonl'),bytes=await readFile(path);
-      const record=JSON.parse(await readFile(`${path}.processes.json`,'utf8'));
-      const samples=(await readGh51RawSamples(path,{...header,sha256:hash(bytes)})).samples;
-      candidate.seriesData[0].validity[0]=record.blockValid;
-      candidate.seriesData[0].evidence[0]={processRecords:record.processRecords};
-      candidate.seriesData[0].samples=[...samples,...candidate.seriesData[0].samples.slice(samples.length)];
-      candidate.context={start:checked.start,end:checked.end,problems:checked.problems,files:checked.files};
-      return runFormal(candidate);
-    };
-    const gated=await prevalidated();
-    assert.equal(gated.status,0,gated.stderr);assert.equal(gated.stdout,JSON.stringify(report)+'\n');
+    const samplePath=join(runDir,'cold-0.jsonl'),sampleBytes=await readFile(samplePath),sampleRaw=await readGh51RawSamples(samplePath,{...header,sha256:hash(sampleBytes)}),modifiedSamples=structuredClone(sampleRaw.samples);modifiedSamples[0].value+=1;
+    await rm(samplePath);await writeGh51RawSamples(samplePath,sampleRaw.header,modifiedSamples);await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}));
+    const forgedSamples=structuredClone(input);forgedSamples.seriesData[0].samples.splice(0,modifiedSamples.length,...modifiedSamples);const rejectedSamples=runFormal(forgedSamples);assert.equal(rejectedSamples.status,1);assert.equal(rejectedSamples.stderr.trim(),'invalid-input');await writeFile(samplePath,sampleBytes);
+    // The JS consumer is the oracle; it is not a gate before F# attempt validation.
     const gateEvidence=join(runDir,'cold-0.jsonl.processes.json'),gateOriginal=await readFile(gateEvidence);
     for(const mode of ['validity','records']) {
       const record=JSON.parse(gateOriginal),candidate=structuredClone(input);
@@ -78,7 +72,7 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
       else {record.processRecords=[];candidate.seriesData[0].evidence[0].processRecords=[];}
       await writeFile(gateEvidence,JSON.stringify(record)+'\n');
       const direct=runFormal(candidate);assert.equal(direct.status,1,`${mode}: ${direct.stderr}`);assert.equal(direct.stderr.trim(),'invalid-input');
-      await assert.rejects(prevalidated(),undefined,mode);
+      await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}),undefined,mode);
       await writeFile(gateEvidence,gateOriginal);
     }
     const first=await readFile(join(runDir,'cold-0.jsonl')),second=await readFile(join(runDir,'cold-1.jsonl'));
@@ -90,7 +84,7 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
       await rm(rawPath);await writeGh51RawSamples(rawPath,originalRaw.header,rows);await writeFile(evPath,JSON.stringify(record)+'\n');
       const jsReport=await summarizeGh51FormalRun({planBytes,freeze,runDir,runRef});
       const modified=structuredClone(input);modified.seriesData[0].validity[0]=false;
-      modified.seriesData[0].evidence[0]={processRecords:[],[mode]:true};
+      modified.seriesData[0].evidence[0]=record;
       modified.seriesData[0].samples=[...rows,...modified.seriesData[0].samples.slice(rows.length)];
       modified.context={start:jsReport.start,end:jsReport.end,problems:jsReport.problems,files:jsReport.files};
       const result=runFormal(modified);

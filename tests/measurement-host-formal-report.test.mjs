@@ -65,7 +65,7 @@ test('GH-164 AC-6 assembles archived formal reports with JS', async () => {
         const bytes=await readFile(path);
         const record=JSON.parse(await readFile(`${path}.processes.json`,'utf8'));
         validity.push(record.blockValid);
-        evidence.push({processRecords:record.processRecords});
+        evidence.push(record);
         samples.push(...(await readGh51RawSamples(path,{...header,sha256:createHash('sha256').update(bytes).digest('hex')})).samples);
       }
       seriesData.push({series,validity,samples,evidence});
