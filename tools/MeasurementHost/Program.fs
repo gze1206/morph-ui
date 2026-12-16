@@ -645,6 +645,36 @@ let private wrapperProvenance (input: JsonElement) =
                     (hashKeys |> Array.forall (fun key -> equalString (property key item) (property key baseline)))))
     if valid then "true\n" else "false\n"
 
+// GH-190: the shared three-group input cost check and summary.
+let private wrapperInputCost (input: JsonElement) =
+    let values = field input "records"
+    if values.ValueKind <> JsonValueKind.Array || values.GetArrayLength() <> 3 then invalidArg "records" "Expected three groups"
+    let records = values.EnumerateArray() |> Seq.toArray
+    if records |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.Object) then invalidArg "records" "Expected objects"
+    let group item = let v = property "group" item in if v.ValueKind = JsonValueKind.String then jsText v else ""
+    let groups = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    if groups |> Array.exists (fun name -> (records |> Array.filter (fun x -> group x = name) |> Array.length) <> 1) then invalidArg "groups" "Expected three distinct groups"
+    let keys = [| "read-ms"; "parse-ms" |]
+    let nested section key item = property key (property section item)
+    let numeric (v: JsonElement) = if v.ValueKind = JsonValueKind.Number && Double.IsFinite(v.GetDouble()) then Some (v.GetDouble()) else None
+    let checkRecord item =
+        (keys |> Array.forall (fun key -> (nested "missing" key item).ValueKind = JsonValueKind.Undefined)) &&
+        if group item = "manual-optimized" then
+            keys |> Array.forall (fun key ->
+                let reason = nested "notApplicable" key item
+                (nested "metrics" key item).ValueKind = JsonValueKind.Undefined && reason.ValueKind = JsonValueKind.String && (jsText reason).Length > 0)
+        else keys |> Array.forall (fun key -> match numeric (nested "metrics" key item) with Some value -> value >= 0. | None -> false)
+    let summary item =
+        let metric key = numeric (nested "metrics" key item)
+        let read, parse, prepare = metric "read-ms", metric "parse-ms", metric "prepare-ms"
+        let excluded = keys |> Array.filter (fun key -> (nested "notApplicable" key item).ValueKind = JsonValueKind.String)
+        let value = function Some n -> number n | None -> "null"
+        let add key v = if Array.contains key excluded then 0. else Option.defaultValue Double.NaN v
+        let total = match prepare with Some n -> number (n + add "read-ms" read + add "parse-ms" parse) | None -> "null"
+        quote (group item) + ":{\"read-ms\":" + value read + ",\"parse-ms\":" + value parse + ",\"prepare-with-input-ms\":" + total +
+        (if excluded.Length = 0 then "" else ",\"notApplicable\":[" + (excluded |> Array.map quote |> String.concat ",") + "]") + "}"
+    "{\"check\":" + (if records |> Array.forall checkRecord then "true" else "false") + ",\"inputCosts\":{" + (records |> Array.map summary |> String.concat ",") + "}}\n"
+
 // GH-190: process state and cleanup classification before collector decoding.
 // GH-190: null denotes a collector that did not produce valid decoded data.
 let private formalFrameMismatch (input: JsonElement) =
@@ -1832,6 +1862,12 @@ let run args =
         use doc = readJsonInput()
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(readRaw path doc.RootElement)
+        0
+    | [| "wrapper-input-cost" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(wrapperInputCost doc.RootElement)
         0
     | [| "wrapper-provenance" |] ->
         use doc = readJsonInput()

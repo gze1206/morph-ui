@@ -77,3 +77,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `formal-collector-decode`는 수집기 프로세스의 `stdoutBase64`를 디코딩해 JSON 객체의 그룹·엔진·workload·stage와 지표 객체를 확인한다. 표준 패딩 base64 문자열만 지원하며 JS가 수용하는 숫자 배열·URL-safe·패딩 없는 입력 등은 `invalid-input`으로 거부한다. 입력과 출력 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 프로세스 상태·유효성·래퍼 비교와 전체 시도 검증을 수행하지 않으므로 JS 사전 검증이 필요하다.
 
 `wrapper-provenance`는 `records` 배열의 세 그룹 출처와 해시를 비교한다. 그룹은 pass-off, pass-on, manual-optimized가 정확히 한 번씩이어야 하며 잘못된 구조는 `invalid-input`으로 거부한다. 기준 `sourceCommit`이 `{"toString":null}`인 경우처럼 JS 정규식 문자열 변환에서 예외가 발생하는 입력도 `invalid-input`으로 거부한다. 이 명령은 래퍼 전체 비교나 formal-report 검증을 수행하지 않는다. 표준 입력은 8 MiB와 컨테이너 깊이 256으로 제한된다.
+
+`wrapper-input-cost`는 정확히 한 번씩 등장하는 세 그룹의 read-ms·parse-ms 조건과 prepare-with-input-ms 요약을 계산한다. 잘못된 그룹 구조는 `invalid-input`으로 거부하며 8 MiB 표준 입력과 256 컨테이너 깊이 제한을 따른다. 이 명령은 이미 파싱된 세 collector 객체만 받으므로 프로세스 상태, 정리 미확인, collector 출력 오류의 우선순위와 JS 분류기가 래퍼 비교를 실행했는지를 직접 판정할 수 없다. 래퍼 전체 비교나 formal-report 검증도 수행하지 않는다.
