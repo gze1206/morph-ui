@@ -54,9 +54,9 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 `planUrl`은 `https://github.com/gze1206/morph-ui/blob/<commit>/docs/benchmarks/gh-51/<이름>.json` 형식이다. 이름은 ASCII 영숫자·점·밑줄·하이픈만 허용한다. 사용자 정보·쿼리·프래그먼트는 거부한다. `recordUrl`은 `https://github.com/gze1206/morph-ui/pull/<양의 정수>#issuecomment-<양의 정수>` 형식이다. 두 시각은 유효한 UTC `YYYY-MM-DDTHH:mm:ssZ` 또는 밀리초 3자리를 포함한 형식이다. 등록 시각은 시작 시각보다 반드시 앞서야 한다.
 
-검증기는 GitHub REST에서 지정 커밋과 경로의 파일을 조회한다. 응답의 타입·경로·base64 인코딩을 확인한다. 디코딩한 blob의 SHA-256이 계획 바이트와 같아야 한다. 검증기는 지정 댓글을 조회한다. 댓글 ID, HTML URL과 PR issue URL이 `recordUrl`과 같아야 한다. 작성자의 association은 `OWNER`, `MEMBER`, `COLLABORATOR` 중 하나여야 한다. 댓글에는 계획 ID와 계획 blob URL이 각각 정확히 한 번만 있어야 한다. 댓글 생성 시각은 `freeze.timestamp`와 같고 수정 시각은 생성 시각과 같아야 한다. 이 조건은 [기존 인증 구현](../tools/gh51-registration.mjs)과 [기존 메타데이터 검증](../tools/phase2-benchmark.mjs)을 기준으로 한다.
+검증기는 GitHub REST에서 지정 커밋과 경로의 파일을 조회한다. 응답의 타입·경로·base64 인코딩을 확인한다. 디코딩한 blob의 SHA-256이 계획 바이트와 같아야 한다. 검증기는 지정 댓글을 조회한다. 댓글 ID, HTML URL과 PR issue URL이 `recordUrl`과 같아야 한다. 작성자의 association은 `OWNER`, `MEMBER`, `COLLABORATOR` 중 하나여야 한다. 댓글 전체에서 연속된 16진수 64자리 이상의 문자열은 정확히 하나여야 하며 그 값은 계획 ID와 같아야 한다. 댓글 전체의 GitHub blob 링크도 정확히 하나여야 하며 그 값은 계획 blob URL과 같아야 한다. 댓글 생성 시각은 `freeze.timestamp`와 같고 수정 시각은 생성 시각과 같아야 한다. 이 조건은 [기존 인증 구현](../tools/gh51-registration.mjs)과 [기존 메타데이터 검증](../tools/phase2-benchmark.mjs)을 기준으로 한다.
 
-조회 실패, 응답 JSON 오류, 권한 부족, 미등록, 다른 blob, 다른 PR·댓글, 중복 ID·링크, 댓글 수정, 잘못된 날짜와 사후 등록은 모두 실패로 처리한다. 검증기는 실패 시 실행을 허용하지 않는다. 원본 응답·계획 SHA-256·검증 결과를 증거로 남기고 재검증한다. 새 스키마 검증과 GitHub 원본 인증이 구현되고 이 실패 사례가 통과하기 전까지 새 계획은 실행 승인할 수 없다. `offline-plan`의 메타데이터 검사는 실행 승인으로 취급하지 않는다.
+조회 실패, 응답 JSON 오류, 권한 부족, 미등록, 다른 blob, 다른 PR·댓글, 중복 ID·링크, 같은 댓글에 다른 ID나 다른 blob 링크가 함께 있는 경우, 댓글 수정, 잘못된 날짜와 사후 등록은 모두 실패로 처리한다. 검증기는 실패 시 실행을 허용하지 않는다. 원본 응답·계획 SHA-256·검증 결과를 증거로 남기고 재검증한다. 새 스키마 검증과 GitHub 원본 인증이 구현되고 이 실패 사례가 통과하기 전까지 새 계획은 실행 승인할 수 없다. `offline-plan`의 메타데이터 검사는 실행 승인으로 취급하지 않는다.
 
 기존 계획의 F# 재현에는 별도의 [승인 매핑](../tools/measurement-host-approvals.json)이 적용된다. 매핑은 계획 SHA-256, 원래 JS 커밋과 플랫폼별 F# DLL SHA-256을 결합한다. 새 계열의 공개 등록은 이 계약을 대체하거나 우회하지 않는다. 새 계열에서 매핑을 사용하는 방식이 확정되기 전에도 기존 계획에는 기존 매핑 검사를 적용한다.
 
