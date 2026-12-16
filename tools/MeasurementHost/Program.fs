@@ -228,6 +228,102 @@ let private warmRules (value: JsonElement) =
             | _ -> true
     if not (equal value doc.RootElement) then invalidArg "rules" "Rules differ"
 
+// GH-164: validate the new plan shape without observing files or authenticating registration.
+let private validateFsharpPilotPlan (root: JsonElement) =
+    let fail () = invalidArg "plan" "Invalid pilot plan"
+    // Canonical decimal coefficient and power of ten, without binary floating-point rounding.
+    let decimalParts (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.Number then None else
+        let m = System.Text.RegularExpressions.Regex.Match(value.GetRawText(), "\\A(-?)([0-9]+)(?:\\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?\\z")
+        if not m.Success then None else
+        let fraction = m.Groups[3].Value
+        let digits = (m.Groups[2].Value + fraction).TrimStart('0')
+        if digits.Length = 0 then Some ("0", 0L) else
+        let mutable exponent = 0L
+        let text = m.Groups[4].Value
+        if text <> "" && (not (Int64.TryParse(text, &exponent)) || exponent > 10000000L || exponent < -10000000L) then None else
+        let trimmed = digits.TrimEnd('0')
+        let power = exponent - int64 fraction.Length + int64 (digits.Length - trimmed.Length)
+        Some ((if m.Groups[1].Value = "-" then "-" else "") + trimmed, power)
+    let rec unique (v: JsonElement) =
+        match v.ValueKind with
+        | JsonValueKind.Object ->
+            let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            for name, value in objectEntries v do
+                if not (seen.Add(name)) then fail ()
+                unique value
+        | JsonValueKind.Array -> for x in v.EnumerateArray() do unique x
+        | _ -> ()
+    let shape names (v: JsonElement) =
+        if v.ValueKind <> JsonValueKind.Object then fail ()
+        let found = objectEntries v |> Seq.map fst |> Set.ofSeq
+        if found <> Set.ofList names then fail ()
+    let str (v: JsonElement) =
+        if v.ValueKind <> JsonValueKind.String then fail ()
+        let s = v.GetString()
+        if String.IsNullOrEmpty s then fail ()
+        s
+    let get name v = field v name
+    let exact name expected v = if str (get name v) <> expected then fail ()
+    let pattern name regex v = if not (System.Text.RegularExpressions.Regex.IsMatch(str (get name v), regex)) then fail ()
+    let hash v = pattern "sha256" "\\A[0-9a-f]{64}\\z" v
+    let integral name low high v =
+        let n = get name v
+        match decimalParts n with
+        | Some (digits, power) when power >= 0L && power <= 4L && digits.Length <= 5 ->
+            let mutable coefficient = 0L
+            if not (Int64.TryParse(digits, &coefficient)) then fail ()
+            let x = coefficient * pown 10L (int power)
+            if x < int64 low || x > int64 high then fail ()
+        | _ -> fail ()
+    let array name v =
+        let a = get name v
+        if a.ValueKind <> JsonValueKind.Array then fail ()
+        a.EnumerateArray() |> Seq.toArray
+    unique root
+    shape ["schema";"seriesId";"generator";"source";"browser";"collector";"playwright";"inputs";"groups";"metrics";"cache";"warmup";"attempts";"rules";"environment"] root
+    exact "schema" "gh164-fsharp-pilot-v1" root
+    pattern "seriesId" "\\Afsharp-[A-Za-z0-9._-]{1,128}\\z" root
+    let generator = get "generator" root
+    shape ["sha256";"runtime"] generator; hash generator; str (get "runtime" generator) |> ignore
+    let source = get "source" root
+    shape ["commit";"clean"] source; pattern "commit" "\\A[0-9a-f]{40}\\z" source
+    if (get "clean" source).ValueKind <> JsonValueKind.True then fail ()
+    for name in ["browser";"collector"] do
+        let item = get name root
+        shape (if name = "browser" then ["path";"sha256";"version"] else ["path";"sha256"]) item
+        if not (IO.Path.IsPathFullyQualified(str (get "path" item))) then fail ()
+        hash item
+        if name = "browser" then str (get "version" item) |> ignore
+    let playwright = get "playwright" root
+    shape ["package";"version"] playwright; exact "package" "Microsoft.Playwright" playwright; exact "version" "1.56.0" playwright
+    let inputs = array "inputs" root
+    if inputs.Length < 1 || inputs.Length > 4096 then fail ()
+    let paths = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    for item in inputs do
+        shape ["path";"sha256"] item; hash item
+        if not (paths.Add(str (get "path" item))) then fail ()
+    let groups = array "groups" root |> Array.map str
+    if groups <> [|"pass-off";"pass-on";"manual-optimized"|] then fail ()
+    let metrics = array "metrics" root
+    let names = [|"prepare-ms";"first-draw-ms";"frame-ms"|]
+    if metrics.Length <> names.Length then fail ()
+    for i in 0 .. names.Length - 1 do
+        shape ["name";"unit";"direction"] metrics[i]
+        exact "name" names[i] metrics[i]; exact "unit" "ms" metrics[i]; exact "direction" "lower-is-better" metrics[i]
+    exact "cache" "warm" root; integral "warmup" 60 1000 root; integral "attempts" 1 4096 root
+    let rules = get "rules" root
+    warmRules rules
+    let expected = """{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.1,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}"""
+    use expectedRules = JsonDocument.Parse(expected)
+    for name, value in objectEntries expectedRules.RootElement do
+        if value.ValueKind = JsonValueKind.Number then
+            match decimalParts (get name rules), decimalParts value with
+            | Some actual, Some wanted when actual = wanted -> ()
+            | _ -> fail ()
+    let environment = get "environment" root
+    shape ["os";"cpu"] environment; str (get "os" environment) |> ignore; str (get "cpu" environment) |> ignore
+
 // Internal rendering only: public-path and source verification are separate.
 let private prettyJson value =
     let source = stringifyTree value
@@ -271,6 +367,19 @@ let private readJsonInput () =
         else buffer.Write(chunk, 0, n)
     let text = Encoding.UTF8.GetString(buffer.ToArray())
     if text.Length > 0 && text[0] = '\uFEFF' then raise (JsonException("BOM"))
+    JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+
+let private readPilotJson () =
+    use input = Console.OpenStandardInput()
+    use buffer = new MemoryStream()
+    let chunk = Array.zeroCreate<byte> 65536
+    let mutable n = input.Read(chunk, 0, chunk.Length)
+    while n > 0 do
+        if buffer.Length + int64 n > 8L * 1024L * 1024L then invalidArg "input" "Input exceeds 8 MiB"
+        buffer.Write(chunk, 0, n)
+        n <- input.Read(chunk, 0, chunk.Length)
+    let text = UTF8Encoding(false, true).GetString(buffer.ToArray())
+    if text.Length > 0 && text[0] = '\uFEFF' then invalidArg "input" "BOM"
     JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
 
 let private checkDepth (root: JsonElement) =
@@ -2375,6 +2484,15 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-plan-validate" |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            validateFsharpPilotPlan doc.RootElement
+            Console.Write("true\n")
+            0
+        with
+        | :? JsonException | DepthLimit -> invalidArg "plan" "Invalid pilot plan"
     | [| "offline-plan" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
