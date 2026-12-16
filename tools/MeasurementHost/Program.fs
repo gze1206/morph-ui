@@ -1766,6 +1766,105 @@ let private offlinePlan (input: JsonElement) =
     checkDepth doc.RootElement
     stringifyTree doc.RootElement + "\n"
 
+// GH-164: GitHub resource retrieval is injected; this function only verifies the returned records.
+let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElement) =
+    let fail () = invalidArg "registration" "Invalid registration"
+    let rec unique (v: JsonElement) =
+        match v.ValueKind with
+        | JsonValueKind.Object ->
+            let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            for name, value in objectEntries v do
+                if not (seen.Add(name)) then fail ()
+                unique value
+        | JsonValueKind.Array -> for value in v.EnumerateArray() do unique value
+        | _ -> ()
+    unique input
+    let asText name obj =
+        let v = field obj name
+        if v.ValueKind <> JsonValueKind.String then fail ()
+        v.GetString()
+    let requireFields names (obj: JsonElement) =
+        if obj.ValueKind <> JsonValueKind.Object then fail ()
+        let entries = objectEntries obj
+        let actual = entries |> Array.map fst
+        if actual.Length <> (Array.distinct actual).Length || Set.ofArray actual <> Set.ofList names then fail ()
+    let freeze, start = field input "freeze", field input "start"
+    requireFields ["planId";"commit";"planUrl";"recordUrl";"timestamp"] freeze
+    requireFields ["planId";"timestamp"] start
+    offlinePlan input |> ignore
+    let bytes = Convert.FromBase64String(asText "planBase64" input)
+    let planText = UTF8Encoding(false, true).GetString(bytes)
+    if planText.Length > 0 && planText[0] = '\uFEFF' then fail ()
+    use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
+    validateFsharpPilotPlan plan.RootElement
+    let planId = asText "planId" freeze
+    let planUrl, recordUrl, commit = asText "planUrl" freeze, asText "recordUrl" freeze, asText "commit" freeze
+    let filePath = (Uri(planUrl)).AbsolutePath.Substring(("/gze1206/morph-ui/blob/" + commit + "/").Length)
+    let record = System.Text.RegularExpressions.Regex.Match(recordUrl, "/pull/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)$")
+    if not record.Success then fail ()
+    let pull, commentId = record.Groups[1].Value, record.Groups[2].Value
+    let repo = "repos/gze1206/morph-ui"
+    let comment = lookup (repo + "/issues/comments/" + commentId)
+    let contents = lookup (repo + "/contents/" + filePath + "?ref=" + commit)
+    unique comment
+    unique contents
+    if asText "type" contents <> "file" || asText "path" contents <> filePath || asText "encoding" contents <> "base64" then fail ()
+    let blob = Convert.FromBase64String(asText "content" contents)
+    if not (CryptographicOperations.FixedTimeEquals(SHA256.HashData(blob), SHA256.HashData(bytes))) then fail ()
+    let id = field comment "id"
+    if id.ValueKind <> JsonValueKind.Number || id.GetRawText() <> commentId then fail ()
+    if asText "html_url" comment <> recordUrl || asText "issue_url" comment <> "https://api.github.com/" + repo + "/issues/" + pull then fail ()
+    if not (Set.contains (asText "author_association" comment) (set ["OWNER";"MEMBER";"COLLABORATOR"])) then fail ()
+    let body = asText "body" comment
+    let ids = System.Text.RegularExpressions.Regex.Matches(body, "(?<![0-9a-fA-F])[0-9a-fA-F]{64,}(?![0-9a-fA-F])")
+    let links = System.Text.RegularExpressions.Regex.Matches(body, "https://github\\.com/[^\\s)>\\]]+/blob/[^\\s)>\\]]+")
+    if ids.Count <> 1 || ids[0].Value <> planId || links.Count <> 1 || links[0].Value <> planUrl then fail ()
+    let created = asText "created_at" comment
+    if created <> asText "timestamp" freeze || asText "updated_at" comment <> created then fail ()
+    "{\"planId\":" + quote planId + ",\"raw\":{\"comment\":" + stringifyTree comment + ",\"contents\":" + stringifyTree contents + "}}\n"
+
+let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) path =
+    try
+        let info = ProcessStartInfo("gh")
+        info.UseShellExecute <- false
+        info.RedirectStandardOutput <- true
+        info.RedirectStandardError <- true
+        for arg in ["api"; "-H"; "Accept: application/vnd.github+json"; path] do info.ArgumentList.Add(arg)
+        use child = Process.Start(info)
+        let mutable total = 0L
+        let mutable killStarted = 0
+        let collect (stream: Stream) = task {
+            use buffer = new MemoryStream()
+            let chunk = Array.zeroCreate<byte> 8192
+            let mutable reading = true
+            let mutable exceeded = false
+            while reading do
+                let! n = stream.ReadAsync(chunk.AsMemory())
+                if n = 0 then reading <- false
+                elif System.Threading.Interlocked.Add(&total, int64 n) > 16L * 1024L * 1024L then
+                    exceeded <- true
+                    if System.Threading.Interlocked.CompareExchange(&killStarted, 1, 0) = 0 then
+                        try child.Kill(true) with :? InvalidOperationException -> ()
+                    reading <- false
+                else buffer.Write(chunk, 0, n)
+            return buffer.ToArray(), exceeded
+        }
+        let output, error = collect child.StandardOutput.BaseStream, collect child.StandardError.BaseStream
+        if not (child.WaitForExit(30000)) then
+            if System.Threading.Interlocked.CompareExchange(&killStarted, 1, 0) = 0 then
+                try child.Kill(true) with :? InvalidOperationException -> ()
+            child.WaitForExit()
+            invalidArg "github" "Lookup timed out"
+        let bytes, tooLarge = output.GetAwaiter().GetResult()
+        let _, errorTooLarge = error.GetAwaiter().GetResult()
+        if tooLarge || errorTooLarge || child.ExitCode <> 0 then invalidArg "github" "Lookup failed"
+        let text = UTF8Encoding(false, true).GetString(bytes)
+        let doc = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+        documents.Add(doc)
+        doc.RootElement
+    with
+    | :? System.ComponentModel.Win32Exception | :? IOException | :? AggregateException -> invalidArg "github" "Lookup failed"
+
 let private blockEvidence (input: JsonElement) (bytes: byte array) =
     let text name item =
         let value = field item name
@@ -2484,6 +2583,32 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-registration" |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            let documents = ResizeArray<JsonDocument>()
+            try
+                Console.OutputEncoding <- UTF8Encoding(false)
+                Console.Write(pilotRegistration (githubRegistrationLookup documents) doc.RootElement)
+                0
+            finally
+                for response in documents do response.Dispose()
+        with
+        | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
+    | [| "pilot-registration-fixture" |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            let responses = field doc.RootElement "responses"
+            if responses.ValueKind <> JsonValueKind.Object then invalidArg "responses" "Expected object"
+            let names = objectEntries responses |> Array.map fst
+            if names.Length <> (Array.distinct names).Length then invalidArg "responses" "Duplicate lookup"
+            pilotRegistration (fun path -> field responses path) doc.RootElement |> ignore
+            Console.Write("true\n")
+            0
+        with
+        | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
     | [| "pilot-plan-validate" |] ->
         try
             use doc = readPilotJson()
