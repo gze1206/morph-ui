@@ -51,6 +51,8 @@ test('new series requires a separate per-platform approval and matching observat
  for(const mutate of [x=>x.observation.version='wrong',x=>x.observation.sha256='e'.repeat(64),x=>x.observation.playwright='1.56.1',x=>x.responses[commentPath].body='unregistered']) {
   const x=structuredClone(fixture);mutate(x);const r=call(x);assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
  }
+ const crossPlatform=structuredClone(fixture);crossPlatform.platform='linux-x64';crossPlatform.approval.fsharpSeries[0].platforms['linux-x64']={measurementHost:host,measurementBrowser:browserDll};
+ const mismatch=call(crossPlatform);assert.equal(mismatch.status,1);assert.equal(mismatch.stdout,'');assert.equal(mismatch.stderr,'invalid-input\n');
  const duplicated=JSON.stringify(fixture).replace('"fsharpSeries":','"fsharpSeries":[],"fsharpSeries":');
  const r=spawnSync('dotnet',[dll,'pilot-series-fixture'],{input:duplicated,encoding:'utf8',timeout:30000});assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'unapproved-implementation\n');
 });
@@ -70,7 +72,7 @@ test('public series checks committed approval before registration or observation
   const entry={planId,sourceCommit,platforms:{[platform]:{measurementHost:digest(readFileSync(host)),measurementBrowser:digest(readFileSync(browserDll))}}};
   const map=join(root,'tools','measurement-host-approvals.json'), missing=join(data,'missing.json');
   const setMap=series=>{writeFileSync(map,JSON.stringify({version:1,entries:[],fsharpSeries:series}));git('add',map);git('commit','-qm','approval');};
-  const call=()=>spawnSync('dotnet',[host,'pilot-series-check',planPath,missing,missing,browserDll],{cwd:root,encoding:'utf8',timeout:30000});
+  const call=()=>spawnSync('dotnet',[host,'pilot-series-check',planPath,missing,missing,browserDll,join(data,'local-browser')],{cwd:root,encoding:'utf8',timeout:30000});
   const rejected=()=>{const r=call();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'unapproved-implementation\n');};
   rejected();setMap([]);rejected();
   writeFileSync(map,JSON.stringify({version:1,entries:[],fsharpSeries:[entry]}));rejected();git('checkout','--','tools/measurement-host-approvals.json');
