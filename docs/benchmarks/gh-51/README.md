@@ -159,9 +159,11 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 
 예열 예비 실행은 같은 절차에 세 가지가 다르다. 산정 규칙과 설계 근거는 [예열 예비 실행과 판정 값 후보 산정 규칙](warm-pilot-candidates.md)에 있다.
 
+블록 실행용 `C:\gh51\dotnet`은 런타임 사본이므로 SDK가 없다. 별도로 사용자 프로필 밖의 `C:\gh51\sdk`에 저장소 `global.json`이 지정한 .NET SDK 11.0.100을 준비한다(버전 자동 롤포워드는 꺼져 있다). 블록 실행이 끝난 뒤 요약용 셸의 PATH 맨 앞에 `C:\gh51\sdk`를 두고 `C:\gh51\src`에서 `dotnet --version`이 `11.0.100`인지 확인한다. 이 셸에서 `dotnet build tools/MeasurementHost/MeasurementHost.fsproj`를 실행하고 아래 `dotnet run --no-build`에도 같은 SDK의 `dotnet`을 사용한다. 블록을 다시 실행할 때는 5단계처럼 런타임 사본 `C:\gh51\dotnet`을 PATH 맨 앞에 둔다. 파일·개인정보 경로의 명시적 거부 범위와 실패 출력은 [MeasurementHost 설명](../../../tools/MeasurementHost/README.md)을 따른다. 현재 출처 검사는 계획 커밋의 JS 요약 파일과 현재 파일을 비교하며, F# 호스트 코드가 계획 커밋과 일치하는지는 인증하지 않는다.
+
 - 2단계에서 생성기에 `--warmup <n> --attempts <k>`를 함께 준다. 계획은 `cache: "warm"`, `warmup`과 요약 규칙(`rules`)을 담고, 군마다 명령 인자 끝에 작업량(`wrappers`)과 예열 횟수가 붙는다. 둘 중 하나만 주면 생성기가 거부한다. 블록 실행기는 warm 계획에서 예열 횟수가 1~1000이고 명령이 그 값을 담는지 확인하며, cold 계획에 예열 횟수가 있으면 거부한다.
 - 5단계의 블록은 0부터 `k − 1`까지다. 수집기는 같은 페이지에서 예열을 n번 한 뒤 다음 측정을 기록하고, 예열마다 지표를 `warmupTrace`에 남긴다. 표본의 `cache`는 `warm`이다.
-- 6단계에서 `node tools/summarize-gh51-warm-pilot.mjs <계획> <run-id> <manifest.json>`으로 예열 횟수(정책 값 60, 규칙에 정책 값이 없는 이전 계획은 탐색한 후보), 그 반복의 잡음 경계·최소 이득·회귀 상한·p95 민감도·부수 비용, 꼬리 수렴 진단, 비교용 cold 계열(반복 0)과 마지막 반복의 같은 값, 최대 시도 후보를 낸다. manifest는 `summarize-gh51-run.mjs`와 같은 형식이다. 도구는 두 파일의 해시, 증거의 계획·실행·블록, 계획의 모든 블록을 대조한다. 계획의 `rules`가 코드의 규칙과 다르거나, 작업 트리가 깨끗하지 않거나, 요약 코드가 계획의 소스 커밋과 다르면 거부한다. 그래서 요약은 `C:\gh51\src` 같은 깨끗한 checkout에서 돌린다. 출력에 비공개 경로가 있으면 출력하지 않는다. 쓸 수 있는 블록의 조건은 [산정 규칙 문서](warm-pilot-candidates.md)에 있다.
+- 6단계에서 `dotnet run --no-build --project tools/MeasurementHost/MeasurementHost.fsproj -- warm-pilot <계획> <run-id> <manifest.json>`으로 예열 횟수(정책 값 60, 규칙에 정책 값이 없는 이전 계획은 탐색한 후보), 그 반복의 잡음 경계·최소 이득·회귀 상한·p95 민감도·부수 비용, 꼬리 수렴 진단, 비교용 cold 계열(반복 0)과 마지막 반복의 같은 값, 최대 시도 후보를 낸다. manifest는 `summarize-gh51-run.mjs`와 같은 형식이다. 도구는 두 파일의 해시, 증거의 계획·실행·블록, 계획의 모든 블록을 대조한다. 계획의 `rules`가 코드의 규칙과 다르거나, 작업 트리가 깨끗하지 않거나, 요약 코드가 계획의 소스 커밋과 다르면 거부한다. 그래서 요약은 `C:\gh51\src` 같은 깨끗한 checkout에서 돌린다. 출력에 비공개 경로가 있으면 출력하지 않는다. 쓸 수 있는 블록의 조건은 [산정 규칙 문서](warm-pilot-candidates.md)에 있다.
 
 ## 정식 실행기
 

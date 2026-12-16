@@ -15,8 +15,13 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
   try{
     git('init','-q');mkdirSync(join(root,'tools'));
     for(const file of gh51WarmPilotSummarizerFiles)copyFileSync(resolve(file),join(root,file));
+    const projectDir=join(root,'tools','MeasurementHost');mkdirSync(projectDir);
+    for(const file of ['Program.fs','MeasurementHost.fsproj'])copyFileSync(resolve('tools/MeasurementHost',file),join(projectDir,file));
+    writeFileSync(join(root,'.gitignore'),'/tools/MeasurementHost/bin/\n/tools/MeasurementHost/obj/\n');
     git('add','-A');git('commit','-qm','source');const commit=git('rev-parse','HEAD');
     const binary=join(root,'.git','host');mkdirSync(binary);for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(binary,file));
+    const projectBinary=join(projectDir,'bin','Debug','net11.0');mkdirSync(projectBinary,{recursive:true});for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(projectBinary,file));
+    const apphost=process.platform==='win32'?'MeasurementHost.exe':'MeasurementHost';copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',apphost),join(projectBinary,apphost));
     const cli=join(root,'tools','summarize-gh51-warm-pilot.mjs'),dll=join(binary,'MeasurementHost.dll'),planPath=join(data,'plan-\ud800.json'),manifest=join(data,'manifest.json'),raw=join(data,'raw.jsonl'),evidencePath=join(data,'evidence.json');
     const rules=gh51WarmPilotPlanRules(),base={groups:['off','on'],warmup:60,rules,summary:{attempts:1,comparisons:[{baseline:'off',candidate:'on'}]},fixed:{source:{commit}}};
     const metric={'frame-ms':10,'prepare-ms':2,'first-draw-ms':3,'read-ms':0.1,'parse-ms':0.2};
@@ -58,6 +63,11 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       else{assert.notEqual(js.status,0,`${label} JS`);assert.equal(js.stdout,'',label);assert.match(jsMessage(js),errors[label][0],`${label} JS error`);assert.equal(fs.status,1,`${label}: ${fs.stderr}`);assert.equal(fs.stderr,errors[label][1],`${label} host error`);assert.equal(fs.stdout,'',label);assert.doesNotMatch(fs.stderr,/private\/secret|fake-home\/secret/);}
     };
     prepare(base);compare('valid',true);compare('relative input paths',true,'run',true);
+    const userCommand='dotnet run --no-build --project tools/MeasurementHost/MeasurementHost.fsproj -- warm-pilot';
+    for(const doc of ['docs/benchmarks/gh-51/README.md','docs/benchmarks/gh-51/warm-pilot-candidates.md'])assert.ok(readFileSync(resolve(doc),'utf8').includes(userCommand),`${doc} uses the F# consumer command`);
+    const reference=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+    const userRun=spawnSync('dotnet',['run','--no-build','--project',join(projectDir,'MeasurementHost.fsproj'),'--','warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+    assert.equal(reference.status,0,reference.stderr);assert.equal(userRun.status,0,userRun.stderr);assert.equal(userRun.stdout,reference.stdout);
     const jsOut=join(data,'js-output.json'),hostOut=join(data,'host-output.json');
     for(const [command,args,path] of [[process.execPath,[cli,planPath,'run',manifest],jsOut],['dotnet',[dll,'warm-pilot',planPath,'run',manifest],hostOut]]){
       const fd=openSync(path,'wx');let result;try{result=spawnSync(command,args,{cwd:root,stdio:['ignore',fd,'pipe'],encoding:'utf8',timeout:30000});}finally{closeSync(fd);}assert.equal(result.status,0,result.stderr);

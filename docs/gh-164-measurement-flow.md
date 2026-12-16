@@ -85,7 +85,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tools/run-phase2-benchmark.mjs` | Node CLI | 측정 결과 JSON | `docs/benchmarks/gh-27/`; `tools/phase2-benchmark.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/summarize-gh51-formal.mjs` | Node CLI | 정식 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/summarize-gh51-run.mjs` | Node CLI | 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
-| `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/`; `tools/gh51-warm-pilot.mjs` (summarizer 파일 해시 고정 및 검증); `tests/gh-174-warm-cli.test.mjs` (프로세스 실행); `tools/MeasurementHost/Program.fs` (저장소 위치 확인) | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | `tools/gh51-warm-pilot.mjs` (summarizer 파일 해시 고정 및 검증); `tests/gh-51-warm-pilot.test.mjs`, `tests/gh-174-warm-cli.test.mjs` (비교 실행); `tools/MeasurementHost/Program.fs` (저장소 위치 확인) | 유지: JS 비교 기준과 과거 계획 출처 검증 의존성 |
 
 ## 동적 호출과 입력 경계
 
@@ -108,9 +108,10 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 전제조건 | 현재 상태 |
 | --- | --- |
-| 실제 소비자 전환 | 웜 예비 요약의 F# 공개 CLI는 연결됐지만 기존 소비자는 JS를 사용한다. F#의 저장소 위치 확인과 과거 계획의 요약 코드 출처 검증도 JS 파일에 의존하므로 이 계약을 대체·검증해야 한다. |
-| 동등성 근거 | 정식 보고서와 웜 파일·공개 경로의 부분 명령 및 웜 공개 CLI의 격리된 Git 저장소 사례를 실제 JS와 비교한다. 실제 JS runner의 네 워크로드 fixture 해시는 브라우저 대역을 사용해 F#과 비교한다. 지원 제한 및 실제 소비자 환경의 종단 간 결과는 추가 확인이 필요하다. |
-| 알려진 제한 | F# 표준 입력은 8 MiB, 파일은 16 MiB, JSON 깊이는 256으로 제한된다. 웜 파일 입력의 일부 형식, Windows에서 대소문자 구분이 있는 비ASCII 문자·조합 문자·서로게이트 쌍이 포함된 정규화 경로, 공개 경로 검사의 비ASCII 개인정보·U+0130은 명시적으로 거부한다. 링크·특수 파일도 거부한다. |
+| 실제 소비자 전환 | [예열 실행 절차](benchmarks/gh-51/README.md)와 [후보 산정 지침](benchmarks/gh-51/warm-pilot-candidates.md)은 F# CLI를 안내한다. [CLI 시험](../tests/gh-174-warm-cli.test.mjs)은 이 사용자 명령을 실제 JS CLI와 비교하고, [verify](../tools/verify.mjs)와 [CI](../.github/workflows/verify.yml)가 이를 실행한다. 두 npm 패키지의 스크립트에는 웜 요약 CLI 호출이 없으며 저장소 밖 소비자는 확인하지 못했다. JS 모듈은 다른 계획·정식 실행 경로와 시험의 기준값으로 남아 있다. |
+| 과거 계획 출처 | [F# 호스트](../tools/MeasurementHost/Program.fs)는 저장소 위치 확인과 과거 계획의 요약 코드 출처 검증에 JS 파일을 사용한다. F# 호스트 코드 자체는 계획 커밋에 묶여 있지 않으므로 출처 계약을 대체·검증해야 한다. |
+| 동등성 근거 | [웜 공개 CLI 시험](../tests/gh-174-warm-cli.test.mjs)은 격리된 Git 저장소에서 실제 JS와 파일·출력·거부를 비교한다. [runner 시험](../tests/gh-194-runner-hash.test.mjs)은 브라우저 대역을 사용해 실제 JS runner의 네 워크로드 fixture 해시를 비교한다. 지원 제한 및 실제 소비자 환경의 종단 간 결과는 추가 확인이 필요하다. |
+| 알려진 제한 | [호스트 계약](../tools/MeasurementHost/README.md)은 표준 입력 8 MiB, 파일 16 MiB, JSON 깊이 256 제한을 명시한다. 웜 파일 입력의 일부 형식, Windows에서 대소문자 구분이 있는 비ASCII 문자·조합 문자·서로게이트 쌍이 포함된 정규화 경로, 공개 경로 검사의 비ASCII 개인정보·U+0130 및 링크·특수 파일은 거부한다. |
 
 이 표의 남은 항목은 [#174](https://github.com/gze1206/morph-ui/issues/174)와 [#194](https://github.com/gze1206/morph-ui/issues/194)에서 검증한 뒤 갱신한다. 제한된 입력의 거부를 포함해 실제 소비자에게 필요한 계약이 확인되기 전에는 JS 삭제를 진행하지 않는다.
 
