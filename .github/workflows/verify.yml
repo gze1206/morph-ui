@@ -61,6 +61,6 @@ jobs:
         working-directory: .
         shell: bash
         run: |
-          browser_path="$(find "$HOME/.cache/ms-playwright/chromium_headless_shell-1194" -type f -name chrome-headless-shell -print -quit)"
+          browser_path="$(find "$HOME/.cache/ms-playwright/chromium_headless_shell-1194" -type f -name headless_shell -print -quit)"
           test -n "$browser_path"
           GH164_BROWSER="$browser_path" node --test tests/gh-164-browser-observation.test.mjs
