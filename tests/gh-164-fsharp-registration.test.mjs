@@ -22,8 +22,18 @@ test('injected registration requires exact authenticated evidence',()=>{
  const ok=run(input);assert.equal(ok.status,0,ok.stderr);assert.equal(ok.stdout,'true\n');
  const changes=[x=>delete x.responses[commentPath],x=>delete x.responses[contentsPath],x=>x.responses[contentsPath].content=Buffer.from('tampered').toString('base64'),x=>x.responses[contentsPath].path='other',x=>x.responses[contentsPath].encoding='none',x=>x.responses[commentPath].author_association='CONTRIBUTOR',x=>x.responses[commentPath].id=457,x=>x.responses[commentPath].issue_url+='4',x=>x.responses[commentPath].updated_at='2026-12-11T00:00:02Z',x=>x.responses[commentPath].body=planUrl,x=>x.responses[commentPath].body=id,x=>x.responses[commentPath].body+=`\n${'c'.repeat(64)}`,x=>x.responses[commentPath].body+=`\n${planUrl.replace('plan.json','other.json')}`,x=>x.start.timestamp=x.freeze.timestamp,x=>x.freeze.planId='0'.repeat(64),x=>x.freeze.extra=true];
  changes.push(x=>x.responses[commentPath]=null,x=>x.responses[contentsPath]='malformed',x=>x.responses[contentsPath].content='@',x=>x.responses[contentsPath].type='dir',x=>x.responses[commentPath].body=`${id}0\n${planUrl}`,x=>x.responses[commentPath].html_url=recordUrl+'x',x=>x.responses[commentPath].created_at='2026-12-11T00:00:02Z',x=>x.freeze.timestamp='2026-12-12T00:00:00Z',x=>x.freeze.planUrl+='?x=1',x=>x.start.planId='0'.repeat(64),x=>x.start.extra=true,x=>x.planBase64=Buffer.from('{}').toString('base64'));
+ changes.push(x=>x.responses[commentPath].body+=`\n${planUrl.replace('github.com','GitHub.com').replace('plan.json','other.json')}`);
  for(const change of changes){const x=structuredClone(input);change(x);reject(x);}
  for(const role of ['MEMBER','COLLABORATOR']) {const x=structuredClone(input);x.responses[commentPath].author_association=role;assert.equal(run(x).status,0);}
+});
+
+test('HTTP lookup fails closed on status, pagination, size, timeout and truncation',()=>{
+ const fixture={...input,http:{status:200,link:'',mode:'ok'}};
+ const call=x=>spawnSync('dotnet',[dll,'pilot-registration-http-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000,env:{...process.env,GH_HOST:'evil.invalid'}});
+ const valid=call(fixture);assert.equal(valid.status,0,valid.stderr);assert.equal(valid.stdout,'true\n');
+ for(const http of [{status:401},{status:302},{status:200,link:'<https://api.github.com/next>; rel="next"'},{status:200,mode:'truncated'},{status:200,mode:'oversize'},{status:200,mode:'timeout'}]) {
+   const r=call({...fixture,http:{status:200,link:'',mode:'ok',...http}});assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
+ }
 });
 
 test('live lookup rejects a missing GitHub CLI without authorizing',()=>{
