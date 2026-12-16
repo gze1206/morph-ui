@@ -34,3 +34,21 @@ test('GH-190 archived applicability and formal JS state across six block orders'
     const js=classifyGh51FormalAttempt(plan,plan.series[0],attempt,{...ev,processRecords});assert.equal(js.readiness.status,status==='ok'?compareWrapperGroups(records).status:'not-compared');compare(records,`${attempt}/${status}`);
   }
 });
+
+test('GH-190 applicability checks true, false and null in both directions',()=>{
+  for(const key of keys){const records=fixture();const initial=select(compareWrapperGroups(records))[key];assert.equal(initial,null,key);compare(records,`${key}/null`);
+    for(const record of records){if(key==='focus')record.notApplicable={focus:''};if(key==='hostFocus')record.hostFocus={canvasAttached:true,forward:'gh51-after',backward:'gh51-before'};if(key==='assets'){record.assets={references:[]};record.notApplicable={'asset-fallback':''};}}
+    assert.equal(select(compareWrapperGroups(records))[key],true,key);compare(records,`${key}/true`);
+    if(key==='focus')records[1].notApplicable.focus=null;if(key==='hostFocus')records[1].hostFocus.backward='wrong';if(key==='assets')records[1].assets.references=[{}];
+    assert.equal(select(compareWrapperGroups(records))[key],false,key);compare(records,`${key}/false`);
+  }
+});
+
+test('GH-190 applicability preserves duplicate escaped keys and JSON limits',()=>{
+  const records=fixture();for(const r of records){r.hostFocus={canvasAttached:true,forward:'gh51-after',backward:'gh51-before'};r['\ud800']={'\udc00':1};}
+  const json=JSON.stringify({records}),raw=json.replace('"canvasAttached":true','"canvasAttached":false,"canvas\\u0041ttached":true'),parsed=JSON.parse(raw),invoke=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','wrapper-applicability'],{input,encoding:'utf8',timeout:10000});
+  const actual=invoke(raw);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(select(compareWrapperGroups(parsed.records)))+'\n');
+  const limit=8*1024*1024,padded=raw+' '.repeat(limit-Buffer.byteLength(raw)),at=invoke(padded);assert.equal(at.status,0,at.stderr);assert.equal(at.stdout,actual.stdout);const over=invoke(padded+' ');assert.equal(over.status,1);assert.equal(over.stderr.trim(),'invalid-input');
+  for(const [depth,ok] of [[255,true],[256,false]]){let extra=null;for(let i=0;i<depth;i++)extra=[extra];const result=invoke(JSON.stringify({records,extra}));assert.equal(result.status,ok?0:1,result.stderr);if(!ok)assert.equal(result.stderr.trim(),'depth-limit');}
+  for(const r of records)r.extra=Array.from({length:20000},(_,i)=>({id:i}));compare(records,'large array');
+});
