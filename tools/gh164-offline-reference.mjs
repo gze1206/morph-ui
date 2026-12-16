@@ -10,7 +10,7 @@ const packagePin='fa648e5442796d4160c68dcfc3914ed5224f147852264993e6376e29f02282
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 // GH-164 AC-2: only extract the reviewed snapshot into an empty directory.
-export function restoreReference(destination, source = referenceDir) {
+export function restoreReference(destination, source = referenceDir, {afterVerified = () => {}} = {}) {
   const root=resolve(destination),stat=lstatSync(root);
   if(!stat.isDirectory()||stat.isSymbolicLink()||readdirSync(root).length)throw new Error('Reference destination must be an empty directory');
   const manifestBytes=readFileSync(join(source,'manifest.json'));
@@ -18,7 +18,8 @@ export function restoreReference(destination, source = referenceDir) {
   const manifest=JSON.parse(manifestBytes);
   const archive=join(source,'ec20b5d.tar.gz'),bytes=readFileSync(archive);
   if(digest(bytes)!==manifest.archiveSha256)throw new Error('Reference archive hash mismatch');
-  execFileSync('tar',['-xf',archive,'-C',root],{timeout:30000,stdio:'pipe'});
+  afterVerified('ec20b5d.tar.gz');
+  execFileSync('tar',['-xf','-','-C',root],{timeout:30000,stdio:'pipe',input:bytes});
   const expected=new Map(manifest.files.map(file=>[file.path,file]));
   if(expected.size!==manifest.files.length)throw new Error('Duplicate reference path');
   let count=0;
@@ -34,8 +35,10 @@ export function restoreReference(destination, source = referenceDir) {
   visit(root);
   if(count!==expected.size)throw new Error('Reference file missing');
   const packageArchive=join(source,'playwright-core-1.56.1.tgz');
-  if(digest(readFileSync(packageArchive))!==packagePin)throw new Error('Playwright package hash mismatch');
+  const packageBytes=readFileSync(packageArchive);
+  if(digest(packageBytes)!==packagePin)throw new Error('Playwright package hash mismatch');
+  afterVerified('playwright-core-1.56.1.tgz');
   const packageDir=join(root,'node_modules','playwright-core');mkdirSync(packageDir,{recursive:true});
-  execFileSync('tar',['-xf',packageArchive,'--strip-components=1','-C',packageDir],{timeout:30000,stdio:'pipe'});
+  execFileSync('tar',['-xf','-','--strip-components=1','-C',packageDir],{timeout:30000,stdio:'pipe',input:packageBytes});
   return manifest;
 }
