@@ -57,3 +57,17 @@ node --test public-playground/canvas-backend.test.mjs
 `node --test public-playground/backend-inventory-conformance.test.mjs`는 공통 24칸 inventory와 문서 교체 사례를 Canvas와 Phaser 표면 경로에서 재생한다. 저장소의 실제 PNG, 이미지 바인딩 변경·HTTP 404 실패·명시적 폴백, 텍스트·입력, 교체·종료 후 늦은 완료와 단계별 리스 해제를 확인한다. 공통 교체 문서의 `hover`는 미지원 진단과 기존 상태 보존을 확인한 뒤 테스트 호스트가 해당 선언을 제거하고 재시도한다. 없는 보조 이미지는 테스트 호스트가 명시적으로 투명 폴백을 제공한다. 픽셀 비교는 알파를 곱한 채널 기준 오차 2 이내다. Phaser 표면 경로는 Canvas 코어를 공유하므로 텍스트 쌍 일치는 독립적인 구현 비교가 아니다. 100칸 inventory도 같은 테스트에서 별도로 재생하고, 투명 폴백 아래 배경색과 빨간 대조 이미지의 출력 픽셀을 확인한다. 전체 지원 범위는 [브라우저 fixture 행렬](../../docs/gh-46-browser-fixture-matrix.md)에 정리한다. 이 테스트는 `public-playground`의 `npm test`에 포함되어 Chromium CI에서 실행되며 `tools/verify.mjs`는 별도 브라우저 설치가 필요한 이 테스트를 실행하지 않는다.
 
 생성 옵션 `diagnosticSink`는 호스트가 소유한 선택 함수다. 오류와 경고를 호출 스레드에서 순서대로 전달하며, 진단을 보관할 호스트는 복사한다. 기본 폰트를 사용할 수 없어 대체 폰트를 선택할 때 `font-unavailable`, `font-fallback` 경고를 순서대로 전달한다. 폴백을 사용하는 텍스트 노드마다 렌더할 때마다 경고를 전달한다. 리소스 실패의 명시적 대체는 `resource-fallback` 경고를 전달한 다음 티켓을 반환한다. sink가 없으면 `diagnostic-required`, sink가 던지면 `diagnostic-sink-failed`로 대체를 거부하고 원인을 보존한다. 기존 오류를 알리는 sink가 던지면 원래 오류와 sink 실패를 호출 결과에 담고 sink를 재호출하지 않는다. sink 콜백에서 같은 인스턴스의 재진입은 거부하며 종료 또는 교체로 무효화된 늦은 완료는 경고 없이 소유 리스를 해제한다. 종료는 sink 호출을 중단하고 빌린 sink 참조를 놓는다. 종료 중 리스 해제 실패는 sink에 전달하지 않고 종료 호출의 구조화 결과로 반환한다. 렌더 중 이미 호스트에 발생한 부작용은 되돌리지 않는다. `node --test runtimes/canvas/diagnostics.test.mjs`는 Canvas와 Phaser 표면 경로의 공통 진단 fixture와 재진입을 검사한다.
+
+### 브라우저 텍스트 호스트
+
+`browser-text-host.mjs`의 `createBrowserTextHost(context)`는 `document.fonts.check`로 폰트 준비 상태를 확인한다. `fontId`는 CSS 글꼴 패밀리다. 사전에 `document.fonts.ready` 또는 필요한 `document.fonts.load()`를 기다린다. 호스트는 한 줄을 측정하고 `fillText`의 최대 너비로 축소해 그린다. 자동 줄바꿈과 글꼴 로딩 실패 판정은 제공하지 않는다. `document.fonts.check`는 없는 글꼴의 시스템 대체를 실패로 구별하지 않는다.
+
+## 배포와 오버레이
+
+`npm ci --ignore-scripts --prefix public-playground` 후 저장소 루트에서 `node tools/build-canvas.mjs out/canvas`를 실행한다. `out/canvas/morph-canvas.mjs`는 Canvas 백엔드와 브라우저 텍스트 호스트를 내보내는 단일 ESM 파일이다. `manifest.json`은 기준 Git 커밋, 관련 파일의 미커밋 변경 여부(`dirty`), 각 파일의 SHA-256을 기록한다. 배포물은 `dirty: false`인 커밋에서 만든다. 게시 트리에는 함께 생성된 `LICENSE`, `LICENSE-CAFFEINEWARE`, `NOTICE`를 둔다. 제3자 에셋을 추가하면 해당 에셋의 라이선스와 고지도 별도로 포함한다.
+
+320×180 논리 화면은 안전 영역 안에서 균일하게 맞춘다. 안전 영역의 CSS 크기를 `w`, `h`라 하면 맞춤 배율 `s = min(w / 320, h / 180)`이다. 픽셀 경계를 선호하고 `s >= 1`이면 `floor(s)`를 사용할 수 있다. 1보다 작을 때 정수 1을 강제하면 화면이 잘리므로 맞춤 배율을 쓴다. 표시 크기는 `320*s` × `180*s`이고 안전 영역 안에 가운데 놓는다. 안전 영역은 호스트가 CSS `env(safe-area-inset-*)`와 컨테이너 경계로 구한다.
+
+캔버스의 CSS 사각형을 표시 영역과 일치시키고 backing store를 `320*dpr` × `180*dpr`로 설정한 다음 2D 컨텍스트에 `setTransform(dpr, 0, 0, dpr, 0, 0)`을 적용한다. 크기나 DPR이 바뀌면 backing store와 변환을 다시 설정한다. 포인터는 캔버스의 `getBoundingClientRect()`를 `r`이라 할 때 `x=(event.clientX-r.left)*320/r.width`, `y=(event.clientY-r.top)*180/r.height`로 역변환한다. 표시 영역 밖의 입력과 빈 영역의 게임 전달 여부는 호스트가 결정한다. UI가 처리한 포인터 이벤트는 Babylon 게임 입력으로 전파하지 않는다.
+
+호스트는 매 프레임 `render()`를 호출할 수 있다. 렌더는 뷰포트를 지우고 다시 그린다. 인스턴스는 `needsRender` 신호를 제공하지 않는다. 호스트가 렌더를 생략하려면 상태와 문서 변경뿐 아니라 폰트·이미지 준비, 캔버스 크기 변경과 외부 캔버스 내용 변경도 추적해야 한다. 렌더 결과의 진단은 호스트가 처리한다.

@@ -7,6 +7,7 @@ import { launchTestBrowser } from './browser-test-support.mjs';
 
 test('GH-46 AC-10 Canvas text host measures and draws with the same browser font', async t => {
   const files = new Map([
+    ['/runtimes/canvas/browser-text-host.mjs', new URL('../runtimes/canvas/browser-text-host.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
     ['/runtimes/canvas/resources.mjs', new URL('../runtimes/canvas/resources.mjs', import.meta.url)],
     ['/runtimes/canvas/capabilities.mjs', new URL('../runtimes/canvas/capabilities.mjs', import.meta.url)],
@@ -25,6 +26,7 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const observed = await page.evaluate(async () => {
     const { createCanvasBackend } = await import('/runtimes/canvas/backend.mjs');
+    const { createBrowserTextHost } = await import('/runtimes/canvas/browser-text-host.mjs');
     const canvas = document.querySelector('canvas');
     const context = canvas.getContext('2d');
     const doc = { version: 1, name: 'text', viewport: { width: 100, height: 80 }, root: {
@@ -33,20 +35,12 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
       ],
     } };
     let measuredPolicy, drawnPolicy;
+    await document.fonts.ready;
+    const reference = createBrowserTextHost(context);
     const host = {
-      status() { return document.fonts.check('12px sans-serif') ? 'ready' : 'pending'; },
-      measure(policy, text) {
-        measuredPolicy = policy;
-        context.font = `${policy.fontSize * policy.scale}px sans-serif`;
-        return { width: Math.min(context.measureText(text).width, policy.wrapWidth), height: policy.fontSize * policy.scale };
-      },
-      draw(policy, text, size, box, ctx, style) {
-        drawnPolicy = policy;
-        ctx.font = `${policy.fontSize * policy.scale}px sans-serif`;
-        ctx.fillStyle = style.color;
-        ctx.textBaseline = 'top';
-        ctx.fillText(text, box.x, box.y, policy.wrapWidth);
-      },
+      status: reference.status,
+      measure(policy, text) { measuredPolicy = policy; return reference.measure(policy, text); },
+      draw(policy, text, size, box, ctx, style) { drawnPolicy = policy; reference.draw(policy, text, size, box, ctx, style); },
     };
     const created = createCanvasBackend(doc, { context, required: [{ name: 'morph.text', version: 1 }], text: { host, fontId: 'sans-serif' } });
     if (!created.ok) throw new Error(JSON.stringify(created.diagnostic));
