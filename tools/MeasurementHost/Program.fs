@@ -285,7 +285,7 @@ let private validateFsharpPilotPlan (root: JsonElement) =
     exact "schema" "gh164-fsharp-pilot-v1" root
     pattern "seriesId" "\\Afsharp-[A-Za-z0-9._-]{1,128}\\z" root
     let generator = get "generator" root
-    shape ["sha256";"runtime"] generator; hash generator; str (get "runtime" generator) |> ignore
+    shape ["sha256";"runtime"] generator; hash generator; pattern "runtime" @"\A[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.-]+)?\z" generator
     let source = get "source" root
     shape ["commit";"clean"] source; pattern "commit" "\\A[0-9a-f]{40}\\z" source
     if (get "clean" source).ValueKind <> JsonValueKind.True then fail ()
@@ -294,7 +294,7 @@ let private validateFsharpPilotPlan (root: JsonElement) =
     exact "revision" "1194" browser
     if not (List.contains (str (get "platform" browser)) ["win32-x64"; "linux-x64"]) then fail ()
     hash browser
-    str (get "version" browser) |> ignore
+    pattern "version" @"\A[0-9]+(?:\.[0-9]+){0,3}\z" browser
     let collector = get "collector" root
     shape ["id";"sha256"] collector
     exact "id" "measurement-collector-v1" collector
@@ -328,7 +328,9 @@ let private validateFsharpPilotPlan (root: JsonElement) =
             | Some actual, Some wanted when actual = wanted -> ()
             | _ -> fail ()
     let environment = get "environment" root
-    shape ["os";"cpu"] environment; str (get "os" environment) |> ignore; str (get "cpu" environment) |> ignore
+    shape ["os";"cpu"] environment
+    pattern "os" @"\A[A-Za-z0-9 ._(),+@:-]{1,160}\z" environment
+    pattern "cpu" @"\A[A-Za-z0-9 ._(),+@:-]{1,160}\z" environment
 
 // Internal rendering only: public-path and source verification are separate.
 let private prettyJson value =
@@ -2059,6 +2061,125 @@ let private validateLocalCollector (plan: JsonElement) (collectorPath: string) =
         if collectorHash <> (field (field plan "collector") "sha256").GetString() then invalidArg "collectorPath" "Collector hash mismatch"
     with _ -> invalidArg "collectorPath" "Invalid local collector"
 
+// The injected builder is shared with the public collector; it never authenticates facts.
+let private makePilotPlan (request: JsonElement) (facts: JsonElement) =
+    let fail () = invalidArg "plan" "Invalid plan creation input"
+    let fields expected (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.Object then fail ()
+        let names = objectEntries value |> Array.map fst
+        if names.Length <> (Array.distinct names).Length || Set.ofArray names <> Set.ofList expected then fail ()
+    let text name (value: JsonElement) =
+        let item = field value name
+        if item.ValueKind <> JsonValueKind.String || String.IsNullOrEmpty(item.GetString()) then fail ()
+        item.GetString()
+    let allowed (pattern: string) (value: string) =
+        if not (System.Text.RegularExpressions.Regex.IsMatch(value, pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant)) then fail ()
+    fields ["seriesId";"warmup";"attempts"] request
+    fields ["commit";"hostHash";"runtime";"browser";"platform";"collectorHash";"inputs";"os";"cpu"] facts
+    let browser = field facts "browser"
+    fields ["version";"sha256";"playwright"] browser
+    if text "playwright" browser <> "1.56.0" then fail ()
+    let os, cpu, runtime, version = text "os" facts, text "cpu" facts, text "runtime" facts, text "version" browser
+    allowed @"\A[A-Za-z0-9 ._(),+@:-]{1,160}\z" os
+    allowed @"\A[A-Za-z0-9 ._(),+@:-]{1,160}\z" cpu
+    allowed @"\A[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.-]+)?\z" runtime
+    allowed @"\A[0-9]+(?:\.[0-9]+){1,3}\z" version
+    let hash name value = quote (text name value)
+    let metrics = [|"prepare-ms";"first-draw-ms";"frame-ms"|] |> Array.map (fun name -> "{\"name\":" + quote name + ",\"unit\":\"ms\",\"direction\":\"lower-is-better\"}") |> String.concat ","
+    let rules = """{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.1,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}"""
+    let plan = "{\"schema\":\"gh164-fsharp-pilot-v1\",\"seriesId\":" + quote (text "seriesId" request) + ",\"generator\":{\"sha256\":" + hash "hostHash" facts + ",\"runtime\":" + quote runtime + "},\"source\":{\"commit\":" + quote (text "commit" facts) + ",\"clean\":true},\"browser\":{\"revision\":\"1194\",\"platform\":" + quote (text "platform" facts) + ",\"sha256\":" + hash "sha256" browser + ",\"version\":" + quote version + "},\"collector\":{\"id\":\"measurement-collector-v1\",\"sha256\":" + hash "collectorHash" facts + "},\"playwright\":{\"package\":\"Microsoft.Playwright\",\"version\":\"1.56.0\"},\"inputs\":" + stringifyTree (field facts "inputs") + ",\"groups\":[\"pass-off\",\"pass-on\",\"manual-optimized\"],\"metrics\":[" + metrics + "],\"cache\":\"warm\",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + ",\"rules\":" + rules + ",\"environment\":{\"os\":" + quote os + ",\"cpu\":" + quote cpu + "}}"
+    use parsed = JsonDocument.Parse(plan, JsonDocumentOptions(MaxDepth = 8192))
+    validateFsharpPilotPlan parsed.RootElement
+    prettyJson parsed.RootElement + "\n"
+
+let private writeNewPilot path (text: string) =
+    if isLink path then invalidArg "output" "Output exists"
+    use output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+    let bytes = UTF8Encoding(false).GetBytes(text)
+    try output.Write(bytes, 0, bytes.Length)
+    with _ -> output.Dispose(); File.Delete(path); reraise()
+
+let private createPilotPublic (requestPath: string) (outputPath: string) =
+    let rec sourceRoot (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "source" "No source checkout"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+        else sourceRoot directory.Parent
+    let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
+    let requestBytes = readBounded requestPath rawLimit
+    let requestText = UTF8Encoding(false, true).GetString(requestBytes)
+    if requestText.StartsWith("\uFEFF") then invalidArg "request" "BOM"
+    use requestDoc = JsonDocument.Parse(requestText, JsonDocumentOptions(MaxDepth = 8192))
+    let request = requestDoc.RootElement
+    checkDepth request
+    let names = objectEntries request |> Array.map fst
+    if names.Length <> 5 || Set.ofArray names <> set ["seriesId";"warmup";"attempts";"browserPath";"collectorPath"] then invalidArg "request" "Unexpected request fields"
+    let text name =
+        let value = field request name
+        if value.ValueKind <> JsonValueKind.String || String.IsNullOrEmpty(value.GetString()) then invalidArg name "Expected string"
+        value.GetString()
+    if not (System.Text.RegularExpressions.Regex.IsMatch(text "seriesId", @"\Afsharp-[A-Za-z0-9._-]{1,128}\z")) then invalidArg "seriesId" "Invalid identifier"
+    for name, low, high in ["warmup", 60, 1000; "attempts", 1, 4096] do
+        let value = field request name
+        let mutable parsed = 0
+        if value.ValueKind <> JsonValueKind.Number || not (Int32.TryParse(value.GetRawText(), NumberStyles.None, CultureInfo.InvariantCulture, &parsed)) || parsed < low || parsed > high then invalidArg name "Invalid integer"
+    let git = ProcessStartInfo("git")
+    git.WorkingDirectory <- root
+    git.UseShellExecute <- false
+    git.RedirectStandardOutput <- true
+    git.RedirectStandardError <- true
+    for key in git.Environment.Keys |> Seq.toArray do
+        if key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then git.Environment.Remove(key) |> ignore
+    git.ArgumentList.Add("rev-parse"); git.ArgumentList.Add("--verify"); git.ArgumentList.Add("HEAD")
+    use child = Process.Start(git)
+    let stdout, stderr = child.StandardOutput.ReadToEndAsync(), child.StandardError.ReadToEndAsync()
+    if not (child.WaitForExit(30000)) then child.Kill(true); invalidArg "source" "Git timed out"
+    let commit = stdout.GetAwaiter().GetResult().Trim()
+    stderr.GetAwaiter().GetResult() |> ignore
+    if child.ExitCode <> 0 || not (System.Text.RegularExpressions.Regex.IsMatch(commit, @"\A[0-9a-f]{40}\z")) then invalidArg "source" "Git failed"
+    use sourceInput = JsonDocument.Parse("{\"planCommit\":" + quote commit + "}")
+    let checkSource () = warmSourceChecked root sourceInput.RootElement None false |> ignore
+    checkSource ()
+    let hash path = Convert.ToHexString(SHA256.HashData(readBounded path rawLimit)).ToLowerInvariant()
+    let collector = text "collectorPath"
+    if not (Path.IsPathFullyQualified collector) then invalidArg "collector" "Absolute path required"
+    let mutable collectorPart = Path.GetFullPath collector
+    while not (String.IsNullOrEmpty collectorPart) do
+        if (File.GetAttributes(collectorPart) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg "collector" "Linked path"
+        let parent = Path.GetDirectoryName(collectorPart)
+        collectorPart <- if parent = collectorPart then null else parent
+    let collectorExpected = Path.GetFullPath(Path.Combine(root, "runtimes", "threejs", "gh51-browser-runner.mjs"))
+    let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+    if not (String.Equals(Path.GetFullPath(collector), collectorExpected, comparison)) then invalidArg "collector" "Unexpected collector"
+    let collectorHash = hash collector
+    let browserPath = text "browserPath"
+    if not (Path.IsPathFullyQualified browserPath) then invalidArg "browser" "Absolute path required"
+    let browserDll = Path.Combine(root, "tools", "MeasurementBrowser", "bin", "Debug", "net11.0", "MeasurementBrowser.dll")
+    let browserHash = hash browserDll
+    let runtime = Environment.ProcessPath
+    if not (String.Equals(Path.GetFileNameWithoutExtension(runtime), "dotnet", StringComparison.OrdinalIgnoreCase)) then invalidArg "runtime" "Use dotnet"
+    let exitCode, output, error = invoke runtime [browserDll; "observe-browser"; browserPath] [||]
+    if exitCode <> 0 || output.Length > 4096 || error.Length > 4096 || hash browserDll <> browserHash then invalidArg "browser" "Observation failed"
+    use observation = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
+    let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else invalidArg "platform" "Unsupported"
+    let platform = os + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+    let inputs = [|"tests/fixtures/phase2/wrappers.json"; "tests/fixtures/phase2/replay.json"; "runtimes/threejs/vendor/three.module.min.js"|]
+    let hashes () = inputs |> Array.map (fun path -> path, hash (Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))))
+    let before = hashes ()
+    let inputJson = before |> Array.map (fun (path, digest) -> "{\"path\":" + quote path + ",\"sha256\":" + quote digest + "}") |> String.concat ","
+    let factsJson = "{\"commit\":" + quote commit + ",\"hostHash\":" + quote (hash (Assembly.GetExecutingAssembly().Location)) + ",\"runtime\":" + quote (Environment.Version.ToString()) + ",\"browser\":" + stringifyTree observation.RootElement + ",\"platform\":" + quote platform + ",\"collectorHash\":" + quote collectorHash + ",\"inputs\":[" + inputJson + "],\"os\":" + quote (if os = "win32" then "Windows" else "Linux") + ",\"cpu\":" + quote (RuntimeInformation.ProcessArchitecture.ToString()) + "}"
+    let creation = "{\"seriesId\":" + quote (text "seriesId") + ",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + "}"
+    use facts = JsonDocument.Parse(factsJson, JsonDocumentOptions(MaxDepth = 8192))
+    use cleanRequest = JsonDocument.Parse(creation)
+    let plan = makePilotPlan cleanRequest.RootElement facts.RootElement
+    if hashes () <> before || hash collector <> collectorHash || hash browserDll <> browserHash then invalidArg "source" "Inputs changed"
+    checkSource ()
+    let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
+    let home = Environment.GetEnvironmentVariable homeVariable
+    use privacy = JsonDocument.Parse("{\"text\":" + quote plan + ",\"privacy\":{\"home\":" + quote (if isNull home then "" else home) + ",\"user\":" + quote Environment.UserName + "}}")
+    use publicResult = JsonDocument.Parse(publicCheck privacy.RootElement)
+    if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "plan" "Private data"
+    writeNewPilot outputPath plan
+
 // A public series check reads its approval from Git HEAD and invokes the approved browser component.
 let private pilotSeriesCli planPath freezePath startPath (browserDll: string) (browserPath: string) (collectorPath: string) =
     let rec sourceRoot (directory: DirectoryInfo) =
@@ -2871,6 +2992,18 @@ let run args =
             0
         with
         | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
+    | [| "pilot-plan-create"; request; output |] ->
+        try createPilotPublic request output; 0
+        with _ -> invalidArg "input" "Plan creation failed"
+    | [| "pilot-plan-create-fixture"; output |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            let names = objectEntries doc.RootElement |> Array.map fst
+            if names.Length <> 2 || Set.ofArray names <> set ["request";"facts"] then invalidArg "input" "Invalid fixture"
+            writeNewPilot output (makePilotPlan (field doc.RootElement "request") (field doc.RootElement "facts"))
+            0
+        with _ -> invalidArg "input" "Invalid fixture"
     | [| "pilot-plan-validate" |] ->
         try
             use doc = readPilotJson()

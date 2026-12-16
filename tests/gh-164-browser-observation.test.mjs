@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {resolve, dirname, basename} from 'node:path';
-import {mkdtempSync, rmSync, writeFileSync, symlinkSync, mkdirSync, chmodSync, existsSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync, symlinkSync, mkdirSync, chmodSync, existsSync, readFileSync, cpSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
 const dll=resolve('tools/MeasurementBrowser/bin/Debug/net11.0/MeasurementBrowser.dll');
 const browser=process.env.GH164_BROWSER;
 test('F# browser observation matches real JS Playwright on the same Chromium',async()=>{
@@ -96,4 +97,19 @@ test('worker exits before its child, which must still be terminated',()=>{
    assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'ok\n');
   }
  } finally {rmSync(temp,{recursive:true,force:true});}
+});
+
+test('public F# generator observes the trusted browser and writes a public plan',{timeout:180000},()=>{
+ const temp=mkdtempSync(join(process.env.GH164_SAFE_TMP ?? tmpdir(),'gh164-create-browser-')),work=join(temp,'work');
+ try{
+  const added=spawnSync('git',['worktree','add','--detach',work,'HEAD'],{encoding:'utf8',timeout:120000});assert.equal(added.status,0,added.stderr);
+  for(const name of ['MeasurementHost','MeasurementBrowser']){
+   const src=resolve(`tools/${name}/bin`),dest=join(work,'tools',name,'bin');cpSync(src,dest,{recursive:true});
+  }
+  const host=join(work,'tools','MeasurementHost','bin','Debug','net11.0','MeasurementHost.dll'),collector=join(work,'runtimes','threejs','gh51-browser-runner.mjs');
+  const request=join(temp,'request.json'),output=join(temp,'plan.json');writeFileSync(request,JSON.stringify({browserPath:browser,collectorPath:collector,seriesId:'fsharp-test',warmup:60,attempts:6}));
+  const r=spawnSync('dotnet',[host,'pilot-plan-create',request,output],{cwd:work,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'');
+  const bytes=readFileSync(output),plan=JSON.parse(bytes);assert.equal(plan.browser.sha256,createHash('sha256').update(readFileSync(browser)).digest('hex'));assert.equal(plan.browser.revision,'1194');assert.equal(plan.collector.sha256,createHash('sha256').update(readFileSync(collector)).digest('hex'));assert.equal(bytes.includes(Buffer.from(browser)),false);assert.equal(bytes.includes(Buffer.from(collector)),false);
+  const again=spawnSync('dotnet',[host,'pilot-plan-create',request,output],{cwd:work,encoding:'utf8',timeout:120000});assert.equal(again.status,1);assert.equal(again.stdout,'');assert.deepEqual(readFileSync(output),bytes);
+ }finally{spawnSync('git',['worktree','remove','--force',work],{encoding:'utf8',timeout:120000});rmSync(temp,{recursive:true,force:true});}
 });

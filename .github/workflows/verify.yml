@@ -56,7 +56,9 @@ jobs:
           global-json-file: global.json
       - name: Build F# browser observation
         working-directory: .
-        run: dotnet build tools/MeasurementBrowser/MeasurementBrowser.fsproj --nologo
+        run: |
+          dotnet build tools/MeasurementBrowser/MeasurementBrowser.fsproj --nologo
+          dotnet build tools/MeasurementHost/MeasurementHost.fsproj --nologo
       - name: Record MeasurementBrowser DLL SHA-256
         working-directory: .
         shell: bash
