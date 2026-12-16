@@ -41,6 +41,7 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       'groups after missing raw':[/^ENOENT:/, 'invalid-raw-file\n'],
       'invalid evidence metadata before missing evidence':[/^Missing process evidence/, 'invalid-input\n'],
       'coerced evidence hash before missing evidence':[/^ENOENT:/, 'invalid-raw-file\n'],
+      'coerced evidence hash with existing evidence':[/^Process evidence hash mismatch/, 'invalid-input\n'],
       'evidence hash coercion error before missing evidence':[/^Cannot convert object to primitive value/, 'invalid-input\n'],
       'rules before duplicate':[/^Plan rules are not the registered rules/, 'invalid-input\n'],
       'hash before missing evidence':[/^Block file hash mismatch/, 'invalid-input\n'],
@@ -80,6 +81,7 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     writeFileSync(planPath,JSON.stringify({...base,groups:null}));writeFileSync(manifest,JSON.stringify([missing]));compare('groups after missing raw',false);
     const badEvidence=prepare(base);badEvidence[0].processes={path:join(data,'missing2'),sha256:'bad'};writeFileSync(manifest,JSON.stringify(badEvidence));compare('invalid evidence metadata before missing evidence',false);
     const coerced=prepare(base);coerced[0].processes={path:join(data,'missing2'),sha256:[coerced[0].processes.sha256]};writeFileSync(manifest,JSON.stringify(coerced));compare('coerced evidence hash before missing evidence',false);
+    const coercedExisting=prepare(base);coercedExisting[0].processes.sha256=[coercedExisting[0].processes.sha256];writeFileSync(manifest,JSON.stringify(coercedExisting));compare('coerced evidence hash with existing evidence',false);
     const coercionError=prepare(base);coercionError[0].processes={path:join(data,'missing2'),sha256:{toString:null}};writeFileSync(manifest,JSON.stringify(coercionError));compare('evidence hash coercion error before missing evidence',false);
     prepare({...base,rules:{...rules,validTarget:31}});writeFileSync(manifest,JSON.stringify([missing,missing]));compare('rules before duplicate',false);
     const hashFirst=prepare(base);hashFirst[0].sha256='f'.repeat(64);hashFirst[0].processes.path=join(data,'missing2');writeFileSync(manifest,JSON.stringify(hashFirst));compare('hash before missing evidence',false);

@@ -1801,9 +1801,12 @@ let private warmFiles (input: JsonElement) =
         if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
         let processes = field file "processes"
         let evidencePath = text "path" processes
-        let evidenceHash = text "sha256" processes
-        if not (validHash evidenceHash) then invalidArg "sha256" "Invalid hash"
+        let hashValue = property "sha256" processes
+        let hashText = if hashValue.ValueKind = JsonValueKind.Null || hashValue.ValueKind = JsonValueKind.Undefined then "" else jsString hashValue
+        if not (validHash hashText) then invalidArg "sha256" "Invalid hash"
         let evidenceBytes = readBounded (osPath evidencePath) rawLimit
+        if hashValue.ValueKind <> JsonValueKind.String then invalidArg "sha256" "Hash mismatch"
+        let evidenceHash = jsText hashValue
         use expected = JsonDocument.Parse("{\"sha256\":" + quote evidenceHash + ",\"planId\":" + quote planId + ",\"runId\":" + quote runId + "}")
         use evidence = JsonDocument.Parse(blockEvidence expected.RootElement evidenceBytes, JsonDocumentOptions(MaxDepth = 8192))
         let item = evidence.RootElement
