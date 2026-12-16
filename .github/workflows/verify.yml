@@ -29,6 +29,9 @@ jobs:
           node-version: '22.14.0'
           package-manager-cache: false
       - run: node tools/verify.mjs --skip-godot
+      - name: Record MeasurementHost DLL SHA-256
+        shell: bash
+        run: sha256sum tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll
 
   public-playground:
     name: Public playground (Chromium)
