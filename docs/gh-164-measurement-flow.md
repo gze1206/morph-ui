@@ -106,6 +106,16 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 ## JS 삭제 전제조건 (진행 중)
 
+웜 요약 JS의 남은 소비자는 용도가 다르므로 다음과 같이 전환과 검증을 각각 추적한다. 이 표는 아직 삭제 승인이 아니다.
+
+| 소비자 | 현재 의존과 남은 작업 | 증거 |
+| --- | --- | --- |
+| 예비 계획 생성 | 동기식 계획 생성이 웜 규칙과 정책 예열 수를 JS 모듈에서 읽는다. F# 경로로 바꾸려면 규칙 제공, 실패 방식과 동기 호출자의 호환성을 확인해야 한다. | [계획 생성기](../tools/gh51-pilot-plan.mjs), [웜 규칙 검사](../tests/measurement-host-warm-rules.test.mjs) |
+| 정식 계획 검증 | 부수 비용 상한을 같은 JS 모듈에서 읽는다. F# 경로와 실제 정식 계획 검증의 허용·거부 결과를 비교해야 한다. | [정식 실행기](../tools/gh51-formal.mjs), [정식 시험](../tests/gh-51-formal.test.mjs) |
+| 차등 시험과 verify | 호스트 시험은 실제 JS를 독립 비교 기준으로 가져오고 verify가 시험을 실행한다. 비교 대상을 호스트 자신으로 바꾸면 동등성 근거가 사라지므로 삭제 전 대체 기준과 보존 방식을 정해야 한다. | [CLI 비교](../tests/gh-174-warm-cli.test.mjs), [규칙 비교](../tests/measurement-host-warm-rules.test.mjs), [verify](../tools/verify.mjs) |
+| 계획 출처와 공개 CLI | 호스트가 과거 계획의 JS 다섯 파일을 현재 작업 트리와 비교하고 JS CLI 파일로 저장소 루트를 찾는다. 호스트 코드는 계획 커밋에 묶이지 않으므로 과거 계획의 보증 계약과 삭제 후 루트 탐색을 결정하고 시험해야 한다. | [호스트 구현](../tools/MeasurementHost/Program.fs), [출처 비교 시험](../tests/gh-174-warm-source.test.mjs), [호스트 설명](../tools/MeasurementHost/README.md) |
+| 문서·외부 소비자 | 저장소 사용자 지침은 F# CLI를 안내하지만 과거 산정 규칙은 JS 출처를 설명한다. 외부 사용자의 직접 import와 CLI 사용 여부는 알 수 없다. | [실행 절차](benchmarks/gh-51/README.md), [산정 규칙](benchmarks/gh-51/warm-pilot-candidates.md) |
+
 | 전제조건 | 현재 상태 |
 | --- | --- |
 | 실제 소비자 전환 | [예열 실행 절차](benchmarks/gh-51/README.md)와 [후보 산정 지침](benchmarks/gh-51/warm-pilot-candidates.md)은 F# CLI를 안내한다. [CLI 시험](../tests/gh-174-warm-cli.test.mjs)은 이 사용자 명령을 실제 JS CLI와 비교하고, [verify](../tools/verify.mjs)와 [CI](../.github/workflows/verify.yml)가 이를 실행한다. 두 npm 패키지의 스크립트에는 웜 요약 CLI 호출이 없으며 저장소 밖 소비자는 확인하지 못했다. JS 모듈은 다른 계획·정식 실행 경로와 시험의 기준값으로 남아 있다. |
