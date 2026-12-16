@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {gh51WarmPilotPlanRules,gh51WarmPilotSummarizerFiles} from '../tools/gh51-warm-pilot.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const jsMessage=result=>result.stderr.match(/(?:^|\n)(?:Error|SyntaxError|TypeError): ([^\r\n]*)/)?.[1];
 test('GH-174 public warm CLI matches the actual JS CLI for files, source and privacy', {timeout:120000},t=>{
   const root=mkdtempSync(join(tmpdir(),'gh174-cli-repo-')),data=mkdtempSync(join(tmpdir(),'gh174-cli-data-'));
   const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();
@@ -26,11 +27,24 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       mutate?.(evidence);const evidenceBytes=Buffer.from(JSON.stringify(evidence));writeFileSync(planPath,planBytes);writeFileSync(raw,rawBytes);writeFileSync(evidencePath,evidenceBytes);
       const files=[{path:raw,sha256:sha(rawBytes),processes:{path:evidencePath,sha256:sha(evidenceBytes)}}];writeFileSync(manifest,JSON.stringify(files));return files;
     };
+    const errors={
+      'wrong run':[/^Process evidence does not name this plan and run/, 'invalid-input\n'],
+      'raw hash':[/^Block file hash mismatch/, 'invalid-input\n'],
+      'rules':[/^Plan rules are not the registered rules/, 'invalid-input\n'],
+      'private path':[/^Summary names a private path/, 'invalid-input\n'],
+      'configured home':[/^Summary names a private path/, 'invalid-input\n'],
+      'dirty source':[/^Source worktree is not clean/, 'invalid-input\n'],
+      'duplicate before missing':[/^Duplicate block file/, 'invalid-input\n'],
+      'missing file':[/^ENOENT:/, 'invalid-raw-file\n'],
+      'rules before duplicate':[/^Plan rules are not the registered rules/, 'invalid-input\n'],
+      'hash before missing evidence':[/^Block file hash mismatch/, 'invalid-input\n'],
+      'source before duplicate':[/^Source worktree is not clean/, 'invalid-input\n']
+    };
     const compare=(label,accepted,runId='run',relativePaths=false,env=process.env)=>{
       const p=relativePaths?relative(root,planPath):planPath,m=relativePaths?relative(root,manifest):manifest;
       const js=spawnSync(process.execPath,[cli,p,runId,m],{cwd:root,env,encoding:'utf8',timeout:30000}),fs=spawnSync('dotnet',[dll,'warm-pilot',p,runId,m],{cwd:root,env,encoding:'utf8',timeout:30000});
       if(accepted){assert.equal(js.status,0,`${label}: ${js.stderr}`);assert.equal(fs.status,0,`${label}: ${fs.stderr}`);assert.equal(fs.stdout,js.stdout,label);}
-      else{assert.notEqual(js.status,0,`${label} JS`);assert.equal(fs.status,1,`${label}: ${fs.stderr}`);assert.equal(fs.stdout,'',label);assert.doesNotMatch(fs.stderr,/private\/secret|fake-home\/secret/);}
+      else{assert.notEqual(js.status,0,`${label} JS`);assert.equal(js.stdout,'',label);assert.match(jsMessage(js),errors[label][0],`${label} JS error`);assert.equal(fs.status,1,`${label}: ${fs.stderr}`);assert.equal(fs.stderr,errors[label][1],`${label} host error`);assert.equal(fs.stdout,'',label);assert.doesNotMatch(fs.stderr,/private\/secret|fake-home\/secret/);}
     };
     prepare(base);compare('valid',true);compare('relative input paths',true,'run',true);
     const jsOut=join(data,'js-output.json'),hostOut=join(data,'host-output.json');
@@ -40,13 +54,19 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     assert.deepEqual(readFileSync(hostOut),readFileSync(jsOut));
     const link=join(data,'plan-link.json');let linked=true;try{symlinkSync(planPath,link,'file');}catch(error){if(['EPERM','EACCES','ENOTSUP'].includes(error.code)){linked=false;t.diagnostic(`symlink unavailable: ${error.code}`);}else throw error;}
     if(linked){const js=spawnSync(process.execPath,[cli,link,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fs=spawnSync('dotnet',[dll,'warm-pilot',link,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});assert.equal(js.status,0,js.stderr);assert.equal(fs.status,1);assert.equal(fs.stderr.trim(),'invalid-raw-file');assert.equal(fs.stdout,'');}
-    for(const [command,args] of [[process.execPath,[cli]],['dotnet',[dll,'warm-pilot']]]){const result=spawnSync(command,args,{cwd:root,encoding:'utf8',timeout:30000});assert.notEqual(result.status,0);assert.equal(result.stdout,'');}
+    const usageJs=spawnSync(process.execPath,[cli],{cwd:root,encoding:'utf8',timeout:30000}),usageHost=spawnSync('dotnet',[dll,'warm-pilot'],{cwd:root,encoding:'utf8',timeout:30000});
+    assert.equal(usageJs.status,1);assert.match(jsMessage(usageJs),/^Usage: node tools\/summarize-gh51-warm-pilot\.mjs/);assert.equal(usageJs.stdout,'');assert.equal(usageHost.status,1);assert.equal(usageHost.stdout,'');assert.equal(usageHost.stderr,'invalid-operation\n');
     prepare(base,undefined,JSON.stringify(base).replace('"warmup":60','"warmup":1,"warm\\u0075p":60'));compare('escaped duplicate plan key',true);
     prepare(base,e=>e.processRecords[0].status='not-run');compare('failed process',true);
     prepare(base,e=>e.processRecords.reverse());compare('reversed process order',true);
     prepare(base,e=>e.processRecords[0].stdoutBase64='invalid');compare('invalid collector output',true);
     prepare(base);compare('wrong run',false,'other');
     const files=prepare(base);files[0].sha256='f'.repeat(64);writeFileSync(manifest,JSON.stringify(files));compare('raw hash',false);
+    const missing={path:join(data,'missing'),sha256:'a'.repeat(64),processes:{path:join(data,'missing2'),sha256:'b'.repeat(64)}};
+    prepare(base);writeFileSync(manifest,JSON.stringify([missing,missing]));compare('duplicate before missing',false);
+    writeFileSync(manifest,JSON.stringify([missing]));compare('missing file',false);
+    prepare({...base,rules:{...rules,validTarget:31}});writeFileSync(manifest,JSON.stringify([missing,missing]));compare('rules before duplicate',false);
+    const hashFirst=prepare(base);hashFirst[0].sha256='f'.repeat(64);hashFirst[0].processes.path=join(data,'missing2');writeFileSync(manifest,JSON.stringify(hashFirst));compare('hash before missing evidence',false);
     prepare({...base,rules:{...rules,validTarget:31}});compare('rules',false);
     prepare({...base,groups:['off','on','/home/private/secret']});compare('private path',false);
     const privateHome='Z:/fake-home',privacyEnv={...process.env,HOME:privateHome,USERPROFILE:privateHome};
@@ -55,5 +75,6 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     const jsUnicode=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),hostUnicode=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
     assert.equal(jsUnicode.status,0,jsUnicode.stderr);assert.equal(hostUnicode.status,1);assert.equal(hostUnicode.stderr.trim(),'invalid-input');assert.equal(hostUnicode.stdout,'');
     prepare(base);writeFileSync(join(root,'tools','gh51-warm-pilot.mjs'),readFileSync(join(root,'tools','gh51-warm-pilot.mjs'))+'\n');compare('dirty source',false);
+    writeFileSync(manifest,JSON.stringify([missing,missing]));compare('source before duplicate',false);
   }finally{rmSync(root,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});}
 });
