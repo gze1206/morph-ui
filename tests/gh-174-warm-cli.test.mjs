@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readFileSync,rmSync,openSync,closeSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readFileSync,rmSync,openSync,closeSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,relative} from 'node:path';
 import {spawnSync,execFileSync} from 'node:child_process';
@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {gh51WarmPilotPlanRules,gh51WarmPilotSummarizerFiles} from '../tools/gh51-warm-pilot.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-test('GH-174 public warm CLI matches the actual JS CLI for files, source and privacy', {timeout:120000},()=>{
+test('GH-174 public warm CLI matches the actual JS CLI for files, source and privacy', {timeout:120000},t=>{
   const root=mkdtempSync(join(tmpdir(),'gh174-cli-repo-')),data=mkdtempSync(join(tmpdir(),'gh174-cli-data-'));
   const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();
   try{
@@ -38,6 +38,8 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       const fd=openSync(path,'wx');let result;try{result=spawnSync(command,args,{cwd:root,stdio:['ignore',fd,'pipe'],encoding:'utf8',timeout:30000});}finally{closeSync(fd);}assert.equal(result.status,0,result.stderr);
     }
     assert.deepEqual(readFileSync(hostOut),readFileSync(jsOut));
+    const link=join(data,'plan-link.json');let linked=true;try{symlinkSync(planPath,link,'file');}catch(error){if(['EPERM','EACCES','ENOTSUP'].includes(error.code)){linked=false;t.diagnostic(`symlink unavailable: ${error.code}`);}else throw error;}
+    if(linked){const js=spawnSync(process.execPath,[cli,link,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fs=spawnSync('dotnet',[dll,'warm-pilot',link,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});assert.equal(js.status,0,js.stderr);assert.equal(fs.status,1);assert.equal(fs.stderr.trim(),'invalid-raw-file');assert.equal(fs.stdout,'');}
     for(const [command,args] of [[process.execPath,[cli]],['dotnet',[dll,'warm-pilot']]]){const result=spawnSync(command,args,{cwd:root,encoding:'utf8',timeout:30000});assert.notEqual(result.status,0);assert.equal(result.stdout,'');}
     prepare(base,undefined,JSON.stringify(base).replace('"warmup":60','"warmup":1,"warm\\u0075p":60'));compare('escaped duplicate plan key',true);
     prepare(base,e=>e.processRecords[0].status='not-run');compare('failed process',true);
