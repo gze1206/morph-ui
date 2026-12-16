@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {resolve, dirname, basename} from 'node:path';
+import {mkdtempSync, rmSync, writeFileSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from '../public-playground/node_modules/playwright-core/index.mjs';
@@ -26,4 +26,13 @@ test('browser observation rejects invalid paths without output',()=>{
   const result=spawnSync('dotnet',[dll,'observe-browser',path],{encoding:'utf8',timeout:60000});
   assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');assert.equal(result.stderr,'invalid-input\n');
  }} finally {rmSync(temp,{recursive:true,force:true});}
+});
+
+test('browser observation rejects a linked ancestor before launching',()=>{
+ const temp=mkdtempSync(join(tmpdir(),'gh164-link-'));
+ try {
+  const link=join(temp,'alias');symlinkSync(dirname(browser),link,process.platform==='win32'?'junction':'dir');
+  const result=spawnSync('dotnet',[dll,'observe-browser',join(link,basename(browser))],{encoding:'utf8',timeout:60000});
+  assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');assert.equal(result.stderr,'invalid-input\n');
+ } finally {rmSync(temp,{recursive:true,force:true});}
 });
