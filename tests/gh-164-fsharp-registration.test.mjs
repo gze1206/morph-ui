@@ -42,7 +42,7 @@ test('public registration rejects absolute and private paths anywhere in the pla
 });
 
 test('registration rejects absolute paths after punctuation and private paths in raw responses',()=>{
- for(const value of ['prefix:/tmp/private','prefix(C:/work/file)','prefix=\\\\server\\share\\file','prefix%3A%2Ftmp%2Ffile']){
+ for(const value of ['prefix:/tmp/private','prefix_/tmp/private','prefix-/tmp/private','prefix.//tmp/private','prefix(C:/work/file)','prefix=\\\\server\\share\\file','prefix%3A%2Ftmp%2Ffile']){
   const changed=structuredClone(plan);changed.environment.cpu=value;const raw=Buffer.from(JSON.stringify(changed)+'\n'),hash=createHash('sha256').update(raw).digest('hex');
   const x=structuredClone(input);x.planBase64=raw.toString('base64');x.freeze.planId=hash;x.start.planId=hash;x.responses[contentsPath].content=raw.toString('base64');x.responses[commentPath].body=`${hash}\n${planUrl}`;reject(x);
  }

@@ -1878,10 +1878,12 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
     let configuredHome = Environment.GetEnvironmentVariable homeVariable
     let home = if String.IsNullOrEmpty configuredHome then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else configuredHome
-    let privacyInput = "{\"text\":" + quote planText + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote Environment.UserName + "}}"
-    use privacy = JsonDocument.Parse(privacyInput)
-    use publicResult = JsonDocument.Parse(publicCheck privacy.RootElement)
-    if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then fail ()
+    let requirePublic text =
+        let privacyInput = "{\"text\":" + quote text + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote Environment.UserName + "}}"
+        use privacy = JsonDocument.Parse(privacyInput)
+        use publicResult = JsonDocument.Parse(publicCheck privacy.RootElement)
+        if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then fail ()
+    requirePublic planText
     let rec noAbsolutePaths (v: JsonElement) =
         match v.ValueKind with
         | JsonValueKind.Object -> for _, value in objectEntries v do noAbsolutePaths value
@@ -1889,7 +1891,7 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
         | JsonValueKind.String ->
             let value = v.GetString()
             let decoded = try Uri.UnescapeDataString(value) with _ -> fail (); ""
-            if System.Text.RegularExpressions.Regex.IsMatch(decoded, @"(^|[\s'""=])(?:[A-Za-z]:[\\/]|[\\/]{1,2})") then fail ()
+            if System.Text.RegularExpressions.Regex.IsMatch(decoded, @"[A-Za-z]:[\\/]|\\\\|(?<![A-Za-z0-9/])/") then fail ()
         | _ -> ()
     noAbsolutePaths plan.RootElement
     let planId = asText "planId" freeze
@@ -1903,6 +1905,8 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     let contents = lookup (repo + "/contents/" + filePath + "?ref=" + commit)
     unique comment
     unique contents
+    requirePublic (stringifyTree comment)
+    requirePublic (stringifyTree contents)
     if asText "type" contents <> "file" || asText "path" contents <> filePath || asText "encoding" contents <> "base64" then fail ()
     let blob = Convert.FromBase64String(asText "content" contents)
     if not (CryptographicOperations.FixedTimeEquals(SHA256.HashData(blob), SHA256.HashData(bytes))) then fail ()
