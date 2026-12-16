@@ -289,12 +289,16 @@ let private validateFsharpPilotPlan (root: JsonElement) =
     let source = get "source" root
     shape ["commit";"clean"] source; pattern "commit" "\\A[0-9a-f]{40}\\z" source
     if (get "clean" source).ValueKind <> JsonValueKind.True then fail ()
-    for name in ["browser";"collector"] do
-        let item = get name root
-        shape (if name = "browser" then ["path";"sha256";"version"] else ["path";"sha256"]) item
-        if not (IO.Path.IsPathFullyQualified(str (get "path" item))) then fail ()
-        hash item
-        if name = "browser" then str (get "version" item) |> ignore
+    let browser = get "browser" root
+    shape ["revision";"platform";"sha256";"version"] browser
+    exact "revision" "1194" browser
+    if not (List.contains (str (get "platform" browser)) ["win32-x64"; "linux-x64"]) then fail ()
+    hash browser
+    str (get "version" browser) |> ignore
+    let collector = get "collector" root
+    shape ["id";"sha256"] collector
+    exact "id" "measurement-collector-v1" collector
+    hash collector
     let playwright = get "playwright" root
     shape ["package";"version"] playwright; exact "package" "Microsoft.Playwright" playwright; exact "version" "1.56.0" playwright
     let inputs = array "inputs" root
@@ -302,7 +306,9 @@ let private validateFsharpPilotPlan (root: JsonElement) =
     let paths = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
     for item in inputs do
         shape ["path";"sha256"] item; hash item
-        if not (paths.Add(str (get "path" item))) then fail ()
+        let path = str (get "path" item)
+        if not (System.Text.RegularExpressions.Regex.IsMatch(path, "\\A[A-Za-z0-9._/-]+\\z")) || path.StartsWith("/") || (path.Split('/') |> Array.exists (fun part -> part = "" || part = "." || part = "..")) then fail ()
+        if not (paths.Add(path)) then fail ()
     let groups = array "groups" root |> Array.map str
     if groups <> [|"pass-off";"pass-on";"manual-optimized"|] then fail ()
     let metrics = array "metrics" root
@@ -1767,6 +1773,77 @@ let private offlinePlan (input: JsonElement) =
     checkDepth doc.RootElement
     stringifyTree doc.RootElement + "\n"
 
+// GH-174: read the actual warm block and process evidence files.
+// GH-174: fail closed for Unicode case folding outside the verified ASCII domain.
+let private publicCheck (input: JsonElement) =
+    let textValue = field input "text"
+    let privacy = field input "privacy"
+    if textValue.ValueKind <> JsonValueKind.String || privacy.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected text and privacy"
+    let optionalText name =
+        let value = property name privacy
+        if value.ValueKind = JsonValueKind.Null || value.ValueKind = JsonValueKind.Undefined || (name = "home" && not (truthy value)) then ""
+        elif value.ValueKind = JsonValueKind.String then jsText value
+        else invalidArg name "Expected string"
+    let requireAscii (value: string) =
+        if value |> Seq.exists (fun c -> int c > 127) then invalidArg "privacy" "Unsupported Unicode"
+    // U+0130 expands to two code units in JS lowercasing and can introduce
+    // ASCII matches that invariant .NET lowercasing would miss.
+    let requireSupported (value: string) =
+        if value.Contains('\u0130') then invalidArg "text" "Unsupported Unicode case folding"
+    let home, user = optionalText "home", optionalText "user"
+    requireAscii home
+    requireAscii user
+    let homeFolded = home.Replace('/', '\\').ToLowerInvariant()
+    let userFolded = user.ToLowerInvariant()
+    let options = System.Text.RegularExpressions.RegexOptions.Multiline
+    let regex pattern = System.Text.RegularExpressions.Regex(pattern, options)
+    let whitespace = "\\u0009-\\u000d\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
+    let directory = regex ("(?:^|[^a-z0-9_])((?:[a-z]:)?\\\\(?:users|home)\\\\[^\\\\" + whitespace + "\"'`]+)")
+    let segment = if userFolded.Length > 1 then Some (regex ("(?:^|(?<=[\\r\\n\\u2028\\u2029])|\\\\)" + System.Text.RegularExpressions.Regex.Escape(userFolded) + "(?:\\\\|(?=[\\r\\n\\u2028\\u2029]|$))")) else None
+    let name = if userFolded.Length >= 4 then Some (regex ("(^|[^a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(userFolded) + "([^a-z0-9]|$)")) else None
+    let unicode = regex @"\\+u([0-9a-fA-F]{4})"
+    let percent = regex @"(?:%[0-9a-fA-F]{2})+"
+    let decodeUnicode value = unicode.Replace(value, System.Text.RegularExpressions.MatchEvaluator(fun m -> string (char (Int32.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)))) )
+    let decodePercent value =
+        percent.Replace(value, System.Text.RegularExpressions.MatchEvaluator(fun m ->
+            try
+                let bytes = [| for i in 0 .. 3 .. m.Value.Length - 3 -> Convert.ToByte(m.Value.Substring(i + 1, 2), 16) |]
+                UTF8Encoding(false, true).GetString(bytes)
+            with :? DecoderFallbackException -> m.Value))
+    let mutable found = false
+    let scan value =
+        let variants = [| value; decodeUnicode value; decodePercent value; decodePercent (decodeUnicode value); decodeUnicode (decodePercent value) |] |> Array.distinct
+        for variant in variants do
+            requireSupported variant
+            let folded = variant.Replace("\\\\", "\\").Replace('/', '\\').ToLowerInvariant()
+            if (homeFolded.Length > 0 && folded.Contains(homeFolded, StringComparison.Ordinal)) ||
+               (segment |> Option.exists (fun r -> r.IsMatch folded)) ||
+               (name |> Option.exists (fun r -> r.IsMatch folded)) || directory.IsMatch folded then found <- true
+    let text = jsText textValue
+    requireSupported text
+    scan text
+    let jsonChars = "(?:[^\"\\\\]|\\\\[^\\r\\n\\u2028\\u2029])*"
+    let literal = regex ("(?:\"(" + jsonChars + ")\"[" + whitespace + "]*:[" + whitespace + "]*)?\"(" + jsonChars + ")\"")
+    let loose = regex @"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])"
+    let clean = regex ("\\\\[rn]|[" + whitespace + "]")
+    let isBase64 = regex @"\A[A-Za-z0-9+/]+={0,2}\z"
+    let values = ResizeArray<string>()
+    for m in literal.Matches text |> Seq.cast<System.Text.RegularExpressions.Match> do
+        let value = clean.Replace(m.Groups[2].Value, "")
+        if value.Length >= 16 && value.Length % 4 = 0 && isBase64.IsMatch value then values.Add value
+    for m in loose.Matches text |> Seq.cast<System.Text.RegularExpressions.Match> do
+        if m.Value.Length % 4 = 0 then values.Add m.Value
+    let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    for value in values do
+        if seen.Add value then
+            let bytes = Convert.FromBase64String value
+            scan (Encoding.UTF8.GetString bytes)
+            if bytes.Length % 2 = 0 then
+                let chars = Array.init (bytes.Length / 2) (fun i -> char (int bytes[2*i] ||| (int bytes[2*i+1] <<< 8)))
+                scan (String chars)
+    "{\"safe\":" + (if found then "false" else "true") + "}\n"
+
+
 // GH-164: GitHub resource retrieval is injected; this function only verifies the returned records.
 let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElement) =
     let fail () = invalidArg "registration" "Invalid registration"
@@ -1798,6 +1875,25 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     if planText.Length > 0 && planText[0] = '\uFEFF' then fail ()
     use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
     validateFsharpPilotPlan plan.RootElement
+    let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
+    let configuredHome = Environment.GetEnvironmentVariable homeVariable
+    let home = if String.IsNullOrEmpty configuredHome then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else configuredHome
+    let requirePublic text =
+        let privacyInput = "{\"text\":" + quote text + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote Environment.UserName + "}}"
+        use privacy = JsonDocument.Parse(privacyInput)
+        use publicResult = JsonDocument.Parse(publicCheck privacy.RootElement)
+        if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then fail ()
+    requirePublic planText
+    let rec noAbsolutePaths (v: JsonElement) =
+        match v.ValueKind with
+        | JsonValueKind.Object -> for _, value in objectEntries v do noAbsolutePaths value
+        | JsonValueKind.Array -> for value in v.EnumerateArray() do noAbsolutePaths value
+        | JsonValueKind.String ->
+            let value = v.GetString()
+            if System.Text.RegularExpressions.Regex.IsMatch(value, @"%[0-9A-Fa-f]{2}") then fail ()
+            if System.Text.RegularExpressions.Regex.IsMatch(value, @"[A-Za-z]:[\\/]|\\\\|(?<![A-Za-z0-9/])/") then fail ()
+        | _ -> ()
+    noAbsolutePaths plan.RootElement
     let planId = asText "planId" freeze
     let planUrl, recordUrl, commit = asText "planUrl" freeze, asText "recordUrl" freeze, asText "commit" freeze
     let filePath = (Uri(planUrl)).AbsolutePath.Substring(("/gze1206/morph-ui/blob/" + commit + "/").Length)
@@ -1809,6 +1905,8 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     let contents = lookup (repo + "/contents/" + filePath + "?ref=" + commit)
     unique comment
     unique contents
+    requirePublic (stringifyTree comment)
+    requirePublic (stringifyTree contents)
     if asText "type" contents <> "file" || asText "path" contents <> filePath || asText "encoding" contents <> "base64" then fail ()
     let blob = Convert.FromBase64String(asText "content" contents)
     if not (CryptographicOperations.FixedTimeEquals(SHA256.HashData(blob), SHA256.HashData(bytes))) then fail ()
@@ -1822,7 +1920,7 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     if ids.Count <> 1 || ids[0].Value <> planId || links.Count <> 1 || links[0].Value <> planUrl then fail ()
     let created = asText "created_at" comment
     if created <> asText "timestamp" freeze || asText "updated_at" comment <> created then fail ()
-    "{\"planId\":" + quote planId + ",\"raw\":{\"comment\":" + stringifyTree comment + ",\"contents\":" + stringifyTree contents + "}}\n"
+    "{\"planId\":" + quote planId + ",\"planUrl\":" + quote planUrl + ",\"recordUrl\":" + quote recordUrl + ",\"commit\":" + quote commit + ",\"createdAt\":" + quote created + ",\"authorAssociation\":" + quote (asText "author_association" comment) + "}\n"
 
 type private RegistrationFixtureStream(bytes: byte array) =
     inherit Stream()
@@ -1938,7 +2036,7 @@ let private seriesPlan (input: JsonElement) =
         bytes, document
     with _ -> document.Dispose(); reraise()
 
-let private seriesObservation (plan: JsonElement) (observation: JsonElement) =
+let private seriesObservation (plan: JsonElement) (observation: JsonElement) (platform: string) =
     if observation.ValueKind <> JsonValueKind.Object then invalidArg "observation" "Expected observation"
     let entries = objectEntries observation
     if entries.Length <> 3 || (entries |> Array.map fst |> Set.ofArray) <> set ["version";"sha256";"playwright"] then invalidArg "observation" "Invalid observation fields"
@@ -1947,10 +2045,22 @@ let private seriesObservation (plan: JsonElement) (observation: JsonElement) =
         if item.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
         item.GetString()
     let browser = field plan "browser"
-    if text "version" observation <> text "version" browser || text "sha256" observation <> text "sha256" browser || text "playwright" observation <> "1.56.0" then invalidArg "observation" "Observation differs from plan"
+    if text "platform" browser <> platform || text "revision" browser <> "1194" || text "version" observation <> text "version" browser || text "sha256" observation <> text "sha256" browser || text "playwright" observation <> "1.56.0" then invalidArg "observation" "Observation differs from plan"
+
+let private validateLocalCollector (plan: JsonElement) (collectorPath: string) =
+    try
+        if not (Path.IsPathFullyQualified collectorPath) then invalidArg "collectorPath" "Expected absolute collector path"
+        let mutable collectorComponent = Path.GetFullPath collectorPath
+        while not (String.IsNullOrEmpty collectorComponent) do
+            if (File.GetAttributes(collectorComponent) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg "collectorPath" "Linked path"
+            let parent = Path.GetDirectoryName(collectorComponent)
+            collectorComponent <- if parent = collectorComponent then null else parent
+        let collectorHash = Convert.ToHexString(SHA256.HashData(readBounded collectorPath rawLimit)).ToLowerInvariant()
+        if collectorHash <> (field (field plan "collector") "sha256").GetString() then invalidArg "collectorPath" "Collector hash mismatch"
+    with _ -> invalidArg "collectorPath" "Invalid local collector"
 
 // A public series check reads its approval from Git HEAD and invokes the approved browser component.
-let private pilotSeriesCli planPath freezePath startPath (browserDll: string) =
+let private pilotSeriesCli planPath freezePath startPath (browserDll: string) (browserPath: string) (collectorPath: string) =
     let rec sourceRoot (directory: DirectoryInfo) =
         if isNull directory then invalidArg "source" "No source checkout"
         elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
@@ -2001,6 +2111,7 @@ let private pilotSeriesCli planPath freezePath startPath (browserDll: string) =
     let registration =
         try pilotRegistration (githubRegistrationLookup documents client 30000) input.RootElement
         finally for response in documents do response.Dispose()
+    validateLocalCollector plan.RootElement collectorPath
     let runtime = Environment.ProcessPath
     if not (String.Equals(Path.GetFileNameWithoutExtension(runtime), "dotnet", StringComparison.OrdinalIgnoreCase)) then invalidArg "runtime" "Use dotnet to launch the host"
     let info = ProcessStartInfo(runtime)
@@ -2009,7 +2120,8 @@ let private pilotSeriesCli planPath freezePath startPath (browserDll: string) =
     info.RedirectStandardError <- true
     info.ArgumentList.Add(browserDll)
     info.ArgumentList.Add("observe-browser")
-    info.ArgumentList.Add((field (field plan.RootElement "browser") "path").GetString())
+    if not (Path.IsPathFullyQualified browserPath) then invalidArg "browserPath" "Expected absolute browser path"
+    info.ArgumentList.Add(browserPath)
     use child = Process.Start(info)
     let collect (reader: StreamReader) = task {
         let buffer = Array.zeroCreate<char> 1024
@@ -2033,7 +2145,7 @@ let private pilotSeriesCli planPath freezePath startPath (browserDll: string) =
     if child.ExitCode <> 0 || output.Length > 4096 || error.Length > 4096 then invalidArg "observation" "Observation failed"
     if Convert.ToHexString(SHA256.HashData(readBounded browserDll rawLimit)).ToLowerInvariant() <> browserHash then invalidArg "browserDll" "Observation component changed"
     use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 8192))
-    seriesObservation plan.RootElement observed.RootElement
+    seriesObservation plan.RootElement observed.RootElement approvedPlatform
     "{\"planId\":" + quote planId + ",\"source\":" + source + ",\"platform\":" + quote approvedPlatform + ",\"measurementHostSha256\":" + quote hostHash + ",\"measurementBrowserSha256\":" + quote browserHash + ",\"registration\":" + registration.Trim() + ",\"observation\":" + stringifyTree observed.RootElement + "}\n"
 
 let private blockEvidence (input: JsonElement) (bytes: byte array) =
@@ -2056,76 +2168,6 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
     let n = block.GetDouble()
     if not (Double.IsFinite n) || abs n > 9007199254740991. || Math.Truncate n <> n then invalidArg "blockIndex" "Invalid integer"
     stringifyTree root + "\n"
-
-// GH-174: read the actual warm block and process evidence files.
-// GH-174: fail closed for Unicode case folding outside the verified ASCII domain.
-let private publicCheck (input: JsonElement) =
-    let textValue = field input "text"
-    let privacy = field input "privacy"
-    if textValue.ValueKind <> JsonValueKind.String || privacy.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected text and privacy"
-    let optionalText name =
-        let value = property name privacy
-        if value.ValueKind = JsonValueKind.Null || value.ValueKind = JsonValueKind.Undefined || (name = "home" && not (truthy value)) then ""
-        elif value.ValueKind = JsonValueKind.String then jsText value
-        else invalidArg name "Expected string"
-    let requireAscii (value: string) =
-        if value |> Seq.exists (fun c -> int c > 127) then invalidArg "privacy" "Unsupported Unicode"
-    // U+0130 expands to two code units in JS lowercasing and can introduce
-    // ASCII matches that invariant .NET lowercasing would miss.
-    let requireSupported (value: string) =
-        if value.Contains('\u0130') then invalidArg "text" "Unsupported Unicode case folding"
-    let home, user = optionalText "home", optionalText "user"
-    requireAscii home
-    requireAscii user
-    let homeFolded = home.Replace('/', '\\').ToLowerInvariant()
-    let userFolded = user.ToLowerInvariant()
-    let options = System.Text.RegularExpressions.RegexOptions.Multiline
-    let regex pattern = System.Text.RegularExpressions.Regex(pattern, options)
-    let whitespace = "\\u0009-\\u000d\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
-    let directory = regex ("(?:^|[^a-z0-9_])((?:[a-z]:)?\\\\(?:users|home)\\\\[^\\\\" + whitespace + "\"'`]+)")
-    let segment = if userFolded.Length > 1 then Some (regex ("(?:^|(?<=[\\r\\n\\u2028\\u2029])|\\\\)" + System.Text.RegularExpressions.Regex.Escape(userFolded) + "(?:\\\\|(?=[\\r\\n\\u2028\\u2029]|$))")) else None
-    let name = if userFolded.Length >= 4 then Some (regex ("(^|[^a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(userFolded) + "([^a-z0-9]|$)")) else None
-    let unicode = regex @"\\+u([0-9a-fA-F]{4})"
-    let percent = regex @"(?:%[0-9a-fA-F]{2})+"
-    let decodeUnicode value = unicode.Replace(value, System.Text.RegularExpressions.MatchEvaluator(fun m -> string (char (Int32.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)))) )
-    let decodePercent value =
-        percent.Replace(value, System.Text.RegularExpressions.MatchEvaluator(fun m ->
-            try
-                let bytes = [| for i in 0 .. 3 .. m.Value.Length - 3 -> Convert.ToByte(m.Value.Substring(i + 1, 2), 16) |]
-                UTF8Encoding(false, true).GetString(bytes)
-            with :? DecoderFallbackException -> m.Value))
-    let mutable found = false
-    let scan value =
-        let variants = [| value; decodeUnicode value; decodePercent value; decodePercent (decodeUnicode value); decodeUnicode (decodePercent value) |] |> Array.distinct
-        for variant in variants do
-            requireSupported variant
-            let folded = variant.Replace("\\\\", "\\").Replace('/', '\\').ToLowerInvariant()
-            if (homeFolded.Length > 0 && folded.Contains(homeFolded, StringComparison.Ordinal)) ||
-               (segment |> Option.exists (fun r -> r.IsMatch folded)) ||
-               (name |> Option.exists (fun r -> r.IsMatch folded)) || directory.IsMatch folded then found <- true
-    let text = jsText textValue
-    requireSupported text
-    scan text
-    let jsonChars = "(?:[^\"\\\\]|\\\\[^\\r\\n\\u2028\\u2029])*"
-    let literal = regex ("(?:\"(" + jsonChars + ")\"[" + whitespace + "]*:[" + whitespace + "]*)?\"(" + jsonChars + ")\"")
-    let loose = regex @"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])"
-    let clean = regex ("\\\\[rn]|[" + whitespace + "]")
-    let isBase64 = regex @"\A[A-Za-z0-9+/]+={0,2}\z"
-    let values = ResizeArray<string>()
-    for m in literal.Matches text |> Seq.cast<System.Text.RegularExpressions.Match> do
-        let value = clean.Replace(m.Groups[2].Value, "")
-        if value.Length >= 16 && value.Length % 4 = 0 && isBase64.IsMatch value then values.Add value
-    for m in loose.Matches text |> Seq.cast<System.Text.RegularExpressions.Match> do
-        if m.Value.Length % 4 = 0 then values.Add m.Value
-    let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
-    for value in values do
-        if seen.Add value then
-            let bytes = Convert.FromBase64String value
-            scan (Encoding.UTF8.GetString bytes)
-            if bytes.Length % 2 = 0 then
-                let chars = Array.init (bytes.Length / 2) (fun i -> char (int bytes[2*i] ||| (int bytes[2*i+1] <<< 8)))
-                scan (String chars)
-    "{\"safe\":" + (if found then "false" else "true") + "}\n"
 
 let private warmFiles (input: JsonElement) =
     let text name item =
@@ -2754,10 +2796,10 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
-    | [| "pilot-series-check"; plan; freeze; start; browserDll |] ->
+    | [| "pilot-series-check"; plan; freeze; start; browserDll; browserPath; collectorPath |] ->
         try
             Console.OutputEncoding <- UTF8Encoding(false)
-            Console.Write(pilotSeriesCli plan freeze start browserDll)
+            Console.Write(pilotSeriesCli plan freeze start browserDll browserPath collectorPath)
             0
         with
         | RawError _ -> reraise()
@@ -2777,7 +2819,8 @@ let run args =
             if not (seriesApproved mapping plan.RootElement planId (text "platform") (text "hostSha256") (text "browserSha256")) then raise (RawError "unapproved-implementation")
             let responses = field input.RootElement "responses"
             pilotRegistration (fun path -> field responses path) input.RootElement |> ignore
-            seriesObservation plan.RootElement (field input.RootElement "observation")
+            validateLocalCollector plan.RootElement (text "collectorPath")
+            seriesObservation plan.RootElement (field input.RootElement "observation") (text "platform")
             Console.Write("true\n")
             0
         with
@@ -2815,7 +2858,7 @@ let run args =
                 for response in documents do response.Dispose()
         with
         | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
-    | [| "pilot-registration-fixture" |] ->
+    | [| ("pilot-registration-fixture" | "pilot-registration-evidence-fixture") as operation |] ->
         try
             use doc = readPilotJson()
             checkDepth doc.RootElement
@@ -2823,8 +2866,8 @@ let run args =
             if responses.ValueKind <> JsonValueKind.Object then invalidArg "responses" "Expected object"
             let names = objectEntries responses |> Array.map fst
             if names.Length <> (Array.distinct names).Length then invalidArg "responses" "Duplicate lookup"
-            pilotRegistration (fun path -> field responses path) doc.RootElement |> ignore
-            Console.Write("true\n")
+            let evidence = pilotRegistration (fun path -> field responses path) doc.RootElement
+            Console.Write(if operation = "pilot-registration-evidence-fixture" then evidence else "true\n")
             0
         with
         | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
