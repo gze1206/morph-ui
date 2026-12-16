@@ -10,6 +10,31 @@ import {readGh51WarmPilotBlocks} from '../tools/gh51-warm-pilot.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const host=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-files'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
 
+test('GH-174 checks duplicate keys against earlier files, not the same manifest item',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'gh174-duplicate-'));
+  try{
+    const planBytes=Buffer.from('{"groups":[]}'),planId=sha(planBytes),runId='r';
+    const path=join(root,'shared.json'),second=join(root,'second.json');
+    const evidence=Buffer.from(JSON.stringify({blockIndex:0,runId,freeze:{planId},start:{planId},pilot:true,processRecords:[]}));
+    writeFileSync(path,evidence);writeFileSync(second,evidence);
+    const hash=sha(evidence),entry={path,sha256:hash,processes:{path,sha256:hash}};
+    const cases=[
+      ['same path in one item',[entry],true],
+      ['equivalent paths in one item',[{...entry,processes:{...entry.processes,path:`${root}/./shared.json`}}],true],
+      ['same item repeated',[entry,entry],false],
+      ['earlier evidence path reused as raw',[entry,{...entry,path:second}],false],
+      ['earlier raw hash reused by distinct files',[entry,{path:second,sha256:hash,processes:{path:second,sha256:hash}}],false]
+    ];
+    for(const [label,files,accepted] of cases){
+      let expected,failed=false;try{expected=await readGh51WarmPilotBlocks({planBytes,runId,files});}catch{failed=true;}
+      assert.equal(failed,!accepted,`${label} JS`);
+      const actual=host({planBase64:planBytes.toString('base64'),runId,files});
+      if(accepted){assert.equal(actual.status,0,`${label}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n',label);}
+      else{assert.equal(actual.status,1,label);assert.equal(actual.stderr.trim(),'invalid-input',label);}
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('GH-174 warm files match the actual JS reader across evidence and process states',async()=>{
   const root=mkdtempSync(join(tmpdir(),'gh174-files-'));
   try{
