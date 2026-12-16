@@ -54,6 +54,8 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 
 `warm-assemble`은 이미 검증된 `plan`, `blocks`, `summarizer`를 입력받아 웜 규칙을 확인하고 들여쓴 요약을 조립한다. 파일·출처·개인정보 경로를 검증하지 않으며 공개 CLI가 아니다. 입력·출력 JSON 깊이가 256을 넘으면 `depth-limit`으로 거부한다. 나머지 입력 제한은 `warm-report`와 `warm-rules`를 따른다.
 
+`warm-source <root>`는 표준 입력의 `planCommit`에 대해 Git의 HEAD, 인덱스 플래그, 작업 트리와 계획 커밋의 요약 코드 일치를 검증하고 `{commit, planCommit}`을 출력한다. 환경의 `GIT_` 변수는 자식 Git에 전달하지 않는다. Git 명령의 표준 출력과 표준 오류의 바이트 합계가 1 MiB를 넘으면 자식 프로세스를 종료하고 `invalid-input`으로 거부하며, JS와 같이 별도 실행 시간 제한은 없다. 이 확인은 실행 시점의 Git 상태만 다루며 파일 해시·공개 경로 검사와 공개 CLI 연결은 아직 수행하지 않는다. 표준 입력은 8 MiB와 깊이 256으로 제한된다.
+
 `block-evidence`는 표준 입력의 `evidenceBase64`, `sha256`, `planId`, `runId`로 프로세스 증거 바이트의 해시, 계획·실행 식별자와 안전한 정수 블록 번호를 확인하고 JSON을 출력한다. 네 필드는 문자열이며 base64 공백은 무시한다. 입력 또는 증거 JSON 깊이 256 초과는 `depth-limit`으로 거부한다. 파일 읽기·Git 출처·공개 경로 검증과 등록 진위 확인은 수행하지 않는다.
 
 `block-evidence-file <path>`는 표준 입력의 `sha256`, `planId`, `runId`로 지정 파일의 바이트를 읽어 `block-evidence`와 같은 검증을 한다. 일반 파일만 받으며 최대 16 MiB다. 파일 종류와 링크 검사는 JSONL 읽기의 플랫폼 제한과 경로 교체 경합을 공유한다. JS가 받는 링크·특수 파일과 크기 초과 파일은 거부하며 Git 출처와 등록 진위 및 공개 경로는 확인하지 않는다.
