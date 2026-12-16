@@ -1824,6 +1824,43 @@ let private warmFiles (input: JsonElement) =
     use result = JsonDocument.Parse("[" + sorted + "]", JsonDocumentOptions(MaxDepth = 8192))
     stringifyTree result.RootElement + "\n"
 
+// GH-174: public warm summary using the same evidence and privacy boundaries.
+let private warmPilotCli planPath runId manifestPath =
+    if String.IsNullOrEmpty(planPath) || String.IsNullOrEmpty(runId) || String.IsNullOrEmpty(manifestPath) then invalidArg "args" "Missing argument"
+    let rec sourceRoot (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "source" "No source checkout"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "summarize-gh51-warm-pilot.mjs")) then directory.FullName
+        else sourceRoot directory.Parent
+    let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
+    let planBytes = readBounded planPath rawLimit
+    let text = Encoding.UTF8.GetString planBytes
+    if text.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "plan" "BOM"
+    use plan = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+    warmRules (field plan.RootElement "rules")
+    let commit = field (field (field plan.RootElement "fixed") "source") "commit"
+    use sourceInput = JsonDocument.Parse("{\"planCommit\":" + stringifyTree commit + "}")
+    use source = JsonDocument.Parse(warmSource root sourceInput.RootElement)
+    let manifestBytes = readBounded manifestPath rawLimit
+    let manifestText = Encoding.UTF8.GetString manifestBytes
+    if manifestText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "manifest" "BOM"
+    use manifest = JsonDocument.Parse(manifestText, JsonDocumentOptions(MaxDepth = 8192))
+    let fileInput = "{\"planBase64\":" + quote (Convert.ToBase64String planBytes) + ",\"runId\":" + quote runId + ",\"files\":" + stringifyTree manifest.RootElement + "}"
+    use fileDoc = JsonDocument.Parse(fileInput, JsonDocumentOptions(MaxDepth = 8192))
+    use blocks = JsonDocument.Parse(warmFiles fileDoc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+    let reportInput = "{\"plan\":" + stringifyTree plan.RootElement + ",\"blocks\":" + stringifyTree blocks.RootElement + "}"
+    use reportDoc = JsonDocument.Parse(reportInput, JsonDocumentOptions(MaxDepth = 8192))
+    let report = warmReport reportDoc.RootElement
+    use assembled = JsonDocument.Parse("{\"summarizer\":" + stringifyTree source.RootElement + "," + report.Trim().Substring(1), JsonDocumentOptions(MaxDepth = 8192))
+    let output = prettyJson assembled.RootElement
+    let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
+    let configuredHome = Environment.GetEnvironmentVariable homeVariable
+    let home = if String.IsNullOrEmpty configuredHome then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else configuredHome
+    let privacyInput = "{\"text\":" + quote output + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote Environment.UserName + "}}"
+    use privacy = JsonDocument.Parse(privacyInput, JsonDocumentOptions(MaxDepth = 8192))
+    use check = JsonDocument.Parse(publicCheck privacy.RootElement)
+    if (field check.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "summary" "Private path"
+    output + "\n"
+
 let private decodeCollector (record: JsonElement) (target: JsonElement) =
     let text name item =
         let value = field item name
@@ -2216,6 +2253,10 @@ let run args =
         let bytes = readBounded path rawLimit
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(blockEvidence doc.RootElement bytes)
+        0
+    | [| "warm-pilot"; planPath; runId; manifestPath |] ->
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(warmPilotCli planPath runId manifestPath)
         0
     | [| "public-check" |] ->
         use doc = readJsonInput()

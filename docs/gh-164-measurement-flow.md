@@ -15,7 +15,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `runtimes/threejs/gh51-asset-scope.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
 | `runtimes/threejs/gh51-asset-tracker.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-asset-tracker.test.js`; `runtimes/threejs/gh51-threejs.js`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드 |
 | `runtimes/threejs/gh51-asset-tracker.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
-| `runtimes/threejs/gh51-browser-runner.mjs` | Node 호스트와 브라우저 | 군 측정 JSON 및 출처 해시 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs` (명령 인자) | 유지: 호스트와 페이지 계측 혼합 파일; AC-11 artifactPaths |
+| `runtimes/threejs/gh51-browser-runner.mjs` | Node 호스트와 브라우저 | 군 측정 JSON 및 출처 해시 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs` (명령 인자); `tests/gh-194-runner-hash.test.mjs` (프로세스 실행) | 유지: 호스트와 페이지 계측 혼합 파일; AC-11 artifactPaths |
 | `runtimes/threejs/gh51-collector.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-collector.test.js`; `runtimes/threejs/gh51-threejs.js` | 유지: 브라우저 계측 코드 |
 | `runtimes/threejs/gh51-collector.test.js` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
 | `runtimes/threejs/gh51-group-checks.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-compare.js`; `runtimes/threejs/gh51-wrapper-compare.js`; `tests/gh-190-wrapper-provenance.test.mjs`; `tests/gh-190-wrapper-input-cost.test.mjs`; `tests/gh-190-wrapper-verdict.test.mjs` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
@@ -85,7 +85,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tools/run-phase2-benchmark.mjs` | Node CLI | 측정 결과 JSON | `docs/benchmarks/gh-27/`; `tools/phase2-benchmark.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/summarize-gh51-formal.mjs` | Node CLI | 정식 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/summarize-gh51-run.mjs` | Node CLI | 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
-| `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/`; `tools/gh51-warm-pilot.mjs` (summarizer 파일 해시 고정 및 검증) | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/`; `tools/gh51-warm-pilot.mjs` (summarizer 파일 해시 고정 및 검증); `tests/gh-174-warm-cli.test.mjs` (프로세스 실행); `tools/MeasurementHost/Program.fs` (저장소 위치 확인) | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 
 ## 동적 호출과 입력 경계
 
@@ -109,7 +109,9 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | 전제조건 | 현재 상태 |
 | --- | --- |
 | 실제 소비자 전환 | 웜 예비 요약 공개 CLI와 기존 실행기는 JS를 사용한다. F# 부분 명령을 공개 CLI에 연결하고 소비자를 확인해야 한다. |
-| 동등성 근거 | 정식 보고서와 웜 파일·공개 경로의 부분 명령은 실제 JS와 비교한다. 파일 출처부터 공개 출력까지의 종단 간 실행과 실제 runner의 남은 경로는 아직 확인해야 한다. |
+| 동등성 근거 | 정식 보고서와 웜 파일·공개 경로의 부분 명령 및 웜 공개 CLI의 격리된 Git 저장소 사례를 실제 JS와 비교한다. 실제 JS runner의 네 워크로드 fixture 해시는 브라우저 대역을 사용해 F#과 비교한다. 지원 제한 및 실제 소비자 환경의 종단 간 결과는 추가 확인이 필요하다. |
 | 알려진 제한 | F# 표준 입력은 8 MiB, 파일은 16 MiB, JSON 깊이는 256으로 제한된다. 웜 파일 입력의 일부 형식과 공개 경로 검사의 비ASCII 개인정보·U+0130은 명시적으로 거부한다. 링크·특수 파일도 거부한다. |
 
 이 표의 남은 항목은 [#174](https://github.com/gze1206/morph-ui/issues/174)와 [#194](https://github.com/gze1206/morph-ui/issues/194)에서 검증한 뒤 갱신한다. 제한된 입력의 거부를 포함해 실제 소비자에게 필요한 계약이 확인되기 전에는 JS 삭제를 진행하지 않는다.
+
+runner 해시 시험은 실제 JS runner를 실행하되 브라우저를 대역으로 교체한다. runner의 fixture 경로는 네 워크로드에 고정되어 있어 이 시험은 임의의 서로게이트 fixture 키를 주입하지 않는다. 동적 키의 서로게이트 비교는 별도 fixture-hash 시험에서 다룬다.
