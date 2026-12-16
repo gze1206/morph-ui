@@ -35,6 +35,30 @@ test('GH-190 archived applicability and formal JS state across six block orders'
   }
 });
 
+test('GH-190 archived records exercise each applicability result in both directions',()=>{
+  for(let attempt=0;attempt<6;attempt++)for(const key of keys){
+    const ev=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`)),records=ev.processRecords.map(x=>JSON.parse(Buffer.from(x.stdoutBase64,'base64').toString('utf8')));
+    for(const r of records){r.notApplicable??={};if(key==='focus'){delete r.notApplicable.focus;r.unverified=[...new Set([...(r.unverified??[]),'focus'])];}if(key==='hostFocus')delete r.hostFocus;if(key==='assets'){delete r.assets;delete r.notApplicable['asset-fallback'];r.unverified=[...new Set([...(r.unverified??[]),'asset-fallback'])];}}
+    assert.equal(select(compareWrapperGroups(records))[key],null,`${attempt}/${key}/null`);compare(records,`${attempt}/${key}/null`);
+    for(const r of records){if(key==='focus')r.notApplicable.focus='reason';if(key==='hostFocus')r.hostFocus={canvasAttached:true,forward:'gh51-after',backward:'gh51-before'};if(key==='assets'){r.assets={references:[]};r.notApplicable['asset-fallback']='reason';}}
+    assert.equal(select(compareWrapperGroups(records))[key],true,`${attempt}/${key}/true`);compare(records,`${attempt}/${key}/true`);
+    if(key==='focus')records[1].notApplicable.focus=null;if(key==='hostFocus')records[1].hostFocus.backward='wrong';if(key==='assets')records[1].assets.references=[{}];
+    assert.equal(select(compareWrapperGroups(records))[key],false,`${attempt}/${key}/false`);compare(records,`${attempt}/${key}/false`);
+    if(key==='focus')records[1].notApplicable.focus='reason';if(key==='hostFocus')records[1].hostFocus.backward='gh51-before';if(key==='assets')records[1].assets.references=[];
+    assert.equal(select(compareWrapperGroups(records))[key],true,`${attempt}/${key}/restored`);compare(records,`${attempt}/${key}/restored`);
+  }
+});
+
+test('GH-190 large short-key applicability input matches timed JS',()=>{
+  const ev=JSON.parse(readFileSync('docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json')),records=ev.processRecords.map(x=>JSON.parse(Buffer.from(x.stdoutBase64,'base64').toString('utf8')));
+  for(const r of records){r.extra=Object.fromEntries(Array.from({length:30000},(_,i)=>[`k${i}`,i]));r.extraArray=Array.from({length:30000},(_,i)=>i);}
+  const input=JSON.stringify({records});assert.ok(Buffer.byteLength(input)<8*1024*1024);
+  const startJs=performance.now(),js=spawnSync(process.execPath,['--input-type=module','-e',`import {compareWrapperGroups as f} from './runtimes/threejs/gh51-wrapper-compare.js';let s='';for await(const c of process.stdin)s+=c;const x=f(JSON.parse(s).records).checks;process.stdout.write(JSON.stringify({focus:x.focus,hostFocus:x.hostFocus,assets:x.assets})+'\\n')`],{input,encoding:'utf8',timeout:10000}),jsMs=performance.now()-startJs;
+  assert.equal(js.status,0,js.stderr);assert.ok(jsMs<10000,`JS ${jsMs} ms`);
+  const startFs=performance.now(),actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','wrapper-applicability'],{input,encoding:'utf8',timeout:10000}),fsMs=performance.now()-startFs;
+  assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,js.stdout);assert.ok(fsMs<10000,`F# ${fsMs} ms`);console.log(`applicability bytes=${Buffer.byteLength(input)} js_ms=${Math.round(jsMs)} fsharp_ms=${Math.round(fsMs)}`);
+});
+
 test('GH-190 applicability checks true, false and null in both directions',()=>{
   for(const key of keys){const records=fixture();const initial=select(compareWrapperGroups(records))[key];assert.equal(initial,null,key);compare(records,`${key}/null`);
     for(const record of records){if(key==='focus')record.notApplicable={focus:''};if(key==='hostFocus')record.hostFocus={canvasAttached:true,forward:'gh51-after',backward:'gh51-before'};if(key==='assets'){record.assets={references:[]};record.notApplicable={'asset-fallback':''};}}
