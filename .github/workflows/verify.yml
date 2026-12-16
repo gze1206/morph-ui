@@ -57,6 +57,10 @@ jobs:
       - name: Build F# browser observation
         working-directory: .
         run: dotnet build tools/MeasurementBrowser/MeasurementBrowser.fsproj --nologo
+      - name: Record MeasurementBrowser DLL SHA-256
+        working-directory: .
+        shell: bash
+        run: sha256sum tools/MeasurementBrowser/bin/Debug/net11.0/MeasurementBrowser.dll
       - name: Compare JS and F# browser observation
         working-directory: .
         shell: bash

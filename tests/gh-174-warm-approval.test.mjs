@@ -5,10 +5,13 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {gh51WarmPilotPlanRules,gh51WarmPilotSummarizerFiles} from '../tools/gh51-warm-pilot.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
+// This approval test uses fixed contract data; differential JS tests keep their actual JS oracle.
+const rules={primary:'frame-ms',guards:[{metric:'prepare-ms',statistic:'p50'},{metric:'first-draw-ms',statistic:'p95'}],validTarget:30,floorMs:0.01,gainShare:0.05,guardShare:0.1,warmupPolicy:60,warmupShare:0.05,trendShare:0.25,trendFloorMs:0.01,tailIterations:10,sideCostCapMs:16.7,maxAttemptsFloor:48,attemptMargin:1.25};
+const sourceFiles=['tools/gh51-warm-pilot.mjs','tools/summarize-gh51-warm-pilot.mjs','tools/gh51-summary.mjs','tools/phase2-benchmark.mjs','tools/gh51-public.mjs'];
 test('GH-174 archived plans retain their original JS commit and have no F# approval',()=>{
  const mapping=JSON.parse(readFileSync('tools/measurement-host-approvals.json','utf8'));
+ assert.deepEqual(mapping.fsharpSeries,[],'no new-series implementation is pre-approved');
  for(const name of ['pilot-2026-12-12-warm.json','pilot-2026-12-12-warm60.json']){
   const bytes=readFileSync(join('docs/benchmarks/gh-51',name)),plan=JSON.parse(bytes),entries=mapping.entries.filter(entry=>entry.planId===sha(bytes));
   assert.equal(entries.length,1,name);assert.equal(entries[0].jsCommit,plan.fixed.source.commit,name);assert.deepEqual(entries[0].fsharp,{},name);
@@ -18,11 +21,12 @@ test('GH-174 public warm CLI requires a committed per-plan approved host hash', 
  const root=mkdtempSync(join(tmpdir(),'gh174-approval-')), data=mkdtempSync(join(tmpdir(),'gh174-plan-'));
  const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();
  try{
-  git('init','-q');mkdirSync(join(root,'tools'));for(const file of gh51WarmPilotSummarizerFiles)copyFileSync(resolve(file),join(root,file));
+  const ruleCheck=spawnSync('dotnet',[resolve('tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll'),'warm-rules'],{input:JSON.stringify(rules),encoding:'utf8',timeout:30000});assert.equal(ruleCheck.status,0,ruleCheck.stderr);assert.equal(ruleCheck.stdout,'true\n');
+  git('init','-q');mkdirSync(join(root,'tools'));for(const file of sourceFiles)copyFileSync(resolve(file),join(root,file));
   git('add','-A');git('commit','-qm','source');const commit=git('rev-parse','HEAD');
   const binary=join(root,'.git','host');mkdirSync(binary);for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(binary,file));
   const dll=join(binary,'MeasurementHost.dll'), plan=join(data,'plan.json'), missing=join(data,'missing.json');
-  const bytes=Buffer.from(JSON.stringify({fixed:{source:{commit}},rules:gh51WarmPilotPlanRules()}));writeFileSync(plan,bytes);
+  const bytes=Buffer.from(JSON.stringify({fixed:{source:{commit}},rules}));writeFileSync(plan,bytes);
   const planId=sha(bytes), platform=`${process.platform}-${process.arch}`, approved=sha(readFileSync(dll)), mapping=join(root,'tools','measurement-host-approvals.json');
   const setMap=entries=>{writeFileSync(mapping,JSON.stringify({version:1,entries}));git('add',mapping);git('commit','-qm','mapping');};
   const run=()=>spawnSync('dotnet',[dll,'warm-pilot',plan,'run',missing],{cwd:root,encoding:'utf8',timeout:30000});
