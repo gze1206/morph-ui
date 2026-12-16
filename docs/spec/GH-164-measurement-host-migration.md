@@ -2,7 +2,7 @@
 issue: GH-164
 title: 측정 호스트 F# 이식 계획과 계약 명세
 status: in-progress
-decisions: [0006]
+decisions: [0006, 0007]
 ---
 
 # GH-164 — 측정 호스트 F# 이식 계획과 계약 명세

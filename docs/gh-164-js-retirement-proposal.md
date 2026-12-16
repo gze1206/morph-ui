@@ -1,6 +1,6 @@
-# GH-164 — 측정 JS 종료 제안 명세
+# GH-164 — 측정 JS 종료 명세
 
-상태: **초안, 승인 전**. 이 문서는 구현 승인이나 기존 계열 종료 결정이 아니다. 기존 승인 명세는 [GH-164](spec/GH-164-measurement-host-migration.md)다. [ADR 0006](decisions/0006-measurement-host-compatibility.md)은 유지한다. [ADR 0007 제안](decisions/0007-measurement-js-retirement.md)은 운영자의 채택을 기다린다.
+상태: **approved**. 운영자는 2026-12-16에 이 명세와 [ADR 0007](decisions/0007-measurement-js-retirement.md)을 승인했다. 기존 계열 추가 실행의 종료는 별도 승인한다. 기존 [GH-164 명세](spec/GH-164-measurement-host-migration.md)와 [ADR 0006](decisions/0006-measurement-host-compatibility.md)의 유지 조건도 적용한다.
 
 ## 목표와 범위
 
@@ -18,7 +18,7 @@
 | 실제 JS 차등 기준 | [정식 상태 행렬](../tests/gh-190-formal-matrix.test.mjs), `tests/gh-190-*`, [웜 CLI 비교](../tests/gh-174-warm-cli.test.mjs), `tests/measurement-host-warm-*`가 실제 JS 함수를 호출한다. [verify](../tools/verify.mjs)와 [CI](../.github/workflows/verify.yml)가 시험을 실행한다. | 불변 원본, 전이 import·런타임·패키지, 경계 입력과 고정 기대값, 복원 시험 |
 | 보관 기록과 문서 | [기존 예비 계획](benchmarks/gh-51/pilot-2026-12-12-warm.json), [60회 계획](benchmarks/gh-51/pilot-2026-12-12-warm60.json), [측정 절차](benchmarks/gh-51/README.md), [후보 규칙](benchmarks/gh-51/warm-pilot-candidates.md). F# 승인 매핑은 [파일](../tools/measurement-host-approvals.json)에 있다. | 계획·증거 바이트, 원래 커밋, 승인 기록, 공개 복원과 소비 시험 |
 
-## 단계별 제안
+## 단계
 
 | 단계 | 작업과 종료 조건 | 동등성·기준의 보존 | 예상 언어 비중 |
 | --- | --- | --- | --- |
@@ -57,7 +57,7 @@
 | 3 | `gh51-warm-pilot.mjs` 17,822 + `summarize-gh51-warm-pilot.mjs` 1,764 | 59,973 | 59.89% | 20.55% |
 | 4 | `gh51-formal-summary.mjs` 18,882 + `summarize-gh51-formal.mjs` 1,239 | 80,094 | 59.55% | 20.73% |
 
-## 제안 수용 기준
+## 수용 기준
 
 - **AC-1** 소비자 목록은 각 대상의 정적·동적 호출, CLI·문서·시험과 미확인 외부 소비자를 기록한다.
 - **AC-2** 보관 복원 시험은 고정 커밋과 보관물 해시가 일치할 때만 실제 JS 기준을 실행한다.
@@ -70,4 +70,4 @@
 
 ## 열린 작업
 
-운영자는 ADR과 이 명세의 채택 여부를 결정한다. 운영자는 보관물의 공개 저장 위치와 오프라인 배포 방식을 승인한다. 작업자는 신규 계열의 버전·스키마와 실제 브라우저·운영체제 시험을 별도 설계한다. 기존 계열 추가 실행의 종료 시점은 별도 승인한다.
+운영자는 보관물의 공개 저장 위치와 오프라인 배포 방식을 승인한다. 작업자는 신규 계열의 버전·스키마와 실제 브라우저·운영체제 시험을 별도 설계한다. 기존 계열 추가 실행의 종료 시점은 별도 승인한다.
