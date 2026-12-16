@@ -38,13 +38,13 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 계획 생성기는 현재 체크아웃의 커밋과 깨끗한 상태를 직접 확인한다. 계획 생성기는 입력·수집기·외부 파일을 직접 열어 SHA-256을 계산한다. 계획 생성기는 허용된 파일과 실제 경로의 개인정보 검사를 적용한다. 호출자가 제공한 `observed` 값이나 해시를 검증 없이 신뢰하지 않는다.
 
-기존 JS 생성기는 Playwright로 브라우저를 실행해 버전을 읽는다. F# 경로에는 아직 Playwright for .NET 의존성이 없다. F# 생성기가 브라우저의 `--version` 출력만 사용하면 현재 Playwright 관측과 같다고 증명되지 않는다. 선택 가능한 방법은 (1) 정확한 버전의 Playwright for .NET을 고정해 실제 브라우저를 관측하거나, (2) 수집기가 기록한 관측 증거와 바이너리 해시를 별도 검증하는 것이다. 후자는 검증 가능한 관측 형식과 신뢰 경계를 새로 정의해야 한다.
+기존 JS 생성기는 Playwright로 브라우저를 실행해 버전을 읽는다. 별도 [F# 브라우저 관측기](../tools/MeasurementBrowser/README.md)는 고정된 Playwright for .NET으로 같은 브라우저를 실행하고 버전과 파일 해시를 수집한다. 이 관측기는 아직 계획을 생성하거나 실행을 승인하지 않는다.
 
 운영자는 2026-12-16에 제안 A와 Playwright for .NET 사용을 지시했다. [NuGet 버전 목록](https://api.nuget.org/v3-flatcontainer/microsoft.playwright/index.json)에는 1.56.1이 없고 1.56 계열에는 1.56.0만 있다. 목록의 다음 안정 버전은 1.57.0이다. Playwright JS [1.56.1](https://raw.githubusercontent.com/microsoft/playwright/v1.56.1/packages/playwright-core/browsers.json)의 Chromium revision은 1194이고 [1.57.0](https://raw.githubusercontent.com/microsoft/playwright/v1.57.0/packages/playwright-core/browsers.json)은 1200이다. 운영자는 Chromium revision이 일치하는 Microsoft.Playwright 1.56.0을 선택했다.
 
 [.NET 1.56.0 NuGet 패키지](https://api.nuget.org/v3-flatcontainer/microsoft.playwright/1.56.0/microsoft.playwright.1.56.0.nupkg)의 `.playwright/package/browsers.json`도 Chromium revision 1194와 버전 141.0.7390.37을 명시한다. HTTP 범위 요청으로 패키지의 해당 파일을 확인했다. .NET 패키지는 JS 패키지보다 한 패치 낮다. 실제 브라우저 바이너리와 동작의 동등성은 별도로 확인한다.
 
-[Microsoft.Playwright 1.56.0](https://www.nuget.org/packages/Microsoft.Playwright/1.56.0)의 라이선스는 MIT다. MIT의 저작권·라이선스 문구 유지 조건은 저장소의 Apache-2.0 또는 Caffeineware 배포와 양립할 수 있다. [기여 지침](../CONTRIBUTING.md)은 제3자 코드의 출처와 라이선스를 PR에 기록하도록 한다. 이 PR은 NuGet 패키지를 추가하지 않는다. 실제 패키지를 추가하는 PR은 패키지와 전이 의존성의 라이선스·고지 의무를 다시 확인한다.
+[Microsoft.Playwright 1.56.0](https://www.nuget.org/packages/Microsoft.Playwright/1.56.0)과 전이 의존성 Microsoft.Bcl.AsyncInterfaces 6.0.0의 라이선스는 MIT다. MIT의 저작권·라이선스 문구 유지 조건은 저장소의 Apache-2.0 또는 Caffeineware 배포와 양립할 수 있다. [기여 지침](../CONTRIBUTING.md)은 제3자 코드의 출처와 라이선스를 PR에 기록하도록 한다.
 
 계획 파일의 SHA-256은 계획 ID다. 기존 절차대로 공개 PR에 계획 blob을 올린다. 권한 있는 계정이 고정 댓글을 남긴다. F# 검증기는 댓글·blob·시각·작성자 권한을 확인한다. 현재 `offline-plan`은 고정 입력의 해시와 시각만 확인하므로 GitHub 인증을 대신하지 않는다.
 
