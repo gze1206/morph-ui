@@ -35,6 +35,7 @@ test('GH-174 public warm CLI requires a committed per-plan approved host hash', 
   setMap([{planId,jsCommit:commit,fsharp:{[platform]:approved}}]);const ok=run();assert.equal(ok.status,1);assert.equal(ok.stdout,'');assert.equal(ok.stderr,'invalid-raw-file\n');
   writeFileSync(join(root,'tools/gh51-warm-pilot.mjs'),'changed after the plan\n');git('add','--','tools/gh51-warm-pilot.mjs');git('commit','-qm','changed summarizer');
   setMap([]);rejected('unregistered plan and changed JS source');
+  writeFileSync(join(root,'untracked.txt'),'dirty');rejected('unregistered plan and unclean worktree');rmSync(join(root,'untracked.txt'));
   setMap([{planId,jsCommit:commit,fsharp:{[platform]:approved}}]);const changed=run();assert.equal(changed.status,1);assert.equal(changed.stdout,'');assert.equal(changed.stderr,'invalid-input\n');
  }finally{rmSync(root,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});}
 });
