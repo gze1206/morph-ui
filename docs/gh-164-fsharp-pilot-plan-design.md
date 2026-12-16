@@ -58,7 +58,13 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 조회 실패, 응답 JSON 오류, 권한 부족, 미등록, 다른 blob, 다른 PR·댓글, 중복 ID·링크, 같은 댓글에 다른 ID나 다른 blob 링크가 함께 있는 경우, 댓글 수정, 잘못된 날짜와 사후 등록은 모두 실패로 처리한다. 검증기는 실패 시 실행을 허용하지 않는다. 원본 응답·계획 SHA-256·검증 결과를 증거로 남기고 재검증한다. 새 스키마 검증과 GitHub 원본 인증이 구현되고 이 실패 사례가 통과하기 전까지 새 계획은 실행 승인할 수 없다. `offline-plan`의 메타데이터 검사는 실행 승인으로 취급하지 않는다.
 
-기존 계획의 F# 재현에는 별도의 [승인 매핑](../tools/measurement-host-approvals.json)이 적용된다. 매핑은 계획 SHA-256, 원래 JS 커밋과 플랫폼별 F# DLL SHA-256을 결합한다. 새 계열의 공개 등록은 이 계약을 대체하거나 우회하지 않는다. 새 계열에서 매핑을 사용하는 방식이 확정되기 전에도 기존 계획에는 기존 매핑 검사를 적용한다.
+기존 계획의 F# 재현에는 별도의 [승인 매핑](../tools/measurement-host-approvals.json)이 적용된다. 매핑은 계획 SHA-256, 원래 JS 커밋과 플랫폼별 F# DLL SHA-256을 결합한다. 새 계열은 같은 파일의 별도 `fsharpSeries` 배열에 계획 SHA-256(`planId`), F# 소스 커밋(`sourceCommit`), 플랫폼별 `measurementHost`와 `measurementBrowser` DLL SHA-256을 기록한다. 새 계열의 공개 등록은 기존 계약을 대체하거나 우회하지 않는다. 현재 실제 새 계열 승인 항목은 없다. 플랫폼별 CI 산출물의 해시를 검토한 운영자의 커밋 또는 PR 승인 후 등록한다.
+
+`pilot-series-check`는 저장소 HEAD에 커밋된 매핑, 두 DLL 해시와 깨끗한 F# 소스 출처를 확인하고 공개 등록과 실제 브라우저 관측을 검사한다. 등록되지 않은 계획은 `unapproved-implementation`으로 거부한다. 이 검사는 계획 생성, 입력 파일 전부의 재검증, 실행기 격리 또는 실행 승인을 대신하지 않는다. 생성기 어셈블리의 실제 출처를 검증하는 공개 계획 생성기는 아직 구현되지 않았다.
+
+새 항목은 `{"planId":"<계획 SHA-256>","sourceCommit":"<F# 소스 커밋>","platforms":{"win32-x64":{"measurementHost":"<DLL SHA-256>","measurementBrowser":"<DLL SHA-256>"}}}` 형태다. `linux-x64`도 같은 두 해시 필드를 사용한다. 플랫폼이나 해시가 없거나 계획 ID가 중복되면 거부한다. 예시는 형식 설명이며 승인 항목이 아니다.
+
+기존 Verify 작업은 플랫폼별 MeasurementHost DLL 해시를 기록한다. Chromium 작업은 Linux MeasurementBrowser DLL 해시를 기록한다. Windows MeasurementBrowser 해시는 아직 CI에서 수집하지 않으며 Windows 항목을 승인하기 전에 해당 플랫폼의 신뢰할 수 있는 CI 산출물을 별도로 확보해야 한다.
 
 ### 후속 CI 범위와 비용
 

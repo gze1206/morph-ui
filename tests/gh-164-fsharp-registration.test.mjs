@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawnSync,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {resolve} from 'node:path';
+import {resolve,join} from 'node:path';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 const dll='tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll', h='a'.repeat(64), commit='b'.repeat(40);
 const rules={primary:'frame-ms',guards:[{metric:'prepare-ms',statistic:'p50'},{metric:'first-draw-ms',statistic:'p95'}],validTarget:30,floorMs:0.01,gainShare:0.05,guardShare:0.1,warmupPolicy:60,warmupShare:0.05,trendShare:0.25,trendFloorMs:0.01,tailIterations:10,sideCostCapMs:16.7,maxAttemptsFloor:48,attemptMargin:1.25};
 const plan={schema:'gh164-fsharp-pilot-v1',seriesId:'fsharp-test',generator:{sha256:h,runtime:'11.0'},source:{commit,clean:true},browser:{path:resolve('browser'),sha256:h,version:'1'},collector:{path:resolve('collector'),sha256:h},playwright:{package:'Microsoft.Playwright',version:'1.56.0'},inputs:[{path:'input',sha256:h}],groups:['pass-off','pass-on','manual-optimized'],metrics:['prepare-ms','first-draw-ms','frame-ms'].map(name=>({name,unit:'ms',direction:'lower-is-better'})),cache:'warm',warmup:60,attempts:1,rules,environment:{os:'os',cpu:'cpu'}};
@@ -31,4 +33,54 @@ test('HTTP lookup fails closed on status, pagination, size, timeout and truncati
  for(const http of [{status:401},{status:302},{status:200,link:'<https://api.github.com/next>; rel="next"'},{status:200,mode:'truncated'},{status:200,mode:'oversize'},{status:200,mode:'oversize-stream'},{status:200,mode:'timeout'}]) {
    const r=call({...fixture,http:{status:200,link:'',mode:'ok',...http}});assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
  }
+});
+
+test('new series requires a separate per-platform approval and matching observation',()=>{
+ const host='c'.repeat(64),browserDll='d'.repeat(64),platform='win32-x64';
+ const approval={version:1,entries:[],fsharpSeries:[{planId:id,sourceCommit:commit,platforms:{[platform]:{measurementHost:host,measurementBrowser:browserDll}}}]};
+ const fixture={...input,approval,platform,hostSha256:host,browserSha256:browserDll,observation:{version:'1',sha256:h,playwright:'1.56.0'}};
+ const call=x=>spawnSync('dotnet',[dll,'pilot-series-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000});
+ const ok=call(fixture);assert.equal(ok.status,0,ok.stderr);assert.equal(ok.stdout,'true\n');
+ const missing=structuredClone(fixture);missing.approval.fsharpSeries=[];
+ missing.approval.entries=[{planId:id,jsCommit:commit,fsharp:{[platform]:host}}];
+ missing.responses={};
+ const refused=call(missing);assert.equal(refused.status,1);assert.equal(refused.stdout,'');assert.equal(refused.stderr,'unapproved-implementation\n');
+ for(const mutate of [x=>x.approval.fsharpSeries[0].sourceCommit='e'.repeat(40),x=>x.hostSha256='e'.repeat(64),x=>x.browserSha256='e'.repeat(64),x=>x.platform='linux-arm64',x=>x.approval.fsharpSeries.push(structuredClone(x.approval.fsharpSeries[0]))]) {
+  const x=structuredClone(fixture);mutate(x);const r=call(x);assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'unapproved-implementation\n');
+ }
+ for(const mutate of [x=>x.observation.version='wrong',x=>x.observation.sha256='e'.repeat(64),x=>x.observation.playwright='1.56.1',x=>x.responses[commentPath].body='unregistered']) {
+  const x=structuredClone(fixture);mutate(x);const r=call(x);assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
+ }
+ const duplicated=JSON.stringify(fixture).replace('"fsharpSeries":','"fsharpSeries":[],"fsharpSeries":');
+ const r=spawnSync('dotnet',[dll,'pilot-series-fixture'],{input:duplicated,encoding:'utf8',timeout:30000});assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'unapproved-implementation\n');
+});
+
+test('public series checks committed approval before registration or observation', {timeout:120000},()=>{
+ const root=mkdtempSync(join(tmpdir(),'gh164-series-')),data=mkdtempSync(join(tmpdir(),'gh164-series-data-'));
+ const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();
+ try {
+  git('init','-q');mkdirSync(join(root,'tools','MeasurementHost'),{recursive:true});mkdirSync(join(root,'tools','MeasurementBrowser'),{recursive:true});
+  writeFileSync(join(root,'tools','MeasurementHost','MeasurementHost.fsproj'),'source');writeFileSync(join(root,'tools','MeasurementBrowser','source'),'source');writeFileSync(join(root,'tools','gh51-warm-pilot.mjs'),'legacy');
+  git('add','-A');git('commit','-qm','source');const sourceCommit=git('rev-parse','HEAD');
+  const bindir=join(root,'.git','host');mkdirSync(bindir);for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(bindir,file));
+  const host=join(bindir,'MeasurementHost.dll'),browserDll=join(bindir,'MeasurementBrowser.dll');writeFileSync(browserDll,'fixture browser assembly');
+  const p=structuredClone(plan);p.source.commit=sourceCommit;const planBytes=Buffer.from(JSON.stringify(p)),planPath=join(data,'plan.json');writeFileSync(planPath,planBytes);
+  const digest=x=>createHash('sha256').update(x).digest('hex');
+  const planId=digest(planBytes),platform=`${process.platform}-${process.arch}`;
+  const entry={planId,sourceCommit,platforms:{[platform]:{measurementHost:digest(readFileSync(host)),measurementBrowser:digest(readFileSync(browserDll))}}};
+  const map=join(root,'tools','measurement-host-approvals.json'), missing=join(data,'missing.json');
+  const setMap=series=>{writeFileSync(map,JSON.stringify({version:1,entries:[],fsharpSeries:series}));git('add',map);git('commit','-qm','approval');};
+  const call=()=>spawnSync('dotnet',[host,'pilot-series-check',planPath,missing,missing,browserDll],{cwd:root,encoding:'utf8',timeout:30000});
+  const rejected=()=>{const r=call();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'unapproved-implementation\n');};
+  rejected();setMap([]);rejected();
+  writeFileSync(map,JSON.stringify({version:1,entries:[],fsharpSeries:[entry]}));rejected();git('checkout','--','tools/measurement-host-approvals.json');
+  setMap([{...entry,sourceCommit:'0'.repeat(40)}]);rejected();
+  setMap([{...entry,platforms:{[platform]:{...entry.platforms[platform],measurementHost:'0'.repeat(64)}}}]);rejected();
+  setMap([entry]);const approved=call();assert.equal(approved.status,1);assert.equal(approved.stdout,'');assert.equal(approved.stderr,'invalid-raw-file\n');
+  writeFileSync(browserDll,'changed browser assembly');rejected();writeFileSync(browserDll,'fixture browser assembly');
+  writeFileSync(join(root,'tools','gh51-warm-pilot.mjs'),'changed legacy source');git('add','-A');git('commit','-qm','legacy source');
+  const independent=call();assert.equal(independent.status,1);assert.equal(independent.stderr,'invalid-raw-file\n');
+  writeFileSync(join(root,'tools','MeasurementBrowser','source'),'changed');git('add','-A');git('commit','-qm','changed source');
+  setMap([]);rejected();setMap([entry]);const changed=call();assert.equal(changed.status,1);assert.equal(changed.stderr,'invalid-input\n');
+ } finally {rmSync(root,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});}
 });

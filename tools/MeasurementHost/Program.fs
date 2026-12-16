@@ -422,7 +422,7 @@ let reportBytes file field (left: byte array) (right: byte array) =
         eprintfn "%s: %s byte offset %d (reference length %d hex %s; candidate length %d hex %s)" file field offset left.Length (preview left) right.Length (preview right)
 
 // GH-174: source verification uses the same Git state and path list as the JS summarizer.
-let private warmSourceChecked root (input: JsonElement) (checkApproval: (string -> unit) option) =
+let private warmSourceChecked root (input: JsonElement) (checkApproval: (string -> unit) option) legacy =
     let planCommit = field input "planCommit"
     if planCommit.ValueKind <> JsonValueKind.String then invalidArg "planCommit" "Invalid source commit"
     let commit = planCommit.GetString()
@@ -481,10 +481,11 @@ let private warmSourceChecked root (input: JsonElement) (checkApproval: (string 
     if flags.Split('\000', StringSplitOptions.RemoveEmptyEntries) |> Array.exists (fun item -> item[0] = 'S' || (item[0] >= 'a' && item[0] <= 'z')) then invalidArg "root" "Hidden index changes"
     if (git ["status"; "--porcelain=v1"; "-z"; "--untracked-files=all"; "--ignore-submodules=none"]).Length <> 0 then invalidArg "root" "Unclean worktree"
     git ["cat-file"; "-e"; commit + "^{commit}"] |> ignore
-    git ["diff"; "--quiet"; commit; head; "--"; "tools/gh51-warm-pilot.mjs"; "tools/summarize-gh51-warm-pilot.mjs"; "tools/gh51-summary.mjs"; "tools/phase2-benchmark.mjs"; "tools/gh51-public.mjs"] |> ignore
+    let paths = if legacy then ["tools/gh51-warm-pilot.mjs"; "tools/summarize-gh51-warm-pilot.mjs"; "tools/gh51-summary.mjs"; "tools/phase2-benchmark.mjs"; "tools/gh51-public.mjs"] else ["tools/MeasurementHost"; "tools/MeasurementBrowser"]
+    git (["diff"; "--quiet"; commit; head; "--"] @ paths) |> ignore
     "{\"commit\":" + quote head + ",\"planCommit\":" + quote commit + "}\n"
 
-let private warmSource root input = warmSourceChecked root input None
+let private warmSource root input = warmSourceChecked root input None true
 
 let invoke executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
@@ -1888,6 +1889,153 @@ let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) (cli
     with
     | :? System.Net.Http.HttpRequestException | :? IOException | :? System.Threading.Tasks.TaskCanceledException -> invalidArg "github" "Lookup failed"
 
+// New-series approvals never reinterpret the legacy jsCommit field.
+let private seriesApproved (mapping: JsonElement) (plan: JsonElement) planId platform hostHash browserHash =
+    try
+        let rec unique (value: JsonElement) =
+            match value.ValueKind with
+            | JsonValueKind.Object ->
+                let names = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+                for name, child in objectEntries value do
+                    if not (names.Add(name)) then invalidArg "mapping" "Duplicate key"
+                    unique child
+            | JsonValueKind.Array -> for child in value.EnumerateArray() do unique child
+            | _ -> ()
+        unique mapping
+        let text name value =
+            let item = field value name
+            if item.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+            item.GetString()
+        let version, series = field mapping "version", field mapping "fsharpSeries"
+        let legacy = field mapping "entries"
+        if version.ValueKind <> JsonValueKind.Number || version.GetRawText() <> "1" || series.ValueKind <> JsonValueKind.Array || legacy.ValueKind <> JsonValueKind.Array then false
+        elif not (validHash planId && validHash hostHash && validHash browserHash) then false
+        else
+            let matched = series.EnumerateArray() |> Seq.filter (fun item -> text "planId" item = planId) |> Seq.toArray
+            if matched.Length <> 1 then false
+            else
+                let item = matched[0]
+                let exactNames expected (value: JsonElement) =
+                    value.ValueKind = JsonValueKind.Object && (objectEntries value |> Array.map fst |> Set.ofArray) = Set.ofList expected
+                let platformMap = field item "platforms"
+                let binaries = field platformMap platform
+                exactNames ["planId";"sourceCommit";"platforms"] item &&
+                exactNames ["measurementHost";"measurementBrowser"] binaries &&
+                text "sourceCommit" item = text "commit" (field plan "source") &&
+                text "measurementHost" binaries = hostHash && text "measurementBrowser" binaries = browserHash
+    with _ -> false
+
+let private seriesPlan (input: JsonElement) =
+    let encoded = field input "planBase64"
+    if encoded.ValueKind <> JsonValueKind.String then invalidArg "plan" "Expected plan bytes"
+    let bytes = Convert.FromBase64String(encoded.GetString())
+    let text = UTF8Encoding(false, true).GetString(bytes)
+    if text.Length > 0 && text[0] = '\uFEFF' then invalidArg "plan" "BOM"
+    let document = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+    try
+        checkDepth document.RootElement
+        validateFsharpPilotPlan document.RootElement
+        bytes, document
+    with _ -> document.Dispose(); reraise()
+
+let private seriesObservation (plan: JsonElement) (observation: JsonElement) =
+    if observation.ValueKind <> JsonValueKind.Object then invalidArg "observation" "Expected observation"
+    let entries = objectEntries observation
+    if entries.Length <> 3 || (entries |> Array.map fst |> Set.ofArray) <> set ["version";"sha256";"playwright"] then invalidArg "observation" "Invalid observation fields"
+    let text name value =
+        let item = field value name
+        if item.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        item.GetString()
+    let browser = field plan "browser"
+    if text "version" observation <> text "version" browser || text "sha256" observation <> text "sha256" browser || text "playwright" observation <> "1.56.0" then invalidArg "observation" "Observation differs from plan"
+
+// A public series check reads its approval from Git HEAD and invokes the approved browser component.
+let private pilotSeriesCli planPath freezePath startPath (browserDll: string) =
+    let rec sourceRoot (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "source" "No source checkout"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+        else sourceRoot directory.Parent
+    let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
+    let bytes = readBounded planPath rawLimit
+    let text = UTF8Encoding(false, true).GetString(bytes)
+    if text.Length > 0 && text[0] = '\uFEFF' then invalidArg "plan" "BOM"
+    use plan = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+    checkDepth plan.RootElement
+    validateFsharpPilotPlan plan.RootElement
+    let planId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
+    let commit = field (field plan.RootElement "source") "commit"
+    use sourceInput = JsonDocument.Parse("{\"planCommit\":" + stringifyTree commit + "}")
+    let mutable browserHash = ""
+    let mutable hostHash = ""
+    let mutable approvedPlatform = ""
+    let checkApproval (mappingText: string) =
+        let approved =
+            try
+                use mapping = JsonDocument.Parse(mappingText, JsonDocumentOptions(MaxDepth = 8192))
+                let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else "unknown"
+                let platform = os + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+                approvedPlatform <- platform
+                hostHash <- Convert.ToHexString(SHA256.HashData(readBounded (Assembly.GetExecutingAssembly().Location) rawLimit)).ToLowerInvariant()
+                if not (Path.IsPathFullyQualified browserDll) then invalidArg "browserDll" "Expected absolute path"
+                let full = Path.GetFullPath(browserDll)
+                let mutable current = full
+                while not (String.IsNullOrEmpty current) do
+                    if (File.GetAttributes(current) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg "browserDll" "Linked path"
+                    let parent = Path.GetDirectoryName(current)
+                    current <- if parent = current then null else parent
+                browserHash <- Convert.ToHexString(SHA256.HashData(readBounded full rawLimit)).ToLowerInvariant()
+                seriesApproved mapping.RootElement plan.RootElement planId platform hostHash browserHash
+            with _ -> false
+        if not approved then raise (RawError "unapproved-implementation")
+    let source = (warmSourceChecked root sourceInput.RootElement (Some checkApproval) false).Trim()
+    let readJson path =
+        let raw = readBounded path rawLimit |> UTF8Encoding(false, true).GetString
+        if raw.Length > 0 && raw[0] = '\uFEFF' then invalidArg "registration" "BOM"
+        JsonDocument.Parse(raw, JsonDocumentOptions(MaxDepth = 8192))
+    use freeze = readJson freezePath
+    use start = readJson startPath
+    use input = JsonDocument.Parse("{\"planBase64\":" + quote (Convert.ToBase64String bytes) + ",\"freeze\":" + freeze.RootElement.GetRawText() + ",\"start\":" + start.RootElement.GetRawText() + "}", JsonDocumentOptions(MaxDepth = 8192))
+    let documents = ResizeArray<JsonDocument>()
+    use handler = new System.Net.Http.HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
+    use client = new System.Net.Http.HttpClient(handler)
+    let registration =
+        try pilotRegistration (githubRegistrationLookup documents client 30000) input.RootElement
+        finally for response in documents do response.Dispose()
+    let runtime = Environment.ProcessPath
+    if not (String.Equals(Path.GetFileNameWithoutExtension(runtime), "dotnet", StringComparison.OrdinalIgnoreCase)) then invalidArg "runtime" "Use dotnet to launch the host"
+    let info = ProcessStartInfo(runtime)
+    info.UseShellExecute <- false
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    info.ArgumentList.Add(browserDll)
+    info.ArgumentList.Add("observe-browser")
+    info.ArgumentList.Add((field (field plan.RootElement "browser") "path").GetString())
+    use child = Process.Start(info)
+    let collect (reader: StreamReader) = task {
+        let buffer = Array.zeroCreate<char> 1024
+        let result = StringBuilder()
+        let mutable reading = true
+        while reading do
+            let! count = reader.ReadAsync(buffer.AsMemory())
+            if count = 0 then reading <- false
+            elif result.Length + count > 4096 then invalidArg "observation" "Output limit"
+            else result.Append(buffer, 0, count) |> ignore
+        return result.ToString()
+    }
+    let stdout, stderr = collect child.StandardOutput, collect child.StandardError
+    let all = System.Threading.Tasks.Task.WhenAll([| child.WaitForExitAsync(); stdout :> System.Threading.Tasks.Task; stderr :> System.Threading.Tasks.Task |])
+    if not (all.Wait(40000)) then
+        if not child.HasExited then
+            try child.Kill(true) with :? InvalidOperationException -> ()
+            child.WaitForExit(5000) |> ignore
+        invalidArg "observation" "Timed out"
+    let output, error = stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult()
+    if child.ExitCode <> 0 || output.Length > 4096 || error.Length > 4096 then invalidArg "observation" "Observation failed"
+    if Convert.ToHexString(SHA256.HashData(readBounded browserDll rawLimit)).ToLowerInvariant() <> browserHash then invalidArg "browserDll" "Observation component changed"
+    use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 8192))
+    seriesObservation plan.RootElement observed.RootElement
+    "{\"planId\":" + quote planId + ",\"source\":" + source + ",\"platform\":" + quote approvedPlatform + ",\"measurementHostSha256\":" + quote hostHash + ",\"measurementBrowserSha256\":" + quote browserHash + ",\"registration\":" + registration.Trim() + ",\"observation\":" + stringifyTree observed.RootElement + "}\n"
+
 let private blockEvidence (input: JsonElement) (bytes: byte array) =
     let text name item =
         let value = field item name
@@ -2140,7 +2288,7 @@ let private warmPilotCli planPath runId manifestPath =
                     original.ValueKind = JsonValueKind.String && original.GetString() = commit.GetString() && permitted.ValueKind = JsonValueKind.String && permitted.GetString() = actual
         with _ -> false
       if not approved then raise (RawError "unapproved-implementation")
-    use source = JsonDocument.Parse(warmSourceChecked root sourceInput.RootElement (Some checkApproval))
+    use source = JsonDocument.Parse(warmSourceChecked root sourceInput.RootElement (Some checkApproval) true)
     let manifestBytes = readBounded manifestPath rawLimit
     let manifestText = Encoding.UTF8.GetString manifestBytes
     if manifestText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "manifest" "BOM"
@@ -2606,6 +2754,34 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-series-check"; plan; freeze; start; browserDll |] ->
+        try
+            Console.OutputEncoding <- UTF8Encoding(false)
+            Console.Write(pilotSeriesCli plan freeze start browserDll)
+            0
+        with
+        | RawError _ -> reraise()
+        | _ -> invalidArg "series" "Series check failed"
+    | [| "pilot-series-fixture" |] ->
+        try
+            use input = readPilotJson()
+            checkDepth input.RootElement
+            let bytes, plan = seriesPlan input.RootElement
+            use plan = plan
+            let text name =
+                let value = field input.RootElement name
+                if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+                value.GetString()
+            let planId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
+            let mapping = property "approval" input.RootElement
+            if not (seriesApproved mapping plan.RootElement planId (text "platform") (text "hostSha256") (text "browserSha256")) then raise (RawError "unapproved-implementation")
+            let responses = field input.RootElement "responses"
+            pilotRegistration (fun path -> field responses path) input.RootElement |> ignore
+            seriesObservation plan.RootElement (field input.RootElement "observation")
+            Console.Write("true\n")
+            0
+        with
+        | :? JsonException | DepthLimit -> invalidArg "series" "Invalid series"
     | [| "pilot-registration" |] ->
         try
             use doc = readPilotJson()
