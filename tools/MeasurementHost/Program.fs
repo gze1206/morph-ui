@@ -1768,7 +1768,20 @@ let private warmFiles (input: JsonElement) =
         result.ToString()
     let pathKey path =
         let full = Path.GetFullPath(if path = "" then "." else path)
-        if OperatingSystem.IsWindows() then full.ToLowerInvariant() else full
+        if OperatingSystem.IsWindows() then
+            // JS full Unicode lowercasing differs from invariant .NET casing.
+            // Reject potentially cased characters and combining marks rather
+            // than silently change duplicate detection; preserve lone surrogates.
+            for i in 0 .. full.Length - 1 do
+                let c = full[i]
+                if int c > 127 then
+                    let category = Char.GetUnicodeCategory c
+                    let paired = Char.IsHighSurrogate c && i + 1 < full.Length && Char.IsLowSurrogate full[i + 1]
+                    let cased = category = UnicodeCategory.UppercaseLetter || category = UnicodeCategory.LowercaseLetter || category = UnicodeCategory.TitlecaseLetter || Char.ToLowerInvariant c <> Char.ToUpperInvariant c
+                    let mark = category = UnicodeCategory.NonSpacingMark || category = UnicodeCategory.SpacingCombiningMark || category = UnicodeCategory.EnclosingMark
+                    if paired || cased || mark then invalidArg "path" "Unsupported Windows path case folding"
+            full.ToLowerInvariant()
+        else full
     // The JS reader checks the entire manifest for duplicates before any I/O.
     // JSON cannot preserve shared object identity, so object/array hashes are
     // distinct; primitive hashes use the same Set equality as JS.

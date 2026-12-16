@@ -93,6 +93,10 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       const unicodeRaw=join(data,'raw-ß.jsonl'),validFiles=prepare(base);copyFileSync(raw,unicodeRaw);validFiles[0].path=unicodeRaw;writeFileSync(manifest,JSON.stringify(validFiles));
       const js=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fs=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
       assert.equal(js.status,0,js.stderr);assert.equal(fs.status,1);assert.equal(fs.stderr,'invalid-input\n');assert.equal(fs.stdout,'');
+      const unicodeEvidence=join(data,'evidence-ß.json'),validEvidence=prepare(base);copyFileSync(evidencePath,unicodeEvidence);validEvidence[0].processes.path=unicodeEvidence;writeFileSync(manifest,JSON.stringify(validEvidence));
+      const jse=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fse=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+      assert.equal(jse.status,0,jse.stderr);assert.equal(fse.status,1);assert.equal(fse.stderr,'invalid-input\n');assert.equal(fse.stdout,'');
+      const uncasedRaw=join(data,'raw-한글.jsonl'),uncasedFiles=prepare(base);copyFileSync(raw,uncasedRaw);uncasedFiles[0].path=uncasedRaw;writeFileSync(manifest,JSON.stringify(uncasedFiles));compare('uncased Unicode path',true);
       const unicodeCwd=join(data,'cwd-İ');mkdirSync(unicodeCwd);prepare(base);writeFileSync(manifest,JSON.stringify([{...missing,path:'missing-relative'}]));
       const jsc=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:unicodeCwd,encoding:'utf8',timeout:30000}),fsc=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:unicodeCwd,encoding:'utf8',timeout:30000});
       assert.equal(jsc.status,1);assert.match(jsMessage(jsc),/^ENOENT:/);assert.equal(fsc.status,1);assert.equal(fsc.stderr,'invalid-input\n');
