@@ -82,7 +82,7 @@
 - **30블록:** 세 군의 여섯 순열을 고정 순서로 다섯 바퀴 돈다(`gh51BlockOrder`). 무효 블록이 없으면 각 군이 각 위치에 10번씩 오고, 블록 수가 유효 목표와 같아 같은 n에서 p95 민감도를 본다. 무효 블록이 있으면 위치 균형이 깨지고 n이 30보다 작아져 p95의 순위도 달라진다. 시간에 따른 표류가 순열 주기와 겹칠 수 있다는 점도 예비 실행에서는 받아들인다.
 - **두 계열:** 반복 0(새 브라우저 프로세스의 첫 측정)을 cold 계열로, 마지막 반복(기록된 측정)을 warm 계열로 같은 규칙에 넣어 각각 값을 낸다. 반복 0은 프로세스 안의 첫 측정일 뿐이며 OS 파일 캐시는 비우지 않는다. 예비 실행의 `.jsonl` 표본은 기록된 측정(warm)만 담는다. cold 계열과 예열 기록은 프로세스 증거에 남은 수집기 출력의 `warmupTrace`에 보존되고, 요약은 그것을 읽는다.
 - **계획:** `make-gh51-pilot-plan.mjs`에 `--warmup 60 --attempts 30`을 준다. 등록 절차는 [측정 증거 README](README.md)의 "예비 실행 등록 절차"와 같고, 블록은 0~29다.
-- **요약:** 저장소 루트에서 `dotnet build tools/MeasurementHost/MeasurementHost.fsproj`로 호스트를 빌드한 다음 `dotnet run --no-build --project tools/MeasurementHost/MeasurementHost.fsproj -- warm-pilot <계획> <run-id> <manifest.json>`로 위 규칙의 값을 내고, 같은 manifest로 기존 `tools/summarize-gh51-run.mjs` 요약을 함께 남긴다. 호스트의 [입력 제한과 출처 검증 범위](../../../tools/MeasurementHost/README.md)를 확인한다. 예비 실행의 표본은 모두 제외 상태이므로 정식 기준선이나 채택 판단에 쓰지 않는다.
+- **요약:** [등록 절차의 SDK 준비와 요약용 PATH](README.md#예열-예비-실행)를 따른다. 저장소 루트에서 `dotnet build tools/MeasurementHost/MeasurementHost.fsproj`로 호스트를 빌드한 다음 `dotnet run --no-build --project tools/MeasurementHost/MeasurementHost.fsproj -- warm-pilot <계획> <run-id> <manifest.json>`로 위 규칙의 값을 내고, 같은 manifest로 기존 `tools/summarize-gh51-run.mjs` 요약을 함께 남긴다. 호스트의 [입력 제한과 출처 검증 범위](../../../tools/MeasurementHost/README.md)를 확인한다. 예비 실행의 표본은 모두 제외 상태이므로 정식 기준선이나 채택 판단에 쓰지 않는다.
 - **재시도 없음:** 실패하거나 시간 제한에 걸린 블록은 다시 돌리지 않고 무효로 센다. 무효율은 최대 시도 규칙에 들어간다.
 
 ## 확인하지 않은 것
