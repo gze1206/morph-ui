@@ -311,6 +311,43 @@ let reportBytes file field (left: byte array) (right: byte array) =
             Convert.ToHexString(bytes, min offset bytes.Length, count)
         eprintfn "%s: %s byte offset %d (reference length %d hex %s; candidate length %d hex %s)" file field offset left.Length (preview left) right.Length (preview right)
 
+// GH-174: source verification uses the same Git state and path list as the JS summarizer.
+let private warmSource root (input: JsonElement) =
+    let planCommit = field input "planCommit"
+    if planCommit.ValueKind <> JsonValueKind.String then invalidArg "planCommit" "Invalid source commit"
+    let commit = planCommit.GetString()
+    if not (System.Text.RegularExpressions.Regex.IsMatch(commit, "\\A[a-f0-9]{40}\\z")) then invalidArg "planCommit" "Invalid source commit"
+    let git (args: string list) =
+        try
+            let start = ProcessStartInfo("git")
+            start.WorkingDirectory <- root
+            start.UseShellExecute <- false
+            start.RedirectStandardOutput <- true
+            start.RedirectStandardError <- true
+            for key in start.Environment.Keys |> Seq.toArray do
+                if key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then start.Environment.Remove key |> ignore
+            for arg in args do start.ArgumentList.Add arg
+            use child = Process.Start start
+            let output = child.StandardOutput.ReadToEndAsync()
+            let error = child.StandardError.ReadToEndAsync()
+            if not (child.WaitForExit 30000) then
+                child.Kill(true)
+                child.WaitForExit()
+                invalidArg "root" "Git timed out"
+            let text = output.GetAwaiter().GetResult()
+            error.GetAwaiter().GetResult() |> ignore
+            if child.ExitCode <> 0 then invalidArg "root" "Git failed"
+            text
+        with
+        | :? System.ComponentModel.Win32Exception | :? IOException -> invalidArg "root" "Git failed"
+    let head = (git ["rev-parse"; "--verify"; "HEAD"]).Trim()
+    let flags = git ["ls-files"; "-v"; "-z"]
+    if flags.Split('\000', StringSplitOptions.RemoveEmptyEntries) |> Array.exists (fun item -> item[0] = 'S' || (item[0] >= 'a' && item[0] <= 'z')) then invalidArg "root" "Hidden index changes"
+    if (git ["status"; "--porcelain=v1"; "-z"; "--untracked-files=all"; "--ignore-submodules=none"]).Length <> 0 then invalidArg "root" "Unclean worktree"
+    git ["cat-file"; "-e"; commit + "^{commit}"] |> ignore
+    git ["diff"; "--quiet"; commit; head; "--"; "tools/gh51-warm-pilot.mjs"; "tools/summarize-gh51-warm-pilot.mjs"; "tools/gh51-summary.mjs"; "tools/phase2-benchmark.mjs"; "tools/gh51-public.mjs"] |> ignore
+    "{\"commit\":" + quote head + ",\"planCommit\":" + quote commit + "}\n"
+
 let invoke executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
     start.UseShellExecute <- false
@@ -1984,6 +2021,11 @@ let run args =
         checkDepth output.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(stringifyTree output.RootElement + "\n")
+        0
+    | [| "warm-source"; root |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.Write(warmSource root doc.RootElement)
         0
     | [| "block-evidence" |] ->
         use doc = readJsonInput()
