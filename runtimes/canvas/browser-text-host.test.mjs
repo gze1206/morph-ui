@@ -58,8 +58,9 @@ test('GH-157 AC-1 more than 128 distinct text nodes eventually render', async ()
   const {createBrowserTextHost} = await import('./browser-text-host.mjs');
   const drawn = [];
   const context = {save(){},restore(){},clearRect(){},beginPath(){},rect(){},clip(){},fillRect(){},measureText(t){return {width:t.length};},fillText(t){drawn.push(t);}};
-  const fonts = {load(){return Promise.resolve([]);},check(){return true;}};
-  const nodes = Array.from({length: 160}, (_, i) => ({id:`label-${i}`,kind:'label',text:`text-${i}`,layout:{x:0,y:0,width:100,height:20},children:[]}));
+  const loaded = new Set();
+  const fonts = {load(font, text){loaded.add(`${font}:${text}`); return Promise.resolve([]);},check(font, text){return loaded.has(`${font}:${text}`);}};
+  const nodes = Array.from({length: 160}, (_, i) => ({id:`label-${i}`,kind:'label',text:`text-${i}`,style:{fontSize:i+1},layout:{x:0,y:0,width:100,height:20},children:[]}));
   const doc = {version:1,name:'many',viewport:{width:100,height:20},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:20},children:nodes}};
   const created = createCanvasBackend(doc,{context,text:{host:createBrowserTextHost(context,fonts),fontId:'sans-serif'}});
   assert.equal(created.ok, true);
@@ -72,5 +73,24 @@ test('GH-157 AC-1 more than 128 distinct text nodes eventually render', async ()
   }
   assert.equal(result.ok, true, 'all font requests must make progress');
   assert.equal(drawn.length, 160);
+  assert.equal(created.instance.render().ok, true);
+  assert.equal(drawn.length, 320);
   created.instance.dispose();
+});
+
+test('GH-157 AC-1 dynamic text keeps completed font cache bounded and supports clear', async () => {
+  const {createBrowserTextHost} = await import('./browser-text-host.mjs');
+  const loaded = new Set();
+  const fonts = {check(_font, text) { return loaded.has(text); }, load(_font, text) { loaded.add(text); return Promise.resolve([]); }};
+  const host = createBrowserTextHost({measureText(){ return {width:1}; }}, fonts);
+  const policy = {fontSize:12, scale:1};
+  for (let i = 0; i < 1200; i++) {
+    const text = `score-${i}`;
+    assert.equal(host.status('font', text, policy), 'pending');
+    await Promise.resolve();
+    assert.equal(host.status('font', text, policy), 'ready');
+    assert.ok(host.cacheSize <= 128, `cache grew to ${host.cacheSize}`);
+  }
+  host.clear();
+  assert.equal(host.cacheSize, 0);
 });
