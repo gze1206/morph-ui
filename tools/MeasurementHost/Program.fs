@@ -1817,53 +1817,76 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     if not (Set.contains (asText "author_association" comment) (set ["OWNER";"MEMBER";"COLLABORATOR"])) then fail ()
     let body = asText "body" comment
     let ids = System.Text.RegularExpressions.Regex.Matches(body, "(?<![0-9a-fA-F])[0-9a-fA-F]{64,}(?![0-9a-fA-F])")
-    let links = System.Text.RegularExpressions.Regex.Matches(body, "https://github\\.com/[^\\s)>\\]]+/blob/[^\\s)>\\]]+")
+    let links = System.Text.RegularExpressions.Regex.Matches(body, "https?://[^\\s)>\\]]+/blob/[^\\s)>\\]]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase ||| System.Text.RegularExpressions.RegexOptions.CultureInvariant)
     if ids.Count <> 1 || ids[0].Value <> planId || links.Count <> 1 || links[0].Value <> planUrl then fail ()
     let created = asText "created_at" comment
     if created <> asText "timestamp" freeze || asText "updated_at" comment <> created then fail ()
     "{\"planId\":" + quote planId + ",\"raw\":{\"comment\":" + stringifyTree comment + ",\"contents\":" + stringifyTree contents + "}}\n"
 
-let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) path =
+type private RegistrationFixtureStream(bytes: byte array) =
+    inherit Stream()
+    let inner = new MemoryStream(bytes)
+    override _.CanRead = true
+    override _.CanSeek = false
+    override _.CanWrite = false
+    override _.Length = raise (NotSupportedException())
+    override _.Position with get () = raise (NotSupportedException()) and set _ = raise (NotSupportedException())
+    override _.Flush() = ()
+    override _.Read(buffer, offset, count) = inner.Read(buffer, offset, count)
+    override _.Seek(_, _) = raise (NotSupportedException())
+    override _.SetLength(_) = raise (NotSupportedException())
+    override _.Write(_, _, _) = raise (NotSupportedException())
+    override _.Dispose(disposing) = if disposing then inner.Dispose()
+
+// The fixture handler exercises the same HTTP validation without contacting the network.
+type private RegistrationFixtureHandler(responses: JsonElement, status: int, link: string, mode: string) =
+    inherit System.Net.Http.HttpMessageHandler()
+    override _.SendAsync(request, cancellation) = task {
+        if request.RequestUri.Scheme <> "https" || request.RequestUri.Host <> "api.github.com" || request.RequestUri.Port <> 443 then invalidArg "host" "Invalid API host"
+        if mode = "timeout" then do! System.Threading.Tasks.Task.Delay(System.Threading.Timeout.Infinite, cancellation)
+        let key = request.RequestUri.PathAndQuery.TrimStart('/')
+        let value = field responses key
+        let bytes = if mode = "oversize-stream" then Array.zeroCreate<byte> (16 * 1024 * 1024 + 1) else Encoding.UTF8.GetBytes(stringifyTree value)
+        let response = new System.Net.Http.HttpResponseMessage(enum<System.Net.HttpStatusCode> status)
+        response.Content <- if mode = "oversize-stream" then new System.Net.Http.StreamContent(new RegistrationFixtureStream(bytes)) :> System.Net.Http.HttpContent else new System.Net.Http.ByteArrayContent(bytes) :> System.Net.Http.HttpContent
+        if mode = "truncated" then response.Content.Headers.ContentLength <- Nullable(int64 bytes.Length + 1L)
+        if mode = "oversize" then response.Content.Headers.ContentLength <- Nullable(16L * 1024L * 1024L + 1L)
+        if mode = "oversize-stream" then
+            response.Content.Headers.ContentLength <- Nullable()
+            response.Headers.TransferEncodingChunked <- Nullable(true)
+        if link <> "" then response.Headers.TryAddWithoutValidation("Link", link) |> ignore
+        return response
+    }
+
+// Requests are constructed against a fixed host and redirects are disabled by the production handler.
+let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) (client: System.Net.Http.HttpClient) (timeoutMs: int) path =
     try
-        let info = ProcessStartInfo("gh")
-        info.UseShellExecute <- false
-        info.RedirectStandardOutput <- true
-        info.RedirectStandardError <- true
-        for arg in ["api"; "-H"; "Accept: application/vnd.github+json"; path] do info.ArgumentList.Add(arg)
-        use child = Process.Start(info)
-        let mutable total = 0L
-        let mutable killStarted = 0
-        let collect (stream: Stream) = task {
-            use buffer = new MemoryStream()
-            let chunk = Array.zeroCreate<byte> 8192
-            let mutable reading = true
-            let mutable exceeded = false
-            while reading do
-                let! n = stream.ReadAsync(chunk.AsMemory())
-                if n = 0 then reading <- false
-                elif System.Threading.Interlocked.Add(&total, int64 n) > 16L * 1024L * 1024L then
-                    exceeded <- true
-                    if System.Threading.Interlocked.CompareExchange(&killStarted, 1, 0) = 0 then
-                        try child.Kill(true) with :? InvalidOperationException -> ()
-                    reading <- false
-                else buffer.Write(chunk, 0, n)
-            return buffer.ToArray(), exceeded
-        }
-        let output, error = collect child.StandardOutput.BaseStream, collect child.StandardError.BaseStream
-        if not (child.WaitForExit(30000)) then
-            if System.Threading.Interlocked.CompareExchange(&killStarted, 1, 0) = 0 then
-                try child.Kill(true) with :? InvalidOperationException -> ()
-            child.WaitForExit()
-            invalidArg "github" "Lookup timed out"
-        let bytes, tooLarge = output.GetAwaiter().GetResult()
-        let _, errorTooLarge = error.GetAwaiter().GetResult()
-        if tooLarge || errorTooLarge || child.ExitCode <> 0 then invalidArg "github" "Lookup failed"
-        let text = UTF8Encoding(false, true).GetString(bytes)
+        use cancellation = new System.Threading.CancellationTokenSource(timeoutMs)
+        use request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, Uri("https://api.github.com/" + path))
+        request.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json") |> ignore
+        request.Headers.TryAddWithoutValidation("User-Agent", "morph-ui-measurement-host") |> ignore
+        use response = client.SendAsync(request, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellation.Token).GetAwaiter().GetResult()
+        if int response.StatusCode <> 200 || response.Headers.Contains("Link") then invalidArg "github" "Unexpected status or pagination"
+        let length = response.Content.Headers.ContentLength
+        let limit = 16L * 1024L * 1024L
+        if length.HasValue && (length.Value < 0L || length.Value > limit) then invalidArg "github" "Response size"
+        if not length.HasValue && response.Version.Major = 1 && not (response.Headers.TransferEncodingChunked.GetValueOrDefault()) then invalidArg "github" "Unframed response"
+        use stream = response.Content.ReadAsStreamAsync(cancellation.Token).GetAwaiter().GetResult()
+        use buffer = new MemoryStream()
+        let chunk = Array.zeroCreate<byte> 8192
+        let mutable reading = true
+        while reading do
+            let n = stream.ReadAsync(chunk.AsMemory(), cancellation.Token).AsTask().GetAwaiter().GetResult()
+            if n = 0 then reading <- false
+            elif buffer.Length + int64 n > limit then invalidArg "github" "Response size"
+            else buffer.Write(chunk, 0, n)
+        if length.HasValue && buffer.Length <> length.Value then invalidArg "github" "Truncated response"
+        let text = UTF8Encoding(false, true).GetString(buffer.ToArray())
         let doc = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
         documents.Add(doc)
         doc.RootElement
     with
-    | :? System.ComponentModel.Win32Exception | :? IOException | :? AggregateException -> invalidArg "github" "Lookup failed"
+    | :? System.Net.Http.HttpRequestException | :? IOException | :? System.Threading.Tasks.TaskCanceledException -> invalidArg "github" "Lookup failed"
 
 let private blockEvidence (input: JsonElement) (bytes: byte array) =
     let text name item =
@@ -2588,9 +2611,29 @@ let run args =
             use doc = readPilotJson()
             checkDepth doc.RootElement
             let documents = ResizeArray<JsonDocument>()
+            use handler = new System.Net.Http.HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
+            use client = new System.Net.Http.HttpClient(handler)
             try
                 Console.OutputEncoding <- UTF8Encoding(false)
-                Console.Write(pilotRegistration (githubRegistrationLookup documents) doc.RootElement)
+                Console.Write(pilotRegistration (githubRegistrationLookup documents client 30000) doc.RootElement)
+                0
+            finally
+                for response in documents do response.Dispose()
+        with
+        | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
+    | [| "pilot-registration-http-fixture" |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            let responses, http = field doc.RootElement "responses", field doc.RootElement "http"
+            let status = (field http "status").GetInt32()
+            let link, mode = (field http "link").GetString(), (field http "mode").GetString()
+            let documents = ResizeArray<JsonDocument>()
+            use handler = new RegistrationFixtureHandler(responses, status, link, mode)
+            use client = new System.Net.Http.HttpClient(handler)
+            try
+                pilotRegistration (githubRegistrationLookup documents client 1000) doc.RootElement |> ignore
+                Console.Write("true\n")
                 0
             finally
                 for response in documents do response.Dispose()

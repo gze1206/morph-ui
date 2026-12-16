@@ -3,9 +3,6 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join, delimiter} from 'node:path';
 const dll='tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll', h='a'.repeat(64), commit='b'.repeat(40);
 const rules={primary:'frame-ms',guards:[{metric:'prepare-ms',statistic:'p50'},{metric:'first-draw-ms',statistic:'p95'}],validTarget:30,floorMs:0.01,gainShare:0.05,guardShare:0.1,warmupPolicy:60,warmupShare:0.05,trendShare:0.25,trendFloorMs:0.01,tailIterations:10,sideCostCapMs:16.7,maxAttemptsFloor:48,attemptMargin:1.25};
 const plan={schema:'gh164-fsharp-pilot-v1',seriesId:'fsharp-test',generator:{sha256:h,runtime:'11.0'},source:{commit,clean:true},browser:{path:resolve('browser'),sha256:h,version:'1'},collector:{path:resolve('collector'),sha256:h},playwright:{package:'Microsoft.Playwright',version:'1.56.0'},inputs:[{path:'input',sha256:h}],groups:['pass-off','pass-on','manual-optimized'],metrics:['prepare-ms','first-draw-ms','frame-ms'].map(name=>({name,unit:'ms',direction:'lower-is-better'})),cache:'warm',warmup:60,attempts:1,rules,environment:{os:'os',cpu:'cpu'}};
@@ -31,19 +28,7 @@ test('HTTP lookup fails closed on status, pagination, size, timeout and truncati
  const fixture={...input,http:{status:200,link:'',mode:'ok'}};
  const call=x=>spawnSync('dotnet',[dll,'pilot-registration-http-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000,env:{...process.env,GH_HOST:'evil.invalid'}});
  const valid=call(fixture);assert.equal(valid.status,0,valid.stderr);assert.equal(valid.stdout,'true\n');
- for(const http of [{status:401},{status:302},{status:200,link:'<https://api.github.com/next>; rel="next"'},{status:200,mode:'truncated'},{status:200,mode:'oversize'},{status:200,mode:'timeout'}]) {
+ for(const http of [{status:401},{status:302},{status:200,link:'<https://api.github.com/next>; rel="next"'},{status:200,mode:'truncated'},{status:200,mode:'oversize'},{status:200,mode:'oversize-stream'},{status:200,mode:'timeout'}]) {
    const r=call({...fixture,http:{status:200,link:'',mode:'ok',...http}});assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
  }
-});
-
-test('live lookup rejects a missing GitHub CLI without authorizing',()=>{
- const executable=process.platform==='win32'?'dotnet.exe':'dotnet';
- const dotnet=process.env.PATH.split(delimiter).map(p=>join(p,executable)).find(existsSync);
- assert.ok(dotnet,'dotnet executable must be available');
- const empty=mkdtempSync(join(tmpdir(),'gh164-no-gh-'));
- try {
-   const {responses,...live}=input;
-   const r=spawnSync(dotnet,[resolve(dll),'pilot-registration'],{input:JSON.stringify(live),encoding:'utf8',timeout:30000,cwd:empty,env:{...process.env,PATH:empty}});
-   assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
- } finally {rmSync(empty,{recursive:true,force:true});}
 });
