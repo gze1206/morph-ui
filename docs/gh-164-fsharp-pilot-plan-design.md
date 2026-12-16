@@ -14,7 +14,7 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 | 객체·필드 | 필수 타입과 허용값 |
 | --- | --- |
-| 요청 `browserPath`, `collectorPath` | 비어 있지 않은 절대 경로 문자열. 일반 파일이어야 한다. 링크와 개인정보 경로는 거부한다. |
+| 요청 `browserPath`, `collectorPath` | 비어 있지 않은 로컬 절대 경로 문자열. 일반 파일이어야 하고 링크는 거부한다. 로컬 경로는 개인정보를 포함할 수 있으므로 공개 계획이나 증거에 기록하지 않는다. |
 | 요청 `seriesId`, `warmup`, `attempts` | `seriesId`는 `^fsharp-[A-Za-z0-9._-]{1,128}$` 형식이다. `warmup`은 60–1000, `attempts`는 1–4096이며 요청에서는 지수·소수점 없는 JSON 정수 토큰만 허용한다. |
 | 계획 `schema`, `seriesId` | `schema`는 정확히 `gh164-fsharp-pilot-v1` 문자열이다. `seriesId`는 검증한 요청 값이다. |
 | 계획 `generator` | 객체의 필수 필드는 `sha256`, `runtime`이다. `sha256`은 실행한 F# DLL의 소문자 64자리 SHA-256이다. `runtime`은 실제 .NET 버전 문자열이며 빈 문자열은 거부한다. |

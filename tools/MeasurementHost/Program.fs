@@ -2151,6 +2151,10 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
     if not (String.Equals(Path.GetFullPath(collector), collectorExpected, comparison)) then invalidArg "collector" "Unexpected collector"
     let collectorHash = hash collector
+    let inputs = [|"tests/fixtures/phase2/wrappers.json"; "tests/fixtures/phase2/replay.json"; "runtimes/threejs/vendor/three.module.min.js"|]
+    let hashes () = inputs |> Array.map (fun path -> path, hash (Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))))
+    let before = hashes ()
+    let hostHash = hash (Assembly.GetExecutingAssembly().Location)
     let browserPath = text "browserPath"
     if not (Path.IsPathFullyQualified browserPath) then invalidArg "browser" "Absolute path required"
     let browserDll = Path.Combine(root, "tools", "MeasurementBrowser", "bin", "Debug", "net11.0", "MeasurementBrowser.dll")
@@ -2162,16 +2166,13 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     use observation = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
     let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else invalidArg "platform" "Unsupported"
     let platform = os + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
-    let inputs = [|"tests/fixtures/phase2/wrappers.json"; "tests/fixtures/phase2/replay.json"; "runtimes/threejs/vendor/three.module.min.js"|]
-    let hashes () = inputs |> Array.map (fun path -> path, hash (Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))))
-    let before = hashes ()
     let inputJson = before |> Array.map (fun (path, digest) -> "{\"path\":" + quote path + ",\"sha256\":" + quote digest + "}") |> String.concat ","
-    let factsJson = "{\"commit\":" + quote commit + ",\"hostHash\":" + quote (hash (Assembly.GetExecutingAssembly().Location)) + ",\"runtime\":" + quote (Environment.Version.ToString()) + ",\"browser\":" + stringifyTree observation.RootElement + ",\"platform\":" + quote platform + ",\"collectorHash\":" + quote collectorHash + ",\"inputs\":[" + inputJson + "],\"os\":" + quote (if os = "win32" then "Windows" else "Linux") + ",\"cpu\":" + quote (RuntimeInformation.ProcessArchitecture.ToString()) + "}"
+    let factsJson = "{\"commit\":" + quote commit + ",\"hostHash\":" + quote hostHash + ",\"runtime\":" + quote (Environment.Version.ToString()) + ",\"browser\":" + stringifyTree observation.RootElement + ",\"platform\":" + quote platform + ",\"collectorHash\":" + quote collectorHash + ",\"inputs\":[" + inputJson + "],\"os\":" + quote (if os = "win32" then "Windows" else "Linux") + ",\"cpu\":" + quote (RuntimeInformation.ProcessArchitecture.ToString()) + "}"
     let creation = "{\"seriesId\":" + quote (text "seriesId") + ",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + "}"
     use facts = JsonDocument.Parse(factsJson, JsonDocumentOptions(MaxDepth = 8192))
     use cleanRequest = JsonDocument.Parse(creation)
     let plan = makePilotPlan cleanRequest.RootElement facts.RootElement
-    if hashes () <> before || hash collector <> collectorHash || hash browserDll <> browserHash then invalidArg "source" "Inputs changed"
+    if hashes () <> before || hash collector <> collectorHash || hash browserDll <> browserHash || hash (Assembly.GetExecutingAssembly().Location) <> hostHash then invalidArg "source" "Inputs changed"
     checkSource ()
     let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
     let home = Environment.GetEnvironmentVariable homeVariable

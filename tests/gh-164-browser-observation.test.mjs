@@ -108,6 +108,8 @@ test('public F# generator observes the trusted browser and writes a public plan'
   }
   const host=join(work,'tools','MeasurementHost','bin','Debug','net11.0','MeasurementHost.dll'),collector=join(work,'runtimes','threejs','gh51-browser-runner.mjs');
   const request=join(temp,'request.json'),output=join(temp,'plan.json');writeFileSync(request,JSON.stringify({browserPath:browser,collectorPath:collector,seriesId:'fsharp-test',warmup:60,attempts:6}));
+  const badRequest=join(temp,'invalid-request.json'),badOutput=join(temp,'must-not-exist.json');writeFileSync(badRequest,JSON.stringify({browserPath:browser,collectorPath:collector,seriesId:'fsharp-test',warmup:59,attempts:6}));
+  const invalid=spawnSync('dotnet',[host,'pilot-plan-create',badRequest,badOutput],{cwd:work,encoding:'utf8',timeout:30000});assert.equal(invalid.status,1);assert.equal(invalid.stdout,'');assert.equal(existsSync(badOutput),false);
   const r=spawnSync('dotnet',[host,'pilot-plan-create',request,output],{cwd:work,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'');
   const bytes=readFileSync(output),plan=JSON.parse(bytes);assert.equal(plan.browser.sha256,createHash('sha256').update(readFileSync(browser)).digest('hex'));assert.equal(plan.browser.revision,'1194');assert.equal(plan.collector.sha256,createHash('sha256').update(readFileSync(collector)).digest('hex'));assert.equal(bytes.includes(Buffer.from(browser)),false);assert.equal(bytes.includes(Buffer.from(collector)),false);
   assert.equal('path' in plan.browser,false);assert.equal('path' in plan.collector,false);
