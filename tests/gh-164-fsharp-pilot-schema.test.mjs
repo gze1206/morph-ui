@@ -33,7 +33,15 @@ test('new pilot schema accepts valid boundaries and rejects invalid fields',()=>
  reject(JSON.stringify(plan).replace('"os":','"OS":"x","os":'));
  reject(JSON.stringify(plan).replace('"os":','"\u00f8":"x","os":'));
  reject(JSON.stringify(plan).replace('"metric":"prepare-ms"','"metric":"prepare-ms","metric":"prepare-ms"'));
- for(const depth of [255,256,257]) reject(JSON.stringify({...plan,extra:'['.repeat(depth)+'0'+']'.repeat(depth)}).replace(/"extra":"(\[+0\]+)"/,'"extra":$1'));
+ for(const depth of [255,256]) {
+   const input=JSON.stringify({...plan,extra:'['.repeat(depth)+'0'+']'.repeat(depth)}).replace(/"extra":"(\[+0\]+)"/,'"extra":$1');
+   const parsed=spawnSync('dotnet',[dll,'stringify'],{input,encoding:'utf8',timeout:30000});
+   assert.equal(parsed.status,depth===255?0:1,parsed.stderr);
+   if(depth===256) assert.equal(parsed.stderr,'depth-limit\n');
+   reject(input);
+ }
+ for(const key of ['inputs','metrics']) for(const field of Object.keys(plan[key][0])) {const p=structuredClone(plan);p[key][0][field]=null;reject(JSON.stringify(p));}
+ for(const field of ['metric','statistic']) {const p=structuredClone(plan);p.rules.guards[0][field]=null;reject(JSON.stringify(p));}
  {const p=structuredClone(plan);p.environment.os='운영체제';const r=run(JSON.stringify(p));assert.equal(r.status,0,r.stderr);}
  reject('{');
  reject(Buffer.from([0xff]));
