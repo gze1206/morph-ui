@@ -9,7 +9,7 @@ import {gh51WarmPilotPlanRules,gh51WarmPilotSummarizerFiles} from '../tools/gh51
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const jsMessage=result=>result.stderr.match(/(?:^|\n)(?:Error|SyntaxError|TypeError): ([^\r\n]*)/)?.[1];
-test('GH-174 public warm CLI matches the actual JS CLI for files, source and privacy', {timeout:120000},t=>{
+test('GH-174 public warm CLI matches the actual JS CLI for files, source and privacy', {timeout:180000},t=>{
   const root=mkdtempSync(join(tmpdir(),'gh174-cli-repo-')),data=mkdtempSync(join(tmpdir(),'gh174-cli-data-'));
   const git=(...args)=>execFileSync('git',['-c','user.name=test','-c','user.email=test@example.invalid','-c','core.autocrlf=false',...args],{cwd:root,encoding:'utf8'}).trim();
   try{
@@ -83,6 +83,20 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     const coerced=prepare(base);coerced[0].processes={path:join(data,'missing2'),sha256:[coerced[0].processes.sha256]};writeFileSync(manifest,JSON.stringify(coerced));compare('coerced evidence hash before missing evidence',false);
     const coercedExisting=prepare(base);coercedExisting[0].processes.sha256=[coercedExisting[0].processes.sha256];writeFileSync(manifest,JSON.stringify(coercedExisting));compare('coerced evidence hash with existing evidence',false);
     const coercionError=prepare(base);coercionError[0].processes={path:join(data,'missing2'),sha256:{toString:null}};writeFileSync(manifest,JSON.stringify(coercionError));compare('evidence hash coercion error before missing evidence',false);
+    if(process.platform==='win32'){
+      const pairs=[['İ','i\u0307',true],['ΟΣ','ος',true],['ẞ','ß',true],['K','k',true],['ß','ss',false],['ΟΣ','οσ',false]];
+      for(const [left,right,duplicate] of pairs){
+        prepare(base);const entries=[left,right].map((name,index)=>({path:join(data,name),sha256:(index?'c':'a').repeat(64),processes:{path:join(data,`ev${index}`),sha256:'b'.repeat(64)}}));writeFileSync(manifest,JSON.stringify(entries));
+        const js=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fs=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+        assert.equal(js.status,1,`${left}/${right}`);assert.match(jsMessage(js),duplicate?/^Duplicate block file/:/^ENOENT:/);assert.equal(fs.status,1);assert.equal(fs.stderr,'invalid-input\n');assert.equal(fs.stdout,'');
+      }
+      const unicodeRaw=join(data,'raw-ß.jsonl'),validFiles=prepare(base);copyFileSync(raw,unicodeRaw);validFiles[0].path=unicodeRaw;writeFileSync(manifest,JSON.stringify(validFiles));
+      const js=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000}),fs=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+      assert.equal(js.status,0,js.stderr);assert.equal(fs.status,1);assert.equal(fs.stderr,'invalid-input\n');assert.equal(fs.stdout,'');
+      const unicodeCwd=join(data,'cwd-İ');mkdirSync(unicodeCwd);prepare(base);writeFileSync(manifest,JSON.stringify([{...missing,path:'missing-relative'}]));
+      const jsc=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:unicodeCwd,encoding:'utf8',timeout:30000}),fsc=spawnSync('dotnet',[dll,'warm-pilot',planPath,'run',manifest],{cwd:unicodeCwd,encoding:'utf8',timeout:30000});
+      assert.equal(jsc.status,1);assert.match(jsMessage(jsc),/^ENOENT:/);assert.equal(fsc.status,1);assert.equal(fsc.stderr,'invalid-input\n');
+    }else t.diagnostic('Windows Unicode path-key cases require Windows');
     prepare({...base,rules:{...rules,validTarget:31}});writeFileSync(manifest,JSON.stringify([missing,missing]));compare('rules before duplicate',false);
     const hashFirst=prepare(base);hashFirst[0].sha256='f'.repeat(64);hashFirst[0].processes.path=join(data,'missing2');writeFileSync(manifest,JSON.stringify(hashFirst));compare('hash before missing evidence',false);
     prepare(base);writeFileSync(planPath,'{');compare('bad plan JSON',false);
