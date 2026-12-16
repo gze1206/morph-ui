@@ -1,0 +1,127 @@
+{
+  "sourceCommit": "ec20b5d7cb738023378ae888cb223276e56ba537",
+  "nodeVersion": "22.14.0",
+  "generator": "classifyGh51FormalAttempt; formal-2026-12-14.json; formal-20261214a/cold-{0..5}.jsonl.processes.json",
+  "cases": [
+    {
+      "attempt": 0,
+      "state": "original",
+      "inputSha256": "69cc80f6b8939b6029999136ec0a6bfd4617049cbf47448d02c3a35ea69cd86c",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjp0cnVlLCJpbnZhbGlkUmVhc29ucyI6W10sInN0b3AiOm51bGx9Cg==",
+      "stdoutSha256": "02adb11bf5427a3daacf73a263df8bc209e1607736e52e49e5445679a34dbe89",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 0,
+      "state": "not-run",
+      "inputSha256": "7a03fe360c97b507881a0b0e633266bb819ac6d3d1a5c102c16238827041d148",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjpmYWxzZSwiaW52YWxpZFJlYXNvbnMiOlsicGFzcy1vZmY6IG5vdCBydW4gKHVua25vd24pIl0sInN0b3AiOiJwcm9jZXNzIGNsZWFudXAgbm90IGNvbmZpcm1lZCJ9Cg==",
+      "stdoutSha256": "01d70ede44c383bdae1fc722c1e09e6a33bec62841aeb99cdc2de179f42534d3",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 1,
+      "state": "original",
+      "inputSha256": "656b88675b7f6687a8c768d3bad074d8d0d9f1729b3b7c2506af97edfa33dc02",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjp0cnVlLCJpbnZhbGlkUmVhc29ucyI6W10sInN0b3AiOm51bGx9Cg==",
+      "stdoutSha256": "02adb11bf5427a3daacf73a263df8bc209e1607736e52e49e5445679a34dbe89",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 1,
+      "state": "not-run",
+      "inputSha256": "9f1c6f899d1f5dc75f2ca64749ea2046bdcf5e8e49ee4318cad29c1590398c25",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjpmYWxzZSwiaW52YWxpZFJlYXNvbnMiOlsicGFzcy1vZmY6IG5vdCBydW4gKHVua25vd24pIl0sInN0b3AiOiJwcm9jZXNzIGNsZWFudXAgbm90IGNvbmZpcm1lZCJ9Cg==",
+      "stdoutSha256": "01d70ede44c383bdae1fc722c1e09e6a33bec62841aeb99cdc2de179f42534d3",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 2,
+      "state": "original",
+      "inputSha256": "17bb76f60b7a3503a5c08c856b252da9f538f25b6b8b567e40d5a75f207ed0c4",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjp0cnVlLCJpbnZhbGlkUmVhc29ucyI6W10sInN0b3AiOm51bGx9Cg==",
+      "stdoutSha256": "02adb11bf5427a3daacf73a263df8bc209e1607736e52e49e5445679a34dbe89",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 2,
+      "state": "not-run",
+      "inputSha256": "76b94b507de1f38928720f73f102606d788de513f9e592c09ed10a3f605bac2c",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjpmYWxzZSwiaW52YWxpZFJlYXNvbnMiOlsicGFzcy1vbjogbm90IHJ1biAodW5rbm93bikiXSwic3RvcCI6InByb2Nlc3MgY2xlYW51cCBub3QgY29uZmlybWVkIn0K",
+      "stdoutSha256": "380843de3ac6dc3d9e6acf47005e57e4ba5f978047ac5f4c8087ffcb2ac84cc8",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 3,
+      "state": "original",
+      "inputSha256": "1331ac74ebeff074893a10e1d7244e537b5a19b4f362c1b743b7447a1b92c8f5",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjp0cnVlLCJpbnZhbGlkUmVhc29ucyI6W10sInN0b3AiOm51bGx9Cg==",
+      "stdoutSha256": "02adb11bf5427a3daacf73a263df8bc209e1607736e52e49e5445679a34dbe89",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 3,
+      "state": "not-run",
+      "inputSha256": "a21f5500e614ae2df565168a1c076ffcf63a721bb618cbfe342763ef8edd260d",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjpmYWxzZSwiaW52YWxpZFJlYXNvbnMiOlsicGFzcy1vbjogbm90IHJ1biAodW5rbm93bikiXSwic3RvcCI6InByb2Nlc3MgY2xlYW51cCBub3QgY29uZmlybWVkIn0K",
+      "stdoutSha256": "380843de3ac6dc3d9e6acf47005e57e4ba5f978047ac5f4c8087ffcb2ac84cc8",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 4,
+      "state": "original",
+      "inputSha256": "42429ddbb358380dad264a038ebfd1915e7ec1cb11271dcd2ae4f4b7b4c1993b",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjp0cnVlLCJpbnZhbGlkUmVhc29ucyI6W10sInN0b3AiOm51bGx9Cg==",
+      "stdoutSha256": "02adb11bf5427a3daacf73a263df8bc209e1607736e52e49e5445679a34dbe89",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 4,
+      "state": "not-run",
+      "inputSha256": "e134f6c9078ca867b730458654397dceb9a4db2e066c303ffb477d7dd11a89d6",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjpmYWxzZSwiaW52YWxpZFJlYXNvbnMiOlsibWFudWFsLW9wdGltaXplZDogbm90IHJ1biAodW5rbm93bikiXSwic3RvcCI6InByb2Nlc3MgY2xlYW51cCBub3QgY29uZmlybWVkIn0K",
+      "stdoutSha256": "1207d8b58db61a0fce9aa49aa4a2b40cec01122abd640846df0d74eb117807d7",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 5,
+      "state": "original",
+      "inputSha256": "333516a408e937c876f1e54c986d14a6b60b4dd356b0be2b6b14de6039a30432",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjp0cnVlLCJpbnZhbGlkUmVhc29ucyI6W10sInN0b3AiOm51bGx9Cg==",
+      "stdoutSha256": "02adb11bf5427a3daacf73a263df8bc209e1607736e52e49e5445679a34dbe89",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
+      "attempt": 5,
+      "state": "not-run",
+      "inputSha256": "5a0c9795a209241f136139820eafb5ec0c1a86e568cdadf863b42f8e0bb7135c",
+      "stdoutBase64": "eyJibG9ja1ZhbGlkIjpmYWxzZSwiaW52YWxpZFJlYXNvbnMiOlsibWFudWFsLW9wdGltaXplZDogbm90IHJ1biAodW5rbm93bikiXSwic3RvcCI6InByb2Nlc3MgY2xlYW51cCBub3QgY29uZmlybWVkIn0K",
+      "stdoutSha256": "1207d8b58db61a0fce9aa49aa4a2b40cec01122abd640846df0d74eb117807d7",
+      "exitCode": 0,
+      "stderr": ""
+    }
+  ],
+  "exceptionCase": {
+    "inputSha256": "554f5160d74424b1a3f17b650b8c98e4e860d8c874c70989f5f06204e91de69d",
+    "js": {
+      "name": "TypeError",
+      "message": "Cannot convert object to primitive value"
+    },
+    "host": {
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "invalid-input\n"
+    }
+  }
+}
