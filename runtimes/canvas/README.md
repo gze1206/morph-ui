@@ -60,7 +60,9 @@ node --test public-playground/canvas-backend.test.mjs
 
 ### 브라우저 텍스트 호스트
 
-`browser-text-host.mjs`의 `createBrowserTextHost(context)`는 실제 표시 문자열과 글꼴 크기·배율로 `document.fonts.load(font, text)`를 요청한다. 로딩이 완료되고 `document.fonts.check(font, text)`가 참일 때 준비 상태를 반환한다. 로딩 중에는 `font-pending` 진단이 나오므로 호스트는 완료 후 `render()`를 다시 호출한다. 로딩이 실패하면 `font-failed` 진단이 나온다. 상태가 바뀐 텍스트도 같은 절차로 준비한다. `prepare(fontId, text, {fontSize, scale})`를 미리 호출해 로딩 완료를 기다릴 수 있다. 이 함수는 로딩 처리가 끝나면 반환하며 성공 여부는 `status`로 확인한다. `fontId`는 CSS 글꼴 패밀리다. 시스템 대체 글꼴을 포함해 등록된 글꼴이 없으면 브라우저 API는 이를 실패로 구별하지 않는다. 호스트는 한 줄을 측정하고 `fillText`의 최대 너비로 축소해 그린다. 자동 줄바꿈은 제공하지 않는다. 호스트는 준비 요청을 수명 동안 보관하므로 문자열이 계속 늘어나는 화면에서는 인스턴스를 종료하고 새 호스트와 인스턴스를 만들어 메모리를 회수한다.
+`browser-text-host.mjs`의 `createBrowserTextHost(context)`는 실제 표시 문자열과 글꼴 크기·배율로 `document.fonts.check(font, text)`를 확인한다. 브라우저가 해당 글꼴을 준비하지 않았으면 `document.fonts.load(font, text)`를 요청한다. 로딩 중에는 `font-pending` 진단이 나오므로 호스트는 완료 후 `render()`를 다시 호출한다. 로딩이 실패하면 `font-failed` 진단이 나온다. 상태가 바뀐 텍스트도 같은 절차로 확인한다. `prepare(fontId, text, {fontSize, scale})`는 명시적으로 로딩을 요청하며 처리가 끝나면 반환한다. 성공 여부는 `status`로 확인한다. `fontId`는 CSS 글꼴 패밀리다. 시스템 대체 글꼴을 포함해 등록된 글꼴이 없으면 브라우저 API는 이를 실패로 구별하지 않는다. 호스트는 한 줄을 측정하고 `fillText`의 최대 너비로 축소해 그린다. 자동 줄바꿈은 제공하지 않는다.
+
+호스트는 완료된 요청을 최근 사용 순서로 최대 128개 보관한다. 진행 중인 요청은 이 상한에서 제외해 완료 전 축출하지 않는다. 많은 요청을 동시에 시작하면 완료 전까지 전체 `cacheSize`가 128을 넘을 수 있다. `cacheSize`는 진행 중인 요청을 포함한다. `clear()`는 보관된 요청을 잊고 캐시 크기를 0으로 만든다. 이미 브라우저에 전달한 로딩을 취소하지는 않는다. 같은 요청을 다시 사용하면 브라우저 준비 상태를 확인하고 필요한 경우 로딩을 다시 요청한다.
 
 ## 배포와 오버레이
 

@@ -5,26 +5,44 @@ export function createBrowserTextHost(context, fonts = globalThis.document?.font
   }
   const font = policy => `${(policy.fontSize ?? 16) * (policy.scale ?? 1)}px ${policy.fontId}`;
   const entries = new Map();
-  function request(fontId, text, policy = {}) {
+  const maxCompleted = 128;
+  function trim() {
+    let completed = 0;
+    for (const entry of entries.values()) if (entry.state !== 'pending') completed++;
+    for (const [key, entry] of entries) {
+      if (completed <= maxCompleted) break;
+      if (entry.state !== 'pending') { entries.delete(key); completed--; }
+    }
+  }
+  function keyFor(fontId, text, policy) {
     const descriptor = font({ ...policy, fontId });
-    const key = JSON.stringify([descriptor, text]);
+    return { descriptor, key: JSON.stringify([descriptor, text]) };
+  }
+  function request(fontId, text, policy = {}) {
+    const { descriptor, key } = keyFor(fontId, text, policy);
     let entry = entries.get(key);
+    if (entry) { entries.delete(key); entries.set(key, entry); }
     if (!entry) {
       entry = { state: 'pending', descriptor, text };
       try {
         entry.promise = Promise.resolve(fonts.load(descriptor, text)).then(
-          () => { entry.state = 'loaded'; },
-          error => { entry.state = 'failed'; entry.cause = String(error); },
+          () => { entry.state = 'loaded'; trim(); },
+          error => { entry.state = 'failed'; entry.cause = String(error); trim(); },
         );
       } catch (error) { entry.state = 'failed'; entry.cause = String(error); entry.promise = Promise.resolve(); }
       entries.set(key, entry);
+      trim();
     }
     return entry;
   }
   return {
+    get cacheSize() { return entries.size; },
+    clear() { entries.clear(); },
     prepare(fontId, text, policy = {}) { return request(fontId, text, policy).promise; },
     status(fontId, text, policy = {}) {
       if (typeof text !== 'string') throw new TypeError('Font readiness requires the displayed text.');
+      const { descriptor, key } = keyFor(fontId, text, policy);
+      if (!entries.has(key) && fonts.check(descriptor, text)) return 'ready';
       const entry = request(fontId, text, policy);
       if (entry.state === 'failed') return { status: 'failed', cause: entry.cause };
       if (entry.state !== 'loaded') return 'pending';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
-import { launchTestBrowser, closeTestBrowserAndServer } from './browser-test-support.mjs';
+import { launchTestBrowser } from './browser-test-support.mjs';
 
 async function waitForFontRequest(requested, timeoutMs = 3000) {
   let timer;
@@ -12,6 +12,13 @@ async function waitForFontRequest(requested, timeoutMs = 3000) {
       timer = setTimeout(() => reject(new Error('Font request timed out')), timeoutMs);
     })]);
   } finally { clearTimeout(timer); }
+}
+
+async function withDelayedFont(t, server, releaseFont, launch, action) {
+  t.after(releaseFont);
+  const browser = await launchTestBrowser(t, server, launch);
+  try { return await action(browser); }
+  finally { releaseFont(); }
 }
 
 test('GH-46 AC-10 Canvas text host measures and draws with the same browser font', async t => {
@@ -154,9 +161,7 @@ test('GH-157 AC-1 waits for a delayed unicode-range Korean font', async t => {
     res.writeHead(200, {'content-type':'text/javascript'}).end(await readFile(file));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => releaseFont());
-  const browser = await launchTestBrowser(t, server, () => chromium.launch({executablePath:process.env.MORPH_CHROMIUM_PATH || undefined}));
-  try {
+  await withDelayedFont(t, server, releaseFont, () => chromium.launch({executablePath:process.env.MORPH_CHROMIUM_PATH || undefined}), async browser => {
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     const initial = await page.evaluate(async () => {
@@ -176,21 +181,37 @@ test('GH-157 AC-1 waits for a delayed unicode-range Korean font', async t => {
     releaseFont();
     await page.waitForFunction(() => window.koreanUi.render().ok);
     assert.equal(await page.evaluate(() => document.fonts.check('12px DelayedKorean', '한글')), true);
-  } finally { releaseFont(); }
+  });
 });
 
 test('GH-157 AC-1 font request timeout closes browser and server', async () => {
-  const server = createServer((_req, res) => res.end('ok'));
+  let release, requested;
+  let released = false;
+  const gate = new Promise(resolve => { release = () => { released = true; resolve(); }; });
+  const gotRequest = new Promise(resolve => { requested = resolve; });
+  const server = createServer(async (req, res) => {
+    if (req.url === '/font') { requested(); await gate; res.end(); }
+    else res.end('ok');
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const hooks = [];
+  const testContext = {after(callback) { hooks.push(callback); }};
   let browser;
   try {
-    browser = await chromium.launch({executablePath:process.env.MORPH_CHROMIUM_PATH || undefined});
-    const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
-    await assert.rejects(waitForFontRequest(new Promise(() => {}), 50), /Font request timed out/);
+    await assert.rejects(withDelayedFont(testContext, server, release, async () => {
+      browser = await chromium.launch({executablePath:process.env.MORPH_CHROMIUM_PATH || undefined});
+      return browser;
+    }, async browser => {
+      const page = await browser.newPage();
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.evaluate(() => { fetch('/font').catch(() => {}); });
+      await waitForFontRequest(gotRequest);
+      await waitForFontRequest(new Promise(() => {}), 50);
+    }), /Font request timed out/);
   } finally {
-    await closeTestBrowserAndServer(browser, server);
+    for (const hook of hooks) await hook();
   }
+  assert.equal(released, true);
   assert.equal(browser.isConnected(), false);
   assert.equal(server.listening, false);
 });

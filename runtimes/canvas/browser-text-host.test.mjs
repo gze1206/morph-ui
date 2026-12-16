@@ -27,7 +27,7 @@ test('GH-157 AC-1 font loading uses actual text and waits for unicode-range read
   const host = createBrowserTextHost({ measureText() {} }, fonts);
   const policy = { fontSize: 12, scale: 2 };
   assert.equal(host.status('WebFont', '한글', policy), 'pending');
-  assert.deepEqual(calls[0], ['load', '24px WebFont', '한글']);
+  assert.deepEqual(calls.slice(0, 2), [['check', '24px WebFont', '한글'], ['load', '24px WebFont', '한글']]);
   assert.equal(host.status('WebFont', '한글', policy), 'pending');
   assert.equal(calls.filter(call => call[0] === 'load').length, 1);
   resolveLoad(); await Promise.resolve();
@@ -79,18 +79,52 @@ test('GH-157 AC-1 more than 128 distinct text nodes eventually render', async ()
 });
 
 test('GH-157 AC-1 dynamic text keeps completed font cache bounded and supports clear', async () => {
+  const {createCanvasBackend} = await import('./backend.mjs');
   const {createBrowserTextHost} = await import('./browser-text-host.mjs');
   const loaded = new Set();
   const fonts = {check(_font, text) { return loaded.has(text); }, load(_font, text) { loaded.add(text); return Promise.resolve([]); }};
-  const host = createBrowserTextHost({measureText(){ return {width:1}; }}, fonts);
-  const policy = {fontSize:12, scale:1};
+  let drawn = 0;
+  const context = {save(){},restore(){},clearRect(){},beginPath(){},rect(){},clip(){},fillRect(){},measureText(){return {width:1};},fillText(){drawn++;}};
+  const host = createBrowserTextHost(context, fonts);
+  const doc = {version:1,name:'scores',viewport:{width:100,height:20},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:20},children:[{id:'score',kind:'label',text:'',bind:{text:'score-{score}'},layout:{x:0,y:0,width:100,height:20},children:[]}]}};
+  const created = createCanvasBackend(doc,{context,text:{host,fontId:'font'}});
+  assert.equal(created.ok, true);
   for (let i = 0; i < 1200; i++) {
-    const text = `score-${i}`;
-    assert.equal(host.status('font', text, policy), 'pending');
+    created.instance.setState('score', String(i));
+    assert.equal(created.instance.render().diagnostic?.code, 'font-pending');
     await Promise.resolve();
-    assert.equal(host.status('font', text, policy), 'ready');
+    assert.equal(created.instance.render().ok, true);
     assert.ok(host.cacheSize <= 128, `cache grew to ${host.cacheSize}`);
   }
+  assert.equal(drawn, 1200);
+  host.clear();
+  assert.equal(host.cacheSize, 0);
+  created.instance.dispose();
+});
+
+test('GH-157 AC-1 clear forgets in-flight requests without restoring them later', async () => {
+  const {createBrowserTextHost} = await import('./browser-text-host.mjs');
+  let finish;
+  const fonts = {check(){return false;},load(){return new Promise(resolve => {finish=resolve;});}};
+  const host = createBrowserTextHost({measureText(){}}, fonts);
+  assert.equal(host.status('WebFont', '한글', {fontSize:12,scale:1}), 'pending');
+  assert.equal(host.cacheSize, 1);
+  host.clear();
+  assert.equal(host.cacheSize, 0);
+  finish([]); await Promise.resolve();
+  assert.equal(host.cacheSize, 0);
+});
+
+test('GH-157 AC-1 pending font requests are protected and completed entries are bounded', async () => {
+  const {createBrowserTextHost} = await import('./browser-text-host.mjs');
+  const finish = [];
+  const fonts = {check(){return false;},load(){return new Promise(resolve => finish.push(resolve));}};
+  const host = createBrowserTextHost({measureText(){}}, fonts);
+  const requests = Array.from({length:160}, (_, i) => host.prepare('font', `text-${i}`, {fontSize:12,scale:1}));
+  assert.equal(host.cacheSize, 160);
+  for (const resolve of finish) resolve([]);
+  await Promise.all(requests);
+  assert.equal(host.cacheSize, 128);
   host.clear();
   assert.equal(host.cacheSize, 0);
 });
