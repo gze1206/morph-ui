@@ -21,6 +21,7 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     git('add','-A');git('commit','-qm','source');const commit=git('rev-parse','HEAD');
     const binary=join(root,'.git','host');mkdirSync(binary);for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(binary,file));
     const projectBinary=join(projectDir,'bin','Debug','net11.0');mkdirSync(projectBinary,{recursive:true});for(const file of ['MeasurementHost.dll','MeasurementHost.deps.json','MeasurementHost.runtimeconfig.json','FSharp.Core.dll'])copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',file),join(projectBinary,file));
+    const apphost=process.platform==='win32'?'MeasurementHost.exe':'MeasurementHost';copyFileSync(resolve('tools/MeasurementHost/bin/Debug/net11.0',apphost),join(projectBinary,apphost));
     const cli=join(root,'tools','summarize-gh51-warm-pilot.mjs'),dll=join(binary,'MeasurementHost.dll'),planPath=join(data,'plan-\ud800.json'),manifest=join(data,'manifest.json'),raw=join(data,'raw.jsonl'),evidencePath=join(data,'evidence.json');
     const rules=gh51WarmPilotPlanRules(),base={groups:['off','on'],warmup:60,rules,summary:{attempts:1,comparisons:[{baseline:'off',candidate:'on'}]},fixed:{source:{commit}}};
     const metric={'frame-ms':10,'prepare-ms':2,'first-draw-ms':3,'read-ms':0.1,'parse-ms':0.2};
