@@ -31,11 +31,70 @@ test('GH-174 warm files match the actual JS reader across evidence and process s
       ['not run',e=>e.processRecords[0].status='not-run'],['invalid json',e=>e.processRecords[0].stdoutBase64=Buffer.from('{').toString('base64')],
       ['missing output',e=>delete e.processRecords[0].stdoutBase64],['unmatched group',e=>e.processRecords[0].group='unknown'],
       ['surrogate group',e=>e.processRecords[0].group='\ud800'],['numeric json',e=>e.processRecords[0].stdoutBase64=Buffer.from('42').toString('base64')],
+      ['unpadded base64',e=>e.processRecords[0].stdoutBase64=Buffer.from('{"x":9}').toString('base64').replace(/=+$/,'')],
+      ['whitespace base64',e=>e.processRecords[0].stdoutBase64='ey J4I jo5f Q=='],
+      ['escaped duplicate key',e=>e.processRecords[0].stdoutBase64=Buffer.from('{"x":1,"\\u0078":2}').toString('base64')],
       ['repeated group',e=>e.processRecords.push({...e.processRecords[0],stdoutBase64:Buffer.from('{"other":1}').toString('base64')})],
       ['wrong run',e=>e.runId='wrong'],['wrong block',e=>e.blockIndex=0.5],['absent freeze',e=>delete e.freeze]
     ])await compare([build(3,change)],name);
+    for(const value of [null,false,true,0,-0,1e21,1e-7,'',[],{}, {toString:null},['x']]){
+      for(const key of ['isolationAfter','processesComplete','pilot'])await compare([build(3,e=>{e[key]=value;})],`${key}/${JSON.stringify(value)}`);
+      await compare([build(3,e=>{e.fixed.after.source=value;})],`source/${JSON.stringify(value)}`);
+    }
     const ok=build(4);for(const file of [{...ok,sha256:'f'.repeat(64)},{...ok,processes:{...ok.processes,sha256:'f'.repeat(64)}},{...ok,processes:{}},{...ok,path:join(root,'missing')}])await compare([file],'bad file');
+    const duplicate=build(5);const evidencePath=duplicate.processes.path;
+    const duplicateBytes=Buffer.from(readFileSync(evidencePath,'utf8').replace('"pilot":true','"pilot":false,"pi\\u006cot":true').replace('{','{"\\ud800":1,'));
+    writeFileSync(evidencePath,duplicateBytes);duplicate.processes.sha256=sha(duplicateBytes);await compare([duplicate],'escaped duplicate and surrogate key');
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+test('GH-174 file-size limit rejects only over 16 MiB and JS accepts both',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'gh174-size-'));
+  try{
+    const planBytes=Buffer.from('{"groups":[]}'),planId=sha(planBytes),runId='r',raw=join(root,'raw'),ep=join(root,'evidence');
+    const evidenceBytes=Buffer.from(JSON.stringify({blockIndex:0,runId,freeze:{planId},start:{planId},pilot:true,processRecords:[]}));writeFileSync(ep,evidenceBytes);
+    for(const size of [16*1024*1024,16*1024*1024+1]){
+      const rawBytes=Buffer.alloc(size,120);writeFileSync(raw,rawBytes);const files=[{path:raw,sha256:sha(rawBytes),processes:{path:ep,sha256:sha(evidenceBytes)}}];
+      const expected=await readGh51WarmPilotBlocks({planBytes,runId,files});const actual=host({planBase64:planBytes.toString('base64'),runId,files});
+      if(size===16*1024*1024){assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');}
+      else{assert.equal(actual.status,1);assert.equal(actual.stderr.trim(),'raw-too-large');}
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('GH-174 explicitly rejects JS Buffer-shaped stdout and excessive nesting',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'gh174-limits-'));
+  try{
+    const planBytes=Buffer.from('{"groups":["off"]}'),planId=sha(planBytes),runId='r',raw=join(root,'raw'),ep=join(root,'evidence');writeFileSync(raw,'x');
+    for(const [label,change,code] of [
+      ['byte array',e=>e.processRecords[0].stdoutBase64=[123,125],'invalid-input'],
+      ['Buffer object',e=>e.processRecords[0].stdoutBase64={type:'Buffer',data:[123,125]},'invalid-input'],
+      ['nested evidence',e=>{let value=null;for(let i=0;i<256;i++)value=[value];e.extra=value;},'depth-limit']
+    ]){
+      const evidence={blockIndex:0,runId,freeze:{planId},start:{planId},pilot:true,processRecords:[{group:'off',status:'ok',stdoutBase64:'e30='}]};change(evidence);
+      const evidenceBytes=Buffer.from(JSON.stringify(evidence));writeFileSync(ep,evidenceBytes);
+      const files=[{path:raw,sha256:sha(Buffer.from('x')),processes:{path:ep,sha256:sha(evidenceBytes)}}];
+      const js=await readGh51WarmPilotBlocks({planBytes,runId,files});assert.ok(Array.isArray(js),label);
+      const actual=host({planBase64:planBytes.toString('base64'),runId,files});assert.equal(actual.status,1,label);assert.equal(actual.stderr.trim(),code,label);
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('GH-194 real warm file paths with lone surrogate names are compared with JS',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'gh194-path-'));
+  try{
+    const planBytes=Buffer.from('{"groups":["off"]}'),planId=sha(planBytes),runId='r';
+    for(const surrogate of ['\ud800','\udc00'])for(const target of ['raw','evidence'])for(const present of [true,false]){
+      const raw=join(root,`raw-${target}-${target==='raw'?surrogate:'normal'}`),ep=join(root,`evidence-${target}-${target==='evidence'?surrogate:'normal'}`);
+      const evidence=Buffer.from(JSON.stringify({blockIndex:0,runId,freeze:{planId},start:{planId},pilot:true,processRecords:[]})),rawBytes=Buffer.from('raw');
+      if(present||target!=='raw')writeFileSync(raw,rawBytes);if(present||target!=='evidence')writeFileSync(ep,evidence);
+      const files=[{path:raw,sha256:sha(rawBytes),processes:{path:ep,sha256:sha(evidence)}}];
+      let expected,failed=false;try{expected=await readGh51WarmPilotBlocks({planBytes,runId,files});}catch{failed=true;}
+      const actual=host({planBase64:planBytes.toString('base64'),runId,files});
+      if(failed)assert.notEqual(actual.status,0);else{assert.equal(actual.status,0,`${target}/${JSON.stringify(surrogate)}: ${actual.stderr}`);assert.equal(actual.stdout,JSON.stringify(expected)+'\n');}
+      rmSync(raw,{force:true});rmSync(ep,{force:true});
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 test('GH-174 archived warm files and their order match the JS reader',async()=>{

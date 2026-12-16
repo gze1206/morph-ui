@@ -331,6 +331,7 @@ let private warmSource root (input: JsonElement) =
             // execFileSync limits the combined output to 1 MiB. Read both streams
             // concurrently and stop the child as soon as their total exceeds it.
             let mutable totalBytes = 0L
+            let mutable killStarted = 0
             let collect (source: Stream) = task {
                 use buffer = new MemoryStream()
                 let chunk = Array.zeroCreate<byte> 8192
@@ -341,7 +342,8 @@ let private warmSource root (input: JsonElement) =
                     if count = 0 then reading <- false
                     elif System.Threading.Interlocked.Add(&totalBytes, int64 count) > 1048576L then
                         exceeded <- true
-                        try child.Kill(true) with :? InvalidOperationException -> ()
+                        if System.Threading.Interlocked.CompareExchange(&killStarted, 1, 0) = 0 then
+                            try child.Kill(true) with :? InvalidOperationException -> ()
                         reading <- false
                     else buffer.Write(chunk, 0, count)
                 return buffer.ToArray(), exceeded
@@ -1667,6 +1669,90 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
     if not (Double.IsFinite n) || abs n > 9007199254740991. || Math.Truncate n <> n then invalidArg "blockIndex" "Invalid integer"
     stringifyTree root + "\n"
 
+// GH-174: read the actual warm block and process evidence files.
+let private warmFiles (input: JsonElement) =
+    let text name item =
+        let value = field item name
+        if value.ValueKind <> JsonValueKind.String then invalidArg name "Expected string"
+        jsText value
+    let bytes = Convert.FromBase64String(text "planBase64" input)
+    let planId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
+    let runId = text "runId" input
+    let planText = Encoding.UTF8.GetString bytes
+    if planText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "plan" "BOM"
+    use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
+    let groups = field plan.RootElement "groups"
+    if groups.ValueKind <> JsonValueKind.Array then invalidArg "groups" "Expected array"
+    let groupNames = groups.EnumerateArray() |> Seq.map (fun value -> if value.ValueKind <> JsonValueKind.String then invalidArg "groups" "Expected strings" else jsText value) |> Seq.toArray
+    let files = field input "files"
+    if files.ValueKind <> JsonValueKind.Array || files.GetArrayLength() = 0 then invalidArg "files" "Expected files"
+    let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    // Node converts unpaired UTF-16 surrogates to U+FFFD when passing a path to the OS.
+    let osPath (path: string) =
+        let result = StringBuilder(path.Length)
+        let mutable i = 0
+        while i < path.Length do
+            let c = path[i]
+            if Char.IsHighSurrogate(c) && i + 1 < path.Length && Char.IsLowSurrogate(path[i + 1]) then
+                result.Append(c).Append(path[i + 1]) |> ignore
+                i <- i + 2
+            else
+                result.Append(if Char.IsSurrogate(c) then '\uFFFD' else c) |> ignore
+                i <- i + 1
+        result.ToString()
+    let pathKey path =
+        let full = Path.GetFullPath(path)
+        if OperatingSystem.IsWindows() then full.ToLowerInvariant() else full
+    let rows = ResizeArray<int * float * string>()
+    for file in files.EnumerateArray() do
+        let path = text "path" file
+        let rawHash = text "sha256" file
+        let processes = field file "processes"
+        let evidencePath = text "path" processes
+        let evidenceHash = text "sha256" processes
+        if not (seen.Add(pathKey path)) || not (seen.Add(pathKey evidencePath)) || not (seen.Add(rawHash)) then invalidArg "files" "Duplicate files"
+        let rawBytes = readBounded (osPath path) rawLimit
+        if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
+        let evidenceBytes = readBounded (osPath evidencePath) rawLimit
+        use expected = JsonDocument.Parse("{\"sha256\":" + quote evidenceHash + ",\"planId\":" + quote planId + ",\"runId\":" + quote runId + "}")
+        use evidence = JsonDocument.Parse(blockEvidence expected.RootElement evidenceBytes, JsonDocumentOptions(MaxDepth = 8192))
+        let item = evidence.RootElement
+        use problems = JsonDocument.Parse(blockProblems item, JsonDocumentOptions(MaxDepth = 8192))
+        let reasons = ResizeArray<string>(problems.RootElement.EnumerateArray() |> Seq.map stringifyTree)
+        if (property "pilot" item).ValueKind <> JsonValueKind.True then reasons.Add(quote "not a pilot block")
+        let outputs = Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal)
+        for group in groupNames do outputs[group] <- "null"
+        let records = property "processRecords" item
+        if records.ValueKind <> JsonValueKind.Null && records.ValueKind <> JsonValueKind.Undefined then
+            if records.ValueKind <> JsonValueKind.Array then invalidArg "processRecords" "Expected array"
+            for record in records.EnumerateArray() do
+                let status = property "status" record
+                let group = property "group" record
+                if status.ValueKind = JsonValueKind.String && jsText status = "ok" && group.ValueKind = JsonValueKind.String && outputs.ContainsKey(jsText group) then
+                    let encoded = property "stdoutBase64" record
+                    let decoded =
+                        if encoded.ValueKind = JsonValueKind.Null || encoded.ValueKind = JsonValueKind.Undefined || encoded.ValueKind = JsonValueKind.Number || encoded.ValueKind = JsonValueKind.True || encoded.ValueKind = JsonValueKind.False then "null"
+                        elif encoded.ValueKind <> JsonValueKind.String then invalidArg "stdoutBase64" "Unsupported Buffer input"
+                        else
+                            try
+                                let text = jsText encoded
+                                let chars = text |> Seq.takeWhile ((<>) '=') |> Seq.choose (fun c -> if Char.IsAsciiLetterOrDigit c || c = '+' || c = '/' then Some c elif c = '-' then Some '+' elif c = '_' then Some '/' else None) |> Seq.toArray
+                                let length = if chars.Length % 4 = 1 then chars.Length - 1 else chars.Length
+                                let normalized = String(chars, 0, length).PadRight((length + 3) / 4 * 4, '=')
+                                let content = Encoding.UTF8.GetString(Convert.FromBase64String normalized)
+                                if content.StartsWith("\uFEFF", StringComparison.Ordinal) then "null"
+                                else
+                                    use parsed = JsonDocument.Parse(content, JsonDocumentOptions(MaxDepth = 8192))
+                                    stringifyTree parsed.RootElement
+                            with :? JsonException | :? FormatException -> "null"
+                    outputs[jsText group] <- decoded
+        let properties = outputs |> Seq.map (fun entry -> quote entry.Key + ":" + entry.Value) |> String.concat ","
+        let block = field item "blockIndex"
+        rows.Add(rows.Count, block.GetDouble(), "{\"block\":" + stringifyTree block + ",\"problems\":[" + String.concat "," reasons + "],\"outputs\":{" + properties + "}}")
+    let sorted = rows |> Seq.sortBy (fun (index, block, _) -> block, index) |> Seq.map (fun (_, _, row) -> row) |> String.concat ","
+    use result = JsonDocument.Parse("[" + sorted + "]", JsonDocumentOptions(MaxDepth = 8192))
+    stringifyTree result.RootElement + "\n"
+
 let private decodeCollector (record: JsonElement) (target: JsonElement) =
     let text name item =
         let value = field item name
@@ -2059,6 +2145,12 @@ let run args =
         let bytes = readBounded path rawLimit
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(blockEvidence doc.RootElement bytes)
+        0
+    | [| "warm-files" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(warmFiles doc.RootElement)
         0
     | [| "warm-assemble" |] ->
         use doc = readJsonInput()
