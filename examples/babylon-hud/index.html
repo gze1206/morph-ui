@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Babylon HUD</title>
+<style>
+html,body {margin:0;width:100%;height:100%;background:#101820} body {box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#stage {position:relative;width:100%;height:100%;overflow:hidden} #game {width:100%;height:100%;display:block;touch-action:none} #overlay {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+</style></head><body><div id="stage"><canvas id="game"></canvas><canvas id="overlay"></canvas></div><script type="module" src="./main.mjs"></script></body></html>

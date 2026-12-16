@@ -13,10 +13,11 @@ test('GH-157 AC-6 HUD declares health, score, pause and resume controls', async 
   const result = createCanvasBackend(compiled.document, {context:c, text:{host,fontId:'sans-serif'}});
   assert.equal(result.ok, true, JSON.stringify(result.diagnostic));
   const ui = result.instance;
-  ui.setState({hpRatio:'0.5', score:'42', paused:'false'});
+  ui.setState('hpRatio', '0.5'); ui.setState('score', '42'); ui.setState('paused', 'false');
   assert.equal(ui.render().ok, true);
   assert.equal(ui.clickAt(275, 15).event, 'pause');
-  ui.setState({paused:'true'});
+  ui.setState('paused', 'true');
   assert.equal(ui.clickAt(160, 100).event, 'resume');
   ui.dispose();
 });
+
