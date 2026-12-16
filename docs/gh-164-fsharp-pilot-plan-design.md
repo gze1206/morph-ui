@@ -1,0 +1,79 @@
+# GH-164 — F# 예비 계획 생성 설계 초안
+
+상태: 제안 A 진행. 운영자는 2026-12-16에 이 설계 방향과 Microsoft.Playwright 1.56.0을 선택했다. 이 문서는 기존 계열을 종료하거나 측정 계획을 등록하지 않는다. [ADR 0007](decisions/0007-measurement-js-retirement.md)은 새 F# 계열의 버전·환경·입력과 판정 기준을 실행 전에 등록하도록 요구한다. [승인된 단계 계획](gh-164-js-retirement-proposal.md)은 새 계열의 버전과 스키마를 별도로 설계하도록 한다.
+
+## 제안 A: 독립된 새 계획 형식
+
+F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받는다. 요청은 브라우저와 기존 페이지 수집기 경로, F# 계열 식별자, 예열 수와 시도 수를 담는다. 출력은 `schema: gh164-fsharp-pilot-v1`, 생성기 어셈블리 SHA-256, .NET 런타임, 소스 커밋, 수집기 실행 파일과 외부 파일 해시, 관측 환경, 군, 지표, 예열과 판정 규칙을 포함한다. 출력은 `CreateNew`로 쓴다. 입력 오류나 검증 실패는 파일을 만들지 않는다.
+
+이 형식은 과거 JS 계획과 구별된다. 기존 JS 실행기는 새 필드를 해석한다고 가정하지 않는다. 단계 2의 F# 실행기는 새 스키마를 별도로 검사해야 한다. 테스트는 공통 군·지표·규칙을 실제 JS 계획과 비교한다. F# 생성기와 런타임 필드의 차이는 별도 기대값으로 검증한다.
+
+### 필드 계약
+
+다음은 새 형식의 수용 기준이다. 모든 객체는 표에 없는 필드를 거부한다. 파서는 루트를 포함한 모든 객체에서 원래 UTF-16 키가 중복되면 거부한다. 이스케이프와 리터럴이 같은 키도 중복이다. 숫자·문자열의 암묵 변환은 허용하지 않는다. 배열 순서는 의미가 있다.
+
+| 객체·필드 | 필수 타입과 허용값 |
+| --- | --- |
+| 요청 `browserPath`, `collectorPath` | 비어 있지 않은 절대 경로 문자열. 일반 파일이어야 한다. 링크와 개인정보 경로는 거부한다. |
+| 요청 `seriesId`, `warmup`, `attempts` | `seriesId`는 `^fsharp-[A-Za-z0-9._-]{1,128}$` 형식이다. `warmup`은 60–1000 정수, `attempts`는 1–4096 정수다. |
+| 계획 `schema`, `seriesId` | `schema`는 정확히 `gh164-fsharp-pilot-v1` 문자열이다. `seriesId`는 검증한 요청 값이다. |
+| 계획 `generator` | 객체의 필수 필드는 `sha256`, `runtime`이다. `sha256`은 실행한 F# DLL의 소문자 64자리 SHA-256이다. `runtime`은 실제 .NET 버전 문자열이며 빈 문자열은 거부한다. |
+| 계획 `source` | 객체의 필수 필드는 `commit`, `clean`이다. `commit`은 확인한 HEAD의 소문자 40자리 Git 커밋이다. `clean`은 `true`만 허용한다. |
+| 계획 `browser`, `collector` | 두 객체는 `path`, `sha256` 문자열을 포함한다. 경로는 검증한 절대 일반 파일 경로, 해시는 직접 읽은 바이트의 소문자 64자리 SHA-256이다. `browser`는 실제 브라우저에서 관측한 비어 있지 않은 `version` 문자열도 필수다. |
+| 계획 `playwright` | 객체의 `package`는 `Microsoft.Playwright`, `version`은 `1.56.0` 문자열만 허용한다. |
+| 계획 `inputs` | 1–4096개 배열이다. 각 원소는 `path`, `sha256` 문자열만 갖는다. 경로는 비어 있지 않고 중복되지 않아야 한다. 해시는 직접 읽은 파일 바이트의 소문자 64자리 SHA-256이다. |
+| 계획 `groups`, `metrics` | `groups`는 `pass-off`, `pass-on`, `manual-optimized` 순서의 문자열 배열이다. `metrics`는 `name`, `unit`, `direction`만 갖는 객체 배열이다. 세 항목의 이름은 `prepare-ms`, `first-draw-ms`, `frame-ms` 순서이며 단위는 `ms`, 방향은 `lower-is-better`다. |
+| 계획 `cache`, `warmup`, `attempts`, `rules` | `cache`는 `warm`이다. 수치는 요청의 검증한 범위와 같다. `rules`는 기존 [웜 규칙](../tools/gh51-warm-pilot.mjs)의 `gh51WarmPilotPlanRules()`와 키·값·타입·배열 순서가 정확히 같은 객체다. |
+| 계획 `environment` | 객체의 필수 필드는 `os`, `cpu`다. 각각 실제 관측한 비어 있지 않은 문자열이다. 관측하지 못한 항목은 만들어 넣지 않는다. |
+
+계획 생성기는 요청에 없는 실제 파일·환경 사실을 직접 수집한다. 알 수 없는 정보는 추측하지 않는다. 출력은 UTF-8 BOM 없는 JSON과 마지막 개행이다. 계획 ID는 그 정확한 바이트의 SHA-256이다. 누락·중복·형식 오류 또는 관측 실패는 종료 코드 1과 빈 stdout이다. 새 파일을 만들지 않는다.
+
+`rules`의 정확한 키·타입·값은 다음과 같다. 숫자는 모두 JSON 숫자다. `guards` 원소는 표시된 두 키만 가진다.
+
+```json
+{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.1,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}
+```
+
+## 관측과 등록 경계
+
+계획 생성기는 현재 체크아웃의 커밋과 깨끗한 상태를 직접 확인한다. 계획 생성기는 입력·수집기·외부 파일을 직접 열어 SHA-256을 계산한다. 계획 생성기는 허용된 파일과 실제 경로의 개인정보 검사를 적용한다. 호출자가 제공한 `observed` 값이나 해시를 검증 없이 신뢰하지 않는다.
+
+기존 JS 생성기는 Playwright로 브라우저를 실행해 버전을 읽는다. F# 경로에는 아직 Playwright for .NET 의존성이 없다. F# 생성기가 브라우저의 `--version` 출력만 사용하면 현재 Playwright 관측과 같다고 증명되지 않는다. 선택 가능한 방법은 (1) 정확한 버전의 Playwright for .NET을 고정해 실제 브라우저를 관측하거나, (2) 수집기가 기록한 관측 증거와 바이너리 해시를 별도 검증하는 것이다. 후자는 검증 가능한 관측 형식과 신뢰 경계를 새로 정의해야 한다.
+
+운영자는 2026-12-16에 제안 A와 Playwright for .NET 사용을 지시했다. [NuGet 버전 목록](https://api.nuget.org/v3-flatcontainer/microsoft.playwright/index.json)에는 1.56.1이 없고 1.56 계열에는 1.56.0만 있다. 목록의 다음 안정 버전은 1.57.0이다. Playwright JS [1.56.1](https://raw.githubusercontent.com/microsoft/playwright/v1.56.1/packages/playwright-core/browsers.json)의 Chromium revision은 1194이고 [1.57.0](https://raw.githubusercontent.com/microsoft/playwright/v1.57.0/packages/playwright-core/browsers.json)은 1200이다. 운영자는 Chromium revision이 일치하는 Microsoft.Playwright 1.56.0을 선택했다.
+
+[.NET 1.56.0 NuGet 패키지](https://api.nuget.org/v3-flatcontainer/microsoft.playwright/1.56.0/microsoft.playwright.1.56.0.nupkg)의 `.playwright/package/browsers.json`도 Chromium revision 1194와 버전 141.0.7390.37을 명시한다. HTTP 범위 요청으로 패키지의 해당 파일을 확인했다. .NET 패키지는 JS 패키지보다 한 패치 낮다. 실제 브라우저 바이너리와 동작의 동등성은 별도로 확인한다.
+
+[Microsoft.Playwright 1.56.0](https://www.nuget.org/packages/Microsoft.Playwright/1.56.0)의 라이선스는 MIT다. MIT의 저작권·라이선스 문구 유지 조건은 저장소의 Apache-2.0 또는 Caffeineware 배포와 양립할 수 있다. [기여 지침](../CONTRIBUTING.md)은 제3자 코드의 출처와 라이선스를 PR에 기록하도록 한다. 이 PR은 NuGet 패키지를 추가하지 않는다. 실제 패키지를 추가하는 PR은 패키지와 전이 의존성의 라이선스·고지 의무를 다시 확인한다.
+
+계획 파일의 SHA-256은 계획 ID다. 기존 절차대로 공개 PR에 계획 blob을 올린다. 권한 있는 계정이 고정 댓글을 남긴다. F# 검증기는 댓글·blob·시각·작성자 권한을 확인한다. 현재 `offline-plan`은 고정 입력의 해시와 시각만 확인하므로 GitHub 인증을 대신하지 않는다.
+
+### 등록 검증과 실행 승인
+
+등록 입력 `freeze`는 `planId`, `commit`, `planUrl`, `recordUrl`, `timestamp` 문자열만 가진다. `start`는 `planId`, `timestamp` 문자열만 가진다. 두 객체도 중복·미상 필드와 누락을 거부한다. `planId`는 소문자 64자리 SHA-256이다. `commit`은 소문자 40자리 Git 커밋이다. 두 `planId`는 입력 계획의 정확한 바이트 SHA-256과 같아야 한다.
+
+`planUrl`은 `https://github.com/gze1206/morph-ui/blob/<commit>/docs/benchmarks/gh-51/<이름>.json` 형식이다. 이름은 ASCII 영숫자·점·밑줄·하이픈만 허용한다. 사용자 정보·쿼리·프래그먼트는 거부한다. `recordUrl`은 `https://github.com/gze1206/morph-ui/pull/<양의 정수>#issuecomment-<양의 정수>` 형식이다. 두 시각은 유효한 UTC `YYYY-MM-DDTHH:mm:ssZ` 또는 밀리초 3자리를 포함한 형식이다. 등록 시각은 시작 시각보다 반드시 앞서야 한다.
+
+검증기는 GitHub REST에서 지정 커밋과 경로의 파일을 조회한다. 응답의 타입·경로·base64 인코딩을 확인한다. 디코딩한 blob의 SHA-256이 계획 바이트와 같아야 한다. 검증기는 지정 댓글을 조회한다. 댓글 ID, HTML URL과 PR issue URL이 `recordUrl`과 같아야 한다. 작성자의 association은 `OWNER`, `MEMBER`, `COLLABORATOR` 중 하나여야 한다. 댓글 전체에서 연속된 16진수 64자리 이상의 문자열은 정확히 하나여야 하며 그 값은 계획 ID와 같아야 한다. 댓글 전체의 GitHub blob 링크도 정확히 하나여야 하며 그 값은 계획 blob URL과 같아야 한다. 댓글 생성 시각은 `freeze.timestamp`와 같고 수정 시각은 생성 시각과 같아야 한다. 이 조건은 [기존 인증 구현](../tools/gh51-registration.mjs)과 [기존 메타데이터 검증](../tools/phase2-benchmark.mjs)을 기준으로 한다.
+
+조회 실패, 응답 JSON 오류, 권한 부족, 미등록, 다른 blob, 다른 PR·댓글, 중복 ID·링크, 같은 댓글에 다른 ID나 다른 blob 링크가 함께 있는 경우, 댓글 수정, 잘못된 날짜와 사후 등록은 모두 실패로 처리한다. 검증기는 실패 시 실행을 허용하지 않는다. 원본 응답·계획 SHA-256·검증 결과를 증거로 남기고 재검증한다. 새 스키마 검증과 GitHub 원본 인증이 구현되고 이 실패 사례가 통과하기 전까지 새 계획은 실행 승인할 수 없다. `offline-plan`의 메타데이터 검사는 실행 승인으로 취급하지 않는다.
+
+기존 계획의 F# 재현에는 별도의 [승인 매핑](../tools/measurement-host-approvals.json)이 적용된다. 매핑은 계획 SHA-256, 원래 JS 커밋과 플랫폼별 F# DLL SHA-256을 결합한다. 새 계열의 공개 등록은 이 계약을 대체하거나 우회하지 않는다. 새 계열에서 매핑을 사용하는 방식이 확정되기 전에도 기존 계획에는 기존 매핑 검사를 적용한다.
+
+### 후속 CI 범위와 비용
+
+현재 CI의 기존 Windows·Ubuntu Verify와 공개 Playground 작업은 유지한다. 후속 구현은 Microsoft.Playwright 1.56.0의 NuGet 복원을 계획 생성기 빌드가 필요한 작업에 한정한다. 실제 브라우저 설치와 실행은 그 통합 시험이 필요한 별도 작업에 한정한다. 고정 입력·등록 실패·파일 검사는 브라우저 없이 실행한다. 필수 상태 검사를 우회하는 경로 필터는 사용하지 않는다.
+
+NuGet 서버가 보고한 패키지 크기는 196,457,090바이트다. 다운로드 시간, 압축 해제, 캐시 적중률과 브라우저 설치·시험 시간은 아직 측정하지 않았다. 후속 PR은 Windows와 Ubuntu에서 첫 실행과 캐시 적중 실행의 복원·설치·시험 시간을 각각 기록한다. 브라우저 설치 용량과 GitHub Actions 청구 시간도 기록한다. 현재 추가 시간과 비용의 수치는 미측정이며 추정하지 않는다.
+
+## 기존 JS와의 비교 및 삭제 전제
+
+- 순수 계획 규칙은 고정 입력에서 실제 보관 JS와 F#의 공통 필드 바이트를 비교한다.
+- 파일·등록·공개 경로·실제 브라우저의 성공과 실패는 부작용과 종료 코드를 포함해 비교한다.
+- 구분된 새 스키마, .NET 런타임과 검증한 파일 해시는 의도된 차이로 기록한다.
+- 기존 JS 생성기와 실제 JS 차등 기준은 유지한다. 기존 계열 종료는 별도 승인한다.
+- [삭제 전제 표](gh-164-js-retirement-proposal.md#삭제-전제-표)는 새 CLI·인증·원본 재현과 실제 소비자 전환이 검증되기 전에는 미충족이다.
+
+## 미확정 항목
+
+운영자는 제안 A와 Microsoft.Playwright 1.56.0을 선택했다. 단계 2 실행기의 상세 연결과 등록 인증의 공개 인터페이스는 구현·검증이 필요하다. 기존 JS 계획은 변경하지 않는다.
