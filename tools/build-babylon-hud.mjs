@@ -8,3 +8,7 @@ await copyFile('examples/babylon-hud/index.html', resolve(out,'index.html'));
 
 await Promise.all(['LICENSE', 'LICENSE-CAFFEINEWARE', 'NOTICE'].map(name => copyFile(name, resolve(out, name))));
 await copyFile('public-playground/node_modules/@babylonjs/core/license.md', resolve(out, 'BABYLON-LICENSE.md'));
+
+await build({entryPoints:['examples/babylon-hud/direct.mjs'], outfile:resolve(out,'direct.mjs'), bundle:true, format:'esm', platform:'browser', target:'es2022', nodePaths:[resolve('public-playground/node_modules')]});
+await copyFile('examples/babylon-hud/direct.html', resolve(out,'direct.html'));
+await copyFile('public-playground/node_modules/@babylonjs/gui/license.md', resolve(out, 'BABYLON-GUI-LICENSE.md'));

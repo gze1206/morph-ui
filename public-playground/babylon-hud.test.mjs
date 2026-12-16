@@ -5,11 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { launchTestBrowser } from './browser-test-support.mjs';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
 
 test('GH-157 AC-7 Babylon overlay maps input and preserves game input after resize', async t => {
-  execFileSync(process.execPath, ['tools/build-babylon-hud.mjs']);
+  execFileSync(process.execPath, ['tools/build-babylon-hud.mjs'], {cwd:root});
   const server = createServer(async (req, res) => {
-    try { const path = req.url === '/' ? 'index.html' : req.url.slice(1); if (!['index.html','main.mjs'].includes(path)) { res.writeHead(404).end(); return; } res.setHeader('content-type', path.endsWith('.mjs') ? 'text/javascript' : 'text/html'); res.end(await readFile(`out/babylon-hud/${path}`)); } catch { res.writeHead(500).end(); }
+    try { const path = req.url === '/' ? 'index.html' : req.url.slice(1); if (!['index.html','main.mjs'].includes(path)) { res.writeHead(404).end(); return; } res.setHeader('content-type', path.endsWith('.mjs') ? 'text/javascript' : 'text/html'); res.end(await readFile(join(root, 'out/babylon-hud', path))); } catch { res.writeHead(500).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await launchTestBrowser(t, server, () => chromium.launch({executablePath:process.env.MORPH_CHROMIUM_PATH || undefined, args:['--use-gl=angle','--use-angle=swiftshader']}));

@@ -42,5 +42,8 @@ stage.addEventListener('pointerdown', event => {
 }, true);
 window.addEventListener('resize', resize);
 resize();
-engine.runRenderLoop(() => { scene.render(); const result = ui.render(); if (!result.ok) console.error(result.diagnostic); });
-window.example = { ui, engine, resize };
+function renderFrame() { scene.render(); const result = ui.render(); if (!result.ok) console.error(result.diagnostic); }
+engine.runRenderLoop(renderFrame);
+window.example = { ui, engine, resize, renderFrame };
+
+window.exampleReady = performance.now();
