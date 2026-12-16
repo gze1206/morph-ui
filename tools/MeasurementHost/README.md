@@ -85,3 +85,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `wrapper-applicability`는 파싱된 세 그룹의 focus, hostFocus, assets 검사 결과만 계산한다. 잘못된 그룹과 이 검사에서 발생하는 JS 예외는 `invalid-input`으로 거부한다. 다른 검사에서 먼저 발생하는 예외, verdict, 프로세스 상태와 formal-report 검증은 이 부분 명령에서 수행하지 않으며 후속 통합 시 상태×순서별 JS 분류기와 호스트 결과를 비교해야 한다. 표준 입력은 8 MiB, 깊이는 컨테이너 256개로 제한된다.
 
 `wrapper-identity`는 파싱된 세 그룹의 비표시 래퍼 identity·sibling order·geometry·clip 검사 결과만 계산한다. 잘못된 그룹과 이 검사에서 발생하는 JS 예외는 `invalid-input`으로 거부한다. 다른 검사에서 먼저 발생하는 예외, verdict, 프로세스 상태와 formal-report 검증은 이 부분 명령에서 수행하지 않으며 후속 통합에서 상태×순서별 JS 분류기와 호스트 결과를 비교해야 한다. 표준 입력은 8 MiB, 깊이는 컨테이너 256개로 제한된다.
+
+`tools/verify.mjs`의 Measurement host evidence 묶음은 테스트 파일 작업자를 최대 4개로 실행하고 묶음 전체를 360초로 제한한다. 이 4개는 작업자가 실행하는 모든 자식 프로세스의 총수 제한이 아니며, 개별 시험의 자식 프로세스 시간 제한은 별도로 적용된다.

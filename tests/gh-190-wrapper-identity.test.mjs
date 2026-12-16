@@ -53,3 +53,14 @@ test('GH-190 identity honors duplicate keys, input limits and large arrays',()=>
   for(const [depth,ok] of [[255,true],[256,false]]){let extra=null;for(let i=0;i<depth;i++)extra=[extra];const result=invoke(JSON.stringify({records,extra}));assert.equal(result.status,ok?0:1,result.stderr);if(!ok)assert.equal(result.stderr.trim(),'depth-limit');}
   const many=Array.from({length:5000},(_,i)=>({id:`item${i}`,visible:true}));for(const r of records.filter(x=>x.group!=='manual-optimized'))r.logical.wrappers={initial:many,hidden:many.map(x=>({...x,visible:false}))};compare(records,'large wrappers');
 });
+
+test('GH-190 identity large nested numeric and coercion keys match timed JS',()=>{
+  const records=fixture();for(const r of records)attach(r);
+  const initial=Array.from({length:10000},(_,i)=>({id:i,visible:true,data:{n:-0,big:1e21,small:1e-7,toString:1,valueOf:null,nested:[{a:'x'.repeat(30)},[i,i+1]]}})),hidden=initial.map(x=>({...x,visible:false}));
+  for(const r of records.filter(x=>x.group!=='manual-optimized'))r.logical.wrappers={initial,hidden};
+  const json=JSON.stringify({records}),input=json.replace('"n":0','"n":-0');assert.notEqual(input,json);assert.ok(Buffer.byteLength(input)>4*1024*1024&&Buffer.byteLength(input)<8*1024*1024);
+  const startJs=performance.now(),js=spawnSync(process.execPath,['--input-type=module','-e',`import {compareWrapperGroups as f} from './runtimes/threejs/gh51-wrapper-compare.js';let s='';for await(const c of process.stdin)s+=c;process.stdout.write(JSON.stringify(f(JSON.parse(s).records).checks.wrappers)+'\\n')`],{input,encoding:'utf8',timeout:10000}),jsMs=performance.now()-startJs;
+  assert.equal(js.status,0,js.stderr);assert.ok(jsMs<10000,`JS ${jsMs} ms`);
+  const startFs=performance.now(),actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','wrapper-identity'],{input,encoding:'utf8',timeout:10000}),fsMs=performance.now()-startFs;
+  assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,js.stdout);assert.ok(fsMs<10000,`F# ${fsMs} ms`);console.log(`wrapper identity bytes=${Buffer.byteLength(input)} js_ms=${Math.round(jsMs)} fsharp_ms=${Math.round(fsMs)}`);
+});
