@@ -42,7 +42,8 @@ test('new pilot schema accepts valid boundaries and rejects invalid fields',()=>
  }
  for(const key of ['inputs','metrics']) for(const field of Object.keys(plan[key][0])) {const p=structuredClone(plan);p[key][0][field]=null;reject(JSON.stringify(p));}
  for(const field of ['metric','statistic']) {const p=structuredClone(plan);p.rules.guards[0][field]=null;reject(JSON.stringify(p));}
- {const p=structuredClone(plan);p.environment.os='운영체제';const r=run(JSON.stringify(p));assert.equal(r.status,0,r.stderr);}
+ {const p=structuredClone(plan);p.environment.os='운영체제';reject(JSON.stringify(p));}
+ for(const field of ['os','cpu']) for(const value of ['prefix:/tmp/private','prefix%253A%252Ftmp','path\\secret']) {const p=structuredClone(plan);p.environment[field]=value;reject(JSON.stringify(p));}
  reject('{');
  reject(Buffer.from([0xff]));
  reject(Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from(JSON.stringify(plan))]));
