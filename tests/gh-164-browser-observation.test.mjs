@@ -91,7 +91,9 @@ test('whole-operation timeout terminates the worker and its child',()=>{
 test('worker exits before its child, which must still be terminated',()=>{
  const temp=mkdtempSync(join(tmpdir(),'gh164-orphan-'));
  try {
-  const result=spawnSync('dotnet',['fsi','--quiet','--exec','tests/gh-164-browser-orphan.fsx'],{encoding:'utf8',timeout:20000,env:{...process.env,GH164_NODE:process.execPath,GH164_PIDFILE:join(temp,'pid')}});
-  assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'ok\n');
+  for(const inheritPipes of ['0','1']) {
+   const result=spawnSync('dotnet',['fsi','--quiet','--exec','tests/gh-164-browser-orphan.fsx'],{encoding:'utf8',timeout:20000,env:{...process.env,GH164_NODE:process.execPath,GH164_PIDFILE:join(temp,'pid'),GH164_INHERIT:inheritPipes}});
+   assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'ok\n');
+  }
  } finally {rmSync(temp,{recursive:true,force:true});}
 });

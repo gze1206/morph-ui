@@ -10,7 +10,7 @@ info.UseShellExecute <- false
 info.RedirectStandardOutput <- true
 info.RedirectStandardError <- true
 info.ArgumentList.Add("-e")
-info.ArgumentList.Add("const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});require('fs').writeFileSync(process.env.GH164_PIDFILE,`${process.pid} ${c.pid}`);setInterval(()=>{},1000)")
+info.ArgumentList.Add("process.stdin.once('data',()=>{const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});require('fs').writeFileSync(process.env.GH164_PIDFILE,`${process.pid} ${c.pid}`);setInterval(()=>{},1000)})")
 let mutable rejected = false
 try runBounded info 2500 |> ignore with :? ArgumentException -> rejected <- true
 if not rejected then failwith "Timed out process was accepted"

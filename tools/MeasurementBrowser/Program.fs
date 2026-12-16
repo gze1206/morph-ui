@@ -4,9 +4,21 @@ open System
 open System.IO
 open System.Diagnostics
 open System.Reflection
+open System.Runtime.InteropServices
 open System.Security.Cryptography
 open System.Text.Json
 open Microsoft.Playwright
+
+[<DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)>]
+extern nativeint private CreateJobObject(nativeint attributes, string name)
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private AssignProcessToJobObject(nativeint job, nativeint processHandle)
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private TerminateJobObject(nativeint job, uint32 exitCode)
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private CloseHandle(nativeint handle)
+[<DllImport("libc", SetLastError = true)>]
+extern int private kill(int pid, int signal)
 
 let private trustedPath (path: string) =
     if not (Path.IsPathFullyQualified(path)) then invalidArg "browser" "Absolute path required"
@@ -45,7 +57,31 @@ let private observe (path: string) (privateDirectory: string) = task {
 }
 
 let runBounded (info: ProcessStartInfo) (timeoutMs: int) =
-    use child = Process.Start(info)
+    // The worker waits for stdin before starting descendants. Enrol it first.
+    let launch =
+        if OperatingSystem.IsLinux() then
+            let wrapper = ProcessStartInfo("/usr/bin/setsid")
+            wrapper.UseShellExecute <- false
+            wrapper.RedirectStandardOutput <- true
+            wrapper.RedirectStandardError <- true
+            wrapper.RedirectStandardInput <- true
+            wrapper.WorkingDirectory <- info.WorkingDirectory
+            wrapper.Environment.Clear()
+            for pair in info.Environment do wrapper.Environment[pair.Key] <- pair.Value
+            wrapper.ArgumentList.Add(info.FileName)
+            for arg in info.ArgumentList do wrapper.ArgumentList.Add(arg)
+            wrapper
+        elif OperatingSystem.IsWindows() then
+            info.RedirectStandardInput <- true
+            info
+        else invalidArg "platform" "Unsupported platform"
+    let job = if OperatingSystem.IsWindows() then CreateJobObject(0n, null) else 0n
+    if OperatingSystem.IsWindows() && job = 0n then invalidArg "job" "Cannot create cleanup job"
+    use child =
+        try Process.Start(launch)
+        with _ ->
+            if job <> 0n then CloseHandle(job) |> ignore
+            reraise()
     let collect (reader: StreamReader) = task {
         let buffer = Array.zeroCreate<char> 1024
         let text = System.Text.StringBuilder()
@@ -58,16 +94,38 @@ let runBounded (info: ProcessStartInfo) (timeoutMs: int) =
         return text.ToString()
     }
     let stdout, stderr = collect child.StandardOutput, collect child.StandardError
-    let all = System.Threading.Tasks.Task.WhenAll([| child.WaitForExitAsync(); stdout :> System.Threading.Tasks.Task; stderr :> System.Threading.Tasks.Task |])
+    let mutable cleaned = false
+    let cleanup () =
+        if not cleaned then
+            cleaned <- true
+            if job <> 0n then
+                let terminated = TerminateJobObject(job, 1u)
+                CloseHandle(job) |> ignore
+                if not terminated then invalidArg "job" "Cannot clean up worker job"
+            else
+                let result = kill(-child.Id, 9)
+                let error = Marshal.GetLastPInvokeError()
+                if result <> 0 && error <> 3 then invalidArg "process group" "Cannot clean up worker group"
     try
-        if not (all.Wait(timeoutMs)) then invalidArg "browser" "Observation timed out"
+        let clock = Stopwatch.StartNew()
+        if job <> 0n && not (AssignProcessToJobObject(job, child.Handle)) then invalidArg "job" "Cannot assign worker"
+        child.StandardInput.WriteLine("start")
+        child.StandardInput.Close()
+        if not (child.WaitForExitAsync().Wait(timeoutMs)) then invalidArg "browser" "Observation timed out"
+        // A surviving descendant can retain the output pipes even after the worker exits.
+        cleanup ()
+        let remaining = max 0 (timeoutMs - int (min (int64 timeoutMs) clock.ElapsedMilliseconds))
+        let streams = System.Threading.Tasks.Task.WhenAll([| stdout :> System.Threading.Tasks.Task; stderr :> System.Threading.Tasks.Task |])
+        if not (streams.Wait(remaining)) then invalidArg "browser" "Observation timed out"
         let output, _error = stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult()
         if child.ExitCode <> 0 || output.Length > 1024 then invalidArg "browser" "Observation failed"
         output
     finally
-        if not child.HasExited then
-            try child.Kill(true) with :? InvalidOperationException -> ()
-            child.WaitForExit(5000) |> ignore
+        try cleanup ()
+        finally
+            if not child.HasExited then
+                try child.Kill(true) with :? InvalidOperationException -> ()
+                child.WaitForExit(5000) |> ignore
 
 let private boundedObserve path =
     let privateDirectory = Directory.CreateTempSubdirectory("gh164-browser-").FullName
@@ -94,6 +152,7 @@ let main args =
             Console.Write(boundedObserve path)
             0
         | [| "observe-internal"; path; privateDirectory |] ->
+            if Console.ReadLine() <> "start" then invalidArg "worker" "Missing start signal"
             Console.Write(observe path privateDirectory |> fun work -> work.GetAwaiter().GetResult())
             0
         | _ -> invalidArg "args" "Invalid operation"
