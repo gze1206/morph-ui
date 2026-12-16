@@ -35,6 +35,22 @@ test('GH-174 checks duplicate keys against earlier files, not the same manifest 
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+test('GH-174 scans all manifest duplicates before opening missing files',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'gh174-priority-'));
+  try{
+    const planBytes=Buffer.from('{"groups":[]}'),runId='r',missing=join(root,'missing'),missing2=join(root,'missing2');
+    const entry={path:missing,sha256:'a'.repeat(64),processes:{path:missing2,sha256:'b'.repeat(64)}};
+    for(const [label,files,pattern,code] of [
+      ['duplicate missing',[entry,entry],/Duplicate block file/,'invalid-input'],
+      ['single missing',[entry],/ENOENT/,'invalid-raw-file'],
+      ['duplicate absent hash',[{path:missing},{path:missing2}],/Duplicate block file/,'invalid-input']
+    ]){
+      await assert.rejects(readGh51WarmPilotBlocks({planBytes,runId,files}),pattern,label);
+      const actual=host({planBase64:planBytes.toString('base64'),runId,files});assert.equal(actual.status,1,label);assert.equal(actual.stderr,code+'\n',label);assert.equal(actual.stdout,'',label);
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('GH-174 warm files match the actual JS reader across evidence and process states',async()=>{
   const root=mkdtempSync(join(tmpdir(),'gh174-files-'));
   try{

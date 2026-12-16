@@ -1750,9 +1750,6 @@ let private warmFiles (input: JsonElement) =
     let planText = Encoding.UTF8.GetString bytes
     if planText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "plan" "BOM"
     use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
-    let groups = field plan.RootElement "groups"
-    if groups.ValueKind <> JsonValueKind.Array then invalidArg "groups" "Expected array"
-    let groupNames = groups.EnumerateArray() |> Seq.map (fun value -> if value.ValueKind <> JsonValueKind.String then invalidArg "groups" "Expected strings" else jsText value) |> Seq.toArray
     let files = field input "files"
     if files.ValueKind <> JsonValueKind.Array || files.GetArrayLength() = 0 then invalidArg "files" "Expected files"
     let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
@@ -1770,20 +1767,42 @@ let private warmFiles (input: JsonElement) =
                 i <- i + 1
         result.ToString()
     let pathKey path =
-        let full = Path.GetFullPath(path)
+        let full = Path.GetFullPath(if path = "" then "." else path)
         if OperatingSystem.IsWindows() then full.ToLowerInvariant() else full
+    // The JS reader checks the entire manifest for duplicates before any I/O.
+    // JSON cannot preserve shared object identity, so object/array hashes are
+    // distinct; primitive hashes use the same Set equality as JS.
+    for file in files.EnumerateArray() do
+        let path = property "path" file
+        if path.ValueKind <> JsonValueKind.String then invalidArg "files" "Invalid path"
+        let evidencePath = property "path" (property "processes" file)
+        let hash = property "sha256" file
+        let keyForHash =
+            match hash.ValueKind with
+            | JsonValueKind.String -> Some ("s:" + jsText hash)
+            | JsonValueKind.Undefined -> Some "undefined"
+            | JsonValueKind.Null -> Some "null"
+            | JsonValueKind.True -> Some "true"
+            | JsonValueKind.False -> Some "false"
+            | JsonValueKind.Number ->
+                let n = hash.GetDouble()
+                Some ("number:" + string (BitConverter.DoubleToInt64Bits(if n = 0. then 0. else n)))
+            | _ -> None
+        let keys = [| yield "s:" + pathKey (jsText path)
+                      if evidencePath.ValueKind = JsonValueKind.String then yield "s:" + pathKey (jsText evidencePath)
+                      match keyForHash with Some key -> yield key | None -> () |]
+        if keys |> Array.exists seen.Contains then invalidArg "files" "Duplicate files"
+        for key in keys do seen.Add(key) |> ignore
     let rows = ResizeArray<int * float * string>()
     for file in files.EnumerateArray() do
         let path = text "path" file
+        let rawBytes = readBounded (osPath path) rawLimit
         let rawHash = text "sha256" file
+        if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
         let processes = field file "processes"
         let evidencePath = text "path" processes
         let evidenceHash = text "sha256" processes
-        let keys = [| pathKey path; pathKey evidencePath; rawHash |]
-        if keys |> Array.exists seen.Contains then invalidArg "files" "Duplicate files"
-        for key in keys do seen.Add(key) |> ignore
-        let rawBytes = readBounded (osPath path) rawLimit
-        if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
+        if not (validHash evidenceHash) then invalidArg "sha256" "Invalid hash"
         let evidenceBytes = readBounded (osPath evidencePath) rawLimit
         use expected = JsonDocument.Parse("{\"sha256\":" + quote evidenceHash + ",\"planId\":" + quote planId + ",\"runId\":" + quote runId + "}")
         use evidence = JsonDocument.Parse(blockEvidence expected.RootElement evidenceBytes, JsonDocumentOptions(MaxDepth = 8192))
@@ -1791,6 +1810,9 @@ let private warmFiles (input: JsonElement) =
         use problems = JsonDocument.Parse(blockProblems item, JsonDocumentOptions(MaxDepth = 8192))
         let reasons = ResizeArray<string>(problems.RootElement.EnumerateArray() |> Seq.map stringifyTree)
         if (property "pilot" item).ValueKind <> JsonValueKind.True then reasons.Add(quote "not a pilot block")
+        let groups = field plan.RootElement "groups"
+        if groups.ValueKind <> JsonValueKind.Array then invalidArg "groups" "Expected array"
+        let groupNames = groups.EnumerateArray() |> Seq.map (fun value -> if value.ValueKind <> JsonValueKind.String then invalidArg "groups" "Expected strings" else jsText value) |> Seq.toArray
         let outputs = Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal)
         for group in groupNames do outputs[group] <- "null"
         let records = property "processRecords" item
@@ -2255,9 +2277,19 @@ let run args =
         Console.Write(blockEvidence doc.RootElement bytes)
         0
     | [| "warm-pilot"; planPath; runId; manifestPath |] ->
-        Console.OutputEncoding <- UTF8Encoding(false)
-        Console.Write(warmPilotCli planPath runId manifestPath)
-        0
+        try
+            Console.OutputEncoding <- UTF8Encoding(false)
+            Console.Write(warmPilotCli planPath runId manifestPath)
+            0
+        with
+        | DepthLimit -> reraise()
+        | RawError _ -> reraise()
+        | :? JsonException -> reraise()
+        | :? ArgumentException -> reraise()
+        | :? InvalidOperationException -> reraise()
+        | :? Collections.Generic.KeyNotFoundException -> reraise()
+        | :? FormatException -> reraise()
+        | _ -> invalidArg "input" "Unsupported input"
     | [| "public-check" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

@@ -36,8 +36,16 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       'dirty source':[/^Source worktree is not clean/, 'invalid-input\n'],
       'duplicate before missing':[/^Duplicate block file/, 'invalid-input\n'],
       'missing file':[/^ENOENT:/, 'invalid-raw-file\n'],
+      'missing file without evidence metadata':[/^ENOENT:/, 'invalid-raw-file\n'],
+      'duplicate without evidence metadata':[/^Duplicate block file/, 'invalid-input\n'],
+      'groups after missing raw':[/^ENOENT:/, 'invalid-raw-file\n'],
+      'invalid evidence metadata before missing evidence':[/^Missing process evidence/, 'invalid-input\n'],
       'rules before duplicate':[/^Plan rules are not the registered rules/, 'invalid-input\n'],
       'hash before missing evidence':[/^Block file hash mismatch/, 'invalid-input\n'],
+      'bad plan JSON':[/^(Expected|Unexpected)/, 'invalid-json\n'],
+      'bad manifest JSON':[/^(Expected|Unexpected)/, 'invalid-json\n'],
+      'bad evidence JSON':[/^Invalid process evidence JSON/, 'invalid-json\n'],
+      'missing plan':[/^ENOENT:/, 'invalid-raw-file\n'],
       'source before duplicate':[/^Source worktree is not clean/, 'invalid-input\n']
     };
     const compare=(label,accepted,runId='run',relativePaths=false,env=process.env)=>{
@@ -65,8 +73,16 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     const missing={path:join(data,'missing'),sha256:'a'.repeat(64),processes:{path:join(data,'missing2'),sha256:'b'.repeat(64)}};
     prepare(base);writeFileSync(manifest,JSON.stringify([missing,missing]));compare('duplicate before missing',false);
     writeFileSync(manifest,JSON.stringify([missing]));compare('missing file',false);
+    const noEvidence={path:missing.path,sha256:missing.sha256};writeFileSync(manifest,JSON.stringify([noEvidence]));compare('missing file without evidence metadata',false);
+    writeFileSync(manifest,JSON.stringify([noEvidence,noEvidence]));compare('duplicate without evidence metadata',false);
+    writeFileSync(planPath,JSON.stringify({...base,groups:null}));writeFileSync(manifest,JSON.stringify([missing]));compare('groups after missing raw',false);
+    const badEvidence=prepare(base);badEvidence[0].processes={path:join(data,'missing2'),sha256:'bad'};writeFileSync(manifest,JSON.stringify(badEvidence));compare('invalid evidence metadata before missing evidence',false);
     prepare({...base,rules:{...rules,validTarget:31}});writeFileSync(manifest,JSON.stringify([missing,missing]));compare('rules before duplicate',false);
     const hashFirst=prepare(base);hashFirst[0].sha256='f'.repeat(64);hashFirst[0].processes.path=join(data,'missing2');writeFileSync(manifest,JSON.stringify(hashFirst));compare('hash before missing evidence',false);
+    prepare(base);writeFileSync(planPath,'{');compare('bad plan JSON',false);
+    prepare(base);writeFileSync(manifest,'{');compare('bad manifest JSON',false);
+    const badJson=prepare(base);writeFileSync(evidencePath,'{');badJson[0].processes.sha256=sha(Buffer.from('{'));writeFileSync(manifest,JSON.stringify(badJson));compare('bad evidence JSON',false);
+    prepare(base);rmSync(planPath);compare('missing plan',false);
     prepare({...base,rules:{...rules,validTarget:31}});compare('rules',false);
     prepare({...base,groups:['off','on','/home/private/secret']});compare('private path',false);
     const privateHome='Z:/fake-home',privacyEnv={...process.env,HOME:privateHome,USERPROFILE:privateHome};
