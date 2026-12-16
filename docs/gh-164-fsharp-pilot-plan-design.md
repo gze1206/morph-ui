@@ -14,8 +14,8 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 | 객체·필드 | 필수 타입과 허용값 |
 | --- | --- |
-| 요청 `browserPath`, `collectorPath` | 비어 있지 않은 절대 경로 문자열. 일반 파일이어야 한다. 링크와 개인정보 경로는 거부한다. |
-| 요청 `seriesId`, `warmup`, `attempts` | `seriesId`는 `^fsharp-[A-Za-z0-9._-]{1,128}$` 형식이다. `warmup`은 60–1000 정수, `attempts`는 1–4096 정수다. |
+| 요청 `browserPath`, `collectorPath` | 비어 있지 않은 로컬 절대 경로 문자열. 일반 파일이어야 하고 링크는 거부한다. 로컬 경로는 개인정보를 포함할 수 있으므로 공개 계획이나 증거에 기록하지 않는다. |
+| 요청 `seriesId`, `warmup`, `attempts` | `seriesId`는 `^fsharp-[A-Za-z0-9._-]{1,128}$` 형식이다. `warmup`은 60–1000, `attempts`는 1–4096이며 요청에서는 지수·소수점 없는 JSON 정수 토큰만 허용한다. |
 | 계획 `schema`, `seriesId` | `schema`는 정확히 `gh164-fsharp-pilot-v1` 문자열이다. `seriesId`는 검증한 요청 값이다. |
 | 계획 `generator` | 객체의 필수 필드는 `sha256`, `runtime`이다. `sha256`은 실행한 F# DLL의 소문자 64자리 SHA-256이다. `runtime`은 실제 .NET 버전 문자열이며 빈 문자열은 거부한다. |
 | 계획 `source` | 객체의 필수 필드는 `commit`, `clean`이다. `commit`은 확인한 HEAD의 소문자 40자리 Git 커밋이다. `clean`은 `true`만 허용한다. |
@@ -24,7 +24,7 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 | 계획 `inputs` | 1–4096개 배열이다. 각 원소는 `path`, `sha256` 문자열만 갖는다. 경로는 비어 있지 않고 중복되지 않아야 한다. 해시는 직접 읽은 파일 바이트의 소문자 64자리 SHA-256이다. |
 | 계획 `groups`, `metrics` | `groups`는 `pass-off`, `pass-on`, `manual-optimized` 순서의 문자열 배열이다. `metrics`는 `name`, `unit`, `direction`만 갖는 객체 배열이다. 세 항목의 이름은 `prepare-ms`, `first-draw-ms`, `frame-ms` 순서이며 단위는 `ms`, 방향은 `lower-is-better`다. |
 | 계획 `cache`, `warmup`, `attempts`, `rules` | `cache`는 `warm`이다. 수치는 요청의 검증한 범위와 같다. `rules`는 기존 [웜 규칙](../tools/gh51-warm-pilot.mjs)의 `gh51WarmPilotPlanRules()`와 키·값·타입·배열 순서가 정확히 같은 객체다. |
-| 계획 `environment` | 객체의 필수 필드는 `os`, `cpu`다. 각각 실제 관측한 비어 있지 않은 문자열이다. 관측하지 못한 항목은 만들어 넣지 않는다. |
+| 계획 `environment` | 객체의 필수 필드는 `os`, `cpu`다. 실제로 관측한 운영체제 계열(`Windows`, `Linux`)과 프로세스 CPU 아키텍처를 기록한다. CPU 모델명은 관측하지 않는다. 두 값은 영문자·숫자·공백 및 `._(),+@:-`만 허용한다. |
 
 계획 생성기는 요청에 없는 실제 파일·환경 사실을 직접 수집한다. 알 수 없는 정보는 추측하지 않는다. 출력은 UTF-8 BOM 없는 JSON과 마지막 개행이다. 계획 ID는 그 정확한 바이트의 SHA-256이다. 누락·중복·형식 오류 또는 관측 실패는 종료 코드 1과 빈 stdout이다. 새 파일을 만들지 않는다.
 
@@ -60,7 +60,7 @@ F# 공개 명령은 `pilot-plan-create <요청.json> <새 계획.json>`을 받�
 
 기존 계획의 F# 재현에는 별도의 [승인 매핑](../tools/measurement-host-approvals.json)이 적용된다. 매핑은 계획 SHA-256, 원래 JS 커밋과 플랫폼별 F# DLL SHA-256을 결합한다. 새 계열은 같은 파일의 별도 `fsharpSeries` 배열에 계획 SHA-256(`planId`), F# 소스 커밋(`sourceCommit`), 플랫폼별 `measurementHost`와 `measurementBrowser` DLL SHA-256을 기록한다. 새 계열의 공개 등록은 기존 계약을 대체하거나 우회하지 않는다. 현재 실제 새 계열 승인 항목은 없다. 플랫폼별 CI 산출물의 해시를 검토한 운영자의 커밋 또는 PR 승인 후 등록한다.
 
-`pilot-series-check`는 저장소 HEAD에 커밋된 매핑, 두 DLL 해시와 깨끗한 F# 소스 출처를 확인하고 공개 등록과 실제 브라우저 관측을 검사한다. 로컬 브라우저와 수집기 경로는 별도 CLI 인자로 전달하며 계획 또는 결과 증거에 포함하지 않는다. 관측한 바이너리 해시·버전과 실행 플랫폼을 계획 식별자와 비교한다. 등록되지 않은 계획은 `unapproved-implementation`으로 거부한다. 이 검사는 계획 생성, 입력 파일 전부의 재검증, 실행기 격리 또는 실행 승인을 대신하지 않는다. 생성기 어셈블리의 실제 출처를 검증하는 공개 계획 생성기는 아직 구현되지 않았다.
+`pilot-series-check`는 저장소 HEAD에 커밋된 매핑, 두 DLL 해시와 깨끗한 F# 소스 출처를 확인하고 공개 등록과 실제 브라우저 관측을 검사한다. 로컬 브라우저와 수집기 경로는 별도 CLI 인자로 전달하며 계획 또는 결과 증거에 포함하지 않는다. 관측한 바이너리 해시·버전과 실행 플랫폼을 계획 식별자와 비교한다. 등록되지 않은 계획은 `unapproved-implementation`으로 거부한다. 이 검사는 입력 파일 전부의 재검증, 실행기 격리 또는 실행 승인을 대신하지 않는다. 공개 생성기는 깨끗한 체크아웃과 생성기 DLL 해시를 기록하지만 그 DLL이 해당 커밋에서 빌드되었음을 증명하지 않는다.
 
 새 항목은 `{"planId":"<계획 SHA-256>","sourceCommit":"<F# 소스 커밋>","platforms":{"win32-x64":{"measurementHost":"<DLL SHA-256>","measurementBrowser":"<DLL SHA-256>"}}}` 형태다. `linux-x64`도 같은 두 해시 필드를 사용한다. 플랫폼이나 해시가 없거나 계획 ID가 중복되면 거부한다. 예시는 형식 설명이며 승인 항목이 아니다.
 
