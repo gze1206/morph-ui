@@ -32,3 +32,19 @@ test('HTTP lookup fails closed on status, pagination, size, timeout and truncati
    const r=call({...fixture,http:{status:200,link:'',mode:'ok',...http}});assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
  }
 });
+
+test('new series requires a separate per-platform approval and matching observation',()=>{
+ const host='c'.repeat(64),browserDll='d'.repeat(64),platform='win32-x64';
+ const approval={version:1,entries:[],fsharpSeries:[{planId:id,sourceCommit:commit,platforms:{[platform]:{measurementHost:host,measurementBrowser:browserDll}}}]};
+ const fixture={...input,approval,platform,hostSha256:host,browserSha256:browserDll,observation:{version:'1',sha256:h,playwright:'1.56.0'}};
+ const call=x=>spawnSync('dotnet',[dll,'pilot-series-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000});
+ const ok=call(fixture);assert.equal(ok.status,0,ok.stderr);assert.equal(ok.stdout,'true\n');
+ const missing=structuredClone(fixture);missing.approval.fsharpSeries=[];
+ const refused=call(missing);assert.equal(refused.status,1);assert.equal(refused.stdout,'');assert.equal(refused.stderr,'unapproved-implementation\n');
+ for(const mutate of [x=>x.approval.fsharpSeries[0].sourceCommit='e'.repeat(40),x=>x.hostSha256='e'.repeat(64),x=>x.browserSha256='e'.repeat(64),x=>x.approval.fsharpSeries.push(structuredClone(x.approval.fsharpSeries[0]))]) {
+  const x=structuredClone(fixture);mutate(x);const r=call(x);assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'unapproved-implementation\n');
+ }
+ for(const mutate of [x=>x.observation.version='wrong',x=>x.observation.sha256='e'.repeat(64),x=>x.observation.playwright='1.56.1',x=>x.responses[commentPath].body='unregistered']) {
+  const x=structuredClone(fixture);mutate(x);const r=call(x);assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');
+ }
+});
