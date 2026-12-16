@@ -52,3 +52,25 @@ test('GH-157 AC-1 readiness checks text after loading and reports failed loads',
   await host.prepare('Korean', '실패', {fontSize:14,scale:1});
   assert.match(host.status('Korean', '실패', {fontSize:14,scale:1}).cause, /font unavailable/);
 });
+
+test('GH-157 AC-1 more than 128 distinct text nodes eventually render', async () => {
+  const {createCanvasBackend} = await import('./backend.mjs');
+  const {createBrowserTextHost} = await import('./browser-text-host.mjs');
+  const drawn = [];
+  const context = {save(){},restore(){},clearRect(){},beginPath(){},rect(){},clip(){},fillRect(){},measureText(t){return {width:t.length};},fillText(t){drawn.push(t);}};
+  const fonts = {load(){return Promise.resolve([]);},check(){return true;}};
+  const nodes = Array.from({length: 160}, (_, i) => ({id:`label-${i}`,kind:'label',text:`text-${i}`,layout:{x:0,y:0,width:100,height:20},children:[]}));
+  const doc = {version:1,name:'many',viewport:{width:100,height:20},root:{id:'root',kind:'panel',layout:{x:0,y:0,width:100,height:20},children:nodes}};
+  const created = createCanvasBackend(doc,{context,text:{host:createBrowserTextHost(context,fonts),fontId:'sans-serif'}});
+  assert.equal(created.ok, true);
+  let result;
+  for (let frame=0; frame<170; frame++) {
+    result = created.instance.render();
+    if (result.ok) break;
+    assert.equal(result.diagnostic.code, 'font-pending');
+    await Promise.resolve();
+  }
+  assert.equal(result.ok, true, 'all font requests must make progress');
+  assert.equal(drawn.length, 160);
+  created.instance.dispose();
+});
