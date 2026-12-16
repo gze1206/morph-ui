@@ -35,7 +35,7 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
       for(let block=0;block<row.attempts;block++) {
         const path=join(runDir,`${series.cache}-${block}.jsonl`),bytes=await readFile(path);
         const record=JSON.parse(await readFile(`${path}.processes.json`,'utf8'));
-        validity.push(record.blockValid);evidence.push({processRecords:record.processRecords});
+        validity.push(record.blockValid);evidence.push(record);
         samples.push(...(await readGh51RawSamples(path,{...header,sha256:hash(bytes)})).samples);
       }
       seriesData.push({series,validity,samples,evidence});
@@ -46,6 +46,16 @@ test('GH-164 AC-1 formal archived consumer accepts F# raw files',async()=>{
     const actual=runFormal(input);
     assert.equal(actual.status,0,actual.stderr);
     assert.equal(actual.stdout,JSON.stringify(report)+'\n');
+    // GH-190: a valid report must not trust edited readiness or collectors.
+    const redPath=join(runDir,'cold-0.jsonl.processes.json'),redOriginal=await readFile(redPath);
+    for(const field of ['readiness','collectors']) {
+      const changed=JSON.parse(redOriginal),candidate=structuredClone(input);
+      if(field==='readiness')changed.readiness.status='tampered';else changed.collectors[0].measurementReady=!changed.collectors[0].measurementReady;
+      candidate.seriesData[0].evidence[0]=changed;await writeFile(redPath,JSON.stringify(changed)+'\n');
+      await assert.rejects(summarizeGh51FormalRun({planBytes,freeze,runDir,runRef}));
+      const rejected=runFormal(candidate);assert.equal(rejected.status,1,`${field}: ${rejected.stderr}`);assert.equal(rejected.stderr.trim(),'invalid-input');
+      await writeFile(redPath,redOriginal);
+    }
     // The JS formal consumer is the current prevalidation gate: F# assembly alone
     // does not reclassify process records or authenticate per-attempt validity.
     const prevalidated=async()=>{
