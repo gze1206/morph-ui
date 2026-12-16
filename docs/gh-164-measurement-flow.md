@@ -87,6 +87,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tools/summarize-gh51-run.mjs` | Node CLI | 요약 JSON 표준 출력 | `docs/benchmarks/gh-51/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/summarize-gh51-warm-pilot.mjs` | Node CLI | 웜 예비 요약 JSON 표준 출력 | `tools/gh51-warm-pilot.mjs` (summarizer 파일 해시 고정 및 검증); `tests/gh-51-warm-pilot.test.mjs`, `tests/gh-174-warm-cli.test.mjs` (비교 실행); `tools/MeasurementHost/Program.fs` (저장소 위치 확인) | 유지: JS 비교 기준과 과거 계획 출처 검증 의존성 |
 
+[승인 시험](../tests/gh-174-warm-approval.test.mjs)은 이전에 `gh51-warm-pilot.mjs`를 포함한 JS 다섯 파일을 Git 시험용으로 읽었다. 현재는 같은 경로의 고정 fixture를 생성하며, [독립성 시험](../tests/gh-164-fixture-independence.test.mjs)이 실제 JS 파일 없이 승인 시험을 실행한다. [원본 출처 차등 시험](../tests/gh-174-warm-source.test.mjs)과 [공개 CLI 차등 시험](../tests/gh-174-warm-cli.test.mjs)은 계속 실제 JS 파일을 읽는다.
+
 ## 동적 호출과 입력 경계
 
 - `runtimes/threejs/benchmark-browser.mjs`는 페이지에서 `benchmark-browser.js`를 동적 import한다. `playwrightPath`는 CLI 입력이며 외부 `playwright-core`를 가리킨다.
