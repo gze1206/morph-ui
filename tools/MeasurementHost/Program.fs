@@ -1670,6 +1670,75 @@ let private blockEvidence (input: JsonElement) (bytes: byte array) =
     stringifyTree root + "\n"
 
 // GH-174: read the actual warm block and process evidence files.
+// GH-174: fail closed for Unicode case folding outside the verified ASCII domain.
+let private publicCheck (input: JsonElement) =
+    let textValue = field input "text"
+    let privacy = field input "privacy"
+    if textValue.ValueKind <> JsonValueKind.String || privacy.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected text and privacy"
+    let optionalText name =
+        let value = property name privacy
+        if value.ValueKind = JsonValueKind.Null || value.ValueKind = JsonValueKind.Undefined || (name = "home" && not (truthy value)) then ""
+        elif value.ValueKind = JsonValueKind.String then jsText value
+        else invalidArg name "Expected string"
+    let requireAscii (value: string) =
+        if value |> Seq.exists (fun c -> int c > 127) then invalidArg "privacy" "Unsupported Unicode"
+    // U+0130 expands to two code units in JS lowercasing and can introduce
+    // ASCII matches that invariant .NET lowercasing would miss.
+    let requireSupported (value: string) =
+        if value.Contains('\u0130') then invalidArg "text" "Unsupported Unicode case folding"
+    let home, user = optionalText "home", optionalText "user"
+    requireAscii home
+    requireAscii user
+    let homeFolded = home.Replace('/', '\\').ToLowerInvariant()
+    let userFolded = user.ToLowerInvariant()
+    let options = System.Text.RegularExpressions.RegexOptions.Multiline
+    let regex pattern = System.Text.RegularExpressions.Regex(pattern, options)
+    let whitespace = "\\u0009-\\u000d\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
+    let directory = regex ("(?:^|[^a-z0-9_])((?:[a-z]:)?\\\\(?:users|home)\\\\[^\\\\" + whitespace + "\"'`]+)")
+    let segment = if userFolded.Length > 1 then Some (regex ("(?:^|(?<=[\\r\\n\\u2028\\u2029])|\\\\)" + System.Text.RegularExpressions.Regex.Escape(userFolded) + "(?:\\\\|(?=[\\r\\n\\u2028\\u2029]|$))")) else None
+    let name = if userFolded.Length >= 4 then Some (regex ("(^|[^a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(userFolded) + "([^a-z0-9]|$)")) else None
+    let unicode = regex @"\\+u([0-9a-fA-F]{4})"
+    let percent = regex @"(?:%[0-9a-fA-F]{2})+"
+    let decodeUnicode value = unicode.Replace(value, System.Text.RegularExpressions.MatchEvaluator(fun m -> string (char (Int32.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)))) )
+    let decodePercent value =
+        percent.Replace(value, System.Text.RegularExpressions.MatchEvaluator(fun m ->
+            try
+                let bytes = [| for i in 0 .. 3 .. m.Value.Length - 3 -> Convert.ToByte(m.Value.Substring(i + 1, 2), 16) |]
+                UTF8Encoding(false, true).GetString(bytes)
+            with :? DecoderFallbackException -> m.Value))
+    let mutable found = false
+    let scan value =
+        let variants = [| value; decodeUnicode value; decodePercent value; decodePercent (decodeUnicode value); decodeUnicode (decodePercent value) |] |> Array.distinct
+        for variant in variants do
+            requireSupported variant
+            let folded = variant.Replace("\\\\", "\\").Replace('/', '\\').ToLowerInvariant()
+            if (homeFolded.Length > 0 && folded.Contains(homeFolded, StringComparison.Ordinal)) ||
+               (segment |> Option.exists (fun r -> r.IsMatch folded)) ||
+               (name |> Option.exists (fun r -> r.IsMatch folded)) || directory.IsMatch folded then found <- true
+    let text = jsText textValue
+    requireSupported text
+    scan text
+    let jsonChars = "(?:[^\"\\\\]|\\\\[^\\r\\n\\u2028\\u2029])*"
+    let literal = regex ("(?:\"(" + jsonChars + ")\"[" + whitespace + "]*:[" + whitespace + "]*)?\"(" + jsonChars + ")\"")
+    let loose = regex @"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])"
+    let clean = regex ("\\\\[rn]|[" + whitespace + "]")
+    let isBase64 = regex @"\A[A-Za-z0-9+/]+={0,2}\z"
+    let values = ResizeArray<string>()
+    for m in literal.Matches text |> Seq.cast<System.Text.RegularExpressions.Match> do
+        let value = clean.Replace(m.Groups[2].Value, "")
+        if value.Length >= 16 && value.Length % 4 = 0 && isBase64.IsMatch value then values.Add value
+    for m in loose.Matches text |> Seq.cast<System.Text.RegularExpressions.Match> do
+        if m.Value.Length % 4 = 0 then values.Add m.Value
+    let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    for value in values do
+        if seen.Add value then
+            let bytes = Convert.FromBase64String value
+            scan (Encoding.UTF8.GetString bytes)
+            if bytes.Length % 2 = 0 then
+                let chars = Array.init (bytes.Length / 2) (fun i -> char (int bytes[2*i] ||| (int bytes[2*i+1] <<< 8)))
+                scan (String chars)
+    "{\"safe\":" + (if found then "false" else "true") + "}\n"
+
 let private warmFiles (input: JsonElement) =
     let text name item =
         let value = field item name
@@ -2147,6 +2216,11 @@ let run args =
         let bytes = readBounded path rawLimit
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(blockEvidence doc.RootElement bytes)
+        0
+    | [| "public-check" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.Write(publicCheck doc.RootElement)
         0
     | [| "warm-files" |] ->
         use doc = readJsonInput()

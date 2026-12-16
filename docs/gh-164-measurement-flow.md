@@ -73,7 +73,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tools/gh51-pilot-plan.mjs` | Node 호스트 라이브러리 | 예비 계획 JSON 바이트 | `tools/make-gh51-pilot-plan.mjs`; `tools/gh51-pilot.mjs`; `tests/gh-51-pilot-plan.test.mjs`; `tests/gh-51-warm-pilot.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-pilot-process.mjs` | Node 호스트 라이브러리 | 프로세스 출력과 종료 증거 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-pilot-block.test.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
 | `tools/gh51-pilot.mjs` | Node 호스트 라이브러리 | 블록 JSONL 및 프로세스 증거 | `tools/gh51-summary.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-190-collector-fixed.test.mjs`; `tests/gh-51-pilot-fixed.test.mjs`; `tests/gh-51-pilot-plan.test.mjs`; `tests/gh-51-warm-pilot.test.mjs`; `tools/gh51-pilot-plan.mjs`; `tools/run-gh51-pilot.mjs` | 유지: AC-16 기존 계획·실행 경로 의존 |
-| `tools/gh51-public.mjs` | Node 호스트 라이브러리 | 공개 경로 검사 결과 | `tools/check-gh51-public.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs`; `tools/gh51-pilot.mjs`; `tools/gh51-warm-pilot.mjs`; `tools/run-gh51-formal.mjs`; `tools/run-gh51-pilot.mjs`; `tools/summarize-gh51-formal.mjs`; `tools/summarize-gh51-run.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/gh51-public.mjs` | Node 호스트 라이브러리 | 공개 경로 검사 결과 | `tools/check-gh51-public.mjs`; `tests/gh-174-public-check.test.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs`; `tools/gh51-pilot.mjs`; `tools/gh51-warm-pilot.mjs`; `tools/run-gh51-formal.mjs`; `tools/run-gh51-pilot.mjs`; `tools/summarize-gh51-formal.mjs`; `tools/summarize-gh51-run.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh51-registration.mjs` | Node 호스트 라이브러리 | 등록 인증 증거 | `tools/gh51-pilot.mjs`; `tools/gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/gh-51-pilot-block.test.mjs`; `tests/gh-51-registration-auth.test.mjs`; `tools/gh51-formal-summary.mjs`; `tools/run-gh51-formal.mjs`; `tools/run-gh51-pilot.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh51-summary.mjs` | Node 호스트 라이브러리 | 실행 요약 객체 | `tools/summarize-gh51-run.mjs`; `tools/gh51-warm-pilot.mjs`; `tests/gh-51-run-summary.test.mjs`; `tests/measurement-host-lookup-working-set.test.mjs`; `tests/gh-190-process-state.test.mjs`; `tests/measurement-host-evidence.test.mjs`; `tests/gh-194-provenance-keys.test.mjs`; `tests/measurement-host-pilot-report.test.mjs`; `tests/measurement-host-consumers.test.mjs`; `tests/measurement-host-block-evidence.test.mjs`; `tests/measurement-host-evidence-file.test.mjs`; `tests/measurement-host-evidence-pair.test.mjs`; `tests/measurement-host-warm-consumer.test.mjs` | 유지: 기존 웜 계획의 summarizer 해시 고정·AC-16 실행 의존 및 JS 비교 기준 |
 | `tools/gh51-warm-pilot.mjs` | Node 호스트 라이브러리 | 웜 예비 요약과 판정 후보 | `tools/summarize-gh51-warm-pilot.mjs`; `tests/gh-51-warm-pilot.test.mjs`; `tests/gh-174-warm-source.test.mjs`; `tests/gh-174-warm-files.test.mjs`; `tests/measurement-host-lookup-working-set.test.mjs`; `tests/measurement-host-js-keys.test.mjs`; `tests/gh-194-surrogate-matrix.test.mjs`; `tests/measurement-host-warm.test.mjs`; `tests/measurement-host-warm-format.test.mjs`; `tests/measurement-host-warm-rules.test.mjs`; `tests/measurement-host-warm-assembly.test.mjs`; `tests/measurement-host-warm-consumer.test.mjs`; `tests/measurement-host-warm-statistics.test.mjs`; `tests/measurement-host-warm-settle.test.mjs`; `tests/measurement-host-warm-report.test.mjs`; `tools/gh51-formal.mjs`; `tools/gh51-pilot-plan.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
@@ -103,3 +103,13 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 정식 보고서의 보관 소비 시험은 실제 JS `summarizeGh51FormalRun`과 F# `formal-report`를 비교한다. F#은 전체 시도 증거에서 프로세스 상태, 유효성·사유·중단, 표본, collector와 readiness 및 준비되지 않은 유효 시도의 문제를 독립 재계산한다. 지원하지 않는 collector 인코딩·깊이·형식, 비문자열 미확인 항목과 래퍼 비교 예외는 명시적으로 거부한다. 계획, 파일 해시·출처·등록·공개 경로와 그 밖의 context는 여전히 사전 검증 대상이며 파일 교체 경합 방지와 공개 CLI는 #174에 남는다.
 
 웜 그룹·지표, fixture-hash와 warm-rules를 포함한 JSON 속성 조회는 UTF-16 키를 비교하고 중복 키의 마지막 값을 사용한다. 관련 변경은 [이슈 #194](https://github.com/gze1206/morph-ui/issues/194)에 연결한다.
+
+## JS 삭제 전제조건 (진행 중)
+
+| 전제조건 | 현재 상태 |
+| --- | --- |
+| 실제 소비자 전환 | 웜 예비 요약 공개 CLI와 기존 실행기는 JS를 사용한다. F# 부분 명령을 공개 CLI에 연결하고 소비자를 확인해야 한다. |
+| 동등성 근거 | 정식 보고서와 웜 파일·공개 경로의 부분 명령은 실제 JS와 비교한다. 파일 출처부터 공개 출력까지의 종단 간 실행과 실제 runner의 남은 경로는 아직 확인해야 한다. |
+| 알려진 제한 | F# 표준 입력은 8 MiB, 파일은 16 MiB, JSON 깊이는 256으로 제한된다. 웜 파일 입력의 일부 형식과 공개 경로 검사의 비ASCII 개인정보·U+0130은 명시적으로 거부한다. 링크·특수 파일도 거부한다. |
+
+이 표의 남은 항목은 [#174](https://github.com/gze1206/morph-ui/issues/174)와 [#194](https://github.com/gze1206/morph-ui/issues/194)에서 검증한 뒤 갱신한다. 제한된 입력의 거부를 포함해 실제 소비자에게 필요한 계약이 확인되기 전에는 JS 삭제를 진행하지 않는다.
