@@ -1750,9 +1750,6 @@ let private warmFiles (input: JsonElement) =
     let planText = Encoding.UTF8.GetString bytes
     if planText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "plan" "BOM"
     use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
-    let groups = field plan.RootElement "groups"
-    if groups.ValueKind <> JsonValueKind.Array then invalidArg "groups" "Expected array"
-    let groupNames = groups.EnumerateArray() |> Seq.map (fun value -> if value.ValueKind <> JsonValueKind.String then invalidArg "groups" "Expected strings" else jsText value) |> Seq.toArray
     let files = field input "files"
     if files.ValueKind <> JsonValueKind.Array || files.GetArrayLength() = 0 then invalidArg "files" "Expected files"
     let seen = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
@@ -1770,27 +1767,68 @@ let private warmFiles (input: JsonElement) =
                 i <- i + 1
         result.ToString()
     let pathKey path =
-        let full = Path.GetFullPath(path)
-        if OperatingSystem.IsWindows() then full.ToLowerInvariant() else full
+        let full = Path.GetFullPath(if path = "" then "." else path)
+        if OperatingSystem.IsWindows() then
+            // JS full Unicode lowercasing differs from invariant .NET casing.
+            // Reject potentially cased characters and combining marks rather
+            // than silently change duplicate detection; preserve lone surrogates.
+            for i in 0 .. full.Length - 1 do
+                let c = full[i]
+                if int c > 127 then
+                    let category = Char.GetUnicodeCategory c
+                    let paired = Char.IsHighSurrogate c && i + 1 < full.Length && Char.IsLowSurrogate full[i + 1]
+                    let cased = category = UnicodeCategory.UppercaseLetter || category = UnicodeCategory.LowercaseLetter || category = UnicodeCategory.TitlecaseLetter || Char.ToLowerInvariant c <> Char.ToUpperInvariant c
+                    let mark = category = UnicodeCategory.NonSpacingMark || category = UnicodeCategory.SpacingCombiningMark || category = UnicodeCategory.EnclosingMark
+                    if paired || cased || mark then invalidArg "path" "Unsupported Windows path case folding"
+            full.ToLowerInvariant()
+        else full
+    // The JS reader checks the entire manifest for duplicates before any I/O.
+    // JSON cannot preserve shared object identity, so object/array hashes are
+    // distinct; primitive hashes use the same Set equality as JS.
+    for file in files.EnumerateArray() do
+        let path = property "path" file
+        if path.ValueKind <> JsonValueKind.String then invalidArg "files" "Invalid path"
+        let evidencePath = property "path" (property "processes" file)
+        let hash = property "sha256" file
+        let keyForHash =
+            match hash.ValueKind with
+            | JsonValueKind.String -> Some ("s:" + jsText hash)
+            | JsonValueKind.Undefined -> Some "undefined"
+            | JsonValueKind.Null -> Some "null"
+            | JsonValueKind.True -> Some "true"
+            | JsonValueKind.False -> Some "false"
+            | JsonValueKind.Number ->
+                let n = hash.GetDouble()
+                Some ("number:" + string (BitConverter.DoubleToInt64Bits(if n = 0. then 0. else n)))
+            | _ -> None
+        let keys = [| yield "s:" + pathKey (jsText path)
+                      if evidencePath.ValueKind = JsonValueKind.String then yield "s:" + pathKey (jsText evidencePath)
+                      match keyForHash with Some key -> yield key | None -> () |]
+        if keys |> Array.exists seen.Contains then invalidArg "files" "Duplicate files"
+        for key in keys do seen.Add(key) |> ignore
     let rows = ResizeArray<int * float * string>()
     for file in files.EnumerateArray() do
         let path = text "path" file
+        let rawBytes = readBounded (osPath path) rawLimit
         let rawHash = text "sha256" file
+        if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
         let processes = field file "processes"
         let evidencePath = text "path" processes
-        let evidenceHash = text "sha256" processes
-        let keys = [| pathKey path; pathKey evidencePath; rawHash |]
-        if keys |> Array.exists seen.Contains then invalidArg "files" "Duplicate files"
-        for key in keys do seen.Add(key) |> ignore
-        let rawBytes = readBounded (osPath path) rawLimit
-        if Convert.ToHexString(SHA256.HashData rawBytes).ToLowerInvariant() <> rawHash then invalidArg "sha256" "Hash mismatch"
+        let hashValue = property "sha256" processes
+        let hashText = if hashValue.ValueKind = JsonValueKind.Null || hashValue.ValueKind = JsonValueKind.Undefined then "" else jsString hashValue
+        if not (validHash hashText) then invalidArg "sha256" "Invalid hash"
         let evidenceBytes = readBounded (osPath evidencePath) rawLimit
+        if hashValue.ValueKind <> JsonValueKind.String then invalidArg "sha256" "Hash mismatch"
+        let evidenceHash = jsText hashValue
         use expected = JsonDocument.Parse("{\"sha256\":" + quote evidenceHash + ",\"planId\":" + quote planId + ",\"runId\":" + quote runId + "}")
         use evidence = JsonDocument.Parse(blockEvidence expected.RootElement evidenceBytes, JsonDocumentOptions(MaxDepth = 8192))
         let item = evidence.RootElement
         use problems = JsonDocument.Parse(blockProblems item, JsonDocumentOptions(MaxDepth = 8192))
         let reasons = ResizeArray<string>(problems.RootElement.EnumerateArray() |> Seq.map stringifyTree)
         if (property "pilot" item).ValueKind <> JsonValueKind.True then reasons.Add(quote "not a pilot block")
+        let groups = field plan.RootElement "groups"
+        if groups.ValueKind <> JsonValueKind.Array then invalidArg "groups" "Expected array"
+        let groupNames = groups.EnumerateArray() |> Seq.map (fun value -> if value.ValueKind <> JsonValueKind.String then invalidArg "groups" "Expected strings" else jsText value) |> Seq.toArray
         let outputs = Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal)
         for group in groupNames do outputs[group] <- "null"
         let records = property "processRecords" item
@@ -1823,6 +1861,43 @@ let private warmFiles (input: JsonElement) =
     let sorted = rows |> Seq.sortBy (fun (index, block, _) -> block, index) |> Seq.map (fun (_, _, row) -> row) |> String.concat ","
     use result = JsonDocument.Parse("[" + sorted + "]", JsonDocumentOptions(MaxDepth = 8192))
     stringifyTree result.RootElement + "\n"
+
+// GH-174: public warm summary using the same evidence and privacy boundaries.
+let private warmPilotCli planPath runId manifestPath =
+    if String.IsNullOrEmpty(planPath) || String.IsNullOrEmpty(runId) || String.IsNullOrEmpty(manifestPath) then invalidArg "args" "Missing argument"
+    let rec sourceRoot (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "source" "No source checkout"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "summarize-gh51-warm-pilot.mjs")) then directory.FullName
+        else sourceRoot directory.Parent
+    let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
+    let planBytes = readBounded planPath rawLimit
+    let text = Encoding.UTF8.GetString planBytes
+    if text.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "plan" "BOM"
+    use plan = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+    warmRules (field plan.RootElement "rules")
+    let commit = field (field (field plan.RootElement "fixed") "source") "commit"
+    use sourceInput = JsonDocument.Parse("{\"planCommit\":" + stringifyTree commit + "}")
+    use source = JsonDocument.Parse(warmSource root sourceInput.RootElement)
+    let manifestBytes = readBounded manifestPath rawLimit
+    let manifestText = Encoding.UTF8.GetString manifestBytes
+    if manifestText.StartsWith("\uFEFF", StringComparison.Ordinal) then invalidArg "manifest" "BOM"
+    use manifest = JsonDocument.Parse(manifestText, JsonDocumentOptions(MaxDepth = 8192))
+    let fileInput = "{\"planBase64\":" + quote (Convert.ToBase64String planBytes) + ",\"runId\":" + quote runId + ",\"files\":" + stringifyTree manifest.RootElement + "}"
+    use fileDoc = JsonDocument.Parse(fileInput, JsonDocumentOptions(MaxDepth = 8192))
+    use blocks = JsonDocument.Parse(warmFiles fileDoc.RootElement, JsonDocumentOptions(MaxDepth = 8192))
+    let reportInput = "{\"plan\":" + stringifyTree plan.RootElement + ",\"blocks\":" + stringifyTree blocks.RootElement + "}"
+    use reportDoc = JsonDocument.Parse(reportInput, JsonDocumentOptions(MaxDepth = 8192))
+    let report = warmReport reportDoc.RootElement
+    use assembled = JsonDocument.Parse("{\"summarizer\":" + stringifyTree source.RootElement + "," + report.Trim().Substring(1), JsonDocumentOptions(MaxDepth = 8192))
+    let output = prettyJson assembled.RootElement
+    let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
+    let configuredHome = Environment.GetEnvironmentVariable homeVariable
+    let home = if String.IsNullOrEmpty configuredHome then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else configuredHome
+    let privacyInput = "{\"text\":" + quote output + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote Environment.UserName + "}}"
+    use privacy = JsonDocument.Parse(privacyInput, JsonDocumentOptions(MaxDepth = 8192))
+    use check = JsonDocument.Parse(publicCheck privacy.RootElement)
+    if (field check.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "summary" "Private path"
+    output + "\n"
 
 let private decodeCollector (record: JsonElement) (target: JsonElement) =
     let text name item =
@@ -2217,6 +2292,20 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(blockEvidence doc.RootElement bytes)
         0
+    | [| "warm-pilot"; planPath; runId; manifestPath |] ->
+        try
+            Console.OutputEncoding <- UTF8Encoding(false)
+            Console.Write(warmPilotCli planPath runId manifestPath)
+            0
+        with
+        | DepthLimit -> reraise()
+        | RawError _ -> reraise()
+        | :? JsonException -> reraise()
+        | :? ArgumentException -> reraise()
+        | :? InvalidOperationException -> reraise()
+        | :? Collections.Generic.KeyNotFoundException -> reraise()
+        | :? FormatException -> reraise()
+        | _ -> invalidArg "input" "Unsupported input"
     | [| "public-check" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
