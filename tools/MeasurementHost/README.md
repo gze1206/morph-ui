@@ -109,3 +109,6 @@ Windows에서는 JS와 .NET의 유니코드 소문자 변환 차이로 중복 �
 `tools/verify.mjs`의 Measurement host evidence 묶음은 테스트 파일 작업자를 최대 4개로 실행하고 묶음 전체를 360초로 제한한다. 이 4개는 작업자가 실행하는 모든 자식 프로세스의 총수 제한이 아니며, 개별 시험의 자식 프로세스 시간 제한은 별도로 적용된다.
 
 `wrapper-verdict`는 검사 객체와 파싱된 레코드의 미확인 항목에서 verdict를 계산한다. 레코드는 객체여야 하고 `unverified`는 누락·null·문자열 또는 문자열 배열이어야 하며 `cleared`는 누락 또는 문자열 배열이어야 한다. JS가 수용할 수 있는 비문자열 항목과 다른 입력 형태는 `invalid-input`으로 명시적으로 거부한다. 이 부분 명령은 래퍼 검사 계산, 프로세스 상태 또는 formal-report 검증을 수행하지 않으며 표준 입력 8 MiB와 컨테이너 깊이 256 제한을 따른다.
+# F# pilot plan schema
+
+`pilot-plan-validate` reads a `gh164-fsharp-pilot-v1` JSON plan from standard input. A valid schema produces `true` followed by a newline; malformed JSON, duplicate or unknown keys, missing fields, and invalid values produce exit code 1, empty stdout and `invalid-input` on stderr. Input is limited to 8 MiB and 256 nesting levels. This is an offline structural check: it neither reads the named files nor observes a browser, authenticates registration, or approves a run. Existing approval mapping checks are unchanged.
