@@ -79,3 +79,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `wrapper-provenance`는 `records` 배열의 세 그룹 출처와 해시를 비교한다. 그룹은 pass-off, pass-on, manual-optimized가 정확히 한 번씩이어야 하며 잘못된 구조는 `invalid-input`으로 거부한다. 기준 `sourceCommit`이 `{"toString":null}`인 경우처럼 JS 정규식 문자열 변환에서 예외가 발생하는 입력도 `invalid-input`으로 거부한다. 이 명령은 래퍼 전체 비교나 formal-report 검증을 수행하지 않는다. 표준 입력은 8 MiB와 컨테이너 깊이 256으로 제한된다.
 
 `wrapper-input-cost`는 정확히 한 번씩 등장하는 세 그룹의 read-ms·parse-ms 조건과 prepare-with-input-ms 요약을 계산한다. 잘못된 그룹 구조는 `invalid-input`으로 거부하며 8 MiB 표준 입력과 256 컨테이너 깊이 제한을 따른다. 이 명령은 이미 파싱된 세 collector 객체만 받으므로 프로세스 상태, 정리 미확인, collector 출력 오류의 우선순위와 JS 분류기가 래퍼 비교를 실행했는지를 직접 판정할 수 없다. 래퍼 전체 비교나 formal-report 검증도 수행하지 않는다.
+
+`wrapper-observations`는 이미 파싱된 세 그룹의 frame, events, hidden, replay, intervals, logical 검사만 계산한다. 잘못된 그룹 구조와 이 검사들에서 JS가 예외를 내는 입력은 `invalid-input`으로 거부한다. 다른 검사에서 먼저 발생하는 예외와 프로세스 실패·정리 중단 우선순위는 이 부분 명령으로 검증할 수 없다. 표준 입력은 8 MiB, 깊이는 컨테이너 256개로 제한되며 래퍼 전체 비교, verdict 및 formal-report 검증은 수행하지 않는다. 후속 formal-report 연결 시 프로세스 상태와 그룹 순서 조합의 결과를 실제 JS 분류기와 호스트 경로로 비교하는 시험을 추가한다.
