@@ -1,4 +1,6 @@
 tests/fixtures/inventory/*.json text eol=lf
+tests/fixtures/measurement-host/js-reference/manifest.json text eol=lf
+tests/fixtures/measurement-host/js-reference/formal-expected.json text eol=lf
 tests/Morph.Emit.Uxml.Tests/fixtures/* text eol=lf
 runtimes/godot/binary/benchmark_native.gd text eol=lf
 docs/benchmarks/gh-27/plan.json text eol=lf

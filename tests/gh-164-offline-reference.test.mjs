@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {copyFileSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {restoreReference} from '../tools/gh164-offline-reference.mjs';
+import {classifyGh51FormalAttempt} from '../tools/gh51-formal.mjs';
+import {gh51WarmPilotPlanRules} from '../tools/gh51-warm-pilot.mjs';
+import {buildGh51PilotPlan} from '../tools/gh51-pilot-plan.mjs';
+
+test('GH-164 archived JS restores offline and matches live JS and F#', {timeout:180000},async()=>{
+ const dest=mkdtempSync(join(tmpdir(),'gh164-reference-'));
+ try{
+  restoreReference(dest);
+  const lock=JSON.parse(readFileSync(join(dest,'public-playground/package-lock.json')));
+  const packageBytes=readFileSync('tests/fixtures/measurement-host/js-reference/playwright-core-1.56.1.tgz');
+  assert.equal('sha512-'+createHash('sha512').update(packageBytes).digest('base64'),lock.packages['node_modules/playwright-core'].integrity);
+  assert.equal(JSON.parse(readFileSync(join(dest,'node_modules/playwright-core/package.json'))).version,'1.56.1');
+  const playwright=await import(pathToFileURL(join(dest,'node_modules/playwright-core/index.mjs')));assert.ok(playwright.chromium);
+  const formal=await import(pathToFileURL(join(dest,'tools/gh51-formal.mjs'))),warm=await import(pathToFileURL(join(dest,'tools/gh51-warm-pilot.mjs')));
+  const pilot=await import(pathToFileURL(join(dest,'tools/gh51-pilot-plan.mjs')));
+  const options={commit:'a'.repeat(40),node:'C:\\gh51\\node.exe',browser:'C:\\gh51\\browser.exe',playwright:'C:\\gh51\\index.mjs',inputs:[],external:[],host:{os:'Windows',cpu:'CPU',runtime:'node v22.14.0'},browserVersion:'1',tools:'playwright-core 1.56.1',privacy:{home:'C:\\Users\\alice',user:'alice'}};
+  assert.deepEqual(pilot.buildGh51PilotPlan(options),buildGh51PilotPlan(options));
+  for(const fn of [pilot.buildGh51PilotPlan,buildGh51PilotPlan])assert.throws(()=>fn({...options,cache:'warm',warmup:1}),/warm-ups/);
+  assert.deepEqual(warm.gh51WarmPilotPlanRules(),gh51WarmPilotPlanRules());
+  const host=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','warm-rules'],{input:JSON.stringify(warm.gh51WarmPilotPlanRules()),encoding:'utf8',timeout:30000});
+  assert.equal(host.status,0,host.stderr);assert.equal(host.stdout,'true\n');
+  const plan=JSON.parse(readFileSync(join(dest,'docs/benchmarks/gh-51/formal-2026-12-14.json')));
+  const golden=JSON.parse(readFileSync('tests/fixtures/measurement-host/js-reference/formal-expected.json'));
+  assert.equal(golden.sourceCommit,'ec20b5d7cb738023378ae888cb223276e56ba537');assert.equal(golden.nodeVersion,'22.14.0');
+  for(let attempt=0;attempt<6;attempt++){
+   const ev=JSON.parse(readFileSync(join(dest,`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`)));
+   const input={plan,series:plan.series[0],attempt,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+   for(const state of ['original','not-run']){
+    const value=structuredClone(input);if(state==='not-run')value.processRecords[0].status='not-run';
+    const select=x=>({blockValid:x.blockValid,invalidReasons:x.invalidReasons,stop:x.stop});
+    const saved=select(formal.classifyGh51FormalAttempt(plan,value.series,attempt,value)),live=select(classifyGh51FormalAttempt(plan,value.series,attempt,value));
+    assert.deepEqual(saved,live,`${attempt}/${state}`);
+    const expected=golden.cases.find(x=>x.attempt===attempt&&x.state===state);assert.ok(expected);
+    const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+    assert.equal(sha(JSON.stringify(value)),expected.inputSha256);assert.equal(sha(Buffer.from(expected.stdoutBase64,'base64')),expected.stdoutSha256);
+    assert.equal(JSON.stringify(saved)+'\n',Buffer.from(expected.stdoutBase64,'base64').toString('utf8'));
+    const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-attempt-validity'],{input:JSON.stringify(value),encoding:'utf8',timeout:30000});
+    assert.equal(result.status,expected.exitCode,result.stderr);assert.equal(result.stderr,expected.stderr);assert.equal(result.stdout,JSON.stringify(saved)+'\n',`${attempt}/${state}`);
+   }
+  }
+  const ev=JSON.parse(readFileSync(join(dest,'docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json')));
+  const changed=structuredClone(plan);changed.target.workload='x';
+  const input={plan:changed,series:changed.series[0],attempt:0,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
+  for(const record of input.processRecords){const item=JSON.parse(Buffer.from(record.stdoutBase64,'base64'));item.workload='x';item.unverified=[{toString:null}];record.stdoutBase64=Buffer.from(JSON.stringify(item)).toString('base64');}
+  assert.equal(createHash('sha256').update(JSON.stringify(input)).digest('hex'),golden.exceptionCase.inputSha256);
+  const sameError=error=>error.name===golden.exceptionCase.js.name&&error.message===golden.exceptionCase.js.message;
+  assert.throws(()=>formal.classifyGh51FormalAttempt(changed,input.series,0,input),sameError);
+  assert.throws(()=>classifyGh51FormalAttempt(changed,input.series,0,input),sameError);
+  const invalid=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-attempt-validity'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+  assert.equal(invalid.status,golden.exceptionCase.host.exitCode);assert.equal(invalid.stdout,golden.exceptionCase.host.stdout);assert.equal(invalid.stderr,golden.exceptionCase.host.stderr);
+ }finally{rmSync(dest,{recursive:true,force:true});}
+});
+
+test('GH-164 reference restore refuses non-empty destinations',()=>{
+ const dest=mkdtempSync(join(tmpdir(),'gh164-nonempty-'));
+ try {writeFileSync(join(dest,'existing'),'preserve');assert.throws(()=>restoreReference(dest),/empty directory/);assert.equal(readFileSync(join(dest,'existing'),'utf8'),'preserve');}
+ finally {rmSync(dest,{recursive:true,force:true});}
+});
+
+test('GH-164 reference restore refuses a modified archive before extraction',()=>{
+ const dest=mkdtempSync(join(tmpdir(),'gh164-dest-')),source=mkdtempSync(join(tmpdir(),'gh164-source-'));
+ try {
+  copyFileSync('tests/fixtures/measurement-host/js-reference/manifest.json',join(source,'manifest.json'));
+  writeFileSync(join(source,'ec20b5d.tar.gz'),'tampered');
+  assert.throws(()=>restoreReference(dest,source),/archive hash mismatch/);
+  assert.deepEqual(readdirSync(dest),[]);
+ } finally {rmSync(dest,{recursive:true,force:true});rmSync(source,{recursive:true,force:true});}
+});
