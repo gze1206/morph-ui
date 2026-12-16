@@ -54,6 +54,23 @@ test('registration rejects private paths in raw evidence',()=>{
  }
 });
 
+test('registration evidence contains only verified fields, never untrusted extras',()=>{
+ for(const leak of ['/tmp/secret','C:/work/secret','%2Ftmp%2Fsecret']){
+  const x=structuredClone(input);x.responses[commentPath].extra=leak;
+  const r=spawnSync('dotnet',[dll,'pilot-registration-evidence-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000});
+  assert.equal(r.status,0,r.stderr);const evidence=JSON.parse(r.stdout);
+  assert.equal(evidence.planId,id);assert.equal(evidence.planUrl,planUrl);assert.equal(evidence.recordUrl,recordUrl);
+  assert.equal(evidence.createdAt,freeze.timestamp);assert.equal(evidence.authorAssociation,'OWNER');
+  assert.ok(!r.stdout.includes(leak));assert.equal('raw' in evidence,false);assert.equal('extra' in evidence,false);
+ }
+});
+
+test('registration rejects multiply encoded absolute paths in any plan string',()=>{
+ const changed=structuredClone(plan);changed.environment.cpu='prefix%253A%252Ftmp%252Fsecret';
+ const raw=Buffer.from(JSON.stringify(changed)+'\n'),hash=createHash('sha256').update(raw).digest('hex');
+ const x=structuredClone(input);x.planBase64=raw.toString('base64');x.freeze.planId=hash;x.start.planId=hash;x.responses[contentsPath].content=raw.toString('base64');x.responses[commentPath].body=`${hash}\n${planUrl}`;reject(x);
+});
+
 test('HTTP lookup fails closed on status, pagination, size, timeout and truncation',()=>{
  const fixture={...input,http:{status:200,link:'',mode:'ok'}};
  const call=x=>spawnSync('dotnet',[dll,'pilot-registration-http-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000,env:{...process.env,GH_HOST:'evil.invalid'}});
