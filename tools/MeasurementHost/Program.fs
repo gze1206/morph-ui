@@ -746,6 +746,47 @@ let private wrapperApplicability (input: JsonElement) =
         references.ValueKind = JsonValueKind.Array && references.GetArrayLength() = 0 && (notApplicable "asset-fallback" item).ValueKind = JsonValueKind.String))
     "{\"focus\":" + focus + ",\"hostFocus\":" + host + ",\"assets\":" + assets + "}\n"
 
+// GH-190: the wrapper identity check, independent of overall verdict.
+let private wrapperIdentity (input: JsonElement) =
+    let values = field input "records"
+    if values.ValueKind <> JsonValueKind.Array || values.GetArrayLength() <> 3 then invalidArg "records" "Expected three groups"
+    let records = values.EnumerateArray() |> Seq.toArray
+    if records |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.Object) then invalidArg "records" "Expected objects"
+    let group item = let v = property "group" item in if v.ValueKind = JsonValueKind.String then jsText v else ""
+    let groups = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    if groups |> Array.exists (fun name -> (records |> Array.filter (fun x -> group x = name) |> Array.length) <> 1) then invalidArg "groups" "Expected three distinct groups"
+    let wrappers item = property "wrappers" (property "logical" item)
+    let present = records |> Array.filter (fun x -> (wrappers x).ValueKind <> JsonValueKind.Undefined) |> Array.length
+    let items = [| "non-drawn-wrapper-identity"; "non-drawn-wrapper-sibling-order"; "non-drawn-wrapper-geometry-and-clip" |]
+    let contains (name: string) item =
+        let value = property "unverified" item
+        match value.ValueKind with
+        | JsonValueKind.Null | JsonValueKind.Undefined -> false
+        | JsonValueKind.String -> (jsText value).Contains(name, StringComparison.Ordinal)
+        | JsonValueKind.Array -> value.EnumerateArray() |> Seq.exists (fun x -> x.ValueKind = JsonValueKind.String && jsText x = name)
+        | _ -> invalidArg "unverified" "Expected an array or string"
+    if present = 0 then
+        if records |> Array.forall (fun x -> items |> Array.forall (fun name -> contains name x)) then "null\n" else "false\n"
+    elif present <> records.Length then "false\n"
+    else
+        let morph = records |> Array.filter (fun x -> group x <> "manual-optimized")
+        let manual = records |> Array.find (fun x -> group x = "manual-optimized")
+        let off, on = wrappers morph[0], wrappers morph[1]
+        let initial, hidden = property "initial" off, property "hidden" off
+        let visible kind (x: JsonElement) = if x.ValueKind = JsonValueKind.Null then invalidArg "wrappers" "Null wrapper" else (property "visible" x).ValueKind = kind
+        let noDifference item =
+            let differences = property "featureDifferences" item
+            differences.ValueKind = JsonValueKind.Array && not (differences.EnumerateArray() |> Seq.exists (fun x ->
+                let feature = property "feature" x
+                (feature.ValueKind = JsonValueKind.String && jsText feature = "non-drawn-wrapper-lookup") || (x.ValueKind = JsonValueKind.String && jsText x = "non-drawn-wrapper-lookup")))
+        let ok = initial.ValueKind = JsonValueKind.Array && initial.GetArrayLength() > 0 && hidden.ValueKind = JsonValueKind.Array && hidden.GetArrayLength() = initial.GetArrayLength() &&
+                 (initial.EnumerateArray() |> Seq.exists (visible JsonValueKind.True)) && (hidden.EnumerateArray() |> Seq.forall (visible JsonValueKind.False)) &&
+                 on.ValueKind <> JsonValueKind.Undefined && stringifyTree on = stringifyTree off && (wrappers manual).ValueKind = JsonValueKind.Null &&
+                 let differences = property "featureDifferences" manual
+                 differences.ValueKind <> JsonValueKind.Undefined && stringifyTree differences = "[{\"feature\":\"non-drawn-wrapper-lookup\",\"status\":\"unsupported\"}]" &&
+                 (morph |> Array.forall noDifference)
+        if ok then "true\n" else "false\n"
+
 // GH-190: process state and cleanup classification before collector decoding.
 // GH-190: null denotes a collector that did not produce valid decoded data.
 let private formalFrameMismatch (input: JsonElement) =
@@ -1933,6 +1974,12 @@ let run args =
         use doc = readJsonInput()
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(readRaw path doc.RootElement)
+        0
+    | [| "wrapper-identity" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(wrapperIdentity doc.RootElement)
         0
     | [| "wrapper-applicability" |] ->
         use doc = readJsonInput()

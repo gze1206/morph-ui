@@ -32,3 +32,24 @@ test('GH-190 archived identity records match JS across six orders',()=>{
     const js=classifyGh51FormalAttempt(plan,plan.series[0],attempt,{...ev,processRecords});assert.equal(js.readiness.status,state==='ok'?compareWrapperGroups(records).status:'not-compared');compare(records,`${attempt}/${state}`);
   }
 });
+
+test('GH-190 archived identity records transition null, true, false and true',()=>{
+  for(let attempt=0;attempt<6;attempt++){
+    const ev=JSON.parse(readFileSync(`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`)),records=ev.processRecords.map(x=>JSON.parse(Buffer.from(x.stdoutBase64,'base64').toString('utf8')));
+    for(const r of records){r.logical??={};delete r.logical.wrappers;r.unverified=[...new Set([...(r.unverified??[]),...gh51CrossGroupWrapperItems])];}
+    assert.equal(compareWrapperGroups(records).checks.wrappers,null);compare(records,`${attempt}/null`);
+    for(const r of records){r.logical.wrappers=r.group==='manual-optimized'?null:{initial:[{'\ud800':1,visible:true}],hidden:[{'\udc00':2,visible:false}]};r.featureDifferences=r.group==='manual-optimized'?[{feature:'non-drawn-wrapper-lookup',status:'unsupported'}]:[];}
+    assert.equal(compareWrapperGroups(records).checks.wrappers,true);compare(records,`${attempt}/true`);
+    const target=records.find(r=>r.group==='pass-on');target.logical.wrappers.hidden[0].visible=true;assert.equal(compareWrapperGroups(records).checks.wrappers,false);compare(records,`${attempt}/false`);
+    target.logical.wrappers.hidden[0].visible=false;assert.equal(compareWrapperGroups(records).checks.wrappers,true);compare(records,`${attempt}/restored`);
+  }
+});
+
+test('GH-190 identity honors duplicate keys, input limits and large arrays',()=>{
+  const records=fixture();for(const r of records)attach(r);
+  const json=JSON.stringify({records}),raw=json.replace('"visible":true','"visible":false,"visi\\u0062le":true'),parsed=JSON.parse(raw),invoke=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','wrapper-identity'],{input,encoding:'utf8',timeout:10000});
+  const actual=invoke(raw);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(compareWrapperGroups(parsed.records).checks.wrappers)+'\n');
+  const limit=8*1024*1024,padded=raw+' '.repeat(limit-Buffer.byteLength(raw)),at=invoke(padded);assert.equal(at.status,0,at.stderr);assert.equal(at.stdout,actual.stdout);const over=invoke(padded+' ');assert.equal(over.status,1);assert.equal(over.stderr.trim(),'invalid-input');
+  for(const [depth,ok] of [[255,true],[256,false]]){let extra=null;for(let i=0;i<depth;i++)extra=[extra];const result=invoke(JSON.stringify({records,extra}));assert.equal(result.status,ok?0:1,result.stderr);if(!ok)assert.equal(result.stderr.trim(),'depth-limit');}
+  const many=Array.from({length:5000},(_,i)=>({id:`item${i}`,visible:true}));for(const r of records.filter(x=>x.group!=='manual-optimized'))r.logical.wrappers={initial:many,hidden:many.map(x=>({...x,visible:false}))};compare(records,'large wrappers');
+});

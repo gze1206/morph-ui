@@ -83,3 +83,5 @@ fixture 경로는 단독 UTF-16 서로게이트가 없는 올바른 유니코드
 `wrapper-observations`는 이미 파싱된 세 그룹의 frame, events, hidden, replay, intervals, logical 검사만 계산한다. 잘못된 그룹 구조와 이 검사들에서 JS가 예외를 내는 입력은 `invalid-input`으로 거부한다. 다른 검사에서 먼저 발생하는 예외와 프로세스 실패·정리 중단 우선순위는 이 부분 명령으로 검증할 수 없다. 표준 입력은 8 MiB, 깊이는 컨테이너 256개로 제한되며 래퍼 전체 비교, verdict 및 formal-report 검증은 수행하지 않는다. 후속 formal-report 연결 시 프로세스 상태와 그룹 순서 조합의 결과를 실제 JS 분류기와 호스트 경로로 비교하는 시험을 추가한다.
 
 `wrapper-applicability`는 파싱된 세 그룹의 focus, hostFocus, assets 검사 결과만 계산한다. 잘못된 그룹과 이 검사에서 발생하는 JS 예외는 `invalid-input`으로 거부한다. 다른 검사에서 먼저 발생하는 예외, verdict, 프로세스 상태와 formal-report 검증은 이 부분 명령에서 수행하지 않으며 후속 통합 시 상태×순서별 JS 분류기와 호스트 결과를 비교해야 한다. 표준 입력은 8 MiB, 깊이는 컨테이너 256개로 제한된다.
+
+`wrapper-identity`는 파싱된 세 그룹의 비표시 래퍼 identity·sibling order·geometry·clip 검사 결과만 계산한다. 잘못된 그룹과 이 검사에서 발생하는 JS 예외는 `invalid-input`으로 거부한다. 다른 검사에서 먼저 발생하는 예외, verdict, 프로세스 상태와 formal-report 검증은 이 부분 명령에서 수행하지 않으며 후속 통합에서 상태×순서별 JS 분류기와 호스트 결과를 비교해야 한다. 표준 입력은 8 MiB, 깊이는 컨테이너 256개로 제한된다.
