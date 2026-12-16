@@ -41,6 +41,19 @@ test('public registration rejects absolute and private paths anywhere in the pla
  }
 });
 
+test('registration rejects absolute paths after punctuation and private paths in raw responses',()=>{
+ for(const value of ['prefix:/tmp/private','prefix(C:/work/file)','prefix=\\\\server\\share\\file','prefix%3A%2Ftmp%2Ffile']){
+  const changed=structuredClone(plan);changed.environment.cpu=value;const raw=Buffer.from(JSON.stringify(changed)+'\n'),hash=createHash('sha256').update(raw).digest('hex');
+  const x=structuredClone(input);x.planBase64=raw.toString('base64');x.freeze.planId=hash;x.start.planId=hash;x.responses[contentsPath].content=raw.toString('base64');x.responses[commentPath].body=`${hash}\n${planUrl}`;reject(x);
+ }
+});
+
+test('registration rejects private paths in raw evidence',()=>{
+ for(const mutate of [x=>x.responses[commentPath].body+='\nC:/Users/Alice/private',x=>x.responses[commentPath].extra='C:/Users/Alice/private',x=>x.responses[contentsPath].extra='/home/Alice/private']){
+  const x=structuredClone(input);mutate(x);reject(x);
+ }
+});
+
 test('HTTP lookup fails closed on status, pagination, size, timeout and truncation',()=>{
  const fixture={...input,http:{status:200,link:'',mode:'ok'}};
  const call=x=>spawnSync('dotnet',[dll,'pilot-registration-http-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000,env:{...process.env,GH_HOST:'evil.invalid'}});
