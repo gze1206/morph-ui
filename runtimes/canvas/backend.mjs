@@ -173,10 +173,10 @@ function createCanvasBackendCore(document, options, sink, required) {
     throw new RenderFailure(result);
   };
   let fontFailureCause;
-  const readiness = (node, fontId) => {
+  const readiness = (node, fontId, text, policy) => {
     let status, reason;
     try {
-      const response = textOptions.host.status(fontId);
+      const response = textOptions.host.status(fontId, text, policy);
       status = response && typeof response === 'object' ? response.status : response;
       reason = status === 'failed' && response && typeof response === 'object' ? response.cause : undefined;
       if (status === 'failed') fontFailureCause = reason === undefined ? fontId : String(reason);
@@ -248,9 +248,9 @@ function createCanvasBackendCore(document, options, sink, required) {
           busy = true;
           try { return action(); } finally { busy = false; }
         };
-        const status = id => {
+        const status = (id, text, policy) => {
           try {
-            const response = host.status(id);
+            const response = host.status(id, text, policy);
             const value = response && typeof response === 'object' ? response.status : response;
             if (value === 'ready') return { ok: true };
             if (value === 'pending') { const result = failure('font-pending', 'font', id); result.diagnostic.severity = 'warning'; return result; }
@@ -262,10 +262,10 @@ function createCanvasBackendCore(document, options, sink, required) {
           tryPrepare(text) { return invoke(() => {
             if (typeof text !== 'string') throw new TypeError('Text must be a string.');
             let selected = original;
-            const first = status(original.fontId);
+            const first = status(original.fontId, text, original);
             if (!first.ok) {
               if (first.diagnostic.code !== 'font-failed' || fallbackFontId === null) return first;
-              const next = status(fallbackFontId);
+              const next = status(fallbackFontId, text, { ...original, fontId: fallbackFontId });
               if (!next.ok) return next;
               const cause = `Font failure: ${first.diagnostic.cause}; fallback: ${fallbackFontId}`;
               if (!sink) return failure('diagnostic-required', 'font', `${cause}; diagnostic sink required.`);
@@ -285,7 +285,7 @@ function createCanvasBackendCore(document, options, sink, required) {
           }); },
           tryDraw(token) { return invoke(() => {
             if ((typeof token !== 'object' && typeof token !== 'function') || token === null || !tokens.has(token)) throw new TypeError('Invalid text token.');
-            const prepared = tokens.get(token), ready = status(prepared.policy.fontId);
+            const prepared = tokens.get(token), ready = status(prepared.policy.fontId, prepared.text, prepared.policy);
             if (!ready.ok) return ready;
             try { host.draw(prepared.policy, prepared.text, prepared.size); return { ok:true }; }
             catch (error) { return failure('text-draw-failed', 'text', errorCause(error)); }
@@ -354,7 +354,7 @@ function createCanvasBackendCore(document, options, sink, required) {
           }
           const item = prepared.text.get(node.id);
           if (item) {
-            if (!readiness(node, item.policy.fontId)) textError('font-failed', node, fontFailureCause);
+            if (!readiness(node, item.policy.fontId, item.text, item.policy)) textError('font-failed', node, fontFailureCause);
             const style = Object.freeze({ color: node.style?.color ?? '#ffffff', textAlign: node.style?.textAlign ?? 'left', verticalAlign: node.style?.verticalAlign ?? 'top' });
             context.save();
             try {
@@ -404,11 +404,12 @@ function createCanvasBackendCore(document, options, sink, required) {
             const textValue = textFor(item.node);
             if (!item.visible || !textValue) continue;
             let fontId = textOptions.fontId;
-            if (!readiness(item.node, fontId)) {
+            const fontPolicy = Object.freeze({ fontSize: item.node.style?.fontSize ?? 16, scale: textOptions.scale });
+            if (!readiness(item.node, fontId, textValue, fontPolicy)) {
               const primaryCause = fontFailureCause;
               fontId = textOptions.fallbackFontId;
               if (!fontId) textError('font-failed', item.node, primaryCause);
-              if (!readiness(item.node, fontId)) textError('font-failed', item.node, `Font failure: ${primaryCause}; fallback: ${fontFailureCause}`);
+              if (!readiness(item.node, fontId, textValue, fontPolicy)) textError('font-failed', item.node, `Font failure: ${primaryCause}; fallback: ${fontFailureCause}`);
               const cause = `Font failure: ${primaryCause}; fallback: ${fontId}`;
               if (!sink) textError('diagnostic-required', item.node, `${cause}; diagnostic sink required.`);
               try {

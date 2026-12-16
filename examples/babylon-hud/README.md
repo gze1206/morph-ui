@@ -18,7 +18,7 @@ python -m http.server 8000 --directory out/babylon-hud
 
 ## 탐색 측정(사전 등록 아님)
 
-다음 값은 2026-12-17에 직접 측정했다. Windows 10.0.26300, Ryzen 7 3700X, Microsoft Edge 159.0.4402.55, SwiftShader, 640×360, DPR 1에서 실행했다. 각 군은 60 프레임 예열 후 300 프레임을 세 번 실행했다. 원시 표본, 실행 시각과 번들 해시는 [exploratory-results.json](exploratory-results.json)에 있다. 작업 트리에 미커밋 변경이 있는 상태에서 측정했으므로 원시 파일의 `sourceRevision`만으로 소스를 재현할 수 없다.
+다음 값은 2026-12-17에 직접 측정했다. Windows 10.0.26300, Ryzen 7 3700X, Microsoft Edge 159.0.4402.55, SwiftShader, 640×360, DPR 1에서 실행했다. 각 군은 60 프레임 예열 후 300 프레임을 세 번 실행했다. 원시 표본, 실행 시각과 번들 해시는 [exploratory-results.json](exploratory-results.json)에 있다. 글꼴 준비 처리 수정 전의 미커밋 변경이 있는 상태에서 측정했으므로 원시 파일의 `sourceRevision`만으로 소스를 재현할 수 없다.
 
 | 지표 | morph-ui + Babylon | Babylon GUI 직접 구현 |
 | --- | --- | --- |
@@ -29,4 +29,4 @@ python -m http.server 8000 --directory out/babylon-hud
 
 프레임 시간은 `performance.now()`로 `scene.render()`와 해당하는 UI 그리기 호출을 감싼 CPU 시간이다. GPU 완료 시간은 포함하지 않는다. 시작 시간은 탐색 시작부터 예제 준비까지다. 할당량은 Chrome DevTools Protocol의 샘플링 힙 프로파일에서 살아 있는 표본의 합이다. 총 할당량이나 프레임당 할당량이 아니다. 샘플 0은 무할당 증거가 아니다. 캐시는 브라우저 기본 동작을 사용했다. 군 순서는 교대하지 않았다.
 
-두 구현은 같은 장면과 HUD 내용을 목표로 하지만 픽셀, 글꼴 정렬, 입력과 메뉴 상태의 동등성을 아직 검증하지 않았다. 정식 GH-51 경로는 계획 사전 등록, 교대 실행과 동등성 검증을 요구하며 이 측정은 그 조건을 충족하지 않는다. 따라서 수용 기준이나 성능 우열을 판정하지 않는다. 브라우저 계측과 적합성 경로를 준비한 뒤 고정 커밋에서 정식 측정을 다시 해야 한다. 재현 명령은 `node tools/measure-babylon-hud.mjs`이며 `MORPH_CHROMIUM_PATH`로 브라우저를 지정한다.
+두 구현은 같은 장면과 HUD 내용을 목표로 하지만 픽셀, 글꼴 정렬, 입력과 메뉴 상태의 동등성을 아직 검증하지 않았다. 이번 수용 기준은 탐색 측정과 원시 표본·조건 기록이다. 정식 GH-51 경로는 계획 사전 등록, 교대 실행과 동등성 검증을 요구하며 이 측정은 그 조건을 충족하지 않는다. 따라서 수용 기준이나 성능 우열을 판정하지 않는다. 브라우저 계측과 적합성 경로를 준비한 뒤 고정 커밋에서 정식 측정을 다시 해야 한다. 재현 명령은 `node tools/measure-babylon-hud.mjs`이며 `MORPH_CHROMIUM_PATH`로 브라우저를 지정한다.

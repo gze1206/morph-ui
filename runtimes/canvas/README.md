@@ -18,7 +18,7 @@
 
 ## 선택 텍스트 세션
 
-`morph.text@1`을 요구한 인스턴스에서 `createTextSession(host, { fontId, scale, wrapWidth }, fallbackFontId)`를 호출한다. 요구하지 않은 인스턴스에서도 현재 세션을 만들 수 있으나 이 동작은 계약이 보장하지 않는다. 호스트는 `status(id)`, `measure(policy, text)`, `draw(policy, text, size)`를 제공하며 호출자가 소유한다. `tryPrepare(text)`는 성공 시 불투명 `token`을, 실패 시 구조화 진단을 반환한다. `tryDraw(token)`은 준비 때 선택한 정책과 크기를 사용한다. 토큰은 발급한 세션에서만 유효하며 성공 교체 또는 종료 뒤 세션을 사용할 수 없다. 무효 교체는 세션을 보존한다. 폴백에 필요한 경고는 sink에 순서대로 전달하며 sink가 없거나 실패하면 측정하지 않는다. 호스트와 sink 콜백에서 같은 인스턴스에 재진입할 수 없다. 이 세션은 프레임 그리기 호스트와 별도로 제공되며 빌린 호스트를 해제하지 않는다.
+`morph.text@1`을 요구한 인스턴스에서 `createTextSession(host, { fontId, scale, wrapWidth }, fallbackFontId)`를 호출한다. 요구하지 않은 인스턴스에서도 현재 세션을 만들 수 있으나 이 동작은 계약이 보장하지 않는다. 호스트는 `status(id, text, policy)`, `measure(policy, text)`, `draw(policy, text, size)`를 제공하며 호출자가 소유한다. `tryPrepare(text)`는 성공 시 불투명 `token`을, 실패 시 구조화 진단을 반환한다. `tryDraw(token)`은 준비 때 선택한 정책과 크기를 사용한다. 토큰은 발급한 세션에서만 유효하며 성공 교체 또는 종료 뒤 세션을 사용할 수 없다. 무효 교체는 세션을 보존한다. 폴백에 필요한 경고는 sink에 순서대로 전달하며 sink가 없거나 실패하면 측정하지 않는다. 호스트와 sink 콜백에서 같은 인스턴스에 재진입할 수 없다. 이 세션은 프레임 그리기 호스트와 별도로 제공되며 빌린 호스트를 해제하지 않는다.
 
 ## 호스트 연결
 
@@ -26,7 +26,7 @@
 
 `setState`에는 인메모리 계약과 같은 문자열 값을 사용한다. 성공한 문서 교체는 상태를 보존하고 포커스를 지운다. `dispose()`는 반복 호출할 수 있고 종료 뒤 다른 호출은 오류를 낸다. 그리기와 문서 교체의 복사·검증 도중 같은 인스턴스에 재진입하면 거부한다.
 
-텍스트를 표시하려면 생성 옵션 `text`에 `host`, `fontId`, 양수 `scale`과 선택 `fallbackFontId`를 전달한다. `host.status(fontId)`는 `ready`, `pending`, `failed` 중 하나를 반환하며 실패 원인을 제공하려면 `{ status: 'failed', cause: '원인' }`을 반환한다. 문자열 `failed`의 원인은 폰트 ID다. 기본 폰트가 `failed`일 때만 명시된 대체 폰트를 시도한다. 대기 또는 실패는 진단을 반환한다. `host.measure(policy, text)`는 유한한 음이 아닌 `width`, `height`를 반환하고, `host.draw(policy, text, size, box, context, style)`은 같은 폰트·스케일·줄바꿈 너비와 측정 크기를 사용한다. 정책, 크기, 상자와 스타일은 읽기 전용이며 호스트는 텍스트 최대 폭인 `wrapWidth`에 따른 줄바꿈·측정·표시의 일관성을 맡는다. 폭 0은 제한 없는 폭이 아니라 폭 0을 뜻한다. 글자는 노드와 상위 클립 안에서 표시한다. 준비 상태가 측정 후 바뀌면 해당 텍스트를 표시하지 않는다. 텍스트 호스트는 빌린 서비스이며 종료 시 폐기하지 않는다.
+텍스트를 표시하려면 생성 옵션 `text`에 `host`, `fontId`, 양수 `scale`과 선택 `fallbackFontId`를 전달한다. `host.status(fontId, text, policy)`는 실제 표시 문자열과 글꼴 크기·배율 정책을 받아 `ready`, `pending`, `failed` 중 하나를 반환하며 실패 원인을 제공하려면 `{ status: 'failed', cause: '원인' }`을 반환한다. 문자열 `failed`의 원인은 폰트 ID다. 기본 폰트가 `failed`일 때만 명시된 대체 폰트를 시도한다. 대기 또는 실패는 진단을 반환한다. `host.measure(policy, text)`는 유한한 음이 아닌 `width`, `height`를 반환하고, `host.draw(policy, text, size, box, context, style)`은 같은 폰트·스케일·줄바꿈 너비와 측정 크기를 사용한다. 정책, 크기, 상자와 스타일은 읽기 전용이며 호스트는 텍스트 최대 폭인 `wrapWidth`에 따른 줄바꿈·측정·표시의 일관성을 맡는다. 폭 0은 제한 없는 폭이 아니라 폭 0을 뜻한다. 글자는 노드와 상위 클립 안에서 표시한다. 준비 상태가 측정 후 바뀌면 해당 텍스트를 표시하지 않는다. 텍스트 호스트는 빌린 서비스이며 종료 시 폐기하지 않는다.
 
 `morph.resource@1`을 요구한 인스턴스의 `resourcesFor(slotId)`는 이미지 옵션과 독립된 슬롯을 반환한다. 요구하지 않아도 현재 슬롯을 얻을 수 있지만 이 동작은 계약이 보장하지 않는다. `begin(id, fallbackId)` 또는 기존 `begin(id, { fallbackId })`로 요청을 시작하고, `completeSuccess(ticket, lease)`, `completeFailure(ticket, cause)`, `completeCancelled(ticket)`으로 완료한다. 이전 `complete(ticket, result)`도 시제품 호출 형태로 남는다. 이 경로에서도 다른 슬롯의 티켓이나 위조 티켓은 `TypeError`로 거부하며, 전달한 리스는 해제하지 않고 호출자가 계속 소유한다. 이전 시제품에서 이런 티켓을 무시하며 리스를 해제하던 동작은 바뀌었다. 티켓은 발급 슬롯에 묶이며 다른 슬롯·위조 티켓은 소유권을 이전하기 전에 거부한다. 정상 성공 시 슬롯이 `release()`를 가진 리스를 소유하며 `current`는 자원이 아닌 빌린 리스다. 기존에 `current`를 이미지로 사용한 호출자는 `current.resource`로 바꾼다. 종료와 성공 교체는 보류 요청을 취소하고 활성 리스를 해제한다. 취소·교체·종료 뒤 늦은 성공의 리스도 한 번 해제하고 실패와 취소는 무시한다.
 
@@ -60,7 +60,7 @@ node --test public-playground/canvas-backend.test.mjs
 
 ### 브라우저 텍스트 호스트
 
-`browser-text-host.mjs`의 `createBrowserTextHost(context)`는 `document.fonts.check`로 폰트 준비 상태를 확인한다. `fontId`는 CSS 글꼴 패밀리다. 사전에 `document.fonts.ready` 또는 필요한 `document.fonts.load()`를 기다린다. 호스트는 한 줄을 측정하고 `fillText`의 최대 너비로 축소해 그린다. 자동 줄바꿈과 글꼴 로딩 실패 판정은 제공하지 않는다. `document.fonts.check`는 없는 글꼴의 시스템 대체를 실패로 구별하지 않는다.
+`browser-text-host.mjs`의 `createBrowserTextHost(context)`는 실제 표시 문자열과 글꼴 크기·배율로 `document.fonts.load(font, text)`를 요청한다. 로딩이 완료되고 `document.fonts.check(font, text)`가 참일 때 준비 상태를 반환한다. 로딩 중에는 `font-pending` 진단이 나오므로 호스트는 완료 후 `render()`를 다시 호출한다. 로딩이 실패하면 `font-failed` 진단이 나온다. 상태가 바뀐 텍스트도 같은 절차로 준비한다. `prepare(fontId, text, {fontSize, scale})`를 미리 호출해 로딩 완료를 기다릴 수 있다. 이 함수는 로딩 처리가 끝나면 반환하며 성공 여부는 `status`로 확인한다. `fontId`는 CSS 글꼴 패밀리다. 시스템 대체 글꼴을 포함해 등록된 글꼴이 없으면 브라우저 API는 이를 실패로 구별하지 않는다. 호스트는 한 줄을 측정하고 `fillText`의 최대 너비로 축소해 그린다. 자동 줄바꿈은 제공하지 않는다.
 
 ## 배포와 오버레이
 

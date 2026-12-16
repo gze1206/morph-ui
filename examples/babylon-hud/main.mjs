@@ -42,7 +42,7 @@ stage.addEventListener('pointerdown', event => {
 }, true);
 window.addEventListener('resize', resize);
 resize();
-function renderFrame() { scene.render(); const result = ui.render(); if (!result.ok) console.error(result.diagnostic); }
+function renderFrame() { scene.render(); const result = ui.render(); if (!result.ok && result.diagnostic.code !== 'font-pending') console.error(result.diagnostic); }
 engine.runRenderLoop(renderFrame);
 window.example = { ui, engine, resize, renderFrame };
 

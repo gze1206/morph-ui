@@ -37,6 +37,7 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
     let measuredPolicy, drawnPolicy;
     await document.fonts.ready;
     const reference = createBrowserTextHost(context);
+    await reference.prepare('sans-serif', 'Hello world', {fontSize:12, scale:1});
     const host = {
       status: reference.status,
       measure(policy, text) { measuredPolicy = policy; return reference.measure(policy, text); },
@@ -123,7 +124,8 @@ test('GH-46 AC-10 Canvas text host measures and draws with the same browser font
 test('GH-157 AC-1 waits for a delayed unicode-range Korean font', async t => {
   let releaseFont;
   const gate = new Promise(resolve => { releaseFont = resolve; });
-  let requested = false;
+  let requested = false, signalRequest;
+  const requestedPromise = new Promise(resolve => { signalRequest = resolve; });
   const files = new Map([
     ['/runtimes/canvas/browser-text-host.mjs', new URL('../runtimes/canvas/browser-text-host.mjs', import.meta.url)],
     ['/runtimes/canvas/backend.mjs', new URL('../runtimes/canvas/backend.mjs', import.meta.url)],
@@ -134,7 +136,7 @@ test('GH-157 AC-1 waits for a delayed unicode-range Korean font', async t => {
   const server = createServer(async (req, res) => {
     if (req.url === '/') { res.writeHead(200, {'content-type':'text/html'}).end('<canvas width="100" height="80"></canvas>'); return; }
     if (req.url === '/korean.ttf') {
-      requested = true; await gate;
+      requested = true; signalRequest(); await gate;
       try { res.writeHead(200, {'content-type':'font/ttf'}).end(await readFile(new URL('../games/assets/fonts/Galmuri11-Bold.ttf', import.meta.url))); } catch { res.destroy(); }
       return;
     }
@@ -159,7 +161,7 @@ test('GH-157 AC-1 waits for a delayed unicode-range Korean font', async t => {
     return window.koreanUi.render();
   });
   assert.equal(initial.diagnostic?.code, 'font-pending');
-  await page.waitForRequest(request => request.url().endsWith('/korean.ttf'));
+  await requestedPromise;
   assert.equal(requested, true);
   releaseFont();
   await page.waitForFunction(() => window.koreanUi.render().ok);
