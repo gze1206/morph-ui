@@ -2,6 +2,24 @@
 
 morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 실험 프로젝트다. F# DSL과 브라우저용 공개 DSL은 배치를 계산해 [UIL v1 JSON](docs/uil-v1.md)을 만든다. Godot과 Three.js는 UIL을 런타임에서 그린다. Unity UI Toolkit은 변환한 UXML·USS를 에디터에서 임포트한다. 사용자는 [엔진별 기능 표](docs/uil-v1.md#엔진별-기능)에서 지원 범위와 검증 근거를 확인한다. 장기 제품 비전과 아직 검증하지 않은 가설은 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)에 있다.
 
+## 폴더 안내
+
+| 경로 | 내용 |
+| --- | --- |
+| [src/](src/) | F# UI 코어와 Unity UXML 출력기 |
+| [runtimes/](runtimes/) | Godot, Three.js, Unity, Canvas와 Phaser 런타임 |
+| [demo/](demo/) | F# HUD·인벤토리 예제와 에셋 참조 |
+| [games/](games/) | 게임 예제와 공용 이미지 에셋 |
+| [playground/](playground/) | F# 소스를 편집하고 미리 보는 로컬 도구 |
+| [public-dsl/](public-dsl/) | 브라우저에서 사용하는 공개 DSL 컴파일러와 예제 |
+| [public-playground/](public-playground/) | 공개 DSL 편집기와 브라우저 검증 |
+| [samples/](samples/) | UIL 예시 산출물 |
+| [benchmarks/](benchmarks/) | 백엔드 측정용 프로그램 |
+| [tools/](tools/) | 검증, 에셋 생성과 측정 도구 |
+| [tests/](tests/) | 코어·백엔드·측정 테스트와 fixture |
+| [docs/](docs/) | 포맷·설계·측정 절차와 근거 |
+| [.github/](.github/) | CI와 저장소 작업 설정 |
+
 ## 개발 도구와 지원 타깃
 
 `mise.toml`은 .NET SDK 11.0.100과 Node.js 22.14.0을 고정한다. 개발자는 `mise install`로 사용자 영역에 도구를 설치한다. 개발자는 `mise exec -- node tools/verify.mjs`로 검증한다. 검증 과정은 `global.json`과 CI의 도구 버전을 mise 설정과 비교한다. Windows에서는 mise의 PATH가 8191자를 넘으면 cmd.exe가 PATH를 무시할 수 있다. PATH가 길면 개발자는 현재 셸에서 필요한 경로만 남긴다. 개발자는 시스템 전역 PATH를 수정하지 않는다.
