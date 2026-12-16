@@ -787,6 +787,36 @@ let private wrapperIdentity (input: JsonElement) =
                  (morph |> Array.forall noDifference)
         if ok then "true\n" else "false\n"
 
+// GH-190: wrapper verdict for JSON records with string-valued unverified items.
+let private wrapperVerdict (input: JsonElement) =
+    let checks, records = field input "checks", field input "records"
+    if checks.ValueKind <> JsonValueKind.Object || records.ValueKind <> JsonValueKind.Array then invalidArg "input" "Expected checks object and records array"
+    let cleared = property "cleared" input
+    let clearedItems = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    if cleared.ValueKind <> JsonValueKind.Undefined then
+        if cleared.ValueKind <> JsonValueKind.Array then invalidArg "cleared" "Expected an array"
+        for x in cleared.EnumerateArray() do
+            if x.ValueKind <> JsonValueKind.String then invalidArg "cleared" "Expected strings"
+            clearedItems.Add(jsText x) |> ignore
+    let items = System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    let add (x: JsonElement) =
+        if x.ValueKind <> JsonValueKind.String then invalidArg "unverified" "Expected strings"
+        let value = jsText x
+        if not (clearedItems.Contains value) then items.Add(value) |> ignore
+    for record in records.EnumerateArray() do
+        if record.ValueKind <> JsonValueKind.Object then invalidArg "records" "Expected objects"
+        let unverified = property "unverified" record
+        match unverified.ValueKind with
+        | JsonValueKind.Null | JsonValueKind.Undefined -> if not (clearedItems.Contains "unspecified") then items.Add("unspecified") |> ignore
+        | JsonValueKind.Array -> for x in unverified.EnumerateArray() do add x
+        | JsonValueKind.String -> add unverified
+        | _ -> invalidArg "unverified" "Expected strings"
+    let sorted = items |> Seq.toArray
+    Array.Sort(sorted, StringComparer.Ordinal)
+    let kinds = objectEntries checks |> Array.map (fun (name,_) -> (property name checks).ValueKind)
+    let status = if kinds |> Array.exists (fun kind -> kind <> JsonValueKind.True && kind <> JsonValueKind.Null) then "fail" elif sorted.Length > 0 || Array.contains JsonValueKind.Null kinds then "defer" else "pass"
+    "{\"unverified\":[" + (sorted |> Array.map quote |> String.concat ",") + "],\"status\":" + quote status + "}\n"
+
 // GH-190: process state and cleanup classification before collector decoding.
 // GH-190: null denotes a collector that did not produce valid decoded data.
 let private formalFrameMismatch (input: JsonElement) =
@@ -1974,6 +2004,12 @@ let run args =
         use doc = readJsonInput()
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(readRaw path doc.RootElement)
+        0
+    | [| "wrapper-verdict" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(wrapperVerdict doc.RootElement)
         0
     | [| "wrapper-identity" |] ->
         use doc = readJsonInput()
