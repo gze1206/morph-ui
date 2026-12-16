@@ -675,6 +675,38 @@ let private wrapperInputCost (input: JsonElement) =
         (if excluded.Length = 0 then "" else ",\"notApplicable\":[" + (excluded |> Array.map quote |> String.concat ",") + "]") + "}"
     "{\"check\":" + (if records |> Array.forall checkRecord then "true" else "false") + ",\"inputCosts\":{" + (records |> Array.map summary |> String.concat ",") + "}}\n"
 
+// GH-190: wrapper observations independently of the verdict and process-state checks.
+let private wrapperObservations (input: JsonElement) =
+    let values = field input "records"
+    if values.ValueKind <> JsonValueKind.Array || values.GetArrayLength() <> 3 then invalidArg "records" "Expected three groups"
+    let records = values.EnumerateArray() |> Seq.toArray
+    if records |> Array.exists (fun x -> x.ValueKind <> JsonValueKind.Object) then invalidArg "records" "Expected objects"
+    let group item = let v = property "group" item in if v.ValueKind = JsonValueKind.String then jsText v else ""
+    let groups = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    if groups |> Array.exists (fun name -> (records |> Array.filter (fun x -> group x = name) |> Array.length) <> 1) then invalidArg "groups" "Expected three distinct groups"
+    let baseline = records |> Array.find (fun x -> group x = "pass-off")
+    let sameString (a: JsonElement) (b: JsonElement) = a.ValueKind = JsonValueKind.String && b.ValueKind = JsonValueKind.String && jsText a = jsText b
+    let frame = property "frameSha256" baseline
+    let frameText = jsString frame
+    let frameCheck = System.Text.RegularExpressions.Regex.IsMatch(frameText, "\\A[a-f0-9]{64}\\z") && (records |> Array.forall (fun x -> (property "hasPixels" x).ValueKind = JsonValueKind.True && sameString (property "frameSha256" x) frame))
+    let events = property "events" baseline
+    let eventsCheck = events.ValueKind = JsonValueKind.Array && events.GetArrayLength() > 0 && (records |> Array.forall (fun x -> let v = property "events" x in v.ValueKind <> JsonValueKind.Undefined && stringifyTree v = stringifyTree events))
+    let hiddenCheck = records |> Array.forall (fun x -> (property "visibleAfterHide" x).ValueKind = JsonValueKind.False)
+    let replayCheck = records |> Array.forall (fun x -> (property "replayPass" x).ValueKind = JsonValueKind.True)
+    let prepare = property "prepareStart" baseline
+    let intervalsCheck = prepare.ValueKind = JsonValueKind.String && (records |> Array.forall (fun x -> sameString (property "prepareStart" x) prepare))
+    let initial = property "initial" (property "logical" baseline)
+    let hidden = property "hidden" (property "logical" baseline)
+    let logicalCheck =
+        initial.ValueKind = JsonValueKind.Array && initial.GetArrayLength() > 0 && hidden.ValueKind = JsonValueKind.Array && hidden.GetArrayLength() = initial.GetArrayLength() &&
+        (hidden.EnumerateArray() |> Seq.forall (fun x -> if x.ValueKind = JsonValueKind.Null then invalidArg "logical" "Null hidden item" else (property "visible" x).ValueKind = JsonValueKind.False)) &&
+        (records |> Array.forall (fun x ->
+            let logical = property "logical" x
+            let a, b = property "initial" logical, property "hidden" logical
+            a.ValueKind <> JsonValueKind.Undefined && b.ValueKind <> JsonValueKind.Undefined && stringifyTree a = stringifyTree initial && stringifyTree b = stringifyTree hidden))
+    let boolean x = if x then "true" else "false"
+    "{\"frame\":" + boolean frameCheck + ",\"events\":" + boolean eventsCheck + ",\"hidden\":" + boolean hiddenCheck + ",\"replay\":" + boolean replayCheck + ",\"intervals\":" + boolean intervalsCheck + ",\"logical\":" + boolean logicalCheck + "}\n"
+
 // GH-190: process state and cleanup classification before collector decoding.
 // GH-190: null denotes a collector that did not produce valid decoded data.
 let private formalFrameMismatch (input: JsonElement) =
@@ -1862,6 +1894,12 @@ let run args =
         use doc = readJsonInput()
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(readRaw path doc.RootElement)
+        0
+    | [| "wrapper-observations" |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(wrapperObservations doc.RootElement)
         0
     | [| "wrapper-input-cost" |] ->
         use doc = readJsonInput()

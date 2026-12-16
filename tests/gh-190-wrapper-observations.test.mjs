@@ -27,3 +27,29 @@ test('GH-190 wrapper observations match JS for field and order mutations',()=>{
   }
   for(const value of [[null],[{}],[{visible:false}],[{visible:true}],[],null,{},'x']){const input=structuredClone(records),baseline=input.find(x=>x.group==='pass-off');baseline.logical={initial:[{}],hidden:value};compare(input,`hidden/${JSON.stringify(value)}`);}
 });
+
+test('GH-190 wrapper observations honor input and depth limits with JS-equivalent output',()=>{
+  const records=decode(evidence(0));records[0]['\ud800']=1;records[1]['\udc00']=2;
+  const raw=JSON.stringify({records}),limit=8*1024*1024,padded=raw+' '.repeat(limit-Buffer.byteLength(raw)),invoke=input=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','wrapper-observations'],{input,encoding:'utf8',timeout:10000});
+  const accepted=invoke(padded);assert.equal(accepted.status,0,accepted.stderr);assert.equal(accepted.stdout,JSON.stringify(select(compareWrapperGroups(records)))+'\n');const rejected=invoke(padded+' ');assert.equal(rejected.status,1);assert.equal(rejected.stderr.trim(),'invalid-input');
+  for(const [depth,ok] of [[255,true],[256,false]]){let extra=null;for(let i=0;i<depth;i++)extra=[extra];const result=invoke(JSON.stringify({records,extra}));assert.equal(result.status,ok?0:1,result.stderr);if(!ok)assert.equal(result.stderr.trim(),'depth-limit');}
+});
+
+test('GH-190 wrapper observations preserve ordering and string conversion exceptions',()=>{
+  const records=decode(evidence(0));
+  for(const mutation of ['same-events','reordered-events','swap-logical','frame-throws','frame-array']){
+    const input=structuredClone(records),baseline=input.find(x=>x.group==='pass-off');
+    if(mutation==='same-events')for(const x of input)x.events=[{a:1,b:2}];
+    if(mutation==='reordered-events'){for(const x of input)x.events=[{a:1,b:2}];input[1].events=[{b:2,a:1}];}
+    if(mutation==='swap-logical'){const x=input[0].logical;input[0].logical=input[1].logical;input[1].logical=x;}
+    if(mutation==='frame-throws')baseline.frameSha256={toString:null};
+    if(mutation==='frame-array')baseline.frameSha256=[baseline.frameSha256];
+    compare(input,mutation);
+  }
+});
+
+test('GH-190 large wrapper observations match JS within ten seconds',()=>{
+  const records=decode(evidence(0)),events=Array.from({length:10000},(_,i)=>({id:i,name:`item-${i}`}));
+  for(const record of records)record.events=events;
+  const raw=JSON.stringify({records});assert.ok(Buffer.byteLength(raw)<8*1024*1024);const start=performance.now(),actual=run(records);assert.ok(performance.now()-start<10000);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,JSON.stringify(select(compareWrapperGroups(records)))+'\n');
+});
