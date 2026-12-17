@@ -1,0 +1,14 @@
+ui hud 320 180 {
+  panel root {
+    size 320 180;
+    panel bar { at 10 10; size 100 12; background "#662222";
+      panel fill { size 100 12; background "#55cc66"; bindWidth "hpRatio"; }
+    }
+    label score { at 10 27; size 140 18; text "Score"; color "#ffffff"; fontSize 12; bindText "Score: {score}"; }
+    button pause { at 250 5; size 60 22; text "Pause"; background "#334455"; color "#ffffff"; fontSize 12; click "pause"; }
+    panel menu { at 95 55; size 130 70; background "#223344"; bindVisible "paused";
+      label title { at 10 8; size 110 18; text "Paused"; color "#ffffff"; fontSize 14; }
+      button resume { at 20 32; size 90 22; text "Resume"; background "#446677"; color "#ffffff"; fontSize 12; click "resume"; }
+    }
+  }
+}

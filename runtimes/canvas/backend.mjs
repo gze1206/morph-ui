@@ -2,6 +2,8 @@ import { validateUil } from '../threejs/uil-loader.js';
 import { createResourceSlot } from './resources.mjs';
 import { captureRequirements, isValidCapabilityName } from './capabilities.mjs';
 
+const textFrameHooks = Symbol.for('morph.canvas.text.frame');
+
 // Experimental internal prototype. This is not a stable public API.
 const failure = (code, field, cause, nodeId = null) => ({
   ok: false,
@@ -122,6 +124,7 @@ function createCanvasBackendCore(document, options, sink, required) {
   let focusedId = null;
   let textGeneration = 0;
   const state = new Map();
+  const textFrameOwner = {};
   const resourceSlots = new Map();
   const check = () => {
     if (busy) throw new Error('Canvas instance does not support reentrant calls.');
@@ -173,10 +176,10 @@ function createCanvasBackendCore(document, options, sink, required) {
     throw new RenderFailure(result);
   };
   let fontFailureCause;
-  const readiness = (node, fontId) => {
+  const readiness = (node, fontId, text, policy) => {
     let status, reason;
     try {
-      const response = textOptions.host.status(fontId);
+      const response = textOptions.host.status(fontId, text, policy);
       status = response && typeof response === 'object' ? response.status : response;
       reason = status === 'failed' && response && typeof response === 'object' ? response.cause : undefined;
       if (status === 'failed') fontFailureCause = reason === undefined ? fontId : String(reason);
@@ -248,9 +251,9 @@ function createCanvasBackendCore(document, options, sink, required) {
           busy = true;
           try { return action(); } finally { busy = false; }
         };
-        const status = id => {
+        const status = (id, text, policy) => {
           try {
-            const response = host.status(id);
+            const response = host.status(id, text, policy);
             const value = response && typeof response === 'object' ? response.status : response;
             if (value === 'ready') return { ok: true };
             if (value === 'pending') { const result = failure('font-pending', 'font', id); result.diagnostic.severity = 'warning'; return result; }
@@ -262,10 +265,10 @@ function createCanvasBackendCore(document, options, sink, required) {
           tryPrepare(text) { return invoke(() => {
             if (typeof text !== 'string') throw new TypeError('Text must be a string.');
             let selected = original;
-            const first = status(original.fontId);
+            const first = status(original.fontId, text, original);
             if (!first.ok) {
               if (first.diagnostic.code !== 'font-failed' || fallbackFontId === null) return first;
-              const next = status(fallbackFontId);
+              const next = status(fallbackFontId, text, { ...original, fontId: fallbackFontId });
               if (!next.ok) return next;
               const cause = `Font failure: ${first.diagnostic.cause}; fallback: ${fallbackFontId}`;
               if (!sink) return failure('diagnostic-required', 'font', `${cause}; diagnostic sink required.`);
@@ -285,7 +288,7 @@ function createCanvasBackendCore(document, options, sink, required) {
           }); },
           tryDraw(token) { return invoke(() => {
             if ((typeof token !== 'object' && typeof token !== 'function') || token === null || !tokens.has(token)) throw new TypeError('Invalid text token.');
-            const prepared = tokens.get(token), ready = status(prepared.policy.fontId);
+            const prepared = tokens.get(token), ready = status(prepared.policy.fontId, prepared.text, prepared.policy);
             if (!ready.ok) return ready;
             try { host.draw(prepared.policy, prepared.text, prepared.size); return { ok:true }; }
             catch (error) { return failure('text-draw-failed', 'text', errorCause(error)); }
@@ -354,7 +357,7 @@ function createCanvasBackendCore(document, options, sink, required) {
           }
           const item = prepared.text.get(node.id);
           if (item) {
-            if (!readiness(node, item.policy.fontId)) textError('font-failed', node, fontFailureCause);
+            if (!readiness(node, item.policy.fontId, item.text, item.policy)) textError('font-failed', node, fontFailureCause);
             const style = Object.freeze({ color: node.style?.color ?? '#ffffff', textAlign: node.style?.textAlign ?? 'left', verticalAlign: node.style?.verticalAlign ?? 'top' });
             context.save();
             try {
@@ -366,7 +369,13 @@ function createCanvasBackendCore(document, options, sink, required) {
           for (const child of node.children || []) draw(child, x, y, prepared);
         } finally { context.restore(); }
       }
+      let finishTextFrame;
       try {
+        const hooks = textOptions?.host?.[textFrameHooks];
+        if (hooks) {
+          const frameToken = hooks.begin(textFrameOwner);
+          finishTextFrame = () => hooks.end(frameToken);
+        }
         const prepared = { text: new Map(), images: new Map() };
         if (images) {
           for (const item of frame()) {
@@ -404,11 +413,12 @@ function createCanvasBackendCore(document, options, sink, required) {
             const textValue = textFor(item.node);
             if (!item.visible || !textValue) continue;
             let fontId = textOptions.fontId;
-            if (!readiness(item.node, fontId)) {
+            const fontPolicy = Object.freeze({ fontSize: item.node.style?.fontSize ?? 16, scale: textOptions.scale });
+            if (!readiness(item.node, fontId, textValue, fontPolicy)) {
               const primaryCause = fontFailureCause;
               fontId = textOptions.fallbackFontId;
               if (!fontId) textError('font-failed', item.node, primaryCause);
-              if (!readiness(item.node, fontId)) textError('font-failed', item.node, `Font failure: ${primaryCause}; fallback: ${fontFailureCause}`);
+              if (!readiness(item.node, fontId, textValue, fontPolicy)) textError('font-failed', item.node, `Font failure: ${primaryCause}; fallback: ${fontFailureCause}`);
               const cause = `Font failure: ${primaryCause}; fallback: ${fontId}`;
               if (!sink) textError('diagnostic-required', item.node, `${cause}; diagnostic sink required.`);
               try {
@@ -439,7 +449,11 @@ function createCanvasBackendCore(document, options, sink, required) {
       } catch (error) {
         try { if (error instanceof RenderFailure) return error.diagnostic.diagnostic.code === 'diagnostic-sink-failed' ? error.diagnostic : reportFailure(sink, error.diagnostic); } catch { /* Thrown proxies can reject prototype access. */ }
         return reportFailure(sink, failure('render-failed', 'context', errorCause(error)));
-      } finally { busy = false; }
+      } finally {
+        try { if (finishTextFrame) finishTextFrame(); }
+        catch (error) { return reportFailure(sink, failure('text-frame-failed', 'text', errorCause(error))); }
+        finally { busy = false; }
+      }
     },
     clickAt(x, y) {
       check();
@@ -488,7 +502,10 @@ function createCanvasBackendCore(document, options, sink, required) {
       busy = true;
       disposed = true;
       try { return clearResources(true) ?? undefined; }
-      finally { state.clear(); sink = null; busy = false; }
+      finally {
+        try { textOptions?.host?.[textFrameHooks]?.release(textFrameOwner); }
+        finally { state.clear(); sink = null; busy = false; }
+      }
     },
   };
   return { ok: true, instance };

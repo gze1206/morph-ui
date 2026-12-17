@@ -7,6 +7,9 @@
     "test": "node --test *.test.mjs"
   },
   "devDependencies": {
+    "@babylonjs/core": "7.54.3",
+    "@babylonjs/gui": "7.54.3",
+    "esbuild": "0.25.12",
     "phaser": "3.90.0",
     "playwright-core": "1.56.1"
   }
