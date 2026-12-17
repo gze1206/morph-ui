@@ -21,6 +21,7 @@ test('GH-164 actual JS stop and resume transitions', {timeout:60000}, async () =
     assert.equal(fsharp.status,0,fsharp.stderr);
     const reference=JSON.parse(fsharp.stdout);
     const jsStops=[];
+    const jsRestoredStops=[];
     const reasonCode = reason => {
       const codes = {'process cleanup not confirmed':'cleanup-unconfirmed', 'fixed source, inputs or external files changed':'fixed-input-changed', 'public check failed':'private-evidence'};
       assert.ok(Object.hasOwn(codes,reason), `unexpected JS stop reason: ${reason}`);
@@ -43,9 +44,11 @@ test('GH-164 actual JS stop and resume transitions', {timeout:60000}, async () =
       assert.equal(reasonCode(again.result.stopped.reason),expectedReason); assert.equal(calls.length,0);
       await rm(join(outputDir,'run.stopped.json'));
       const restored=await fakeRun(root,{...c.options,outputDir,calls});
-      assert.equal(reasonCode(restored.result.stopped.reason),expectedReason); assert.equal(calls.length,0);
+      assert.equal(reasonCode(restored.result.stopped.reason),expectedReason);
+      jsRestoredStops.push(reasonCode(restored.result.stopped.reason)); assert.equal(calls.length,0);
     }
     assert.deepEqual(reference.stops,jsStops);
+    assert.deepEqual(reference.restoredStops,jsRestoredStops);
     const outputDir=join(root,'pause');
     const first=await fakeRun(root,{outputDir,attemptLimit:1});
     assert.equal(reference.pause,first.result.series[0].status==='continue');
