@@ -1,6 +1,6 @@
 # GH-164 — 정식 F# 계획 v1과 실행기 설계
 
-상태: 초안. 운영자는 2026-12-17 정식 계획 스키마와 명세 설계 진행을 승인했다. 이 문서의 형식과 정책은 아직 승인되지 않았고 실행이나 실제 승인 매핑 등록을 허용하지 않는다. 기존 [GH-51 명세](spec/GH-51-performance-baseline.md), [종료 명세](gh-164-js-retirement-proposal.md), [ADR 0006](decisions/0006-measurement-host-compatibility.md)과 [ADR 0007](decisions/0007-measurement-js-retirement.md)이 우선한다. 이 작업은 기존 측정 계약을 바꾸지 않는다.
+상태: 초안. 운영자는 2026-12-17 별도 정식 계열, 기존 규칙과 부하 유지, 별도 구현 승인이라는 세 방향을 승인했다. 이 문서의 형식과 정책은 아직 승인되지 않았고 실행이나 실제 승인 매핑 등록을 허용하지 않는다. 기존 [GH-51 명세](spec/GH-51-performance-baseline.md), [종료 명세](gh-164-js-retirement-proposal.md), [ADR 0006](decisions/0006-measurement-host-compatibility.md)과 [ADR 0007](decisions/0007-measurement-js-retirement.md)이 우선한다. 이 작업은 기존 측정 계약을 바꾸지 않는다.
 
 ## 범위와 접근
 
@@ -27,6 +27,70 @@
 
 `rationale`은 `{pilot,warmup,p95}`로 예비 증거의 `{ref,sha256}` 목록과 두 선택 근거를 포함한다. 기존에 정책 수립 전 관측된 웜 예비 결과의 사용 금지도 유지한다. `decision`은 `{target,affectedTargets,series}`로 TFM·호스트 대상, 영향 대상 전부와 판정할 등록 cache를 식별한다. 등록 대상과 영향 범위를 바꿀 때는 새 계획을 등록한다. GH-51의 p50·p95, 전체 군 공통 블록 제외, 독립 반복별 판정과 부수 비용 규칙을 그대로 따른다.
 
+## 정식 v1 스키마 제안
+
+상태: **제안, 미승인**. 이 절은 구현이나 실행을 승인하지 않는다. 숫자와 문자열의 공통 제한, 정확한 파일 바이트 해시와 공개 경로 검사는 이 문서의 범위와 접근 절을 따른다. 모든 객체는 나열한 키만 받는다. 필수와 선택을 별도로 표시하지 않은 키는 모두 필수다. 예시는 부분 객체이며 실제 계획이나 실측 결과가 아니다. 예시의 해시 `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`는 형식만 나타낸다.
+
+### 루트와 출처
+
+루트 키는 `schema`, `generator`, `source`, `browser`, `collector`, `playwright`, `node`, `jsPlaywright`, `inputs`, `environment`, `formal`이다. `schema`는 `gh164-fsharp-formal-v1`이다. `formal`은 `target`, `groups`, `metrics`, `timeoutMs`, `series`, `runs`, `comparisons`, `validity`, `conformance`, `rationale`, `decision`만 가진다. 각 정식 필드의 범위는 필드 대응과 검증 절을 따른다.
+
+출처 객체는 예비 v2 검증기 `pilot-plan-validate`의 같은 이름 필드를 따른다. `generator`는 `{sha256,runtime}`, `source`는 `{commit,clean}`, `browser`는 `{revision,platform,sha256,version}`, `collector`는 `{id,sha256}`, `playwright`는 `{package,version}`, `node`는 `{version,platform,sha256}`, `jsPlaywright`는 `{version,sha256}`, `environment`는 `{os,cpu}`다. `inputs`는 `{path,sha256}`의 1–4096개 배열이다. 예비 v2의 해시·버전·플랫폼·경로 검사를 그대로 적용한다. Node와 브라우저 플랫폼은 일치해야 한다. 예비 v2의 `groups`, `metrics`, `cache`, `warmup`, `attempts`, `rules`, `seriesId`는 출처 필드가 아니며 정식 루트에 두지 않는다. 수집에 필요한 전체 입력 목록과 고정 실행 인자는 실행기 구현 전 별도로 확정한다.
+
+### comparisons
+
+`comparisons`는 비어 있지 않은 배열이다. 각 원소는 `{kind,baseline,candidate,primary,guardrails,sideCost}`를 필수로 가진다. `stage`는 `kind=contract`에서만 필수이며 공백만으로 이루어지지 않은 문자열이다. `kind`는 `pass`, `code`, `contract`다. 기준과 후보는 서로 다른 등록 군이다. 종류에 따른 추가 군 조합 제한은 제안하지 않는다.
+
+`primary`의 필수 키는 `metric`, `unit`, `direction`, `denominator`, `thresholdUnit`, `workload`, `noise`, `minimumGain`, `maxRegression`이다. `statistic`은 선택 키이며 `p50` 또는 `p95`다. `contract`에서는 `statistic=p50`이 필수다. `zeroDenominator`는 상대 분모에서만 필수다. `guardrails`는 비어 있지 않다. 각 가드의 필수 키는 `metric`, `unit`, `direction`, `denominator`, `thresholdUnit`, `noise`, `maxRegression`, `statistic`이다. 가드의 조건부 키 `zeroDenominator`는 분모가 `none`이면 금지하며 상대 분모이면 `defer`로 필수다. 가드의 선택 키 `workload`가 있으면 주 지표의 workload와 같아야 한다. 가드의 `statistic`은 `p50` 또는 `p95`다. 각 가드의 metric은 주 지표 및 다른 가드의 metric과 달라야 한다. 각 지표는 등록된 `metrics`의 이름·단위·방향과 같아야 한다. 주 지표의 workload는 `target.workload`와 같다.
+
+각 지표의 `denominator`는 `none`, `baseline`, `candidate`다. `none`이면 `thresholdUnit`은 `unit`과 같고 `zeroDenominator`는 없어야 한다. 나머지 분모에서는 `thresholdUnit`이 `%`이고 `zeroDenominator`는 `defer`다. `noise`는 `{value,unit,method}`다. 값은 음수가 아닌 정확한 십진수이며 단위는 `thresholdUnit`과 같다. 방법은 공백을 제외하고 비어 있지 않다. `minimumGain`과 `maxRegression`은 음수가 아닌 정확한 십진수다.
+
+후보가 `manual-optimized`이면 `sideCost`는 `{status:"not-applicable",reason}`이며 reason은 비어 있지 않다. 다른 후보면 `sideCost`는 `{metric,unit,group,statistic,cap,method,cache}`다. 값은 각각 `read-parse-ms`, `ms`, 후보 군, `p50`, `16.7`, 비어 있지 않은 방법, `cold`다. `read-parse-ms`는 주 지표나 가드와 중복할 수 없다. cold 계열이 등록되지 않으면 수동 군 이외의 후보를 거부한다.
+
+유효 예시: 등록된 workload가 `wrappers`이고 두 지표와 cold 계열이 등록된 경우다.
+
+```json
+{"kind":"contract","stage":"display","baseline":"pass-off","candidate":"pass-on","primary":{"metric":"frame-ms","unit":"ms","direction":"lower-is-better","denominator":"none","thresholdUnit":"ms","workload":"wrappers","noise":{"value":0.1,"unit":"ms","method":"policy"},"minimumGain":0.2,"maxRegression":0.1,"statistic":"p50"},"guardrails":[{"metric":"prepare-ms","unit":"ms","direction":"lower-is-better","denominator":"baseline","thresholdUnit":"%","zeroDenominator":"defer","noise":{"value":1,"unit":"%","method":"policy"},"maxRegression":2,"statistic":"p95"}],"sideCost":{"metric":"read-parse-ms","unit":"ms","group":"pass-on","statistic":"p50","cap":16.7,"method":"policy","cache":"cold"}}
+```
+
+무효 예시: 같은 조건에서 `contract`에 필수인 `stage`가 없다. 다른 필드는 유효 예시와 같다.
+
+```json
+{"kind":"contract","baseline":"pass-off","candidate":"pass-on","primary":{"metric":"frame-ms","unit":"ms","direction":"lower-is-better","denominator":"none","thresholdUnit":"ms","workload":"wrappers","noise":{"value":0.1,"unit":"ms","method":"policy"},"minimumGain":0.2,"maxRegression":0.1,"statistic":"p50"},"guardrails":[{"metric":"prepare-ms","unit":"ms","direction":"lower-is-better","denominator":"baseline","thresholdUnit":"%","zeroDenominator":"defer","noise":{"value":1,"unit":"%","method":"policy"},"maxRegression":2,"statistic":"p95"}],"sideCost":{"metric":"read-parse-ms","unit":"ms","group":"pass-on","statistic":"p50","cap":16.7,"method":"policy","cache":"cold"}}
+```
+
+### rationale
+
+`rationale`은 `{pilot,warmup,p95}`다. `pilot`은 비어 있지 않은 `{ref,sha256}` 배열이다. `ref`는 비어 있지 않은 공개 가능 경로 또는 불변 참조다. `sha256`은 소문자 64자리다. `warmup`과 `p95`는 각각 선택 근거를 담은 비어 있지 않은 문자열이다. 정책 수립 전에 관측한 웜 예비 결과는 근거로 사용할 수 없다. 기존 검증기의 금지 경로 패턴 `docs/benchmarks/gh-51/pilot-20261212w/`, `pilot-20261212w60/`, `pilot-2026-12-12-warm.json`, `pilot-2026-12-12-warm60.json`을 유지한다.
+
+유효 예시:
+
+```json
+{"pilot":[{"ref":"docs/benchmarks/gh-51/pilot-example/summary.json","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"warmup":"사전 정책을 따른다.","p95":"표본 수의 근거를 기록한다."}
+```
+
+무효 예시: 예비 증거가 없다.
+
+```json
+{"pilot":[],"warmup":"사전 정책을 따른다.","p95":"표본 수의 근거를 기록한다."}
+```
+
+### decision
+
+`decision`은 `{target,affectedTargets,series}`다. `target`과 `affectedTargets`의 각 원소는 `{tfm,hostRuntime}`이다. 두 값은 앞뒤 공백이 없는 비어 있지 않은 문자열이다. `affectedTargets`는 비어 있지 않으며 `target`과 같은 두 값을 가진 원소를 포함한다. 영향 대상은 각각 한 번만 기록한다. `series`는 비어 있지 않은 고유 cache 문자열 배열이다. 각 cache는 `formal.series`에 등록되어야 한다. 각 계열과 반복은 따로 판정한다.
+
+유효 예시: `warm` 계열이 등록된 경우다.
+
+```json
+{"target":{"tfm":"browser-esm","hostRuntime":"runtime-1"},"affectedTargets":[{"tfm":"browser-esm","hostRuntime":"runtime-1"}],"series":["warm"]}
+```
+
+무효 예시: 영향 대상에 판정 대상이 없다.
+
+```json
+{"target":{"tfm":"browser-esm","hostRuntime":"runtime-1"},"affectedTargets":[{"tfm":"browser-esm","hostRuntime":"runtime-2"}],"series":["warm"]}
+```
+
 ## 실행·등록·중단·재개
 
 1. 정식 계획의 모든 바이트와 ID를 고정한 뒤 공개 PR에 blob을 올린다. [예비 v2의 등록 검증](gh-164-fsharp-pilot-plan-design.md#등록-검증과-실행-승인)과 동일하게 고정 커밋 blob의 바이트, 권한 있는 작성자의 수정되지 않은 댓글, 단일 ID와 blob 링크, 등록 UTC와 시작 UTC의 선후를 GitHub 원본에서 인증한다. 네트워크·권한·공개 경계 실패는 실행 거부다. 오프라인 메타데이터 검사만으로 승인하지 않는다.
@@ -51,7 +115,7 @@
 
 ## ADR과 증거
 
-ADR 0007에는 정식 v1의 등록 대상과 `fsharpSeries` 승인 적용 범위, 실행 전 출처 대조, 정식 실행기의 등록·중단·재개 검증 의무를 추가하는 개정이 필요하다. 현재의 예비 v1/v2를 재해석하거나 이미 승인된 기존 계획을 바꾸지 않는다. 별도 ADR 후보는 새 정식 스키마와 재개 증거 형식의 공개 데이터 계약, 그리고 실제 JS 차등 기준을 대체할 경우의 증거 정책이다. 둘은 개정 범위와 독립적으로 검토하며 이 문서는 ADR을 채택하지 않는다.
+ADR 0007은 정식 v1의 계열과 `fsharpSeries` 승인 적용 방향을 기록한다. 실행 전 출처 대조와 정식 실행기의 등록·중단·재개 검증 의무는 세부 설계 승인 때 확정한다. 현재의 예비 v1/v2를 재해석하거나 이미 승인된 기존 계획을 바꾸지 않는다. 별도 ADR 후보는 새 정식 스키마와 재개 증거 형식의 공개 데이터 계약, 그리고 실제 JS 차등 기준을 대체할 경우의 증거 정책이다. 둘은 개정 범위와 독립적으로 검토하며 이 문서는 ADR을 채택하지 않는다.
 
 새 등록과 성공적인 F# 실행만으로 기존 계열과 동등성이 증명되지는 않는다. ADR 0007에 따라 실제 JS와 전이 의존성을 불변 커밋 또는 승인 보관물, 해시, 버전 및 오프라인 복원 절차로 보존하고 경계·변형 입력 차등 시험을 계속한다. 고정 기대값도 보관하되 실제 JS 대체 증거로 단독 취급하지 않는다. 삭제는 소비자 전환·출처·복원·동등성·복구의 파일별 전제가 충족된 별도 PR에서만 검토한다.
 
@@ -59,9 +123,9 @@ ADR 0007에는 정식 v1의 등록 대상과 `fsharpSeries` 승인 적용 범위
 
 | 종류 | 질문 | 추천 답과 근거 | 상태 |
 | --- | --- | --- | --- |
-| 의도 | 새 정식 v1을 예비 v2 출처와 분리된 계열로 도입할까? | 도입한다. 기존 등록 바이트와 의미를 보존한다. | 운영자 결정 필요 |
-| 의도 | 정식 v1에 기존 `gh51-formal-v1` 판정·중단 규칙과 현재 허용 부하만 적용할까? | 적용한다. 측정 계약 변경 없이 실행기 교체를 검증한다. | 운영자 결정 필요 |
-| 의도 | 기존 `fsharpSeries`에 정식 계획을 명시적으로 허용하고 플랫폼별 같은 승인 기준을 적용할까? | 적용한다. 계획 등록과 구현 승인을 별도로 유지한다. | 운영자 결정 필요 |
+| 의도 | 새 정식 v1을 예비 v2 출처와 분리된 계열로 도입할까? | 도입한다. 기존 등록 바이트와 의미를 보존한다. | 운영자 승인, 2026-12-17 |
+| 의도 | 정식 v1에 기존 `gh51-formal-v1` 판정·중단 규칙과 현재 허용 부하만 적용할까? | 적용한다. 측정 계약 변경 없이 실행기 교체를 검증한다. | 운영자 승인, 2026-12-17 |
+| 의도 | 기존 `fsharpSeries`에 정식 계획을 명시적으로 허용하고 플랫폼별 같은 승인 기준을 적용할까? | 적용한다. 계획 등록과 구현 승인을 별도로 유지한다. | 운영자 승인, 2026-12-17 |
 | 설계 | 예비 v2를 바로 실행할까? | 아니오. 정식의 비교·반복·적합성 필드가 없어 별도 스키마가 필요하다. | 문서와 검증기 확인 |
 | 설계 | 계획 ID를 정규화한 JSON으로 계산할까? | 아니오. 기존처럼 원본 바이트 해시를 사용한다. | GH-51 AC-14 |
 | 설계 | 고정 기대값으로 실제 JS를 대체할까? | 아니오. 변형 입력에서 증거가 줄어든다. | ADR 0007 |
