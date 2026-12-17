@@ -55,3 +55,9 @@ test('plan numbers retain exact decimal values',()=>{
  for(const [from,to] of [['"warmup":60','"warmup":6.0e1'],['"warmup":60','"warmup":1e2'],['"validTarget":30','"validTarget":3e1'],['"floorMs":0.01','"floorMs":1e-2']]) {const r=run(json.replace(from,to));assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'true\n');}
  for(const token of ['1e999999999999999999999999','1e-999999999999999999999999','59.99999999999999999999']) reject(json.replace('"warmup":60',`"warmup":${token}`));
 });
+
+test('GH-164 AC-2 v2 registers Node and JS Playwright without paths',()=>{
+ const v2={...structuredClone(plan),schema:'gh164-fsharp-pilot-v2',node:{version:'22.11.0',platform:'win32-x64',sha256:hash},jsPlaywright:{version:'1.56.1',sha256:hash}};
+ const accepted=run(JSON.stringify(v2));assert.equal(accepted.status,0,accepted.stderr);
+ for(const mutate of [p=>delete p.node,p=>delete p.jsPlaywright,p=>p.node.path='C:/Users/private/node.exe',p=>p.node.version='v22.11.0',p=>p.node.platform='other',p=>p.node.sha256='A'.repeat(64),p=>p.jsPlaywright.path='/home/private/index.mjs',p=>p.jsPlaywright.version='1.56.1/private',p=>p.jsPlaywright.sha256='bad']) {const p=structuredClone(v2);mutate(p);reject(JSON.stringify(p));}
+});
