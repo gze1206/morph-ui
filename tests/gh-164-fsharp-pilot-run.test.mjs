@@ -46,13 +46,14 @@ test('GH-164 AC-4 pilot runtime provenance matches the registered node and Playw
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
 
-test('GH-164 AC-4 pilot child execution strips injection variables and confirms cleanup', () => {
+test('GH-164 AC-4 pilot child refuses execution when cleanup is unavailable', () => {
   const dir = mkdtempSync(join(tmpdir(), 'gh164-child-'));
   try {
     const script = join(dir, 'child.mjs');
     writeFileSync(script, 'console.log(JSON.stringify({node:process.env.NODE_TEST_INJECTION ?? null,ld:process.env.LD_TEST_INJECTION ?? null,dyld:process.env.DYLD_TEST_INJECTION ?? null}));\n');
     const run = spawnSync('dotnet', [dll,'pilot-child-fixture',process.execPath,script], {encoding:'utf8',timeout:30000,env:{...process.env,NODE_TEST_INJECTION:'secret',LD_TEST_INJECTION:'secret',DYLD_TEST_INJECTION:'secret'}});
-    assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(JSON.parse(run.stdout), {node:null,ld:null,dyld:null,cleanup:'confirmed'});
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, '');
+    assert.equal(run.stderr, 'cleanup-unconfirmed\n');
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });

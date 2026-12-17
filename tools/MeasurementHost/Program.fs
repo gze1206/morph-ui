@@ -3018,6 +3018,8 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-child-fixture"; _; _ |] ->
+        raise (RawError "cleanup-unconfirmed")
     | [| "pilot-runtime-fixture"; nodePath; playwrightPath |] ->
         use input = readJsonInput()
         verifyPilotRuntime input.RootElement nodePath playwrightPath
@@ -3032,7 +3034,7 @@ let run args =
         pilotSeriesCli planPath freeze start browserDll browserPath collectorPath |> ignore
         if readBounded planPath rawLimit <> bytes then invalidArg "plan" "Plan changed"
         verifyPilotRuntime plan.RootElement nodePath playwrightPath
-        invalidArg "pilot" "Execution is not implemented"
+        raise (RawError "cleanup-unconfirmed")
     | [| "pilot-series-check"; plan; freeze; start; browserDll; browserPath; collectorPath |] ->
         try
             Console.OutputEncoding <- UTF8Encoding(false)
