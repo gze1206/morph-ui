@@ -2252,6 +2252,19 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "plan" "Private data"
     writeNewPilot outputPath plan
 
+let private pilotEvidence (input: JsonElement) =
+    let planId = (field input "planId").GetString()
+    let group = (field input "group").GetString()
+    if not (validHash planId) || not (List.contains group ["pass-off"; "pass-on"; "manual-optimized"]) then invalidArg "evidence" "Invalid identity"
+    let metrics = field input "metrics"
+    let values = ["prepare-ms"; "first-draw-ms"; "frame-ms"] |> List.map (fun name ->
+        let value = field metrics name
+        if value.ValueKind <> JsonValueKind.Number then invalidArg "metrics" "Expected number"
+        let number = value.GetDouble()
+        if not (Double.IsFinite number) || number < 0.0 then invalidArg "metrics" "Invalid number"
+        quote name + ":" + number.ToString("R", CultureInfo.InvariantCulture))
+    "{\"kind\":\"pilot\",\"planId\":" + quote planId + ",\"group\":" + quote group + ",\"metrics\":{" + String.concat "," values + "}}\n"
+
 let private verifyPilotRuntime (plan: JsonElement) (nodePath: string) (playwrightPath: string) =
     let localFile (path: string) =
         if not (Path.IsPathFullyQualified path) then invalidArg "runtime" "Expected absolute path"
@@ -3017,6 +3030,10 @@ let run args =
         checkDepth doc.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
+        0
+    | [| "pilot-evidence-fixture" |] ->
+        use input = readJsonInput()
+        Console.Write(pilotEvidence input.RootElement)
         0
     | [| "pilot-child-fixture"; _; _ |] ->
         raise (RawError "cleanup-unconfirmed")
