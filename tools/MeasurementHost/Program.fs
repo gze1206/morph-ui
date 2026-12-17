@@ -510,6 +510,12 @@ let private warmSourceChecked root (input: JsonElement) (checkApproval: (string 
 
 let private warmSource root input = warmSourceChecked root input None true
 
+let private limitPilotEnvironment (info: ProcessStartInfo) =
+    let allowed = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
+    let values = allowed |> List.choose (fun key -> let value = Environment.GetEnvironmentVariable key in if isNull value then None else Some(key, value))
+    info.Environment.Clear()
+    for key, value in values do info.Environment[key] <- value
+
 let private invokeWith cleanNodeEnvironment executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
     start.UseShellExecute <- false
@@ -519,12 +525,7 @@ let private invokeWith cleanNodeEnvironment executable (arguments: string list) 
     start.StandardInputEncoding <- UTF8Encoding(false)
     start.StandardOutputEncoding <- UTF8Encoding(false)
     start.StandardErrorEncoding <- UTF8Encoding(false)
-    if cleanNodeEnvironment then
-        for key in start.Environment.Keys |> Seq.toArray do
-            if key.StartsWith("NODE_", StringComparison.OrdinalIgnoreCase) ||
-               key.StartsWith("LD_", StringComparison.OrdinalIgnoreCase) ||
-               key.StartsWith("DYLD_", StringComparison.OrdinalIgnoreCase) then
-                start.Environment.Remove(key) |> ignore
+    if cleanNodeEnvironment then limitPilotEnvironment start
     for arg in arguments do start.ArgumentList.Add arg
     use child = Process.Start start
     use stdout = new MemoryStream()
@@ -2269,10 +2270,7 @@ let private runPilotChild (executable: string) (arguments: string list) (working
     info.RedirectStandardOutput <- true
     info.RedirectStandardError <- true
     info.WorkingDirectory <- workingDirectory
-    let inherited = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
-    let values = inherited |> List.choose (fun key -> let value = Environment.GetEnvironmentVariable key in if isNull value then None else Some(key, value))
-    info.Environment.Clear()
-    for key, value in values do info.Environment[key] <- value
+    limitPilotEnvironment info
     if not (OperatingSystem.IsWindows()) then
         if not (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) then invalidArg "platform" "Unsupported platform"
         info.ArgumentList.Add(executable)
@@ -2441,6 +2439,7 @@ let private pilotSeriesCli planPath freezePath startPath (browserDll: string) (b
     info.UseShellExecute <- false
     info.RedirectStandardOutput <- true
     info.RedirectStandardError <- true
+    limitPilotEnvironment info
     info.ArgumentList.Add(browserDll)
     info.ArgumentList.Add("observe-browser")
     if not (Path.IsPathFullyQualified browserPath) then invalidArg "browserPath" "Expected absolute browser path"
@@ -3130,6 +3129,9 @@ let run args =
         0
     | [| "pilot-cleanup-fixture"; nodePath; scriptPath |] ->
         Console.Write(runPilotChild nodePath [scriptPath] (Directory.GetCurrentDirectory()) 10000)
+        0
+    | [| "pilot-timeout-fixture"; nodePath; scriptPath |] ->
+        Console.Write(runPilotChild nodePath [scriptPath] (Directory.GetCurrentDirectory()) 200)
         0
     | [| "pilot-evidence-fixture" |] ->
         use input = readJsonInput()

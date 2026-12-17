@@ -87,6 +87,18 @@ test('GH-164 AC-4 pilot collector timeout has an explicit error', () => {
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
+test('GH-164 AC-4 pilot child environment uses an allowlist', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh164-env-'));
+  try {
+    const script = join(dir, 'env.mjs');
+    writeFileSync(script, "console.log(JSON.stringify(['NODE_TEST_INJECTION','LD_TEST_INJECTION','DYLD_TEST_INJECTION','PRIVATE_INJECTION'].map(k=>process.env[k] ?? null)));\n");
+    const env = {...process.env,NODE_TEST_INJECTION:'x',LD_TEST_INJECTION:'x',DYLD_TEST_INJECTION:'x',PRIVATE_INJECTION:'x'};
+    const run = spawnSync('dotnet',[dll,'pilot-cleanup-fixture',process.execPath,script],{encoding:'utf8',env,timeout:30000});
+    assert.equal(run.status,0,run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout),[null,null,null,null]);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
 test('GH-164 AC-4 pilot evidence reconstructs only allowed fields', () => {
   const value = {planId:hash, group:'pass-off', metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3}, rawResponse:'C:/Users/private/raw', username:'private'};
   const run = spawnSync('dotnet', [dll,'pilot-evidence-fixture'], {input:JSON.stringify(value),encoding:'utf8'});
