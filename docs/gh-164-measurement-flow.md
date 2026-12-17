@@ -142,4 +142,4 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 runner 해시 시험은 실제 JS runner를 실행하되 브라우저를 대역으로 교체한다. runner의 fixture 경로는 네 워크로드에 고정되어 있어 이 시험은 임의의 서로게이트 fixture 키를 주입하지 않는다. 동적 키의 서로게이트 비교는 별도 fixture-hash 시험에서 다룬다.
 
-정식 F# 계획 스키마 검증 CLI의 시험 소비자는 `tests/gh-164-fsharp-formal-schema.test.mjs`다.
+정식 F# 계획 검증 CLI와 생성기 fixture의 시험 소비자는 `tests/gh-164-fsharp-formal-schema.test.mjs`다. 같은 시험은 브라우저 경로가 제공되면 공개 생성 CLI도 호출한다. 공개 CLI의 저장소 외부 소비자는 확인할 수 없다.

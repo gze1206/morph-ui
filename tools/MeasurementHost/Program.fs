@@ -2406,11 +2406,12 @@ let private createPilotPublic (isFormal: bool) (requestPath: string) (outputPath
             paths
     let hashes () = inputs |> Array.map (fun path ->
         let full = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))
-        let mutable part = full
-        while not (String.IsNullOrEmpty part) do
-            if isLink part then invalidArg "inputPaths" "Linked path"
-            let parent = Path.GetDirectoryName(part)
-            part <- if parent = part then null else parent
+        if isFormal then
+            let mutable part = full
+            while not (String.IsNullOrEmpty part) do
+                if isLink part then invalidArg "inputPaths" "Linked path"
+                let parent = Path.GetDirectoryName(part)
+                part <- if parent = part then null else parent
         path, hash full)
     let before = hashes ()
     let hostHash = hash (Assembly.GetExecutingAssembly().Location)

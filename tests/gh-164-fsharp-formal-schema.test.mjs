@@ -123,3 +123,69 @@ test('GH-164 AC-2 comparison and decision conditional boundaries',()=>{
  for(const n of [1,120000]){const p=structuredClone(plan);p.formal.timeoutMs=n;assert.equal(run(JSON.stringify(p)).status,0);}
  for(const kind of ['pass','code']){const p=structuredClone(plan);p.formal.comparisons[0].kind=kind;delete p.formal.comparisons[0].stage;assert.equal(run(JSON.stringify(p)).status,0);}
 });
+
+test('GH-164 AC-2 public formal generator checks real provenance and output safety',{skip:!process.env.GH164_BROWSER,timeout:180000},async()=>{
+ const {mkdtempSync,rmSync,mkdirSync,copyFileSync,cpSync,writeFileSync,readFileSync,existsSync,symlinkSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join,resolve,dirname}=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const dir=mkdtempSync(join(tmpdir(),'gh164-public-')),root=join(dir,'repo');mkdirSync(root);
+ const git=(...args)=>{const r=spawnSync('git',args,{cwd:root,encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+ try {
+  git('init','-q');git('config','user.name','test');git('config','user.email','test@example.invalid');
+  for(const path of ['tools/MeasurementHost/MeasurementHost.fsproj','runtimes/threejs/gh51-browser-runner.mjs','tests/fixtures/phase2/wrappers.json','tests/fixtures/phase2/replay.json','runtimes/threejs/vendor/three.module.min.js']){
+   const dest=join(root,path);mkdirSync(dirname(dest),{recursive:true});copyFileSync(resolve(path),dest);
+  }
+  git('add','.');git('commit','-qm','fixture');
+  for(const project of ['MeasurementHost','MeasurementBrowser']){
+   const dest=join(root,'tools',project,'bin','Debug','net11.0');mkdirSync(dest,{recursive:true});cpSync(resolve('tools',project,'bin','Debug','net11.0'),dest,{recursive:true});
+  }
+  writeFileSync(join(root,'.git','info','exclude'),'bin/\n');
+  const packageDir=join(dir,'package');mkdirSync(packageDir);writeFileSync(join(packageDir,'index.mjs'),'export {};\n');writeFileSync(join(packageDir,'package.json'),JSON.stringify({name:'playwright-core',version:'1.56.1'}));
+  const requestPath=join(dir,'request.json'),output=join(dir,'plan.json');
+  const base={formal:plan.formal,inputPaths:['tests/fixtures/phase2/wrappers.json','tests/fixtures/phase2/replay.json'],browserPath:resolve(process.env.GH164_BROWSER),collectorPath:join(root,'runtimes/threejs/gh51-browser-runner.mjs'),nodePath:process.execPath,jsPlaywrightPath:join(packageDir,'index.mjs')};
+  const call=(request,path=output)=>{writeFileSync(requestPath,JSON.stringify(request));return spawnSync('dotnet',[join(root,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll'),'formal-plan-create',requestPath,path],{cwd:root,encoding:'utf8',timeout:90000});};
+  const ok=call(base);assert.equal(ok.status,0,ok.stderr);assert.equal(ok.stdout,'');assert.equal(ok.stderr,'');
+  const bytes=readFileSync(output),generated=JSON.parse(bytes),digest=p=>createHash('sha256').update(readFileSync(p)).digest('hex');
+  assert.deepEqual(generated.inputs,base.inputPaths.map(path=>({path,sha256:digest(join(root,path))})));
+  assert.equal(generated.source.commit,git('rev-parse','HEAD'));assert.ok(!bytes.toString().includes(dir));assert.ok(bytes.toString().endsWith('\n'));
+  const linked=join(root,'linked-input');
+  symlinkSync(join(root,'tests/fixtures/phase2'),linked,process.platform==='win32'?'junction':'dir');
+  writeFileSync(join(root,'.git','info','exclude'),'bin/\nlinked-input\n');
+  const linkedRequest=structuredClone(base);linkedRequest.inputPaths=['linked-input/wrappers.json'];
+  const linkedOutput=join(dir,'linked.json'),linkedResult=call(linkedRequest,linkedOutput);
+  assert.equal(linkedResult.status,1);assert.equal(linkedResult.stdout,'');assert.equal(linkedResult.stderr,'invalid-input\n');assert.equal(existsSync(linkedOutput),false);
+  const repeat=call(base);assert.equal(repeat.status,1);assert.equal(repeat.stdout,'');assert.equal(repeat.stderr,'invalid-input\n');assert.deepEqual(readFileSync(output),bytes);
+  const changingPath=join(root,base.inputPaths[0]),original=readFileSync(changingPath),changingOutput=join(dir,'changing.json');
+  writeFileSync(requestPath,JSON.stringify(base));
+  const {spawn}=await import('node:child_process');
+  const child=spawn('dotnet',[join(root,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll'),'formal-plan-create',requestPath,changingOutput],{cwd:root});
+  let stdout='',stderr='';child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);
+  const timer=setTimeout(()=>writeFileSync(changingPath,Buffer.concat([original,Buffer.from(' ')])),1000);
+  const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});clearTimeout(timer);writeFileSync(changingPath,original);
+  assert.equal(code,1);assert.equal(stdout,'');assert.equal(stderr,'invalid-input\n');assert.equal(existsSync(changingOutput),false);
+  if(process.env.GH164_BASE_DLL){
+   const host=join(root,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll');
+   const hostBytes=readFileSync(host),oldBytes=readFileSync(process.env.GH164_BASE_DLL);
+   const pilotRequest={seriesId:'fsharp-test',warmup:60,attempts:1,browserPath:base.browserPath,collectorPath:base.collectorPath,nodePath:base.nodePath,jsPlaywrightPath:base.jsPlaywrightPath};
+   const pilot=(tag,bytes,request)=>{writeFileSync(host,bytes);writeFileSync(requestPath,JSON.stringify(request));return spawnSync('dotnet',[host,'pilot-plan-create',requestPath,join(dir,tag)],{cwd:root,encoding:'utf8',timeout:90000});};
+   const old=pilot('old.json',oldBytes,pilotRequest),current=pilot('current.json',hostBytes,pilotRequest);
+   assert.equal(old.status,0,old.stderr);assert.deepEqual([current.status,current.stdout,current.stderr],[old.status,old.stdout,old.stderr]);
+   const normalize=path=>readFileSync(path,'utf8').replace(/(\"sha256\": ")[0-9a-f]{64}(\",)/,'$1<host-hash>$2');
+   assert.equal(normalize(join(dir,'old.json')),normalize(join(dir,'current.json')));
+   const bad={...pilotRequest,unexpected:true};const oldBad=pilot('bad-old.json',oldBytes,bad),newBad=pilot('bad-new.json',hostBytes,bad);
+   assert.deepEqual([newBad.status,newBad.stdout,newBad.stderr],[oldBad.status,oldBad.stdout,oldBad.stderr]);
+   const alias=join(dir,'repo-link');symlinkSync(root,alias,process.platform==='win32'?'junction':'dir');
+   const aliasHost=join(alias,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll');
+   const aliasRequest={...pilotRequest,collectorPath:join(alias,'runtimes/threejs/gh51-browser-runner.mjs')};
+   const linkedPilot=(tag,bytes)=>{writeFileSync(host,bytes);writeFileSync(requestPath,JSON.stringify(aliasRequest));return spawnSync('dotnet',[aliasHost,'pilot-plan-create',requestPath,join(dir,tag)],{cwd:alias,encoding:'utf8',timeout:90000});};
+   const oldLink=linkedPilot('old-link.json',oldBytes),newLink=linkedPilot('new-link.json',hostBytes);
+   assert.deepEqual([newLink.status,newLink.stdout,newLink.stderr],[oldLink.status,oldLink.stdout,oldLink.stderr]);
+   if(oldLink.status===0) assert.equal(normalize(join(dir,'old-link.json')),normalize(join(dir,'new-link.json')));
+   writeFileSync(host,hostBytes);
+  }
+  for(const mutate of [x=>x.extra=true,x=>x.inputPaths.push(x.inputPaths[0]),x=>x.inputPaths=['../secret'],x=>delete x.browserPath]){
+   const changed=structuredClone(base);mutate(changed);const dest=join(dir,`bad-${Math.random()}.json`),r=call(changed,dest);assert.equal(r.status,1);assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');assert.equal(existsSync(dest),false);
+  }
+ } finally {rmSync(dir,{recursive:true,force:true});}
+});
