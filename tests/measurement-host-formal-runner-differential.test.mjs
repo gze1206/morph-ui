@@ -21,6 +21,11 @@ test('GH-164 actual JS stop and resume transitions', {timeout:60000}, async () =
     assert.equal(fsharp.status,0,fsharp.stderr);
     const reference=JSON.parse(fsharp.stdout);
     const jsStops=[];
+    const reasonCode = reason => {
+      const codes = {'process cleanup not confirmed':'cleanup-unconfirmed', 'fixed source, inputs or external files changed':'fixed-input-changed', 'public check failed':'private-evidence'};
+      assert.ok(Object.hasOwn(codes,reason), `unexpected JS stop reason: ${reason}`);
+      return codes[reason];
+    };
     const check = async () => ({applied:true});
     const cases = [
       {name:'cleanup', options:{control:(_,g)=>g==='pass-off'?{status:'timeout', exitCode:null, treeCleanup:'unverified'}:{}}},
@@ -31,13 +36,14 @@ test('GH-164 actual JS stop and resume transitions', {timeout:60000}, async () =
       const outputDir=join(root,c.name);
       const first=await fakeRun(root,{...c.options,outputDir});
       assert.match(first.result.stopped.reason,new RegExp(c.name));
-      jsStops.push(Boolean(first.result.stopped));
+      const expectedReason=reasonCode(first.result.stopped.reason);
+      jsStops.push(expectedReason);
       const calls=[];
       const again=await fakeRun(root,{...c.options,outputDir,calls});
-      assert.ok(again.result.stopped); assert.equal(calls.length,0);
+      assert.equal(reasonCode(again.result.stopped.reason),expectedReason); assert.equal(calls.length,0);
       await rm(join(outputDir,'run.stopped.json'));
       const restored=await fakeRun(root,{...c.options,outputDir,calls});
-      assert.ok(restored.result.stopped); assert.equal(calls.length,0);
+      assert.equal(reasonCode(restored.result.stopped.reason),expectedReason); assert.equal(calls.length,0);
     }
     assert.deepEqual(reference.stops,jsStops);
     const outputDir=join(root,'pause');
