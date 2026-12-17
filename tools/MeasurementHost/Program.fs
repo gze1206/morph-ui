@@ -2252,6 +2252,78 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "plan" "Private data"
     writeNewPilot outputPath plan
 
+[<DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateJobObjectW")>]
+extern nativeint private CreatePilotJob(nativeint attributes, string name)
+[<DllImport("kernel32.dll", SetLastError = true, EntryPoint = "AssignProcessToJobObject")>]
+extern bool private AssignPilotJob(nativeint job, nativeint processHandle)
+[<DllImport("kernel32.dll", SetLastError = true, EntryPoint = "TerminateJobObject")>]
+extern bool private TerminatePilotJob(nativeint job, uint32 exitCode)
+[<DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CloseHandle")>]
+extern bool private ClosePilotHandle(nativeint handle)
+[<DllImport("libc", SetLastError = true, EntryPoint = "kill")>]
+extern int private killPilotGroup(int pid, int signal)
+
+let private runPilotChild (executable: string) (arguments: string list) (workingDirectory: string) (timeoutMs: int) =
+    let info = ProcessStartInfo(if OperatingSystem.IsWindows() then executable else "/usr/bin/setsid")
+    info.UseShellExecute <- false
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    info.WorkingDirectory <- workingDirectory
+    let inherited = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
+    let values = inherited |> List.choose (fun key -> let value = Environment.GetEnvironmentVariable key in if isNull value then None else Some(key, value))
+    info.Environment.Clear()
+    for key, value in values do info.Environment[key] <- value
+    if not (OperatingSystem.IsWindows()) then
+        if not (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) then invalidArg "platform" "Unsupported platform"
+        info.ArgumentList.Add(executable)
+    for argument in arguments do info.ArgumentList.Add(argument)
+    let job = if OperatingSystem.IsWindows() then CreatePilotJob(0n, null) else 0n
+    if OperatingSystem.IsWindows() && job = 0n then raise (RawError "cleanup-unconfirmed")
+    use child =
+        try Process.Start(info)
+        with _ ->
+            if job <> 0n then ClosePilotHandle(job) |> ignore
+            reraise()
+    let collect (reader: StreamReader) = task {
+        let buffer = Array.zeroCreate<char> 4096
+        let result = StringBuilder()
+        let mutable running = true
+        while running do
+            let! count = reader.ReadAsync(buffer.AsMemory())
+            if count = 0 then running <- false
+            elif result.Length + count > 1048576 then invalidArg "collector" "Output limit"
+            else result.Append(buffer, 0, count) |> ignore
+        return result.ToString()
+    }
+    let stdout, stderr = collect child.StandardOutput, collect child.StandardError
+    let mutable cleaned = false
+    let cleanup () =
+        if not cleaned then
+            cleaned <- true
+            if job <> 0n then
+                let ok = TerminatePilotJob(job, 1u)
+                ClosePilotHandle(job) |> ignore
+                if not ok then raise (RawError "cleanup-unconfirmed")
+            else
+                let result = killPilotGroup(-child.Id, 9)
+                let error = Marshal.GetLastPInvokeError()
+                if result <> 0 && error <> 3 then raise (RawError "cleanup-unconfirmed")
+    try
+        if job <> 0n && not (AssignPilotJob(job, child.Handle)) then raise (RawError "cleanup-unconfirmed")
+        if not (child.WaitForExit(timeoutMs)) then raise (RawError "collector-timeout")
+        cleanup ()
+        if not (System.Threading.Tasks.Task.WhenAll([| stdout :> System.Threading.Tasks.Task; stderr :> System.Threading.Tasks.Task |]).Wait(5000)) then raise (RawError "cleanup-unconfirmed")
+        let output = stdout.GetAwaiter().GetResult()
+        stderr.GetAwaiter().GetResult() |> ignore
+        if child.ExitCode <> 0 then raise (RawError "collector-failed")
+        output
+    finally
+        try cleanup ()
+        finally
+            if not child.HasExited then
+                try child.Kill(true) with :? InvalidOperationException -> ()
+                child.WaitForExit(5000) |> ignore
+
 let private pilotEvidence (input: JsonElement) =
     let planId = (field input "planId").GetString()
     let group = (field input "group").GetString()
@@ -3030,6 +3102,9 @@ let run args =
         checkDepth doc.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
+        0
+    | [| "pilot-cleanup-fixture"; nodePath; scriptPath |] ->
+        Console.Write(runPilotChild nodePath [scriptPath] (Directory.GetCurrentDirectory()) 10000)
         0
     | [| "pilot-evidence-fixture" |] ->
         use input = readJsonInput()
