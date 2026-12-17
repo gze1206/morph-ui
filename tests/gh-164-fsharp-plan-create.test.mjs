@@ -44,3 +44,21 @@ test('generated plan is accepted by injected registration and approval checks',(
   const missing=structuredClone(fixture);missing.approval.fsharpSeries=[];const bad=run(missing);assert.equal(bad.status,1);assert.equal(bad.stdout,'');assert.equal(bad.stderr,'unapproved-implementation\n');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('GH-164 AC-2 generator registers runtime provenance and approval binds it',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'gh164-v2-')),path=join(dir,'plan.json'),collector=join(dir,'collector.mjs');
+ try {
+  const bytes=Buffer.from('collector');writeFileSync(collector,bytes);const digest=x=>createHash('sha256').update(x).digest('hex');
+  const f={...structuredClone(facts),collectorHash:digest(bytes),node:{version:'22.11.0',platform:'win32-x64',sha256:hash},jsPlaywright:{version:'1.56.1',sha256:hash}};
+  const made=invoke({request,facts:f},path);assert.equal(made.status,0,made.stderr);
+  const raw=readFileSync(path),p=JSON.parse(raw);assert.equal(p.schema,'gh164-fsharp-pilot-v2');assert.deepEqual(p.node,f.node);assert.deepEqual(p.jsPlaywright,f.jsPlaywright);
+  const id=digest(raw),commit=f.commit,url=`https://github.com/gze1206/morph-ui/blob/${commit}/docs/benchmarks/gh-51/plan.json`,record='https://github.com/gze1206/morph-ui/pull/123#issuecomment-456';
+  const freeze={planId:id,commit,planUrl:url,recordUrl:record,timestamp:'2026-12-11T00:00:00Z'},start={planId:id,timestamp:'2026-12-11T00:00:01Z'};
+  const responses={'repos/gze1206/morph-ui/issues/comments/456':{id:456,html_url:record,issue_url:'https://api.github.com/repos/gze1206/morph-ui/issues/123',created_at:freeze.timestamp,updated_at:freeze.timestamp,author_association:'OWNER',body:`${id}\n${url}`},[`repos/gze1206/morph-ui/contents/docs/benchmarks/gh-51/plan.json?ref=${commit}`]:{type:'file',path:'docs/benchmarks/gh-51/plan.json',encoding:'base64',content:raw.toString('base64')}};
+  const host='c'.repeat(64),browser='d'.repeat(64),entry={planId:id,sourceCommit:commit,node:f.node,jsPlaywright:f.jsPlaywright,platforms:{[f.platform]:{measurementHost:host,measurementBrowser:browser}}};
+  const fixture={planBase64:raw.toString('base64'),freeze,start,responses,approval:{version:1,entries:[],fsharpSeries:[entry]},platform:f.platform,hostSha256:host,browserSha256:browser,collectorPath:collector,observation:f.browser};
+  const call=x=>spawnSync('dotnet',[dll,'pilot-series-fixture'],{input:JSON.stringify(x),encoding:'utf8',timeout:30000});
+  assert.equal(call(fixture).status,0);
+  for(const mutate of [x=>delete x.approval.fsharpSeries[0].node,x=>x.approval.fsharpSeries[0].node.sha256='b'.repeat(64),x=>x.approval.fsharpSeries[0].jsPlaywright.version='1.56.2',x=>x.approval.fsharpSeries[0].jsPlaywright.path='C:/Users/private/index.mjs']) {const x=structuredClone(fixture);mutate(x);const r=call(x);assert.equal(r.status,1);assert.equal(r.stderr,'unapproved-implementation\n');}
+ } finally {rmSync(dir,{recursive:true,force:true});}
+});
