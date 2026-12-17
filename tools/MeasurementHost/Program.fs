@@ -510,6 +510,12 @@ let private warmSourceChecked root (input: JsonElement) (checkApproval: (string 
 
 let private warmSource root input = warmSourceChecked root input None true
 
+let private limitPilotEnvironment (info: ProcessStartInfo) =
+    let allowed = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
+    let values = allowed |> List.choose (fun key -> let value = Environment.GetEnvironmentVariable key in if isNull value then None else Some(key, value))
+    info.Environment.Clear()
+    for key, value in values do info.Environment[key] <- value
+
 let private invokeWith cleanNodeEnvironment executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
     start.UseShellExecute <- false
@@ -519,12 +525,7 @@ let private invokeWith cleanNodeEnvironment executable (arguments: string list) 
     start.StandardInputEncoding <- UTF8Encoding(false)
     start.StandardOutputEncoding <- UTF8Encoding(false)
     start.StandardErrorEncoding <- UTF8Encoding(false)
-    if cleanNodeEnvironment then
-        for key in start.Environment.Keys |> Seq.toArray do
-            if key.StartsWith("NODE_", StringComparison.OrdinalIgnoreCase) ||
-               key.StartsWith("LD_", StringComparison.OrdinalIgnoreCase) ||
-               key.StartsWith("DYLD_", StringComparison.OrdinalIgnoreCase) then
-                start.Environment.Remove(key) |> ignore
+    if cleanNodeEnvironment then limitPilotEnvironment start
     for arg in arguments do start.ArgumentList.Add arg
     use child = Process.Start start
     use stdout = new MemoryStream()
@@ -2252,6 +2253,136 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "plan" "Private data"
     writeNewPilot outputPath plan
 
+[<DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateJobObjectW")>]
+extern nativeint private CreatePilotJob(nativeint attributes, string name)
+[<DllImport("kernel32.dll", SetLastError = true, EntryPoint = "AssignProcessToJobObject")>]
+extern bool private AssignPilotJob(nativeint job, nativeint processHandle)
+[<DllImport("kernel32.dll", SetLastError = true, EntryPoint = "TerminateJobObject")>]
+extern bool private TerminatePilotJob(nativeint job, uint32 exitCode)
+[<DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CloseHandle")>]
+extern bool private ClosePilotHandle(nativeint handle)
+[<DllImport("libc", SetLastError = true, EntryPoint = "kill")>]
+extern int private killPilotGroup(int pid, int signal)
+
+let private runPilotChild (executable: string) (arguments: string list) (workingDirectory: string) (timeoutMs: int) =
+    let info = ProcessStartInfo(if OperatingSystem.IsWindows() then executable else "/usr/bin/setsid")
+    info.UseShellExecute <- false
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    info.WorkingDirectory <- workingDirectory
+    limitPilotEnvironment info
+    if not (OperatingSystem.IsWindows()) then
+        if not (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) then invalidArg "platform" "Unsupported platform"
+        info.ArgumentList.Add(executable)
+    for argument in arguments do info.ArgumentList.Add(argument)
+    let job = if OperatingSystem.IsWindows() then CreatePilotJob(0n, null) else 0n
+    if OperatingSystem.IsWindows() && job = 0n then raise (RawError "cleanup-unconfirmed")
+    use child =
+        try Process.Start(info)
+        with _ ->
+            if job <> 0n then ClosePilotHandle(job) |> ignore
+            reraise()
+    let collect (reader: StreamReader) = task {
+        let buffer = Array.zeroCreate<char> 4096
+        let result = StringBuilder()
+        let mutable running = true
+        while running do
+            let! count = reader.ReadAsync(buffer.AsMemory())
+            if count = 0 then running <- false
+            elif result.Length + count > 1048576 then invalidArg "collector" "Output limit"
+            else result.Append(buffer, 0, count) |> ignore
+        return result.ToString()
+    }
+    let stdout, stderr = collect child.StandardOutput, collect child.StandardError
+    let mutable cleaned = false
+    let cleanup () =
+        if not cleaned then
+            cleaned <- true
+            if job <> 0n then
+                let ok = TerminatePilotJob(job, 1u)
+                ClosePilotHandle(job) |> ignore
+                if not ok then raise (RawError "cleanup-unconfirmed")
+            else
+                let result = killPilotGroup(-child.Id, 9)
+                let error = Marshal.GetLastPInvokeError()
+                if result <> 0 && error <> 3 then raise (RawError "cleanup-unconfirmed")
+    try
+        if job <> 0n && not (AssignPilotJob(job, child.Handle)) then raise (RawError "cleanup-unconfirmed")
+        if not (child.WaitForExit(timeoutMs)) then raise (RawError "collector-timeout")
+        cleanup ()
+        if not (System.Threading.Tasks.Task.WhenAll([| stdout :> System.Threading.Tasks.Task; stderr :> System.Threading.Tasks.Task |]).Wait(5000)) then raise (RawError "cleanup-unconfirmed")
+        let output = stdout.GetAwaiter().GetResult()
+        stderr.GetAwaiter().GetResult() |> ignore
+        if child.ExitCode <> 0 then raise (RawError "collector-failed")
+        output
+    finally
+        try cleanup ()
+        finally
+            if not child.HasExited then
+                try child.Kill(true) with :? InvalidOperationException -> ()
+                child.WaitForExit(5000) |> ignore
+
+let private pilotEvidence (input: JsonElement) =
+    let planId = (field input "planId").GetString()
+    let group = (field input "group").GetString()
+    if not (validHash planId) || not (List.contains group ["pass-off"; "pass-on"; "manual-optimized"]) then invalidArg "evidence" "Invalid identity"
+    let metrics = field input "metrics"
+    let values = ["prepare-ms"; "first-draw-ms"; "frame-ms"] |> List.map (fun name ->
+        let value = field metrics name
+        if value.ValueKind <> JsonValueKind.Number then invalidArg "metrics" "Expected number"
+        let number = value.GetDouble()
+        if not (Double.IsFinite number) || number < 0.0 then invalidArg "metrics" "Invalid number"
+        quote name + ":" + number.ToString("R", CultureInfo.InvariantCulture))
+    "{\"kind\":\"pilot\",\"planId\":" + quote planId + ",\"group\":" + quote group + ",\"metrics\":{" + String.concat "," values + "}}\n"
+
+let private collectPilot (plan: JsonElement) planId nodePath collectorPath browserPath playwrightPath =
+    let attempts = (field plan "attempts").GetInt32()
+    let warmup = (field plan "warmup").GetInt32().ToString(CultureInfo.InvariantCulture)
+    let groups = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    let samples = ResizeArray<string>()
+    for attempt in 0 .. attempts - 1 do
+        for position in 0 .. groups.Length - 1 do
+            let group = groups[(attempt + position) % groups.Length]
+            let output = runPilotChild nodePath [collectorPath; browserPath; playwrightPath; "-"; group; "wrappers"; warmup] (Directory.GetCurrentDirectory()) 120000
+            use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
+            if (field observed.RootElement "group").GetString() <> group then invalidArg "collector" "Group mismatch"
+            if (field observed.RootElement "browser").GetString() <> (field (field plan "browser") "version").GetString() ||
+               (field observed.RootElement "sourceCommit").GetString() <> (field (field plan "source") "commit").GetString() ||
+               (field observed.RootElement "sourceClean").ValueKind <> JsonValueKind.True then invalidArg "collector" "Collector provenance mismatch"
+            let evidenceInput = "{\"planId\":" + quote planId + ",\"group\":" + quote group + ",\"metrics\":" + stringifyTree (field observed.RootElement "metrics") + "}"
+            use evidence = JsonDocument.Parse(evidenceInput)
+            samples.Add(pilotEvidence evidence.RootElement |> fun value -> value.Trim())
+    "{\"kind\":\"pilot\",\"planId\":" + quote planId + ",\"samples\":[" + String.concat "," samples + "]}\n"
+
+let private verifyPilotRuntime (plan: JsonElement) (nodePath: string) (playwrightPath: string) =
+    let localFile (path: string) =
+        if not (Path.IsPathFullyQualified path) then invalidArg "runtime" "Expected absolute path"
+        let full = Path.GetFullPath path
+        let mutable part = full
+        while not (String.IsNullOrEmpty part) do
+            if (File.GetAttributes(part) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg "runtime" "Linked path"
+            let parent = Path.GetDirectoryName part
+            part <- if parent = part then null else parent
+        if (File.GetAttributes(full) &&& FileAttributes.Directory) <> enum<FileAttributes>(0) then invalidArg "runtime" "Expected file"
+        full
+    let node = localFile nodePath
+    let entry = localFile playwrightPath
+    if Path.GetFileName(entry) <> "index.mjs" then invalidArg "runtime" "Expected entry point"
+    let package = localFile (Path.Combine(Path.GetDirectoryName(entry), "package.json"))
+    let hash path =
+        use stream = openRegularFile path
+        Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()
+    let nodeHash, entryHash, packageBytes = hash node, hash entry, readBounded package rawLimit
+    use packageJson = JsonDocument.Parse(packageBytes, JsonDocumentOptions(MaxDepth = 256))
+    let js = field plan "jsPlaywright"
+    let expectedNode = field plan "node"
+    let text name value = (field value name).GetString()
+    if text "name" packageJson.RootElement <> "playwright-core" || text "version" packageJson.RootElement <> text "version" js || entryHash <> text "sha256" js || nodeHash <> text "sha256" expectedNode then invalidArg "runtime" "Provenance differs"
+    let code, output, error = invokeWith true node ["-p"; "JSON.stringify({version:process.versions.node,platform:process.platform+'-'+process.arch})"] [||]
+    if code <> 0 || output.Length > 4096 || error.Length > 4096 then invalidArg "runtime" "Observation failed"
+    use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
+    if text "version" observed.RootElement <> text "version" expectedNode || text "platform" observed.RootElement <> text "platform" expectedNode || hash node <> nodeHash || hash entry <> entryHash || readBounded package rawLimit <> packageBytes then invalidArg "runtime" "Provenance differs"
+
 // A public series check reads its approval from Git HEAD and invokes the approved browser component.
 let private pilotSeriesCli planPath freezePath startPath (browserDll: string) (browserPath: string) (collectorPath: string) =
     let rec sourceRoot (directory: DirectoryInfo) =
@@ -2311,6 +2442,7 @@ let private pilotSeriesCli planPath freezePath startPath (browserDll: string) (b
     info.UseShellExecute <- false
     info.RedirectStandardOutput <- true
     info.RedirectStandardError <- true
+    limitPilotEnvironment info
     info.ArgumentList.Add(browserDll)
     info.ArgumentList.Add("observe-browser")
     if not (Path.IsPathFullyQualified browserPath) then invalidArg "browserPath" "Expected absolute browser path"
@@ -2989,6 +3121,68 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-measure-fixture"; nodePath; scriptPath |] ->
+        use input = readJsonInput()
+        let bytes, plan = seriesPlan input.RootElement
+        use plan = plan
+        let id = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+        let text name = (field input.RootElement name).GetString()
+        if not (seriesApproved (field input.RootElement "approval") plan.RootElement id (text "platform") (text "hostSha256") (text "browserSha256")) then raise (RawError "unapproved-implementation")
+        Console.Write(collectPilot plan.RootElement id nodePath scriptPath "unused-browser" "unused-playwright")
+        0
+    | [| "pilot-cleanup-fixture"; nodePath; scriptPath |] ->
+        Console.Write(runPilotChild nodePath [scriptPath] (Directory.GetCurrentDirectory()) 10000)
+        0
+    | [| "pilot-timeout-fixture"; nodePath; scriptPath |] ->
+        Console.Write(runPilotChild nodePath [scriptPath] (Directory.GetCurrentDirectory()) 200)
+        0
+    | [| "pilot-evidence-fixture" |] ->
+        use input = readJsonInput()
+        Console.Write(pilotEvidence input.RootElement)
+        0
+    | [| "pilot-child-fixture"; _; _ |] ->
+        raise (RawError "cleanup-unconfirmed")
+    | [| "pilot-runtime-fixture"; nodePath; playwrightPath |] ->
+        use input = readJsonInput()
+        verifyPilotRuntime input.RootElement nodePath playwrightPath
+        Console.Write("true\n")
+        0
+    | [| "pilot-plan-run"; planPath; freeze; start; browserDll; browserPath; collectorPath; nodePath; playwrightPath; outputPath |] ->
+        let bytes = readBounded planPath rawLimit
+        use plan = JsonDocument.Parse(bytes, JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth plan.RootElement
+        validateFsharpPilotPlan plan.RootElement
+        if (field plan.RootElement "schema").GetString() <> "gh164-fsharp-pilot-v2" then invalidArg "plan" "Expected v2 pilot plan"
+        pilotSeriesCli planPath freeze start browserDll browserPath collectorPath |> ignore
+        if File.Exists(outputPath) || Directory.Exists(outputPath) || isLink outputPath then invalidArg "output" "Output exists"
+        let rec sourceRoot (directory: DirectoryInfo) =
+            if isNull directory then invalidArg "source" "No source checkout"
+            elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+            else sourceRoot directory.Parent
+        let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
+        let expectedCollector = Path.GetFullPath(Path.Combine(root, "runtimes", "threejs", "gh51-browser-runner.mjs"))
+        let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+        if not (String.Equals(Path.GetFullPath collectorPath, expectedCollector, comparison)) then invalidArg "collector" "Unexpected collector"
+        let checkInputs () =
+            for input in (field plan.RootElement "inputs").EnumerateArray() do
+                let path = (field input "path").GetString()
+                let expected = (field input "sha256").GetString()
+                let actual = Convert.ToHexString(SHA256.HashData(readBounded (Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))) rawLimit)).ToLowerInvariant()
+                if actual <> expected then invalidArg "input" "Input changed"
+        use source = JsonDocument.Parse("{\"planCommit\":" + stringifyTree (field (field plan.RootElement "source") "commit") + "}")
+        let checkSource () = warmSourceChecked root source.RootElement None false |> ignore
+        checkInputs ()
+        if readBounded planPath rawLimit <> bytes then invalidArg "plan" "Plan changed"
+        verifyPilotRuntime plan.RootElement nodePath playwrightPath
+        let id = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+        let output = collectPilot plan.RootElement id nodePath collectorPath browserPath playwrightPath
+        if readBounded planPath rawLimit <> bytes then invalidArg "plan" "Plan changed"
+        verifyPilotRuntime plan.RootElement nodePath playwrightPath
+        validateLocalCollector plan.RootElement collectorPath
+        checkInputs ()
+        checkSource ()
+        writeNewPilot outputPath output
+        0
     | [| "pilot-series-check"; plan; freeze; start; browserDll; browserPath; collectorPath |] ->
         try
             Console.OutputEncoding <- UTF8Encoding(false)
@@ -3255,4 +3449,11 @@ let main args =
     | :? JsonException -> Console.Error.Write("invalid-json\n"); 1
     | :? ArgumentException | :? InvalidOperationException | :? Collections.Generic.KeyNotFoundException | :? FormatException ->
         Console.Error.Write("invalid-input\n"); 1
-    | ex -> Console.Error.Write(ex.Message + "\n"); 1
+    | ex ->
+        let pilotBoundary =
+            args.Length > 0 &&
+            List.contains args[0] ["pilot-plan-run"; "pilot-runtime-fixture"; "pilot-evidence-fixture";
+                                   "pilot-measure-fixture"; "pilot-cleanup-fixture"; "pilot-timeout-fixture";
+                                   "pilot-plan-create"; "pilot-plan-create-fixture"]
+        Console.Error.Write((if pilotBoundary then "invalid-input" else ex.Message) + "\n")
+        1

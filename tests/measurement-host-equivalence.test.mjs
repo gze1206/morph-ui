@@ -171,10 +171,10 @@ test('GH-164 AC-2 reports missing reference and fixture directories', async () =
     const dll = resolve('tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll');
     const outside = spawnSync('dotnet', [dll, 'compare', '--fixtures', dir], {cwd:dir, encoding:'utf8'});
     assert.equal(outside.status, 1);
-    assert.match(outside.stderr, /Reference script not found/);
+    assert.equal(outside.stderr, 'Reference script not found; run from repository root\n');
     const missing = spawnSync('dotnet', [dll, 'compare', '--fixtures', join(dir,'missing')], {encoding:'utf8'});
     assert.equal(missing.status, 1);
-    assert.match(missing.stderr, /Fixture directory not found/);
+    assert.equal(missing.stderr, 'Fixture directory not found\n');
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
