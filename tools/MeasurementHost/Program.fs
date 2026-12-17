@@ -1870,6 +1870,177 @@ let private publicCheck (input: JsonElement) =
     "{\"safe\":" + (if found then "false" else "true") + "}\n"
 
 
+// GH-164: formal v1 is validated independently of registration and execution.
+let private validateFsharpFormalPlan (root: JsonElement) =
+    let fail () = invalidArg "plan" "Invalid formal plan"
+    let get name value = field value name
+    let shape required optional (v: JsonElement) =
+        if v.ValueKind <> JsonValueKind.Object then fail ()
+        let names = objectEntries v |> Array.map fst
+        let found = Set.ofArray names
+        if names.Length <> found.Count || not (Set.isSubset (Set.ofList required) found) || not (Set.isSubset found (Set.ofList (required @ optional))) then fail ()
+    let str (v: JsonElement) =
+        if v.ValueKind <> JsonValueKind.String then fail ()
+        let s = v.GetString()
+        if String.IsNullOrWhiteSpace s then fail ()
+        s
+    let text name v = str (get name v)
+    let eq name expected v = if text name v <> expected then fail ()
+    let one name choices v = if not (List.contains (text name v) choices) then fail ()
+    let arr name v =
+        let a = get name v
+        if a.ValueKind <> JsonValueKind.Array then fail ()
+        a.EnumerateArray() |> Seq.toArray
+    let integer name (low: int) (high: int) v =
+        let n = get name v
+        let mutable x = System.Numerics.BigInteger.Zero
+        if n.ValueKind <> JsonValueKind.Number || not (System.Text.RegularExpressions.Regex.IsMatch(n.GetRawText(), @"\A(?:0|[1-9][0-9]*)\z")) || not (System.Numerics.BigInteger.TryParse(n.GetRawText(), &x)) || x < bigint low || x > bigint high then fail ()
+        int x
+    let decimalParts (v: JsonElement) =
+        if v.ValueKind <> JsonValueKind.Number then fail ()
+        let m = System.Text.RegularExpressions.Regex.Match(v.GetRawText(), @"\A(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?\z")
+        if not m.Success then fail ()
+        let d = (m.Groups[2].Value + m.Groups[3].Value).TrimStart('0')
+        if d = "" then ("0", 0I) else
+        if m.Groups[1].Value = "-" then fail ()
+        let exp = if m.Groups[4].Value = "" then 0I else System.Numerics.BigInteger.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture)
+        let trimmed = d.TrimEnd('0')
+        trimmed, exp - bigint m.Groups[3].Length + bigint (d.Length - trimmed.Length)
+    let nonnegative name v = decimalParts (get name v) |> ignore
+    let rec unique (v: JsonElement) =
+        match v.ValueKind with
+        | JsonValueKind.Object ->
+            let names = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            for name, child in objectEntries v do
+                if not (names.Add name) then fail ()
+                if System.Text.RegularExpressions.Regex.IsMatch(name, @"%[0-9a-fA-F]{2}") then fail ()
+                unique child
+        | JsonValueKind.Array -> for child in v.EnumerateArray() do unique child
+        | JsonValueKind.String ->
+            if System.Text.RegularExpressions.Regex.IsMatch(v.GetString(), @"%[0-9a-fA-F]{2}") then fail ()
+        | _ -> ()
+    unique root
+    shape ["schema";"generator";"source";"browser";"collector";"playwright";"node";"jsPlaywright";"inputs";"environment";"formal"] [] root
+    eq "schema" "gh164-fsharp-formal-v1" root
+    // Reuse the v2 provenance validator without changing its contract.
+    let raw name = (get name root).GetRawText()
+    let common = ["generator";"source";"browser";"collector";"playwright";"node";"jsPlaywright";"inputs";"environment"] |> List.map (fun n -> quote n + ":" + raw n) |> String.concat ","
+    let rules = """{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.1,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}"""
+    let pilot = "{\"schema\":\"gh164-fsharp-pilot-v2\",\"seriesId\":\"fsharp-formal\"," + common + ",\"groups\":[\"pass-off\",\"pass-on\",\"manual-optimized\"],\"metrics\":[{\"name\":\"prepare-ms\",\"unit\":\"ms\",\"direction\":\"lower-is-better\"},{\"name\":\"first-draw-ms\",\"unit\":\"ms\",\"direction\":\"lower-is-better\"},{\"name\":\"frame-ms\",\"unit\":\"ms\",\"direction\":\"lower-is-better\"}],\"cache\":\"warm\",\"warmup\":60,\"attempts\":1,\"rules\":" + rules + "}"
+    use pilotDoc = JsonDocument.Parse(pilot, JsonDocumentOptions(MaxDepth = 8192))
+    validateFsharpPilotPlan pilotDoc.RootElement
+    let home = Environment.GetEnvironmentVariable(if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME")
+    use privacy = JsonDocument.Parse("{\"text\":" + quote (root.GetRawText()) + ",\"privacy\":{\"home\":" + quote (if isNull home then "" else home) + ",\"user\":" + quote Environment.UserName + "}}")
+    use publicResult = JsonDocument.Parse(publicCheck privacy.RootElement)
+    if (get "safe" publicResult.RootElement).ValueKind <> JsonValueKind.True then fail ()
+    let f = get "formal" root
+    shape ["target";"groups";"metrics";"timeoutMs";"series";"runs";"comparisons";"validity";"conformance";"rationale";"decision"] [] f
+    let target = get "target" f
+    shape ["engine";"workload";"stage"] [] target
+    eq "engine" "threejs" target; eq "stage" "display" target
+    one "workload" ["wrappers";"hud";"inventory-24";"inventory-100"] target
+    let workload = text "workload" target
+    let groups = arr "groups" f |> Array.map str
+    if groups.Length <> 3 || Set.ofArray groups <> set ["pass-off";"pass-on";"manual-optimized"] then fail ()
+    let metrics = Collections.Generic.Dictionary<string, string * string>(StringComparer.Ordinal)
+    for m in arr "metrics" f do
+        shape ["name";"unit";"direction"] [] m
+        eq "unit" "ms" m; one "direction" ["lower-is-better";"higher-is-better"] m
+        if not (metrics.TryAdd(text "name" m, (text "unit" m, text "direction" m))) then fail ()
+    if metrics.Count = 0 then fail ()
+    integer "timeoutMs" 1 120000 f |> ignore
+    let caches = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+    let series = arr "series" f
+    if series.Length < 1 || series.Length > 2 then fail ()
+    for s in series do
+        shape ["cache";"warmup";"validTarget";"maxAttempts"] [] s
+        one "cache" ["cold";"warm"] s
+        let cache = text "cache" s
+        if not (caches.Add cache) then fail ()
+        let warmup = integer "warmup" 0 1000 s
+        if (cache = "cold" && warmup <> 0) || (cache = "warm" && warmup = 0) then fail ()
+        let target = integer "validTarget" 1 10000 s
+        if integer "maxAttempts" 1 10000 s < target then fail ()
+    let runs = get "runs" f
+    shape ["count";"minIntervalMinutes";"ids"] [] runs
+    let count = integer "count" 2 Int32.MaxValue runs
+    nonnegative "minIntervalMinutes" runs
+    let ids = arr "ids" runs |> Array.map str
+    if ids.Length <> count || (Set.ofArray ids).Count <> ids.Length || (ids |> Array.exists (fun id -> not (System.Text.RegularExpressions.Regex.IsMatch(id, @"\Aformal-[A-Za-z0-9._-]+\z")))) then fail ()
+    let evidence nonempty (items: JsonElement array) =
+        if nonempty && items.Length = 0 then fail ()
+        for item in items do
+            shape ["ref";"sha256"] [] item
+            let reference = text "ref" item
+            if reference.Contains('\\') || reference.StartsWith('/') || System.Text.RegularExpressions.Regex.IsMatch(reference, @"(?i)(?:^|[\s:])(?:[a-z]:[/\\]|/home/|/users/|/tmp/)") then fail ()
+            if not (System.Text.RegularExpressions.Regex.IsMatch(text "sha256" item, @"\A[0-9a-f]{64}\z")) then fail ()
+    let comparisons = arr "comparisons" f
+    if comparisons.Length = 0 then fail ()
+    for c in comparisons do
+        shape ["kind";"baseline";"candidate";"primary";"guardrails";"sideCost"] ["stage"] c
+        one "kind" ["pass";"code";"contract"] c
+        let kind = text "kind" c
+        if kind = "contract" then text "stage" c |> ignore elif (property "stage" c).ValueKind <> JsonValueKind.Undefined then fail ()
+        let baseline, candidate = text "baseline" c, text "candidate" c
+        if baseline = candidate || not (Array.contains baseline groups) || not (Array.contains candidate groups) then fail ()
+        let checkMetric primary (m: JsonElement) =
+            let required = ["metric";"unit";"direction";"denominator";"thresholdUnit";"noise";"maxRegression"] @ (if primary then ["workload";"minimumGain"] else ["statistic"])
+            shape required (if primary then ["statistic";"zeroDenominator"] else ["workload";"zeroDenominator"]) m
+            let name = text "metric" m
+            let mutable registered = Unchecked.defaultof<string * string>
+            if not (metrics.TryGetValue(name, &registered)) || registered <> (text "unit" m, text "direction" m) then fail ()
+            one "denominator" ["none";"baseline";"candidate"] m
+            if text "denominator" m = "none" then
+                if text "thresholdUnit" m <> text "unit" m || (property "zeroDenominator" m).ValueKind <> JsonValueKind.Undefined then fail ()
+            else eq "thresholdUnit" "%" m; eq "zeroDenominator" "defer" m
+            if primary || (property "workload" m).ValueKind <> JsonValueKind.Undefined then eq "workload" workload m
+            if (property "statistic" m).ValueKind <> JsonValueKind.Undefined then one "statistic" ["p50";"p95"] m
+            if primary && kind = "contract" then eq "statistic" "p50" m
+            let noise = get "noise" m
+            shape ["value";"unit";"method"] [] noise
+            nonnegative "value" noise; eq "unit" (text "thresholdUnit" m) noise; text "method" noise |> ignore
+            nonnegative "maxRegression" m
+            if primary then nonnegative "minimumGain" m
+            name
+        let primary = checkMetric true (get "primary" c)
+        let guards = arr "guardrails" c
+        if guards.Length = 0 then fail ()
+        let used = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+        used.Add(primary) |> ignore
+        for guard in guards do if not (used.Add(checkMetric false guard)) then fail ()
+        let side = get "sideCost" c
+        if candidate = "manual-optimized" then
+            shape ["status";"reason"] [] side; eq "status" "not-applicable" side; text "reason" side |> ignore
+        else
+            shape ["metric";"unit";"group";"statistic";"cap";"method";"cache"] [] side
+            eq "metric" "read-parse-ms" side; eq "unit" "ms" side; eq "group" candidate side; eq "statistic" "p50" side; eq "cache" "cold" side
+            if not (caches.Contains "cold") || used.Contains "read-parse-ms" || decimalParts (get "cap" side) <> ("167", -1I) then fail ()
+            text "method" side |> ignore
+    eq "validity" "gh51-formal-v1" f
+    let conformance = get "conformance" f
+    shape ["status";"evidence"] [] conformance; one "status" ["passed";"failed";"unverified"] conformance
+    evidence (text "status" conformance = "passed") (arr "evidence" conformance)
+    let rationale = get "rationale" f
+    shape ["pilot";"warmup";"p95"] [] rationale
+    let pilots = arr "pilot" rationale
+    evidence true pilots
+    for p in pilots do
+        let reference = text "ref" p
+        if ["docs/benchmarks/gh-51/pilot-20261212w/";"docs/benchmarks/gh-51/pilot-20261212w60/";"pilot-2026-12-12-warm.json";"pilot-2026-12-12-warm60.json"] |> List.exists reference.Contains then fail ()
+    text "warmup" rationale |> ignore; text "p95" rationale |> ignore
+    let decision = get "decision" f
+    shape ["target";"affectedTargets";"series"] [] decision
+    let decisionTarget d =
+        shape ["tfm";"hostRuntime"] [] d
+        let a,b = text "tfm" d, text "hostRuntime" d
+        if a.Trim() <> a || b.Trim() <> b then fail ()
+        a,b
+    let targetDecision = decisionTarget (get "target" decision)
+    let affected = arr "affectedTargets" decision |> Array.map decisionTarget
+    if affected.Length = 0 || (Set.ofArray affected).Count <> affected.Length || not (Array.contains targetDecision affected) then fail ()
+    let decisions = arr "series" decision |> Array.map str
+    if decisions.Length = 0 || (Set.ofArray decisions).Count <> decisions.Length || (decisions |> Array.exists (caches.Contains >> not)) then fail ()
+
 // GH-164: GitHub resource retrieval is injected; this function only verifies the returned records.
 let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElement) =
     let fail () = invalidArg "registration" "Invalid registration"
@@ -2134,6 +2305,30 @@ let private makePilotPlan (request: JsonElement) (facts: JsonElement) =
     validateFsharpPilotPlan parsed.RootElement
     prettyJson parsed.RootElement + "\n"
 
+// The formal payload keeps its original numeric tokens and array order.
+let private makeFormalPlan (request: JsonElement) (facts: JsonElement) =
+    let rec unique (v: JsonElement) =
+        match v.ValueKind with
+        | JsonValueKind.Object ->
+            let names = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            for name, child in objectEntries v do
+                if not (names.Add name) then invalidArg "input" "Duplicate key"
+                unique child
+        | JsonValueKind.Array -> for child in v.EnumerateArray() do unique child
+        | _ -> ()
+    unique request; unique facts
+    let names = objectEntries request |> Array.map fst
+    if request.ValueKind <> JsonValueKind.Object || names.Length <> 1 || names[0] <> "formal" then invalidArg "request" "Invalid formal request"
+    use pilotRequest = JsonDocument.Parse("""{"seriesId":"fsharp-formal","warmup":60,"attempts":1}""")
+    let pilotText = makePilotPlan pilotRequest.RootElement facts
+    use pilot = JsonDocument.Parse(pilotText, JsonDocumentOptions(MaxDepth = 8192))
+    let names = ["generator";"source";"browser";"collector";"playwright";"node";"jsPlaywright";"inputs";"environment"]
+    let fields = names |> List.map (fun name -> quote name + ":" + (field pilot.RootElement name).GetRawText()) |> String.concat ","
+    let text = "{\"schema\":\"gh164-fsharp-formal-v1\"," + fields + ",\"formal\":" + (field request "formal").GetRawText() + "}\n"
+    use plan = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+    validateFsharpFormalPlan plan.RootElement
+    text
+
 let private writeNewPilot path (text: string) =
     if isLink path then invalidArg "output" "Output exists"
     use output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
@@ -2141,7 +2336,7 @@ let private writeNewPilot path (text: string) =
     try output.Write(bytes, 0, bytes.Length)
     with _ -> output.Dispose(); File.Delete(path); reraise()
 
-let private createPilotPublic (requestPath: string) (outputPath: string) =
+let private createPilotPublic (isFormal: bool) (requestPath: string) (outputPath: string) =
     let rec sourceRoot (directory: DirectoryInfo) =
         if isNull directory then invalidArg "source" "No source checkout"
         elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
@@ -2154,13 +2349,14 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     let request = requestDoc.RootElement
     checkDepth request
     let names = objectEntries request |> Array.map fst
-    if names.Length <> 7 || Set.ofArray names <> set ["seriesId";"warmup";"attempts";"browserPath";"collectorPath";"nodePath";"jsPlaywrightPath"] then invalidArg "request" "Unexpected request fields"
+    let expected = if isFormal then set ["formal";"inputPaths";"browserPath";"collectorPath";"nodePath";"jsPlaywrightPath"] else set ["seriesId";"warmup";"attempts";"browserPath";"collectorPath";"nodePath";"jsPlaywrightPath"]
+    if names.Length <> expected.Count || Set.ofArray names <> expected then invalidArg "request" "Unexpected request fields"
     let text name =
         let value = field request name
         if value.ValueKind <> JsonValueKind.String || String.IsNullOrEmpty(value.GetString()) then invalidArg name "Expected string"
         value.GetString()
-    if not (System.Text.RegularExpressions.Regex.IsMatch(text "seriesId", @"\Afsharp-[A-Za-z0-9._-]{1,128}\z")) then invalidArg "seriesId" "Invalid identifier"
-    for name, low, high in ["warmup", 60, 1000; "attempts", 1, 4096] do
+    if not isFormal && not (System.Text.RegularExpressions.Regex.IsMatch(text "seriesId", @"\Afsharp-[A-Za-z0-9._-]{1,128}\z")) then invalidArg "seriesId" "Invalid identifier"
+    for name, low, high in (if isFormal then [] else ["warmup", 60, 1000; "attempts", 1, 4096]) do
         let value = field request name
         let mutable parsed = 0
         if value.ValueKind <> JsonValueKind.Number || not (Int32.TryParse(value.GetRawText(), NumberStyles.None, CultureInfo.InvariantCulture, &parsed)) || parsed < low || parsed > high then invalidArg name "Invalid integer"
@@ -2193,8 +2389,30 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
     if not (String.Equals(Path.GetFullPath(collector), collectorExpected, comparison)) then invalidArg "collector" "Unexpected collector"
     let collectorHash = hash collector
-    let inputs = [|"tests/fixtures/phase2/wrappers.json"; "tests/fixtures/phase2/replay.json"; "runtimes/threejs/vendor/three.module.min.js"|]
-    let hashes () = inputs |> Array.map (fun path -> path, hash (Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))))
+    let inputs =
+        if not isFormal then [|"tests/fixtures/phase2/wrappers.json"; "tests/fixtures/phase2/replay.json"; "runtimes/threejs/vendor/three.module.min.js"|]
+        else
+            let inputPaths = field request "inputPaths"
+            if inputPaths.ValueKind <> JsonValueKind.Array then invalidArg "inputPaths" "Expected array"
+            let paths =
+                inputPaths.EnumerateArray()
+                |> Seq.map (fun item ->
+                    if item.ValueKind <> JsonValueKind.String then invalidArg "inputPaths" "Expected string"
+                    let path = item.GetString()
+                    if not (System.Text.RegularExpressions.Regex.IsMatch(path, @"\A[A-Za-z0-9._/-]+\z")) || path.StartsWith("/") || (path.Split('/') |> Array.exists (fun part -> part = "" || part = "." || part = "..")) then invalidArg "inputPaths" "Invalid path"
+                    path)
+                |> Seq.toArray
+            if paths.Length < 1 || paths.Length > 4096 || (Set.ofArray paths).Count <> paths.Length then invalidArg "inputPaths" "Invalid paths"
+            paths
+    let hashes () = inputs |> Array.map (fun path ->
+        let full = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))
+        if isFormal then
+            let mutable part = full
+            while not (String.IsNullOrEmpty part) do
+                if isLink part then invalidArg "inputPaths" "Linked path"
+                let parent = Path.GetDirectoryName(part)
+                part <- if parent = part then null else parent
+        path, hash full)
     let before = hashes ()
     let hostHash = hash (Assembly.GetExecutingAssembly().Location)
     let browserPath = text "browserPath"
@@ -2240,10 +2458,10 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     let jsJson = "{\"version\":" + quote jsVersion + ",\"sha256\":" + quote jsHash + "}"
     let inputJson = before |> Array.map (fun (path, digest) -> "{\"path\":" + quote path + ",\"sha256\":" + quote digest + "}") |> String.concat ","
     let factsJson = "{\"commit\":" + quote commit + ",\"hostHash\":" + quote hostHash + ",\"runtime\":" + quote (Environment.Version.ToString()) + ",\"browser\":" + stringifyTree observation.RootElement + ",\"platform\":" + quote platform + ",\"collectorHash\":" + quote collectorHash + ",\"inputs\":[" + inputJson + "],\"os\":" + quote (if os = "win32" then "Windows" else "Linux") + ",\"cpu\":" + quote (RuntimeInformation.ProcessArchitecture.ToString()) + ",\"node\":" + nodeJson + ",\"jsPlaywright\":" + jsJson + "}"
-    let creation = "{\"seriesId\":" + quote (text "seriesId") + ",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + "}"
+    let creation = if isFormal then "{\"formal\":" + (field request "formal").GetRawText() + "}" else "{\"seriesId\":" + quote (text "seriesId") + ",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + "}"
     use facts = JsonDocument.Parse(factsJson, JsonDocumentOptions(MaxDepth = 8192))
     use cleanRequest = JsonDocument.Parse(creation)
-    let plan = makePilotPlan cleanRequest.RootElement facts.RootElement
+    let plan = if isFormal then makeFormalPlan cleanRequest.RootElement facts.RootElement else makePilotPlan cleanRequest.RootElement facts.RootElement
     if hashes () <> before || hash collector <> collectorHash || hash browserDll <> browserHash || hash (Assembly.GetExecutingAssembly().Location) <> hostHash || hashFile nodePath <> nodeHash || hashFile jsPath <> jsHash || readBounded packagePath rawLimit <> packageBytes then invalidArg "source" "Inputs changed"
     checkSource ()
     let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
@@ -3258,8 +3476,20 @@ let run args =
             0
         with
         | :? JsonException | DepthLimit -> invalidArg "registration" "Invalid registration"
+    | [| "formal-plan-create"; request; output |] ->
+        try createPilotPublic true request output; 0
+        with _ -> invalidArg "input" "Plan creation failed"
+    | [| "formal-plan-create-fixture"; output |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            let names = objectEntries doc.RootElement |> Array.map fst
+            if names.Length <> 2 || Set.ofArray names <> set ["request";"facts"] then invalidArg "input" "Invalid fixture"
+            writeNewPilot output (makeFormalPlan (field doc.RootElement "request") (field doc.RootElement "facts"))
+            0
+        with _ -> invalidArg "input" "Invalid fixture"
     | [| "pilot-plan-create"; request; output |] ->
-        try createPilotPublic request output; 0
+        try createPilotPublic false request output; 0
         with _ -> invalidArg "input" "Plan creation failed"
     | [| "pilot-plan-create-fixture"; output |] ->
         try
@@ -3270,6 +3500,14 @@ let run args =
             writeNewPilot output (makePilotPlan (field doc.RootElement "request") (field doc.RootElement "facts"))
             0
         with _ -> invalidArg "input" "Invalid fixture"
+    | [| "formal-plan-validate" |] ->
+        try
+            use doc = readPilotJson()
+            checkDepth doc.RootElement
+            validateFsharpFormalPlan doc.RootElement
+            Console.Write("true\n")
+            0
+        with _ -> invalidArg "plan" "Invalid formal plan"
     | [| "pilot-plan-validate" |] ->
         try
             use doc = readPilotJson()
