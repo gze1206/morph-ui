@@ -46,6 +46,31 @@ test('GH-164 AC-4 pilot runtime provenance matches the registered node and Playw
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
 
+test('GH-164 AC-4 private paths never appear in pilot errors or evidence', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'private-user-'));
+  try {
+    const entry = join(dir, 'index.mjs');
+    writeFileSync(entry, 'export {};\n');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({name:'playwright-core',version:'1.56.1'}));
+    const runtime = {node:{version:process.versions.node,platform:`${process.platform}-${process.arch}`,sha256:hash},jsPlaywright:{version:'1.56.1',sha256:hash}};
+    const invoke = (args, input) => spawnSync('dotnet',[dll,...args],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+    const cases = [
+      invoke(['pilot-runtime-fixture',join(dir,'secret-missing-node.exe'),entry],runtime),
+      invoke(['pilot-runtime-fixture',process.execPath,join(dir,'missing','index.mjs')],runtime),
+      invoke(['pilot-plan-run',join(dir,'secret-plan.json'),'freeze','start','browser-dll','browser','collector','node','playwright',join(dir,'evidence.json')],{}),
+      invoke(['pilot-plan-create-fixture',join(dir,'missing-private-directory','evidence.json')],{request,facts}),
+      invoke(['pilot-plan-create-fixture',dir],{request,facts}),
+    ];
+    for (const result of cases) {
+      assert.equal(result.status,1);
+      assert.equal(result.stdout,'');
+      assert.equal(result.stderr,'invalid-input\n');
+      assert.doesNotMatch(result.stderr,/private-user|secret|evidence\.json/i);
+    }
+    assert.equal(readFileSync(entry,'utf8'),'export {};\n');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
 test('GH-164 AC-4 pilot child refuses execution when cleanup is unavailable', () => {
   const dir = mkdtempSync(join(tmpdir(), 'gh164-child-'));
   try {
