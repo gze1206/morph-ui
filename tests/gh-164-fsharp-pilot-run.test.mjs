@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 
@@ -21,5 +22,26 @@ test('GH-164 AC-4 pilot-plan-run rejects an unapproved v2 plan without output', 
     assert.equal(run.status, 1);
     assert.equal(run.stdout, '');
     assert.equal(run.stderr, 'unapproved-implementation\n');
+  } finally { rmSync(dir, {recursive:true,force:true}); }
+});
+
+test('GH-164 AC-4 pilot runtime provenance matches the registered node and Playwright', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh164-runtime-'));
+  try {
+    const entry = join(dir, 'index.mjs');
+    writeFileSync(entry, 'export {};\n');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({name:'playwright-core', version:'1.56.1'}));
+    const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+    const runtime = {node:{version:process.versions.node,platform:`${process.platform}-${process.arch}`,sha256:digest(process.execPath)},jsPlaywright:{version:'1.56.1',sha256:digest(entry)}};
+    const invoke = value => spawnSync('dotnet', [dll,'pilot-runtime-fixture',process.execPath,entry], {input:JSON.stringify(value),encoding:'utf8',env:{...process.env,NODE_OPTIONS:'--require=nonexistent-injection'}});
+    const ok = invoke(runtime);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stdout, 'true\n');
+    for (const mutate of [x=>x.node.sha256=hash, x=>x.node.version='0.0.0', x=>x.jsPlaywright.sha256=hash, x=>x.jsPlaywright.version='0.0.0']) {
+      const bad = structuredClone(runtime); mutate(bad);
+      const result = invoke(bad);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+    }
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
