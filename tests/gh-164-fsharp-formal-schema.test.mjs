@@ -100,3 +100,26 @@ test('GH-164 AC-2 accepts manual and warm series with conditional fields',()=>{
  p.formal.comparisons[0].sideCost.extra=true;
  assert.equal(run(JSON.stringify(p)).status,1);
 });
+
+test('GH-164 AC-2 normal verification runs formal schema tests', async ()=>{
+ const {readFileSync}=await import('node:fs');
+ const verify=readFileSync('tools/verify.mjs','utf8');
+ const group=verify.split('\n').find(line=>line.includes("run('F# pilot plan schema and registration'"));
+ assert.ok(group?.includes('tests/gh-164-fsharp-formal-schema.test.mjs'));
+});
+
+test('GH-164 AC-2 comparison and decision conditional boundaries',()=>{
+ const reject=p=>assert.equal(run(JSON.stringify(p)).status,1);
+ for(const mutate of [
+  p=>p.formal.comparisons[0].guardrails=[],
+  p=>p.formal.comparisons[0].guardrails.push(structuredClone(p.formal.comparisons[0].guardrails[0])),
+  p=>p.formal.comparisons[0].primary.zeroDenominator='defer',
+  p=>delete p.formal.comparisons[0].guardrails[0].zeroDenominator,
+  p=>p.formal.comparisons[0].kind='pass',p=>p.formal.comparisons[0].kind='code',
+  p=>p.formal.decision.affectedTargets.push(structuredClone(p.formal.decision.target)),
+  p=>p.formal.decision.series.push('cold'),p=>p.formal.timeoutMs=0,p=>p.formal.timeoutMs=120001,
+  p=>p.formal.series[0].maxAttempts=10001,p=>p.formal.runs.minIntervalMinutes=-1
+ ]){const p=structuredClone(plan);mutate(p);reject(p);}
+ for(const n of [1,120000]){const p=structuredClone(plan);p.formal.timeoutMs=n;assert.equal(run(JSON.stringify(p)).status,0);}
+ for(const kind of ['pass','code']){const p=structuredClone(plan);p.formal.comparisons[0].kind=kind;delete p.formal.comparisons[0].stage;assert.equal(run(JSON.stringify(p)).status,0);}
+});
