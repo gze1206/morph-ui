@@ -57,3 +57,11 @@ test('GH-164 AC-4 pilot child refuses execution when cleanup is unavailable', ()
     assert.equal(run.stderr, 'cleanup-unconfirmed\n');
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
+
+test('GH-164 AC-4 pilot evidence reconstructs only allowed fields', () => {
+  const value = {planId:hash, group:'pass-off', metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3}, rawResponse:'C:/Users/private/raw', username:'private'};
+  const run = spawnSync('dotnet', [dll,'pilot-evidence-fixture'], {input:JSON.stringify(value),encoding:'utf8'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), {kind:'pilot',planId:hash,group:'pass-off',metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3}});
+  assert.doesNotMatch(run.stdout, /private|rawResponse|username/);
+});
