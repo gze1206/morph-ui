@@ -68,3 +68,9 @@ let empty = [||]
 if inspectPublication "C:\\Users\\alice" "alice" false true privateRaw empty sb eb <> Hold then failwith "cleanup/private priority must remain unresolved"
 if inspectPublication "" "" true false empty empty sb eb <> Hold then failwith "output-limit must be held"
 if inspectPublication "C:\\Users\\alice" "alice" false false privateRaw empty sb eb <> Private then failwith "private output not detected"
+let exited = ps |> List.map (fun x -> x.Replace("\"treeCleanup\":\"confirmed\"", "\"treeCleanup\":\"collector-exited\""))
+check Valid plan sb (evidence sb "true" "null" "process-tree" "unchanged" "null" exited)
+let treeFailed = proc plan.Groups[0] "exit-failed" "collector-exited" "null" :: exited.Tail
+check (Invalid ProcessFailed) plan failed (evidence failed "false" "\"cleanup-unconfirmed\"" "process-tree" "unchanged" "null" treeFailed)
+let invalidValue = (collector hash "2").Replace("\"value\":2", "\"value\":\"2\"")
+reject plan sb (evidence sb "true" "null" "windows-job" "unchanged" "null" (proc plan.Groups[0] "ok" "confirmed" invalidValue :: ps.Tail))
