@@ -3449,4 +3449,4 @@ let main args =
     | :? JsonException -> Console.Error.Write("invalid-json\n"); 1
     | :? ArgumentException | :? InvalidOperationException | :? Collections.Generic.KeyNotFoundException | :? FormatException ->
         Console.Error.Write("invalid-input\n"); 1
-    | ex -> Console.Error.Write(ex.Message + "\n"); 1
+    | _ -> Console.Error.Write("invalid-input\n"); 1

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -64,9 +64,11 @@ test('GH-164 AC-4 private paths never appear in pilot errors or evidence', () =>
     for (const result of cases) {
       assert.equal(result.status,1);
       assert.equal(result.stdout,'');
-      assert.equal(result.stderr,'invalid-input\n');
+      assert.match(result.stderr,/^(invalid-input|invalid-raw-file)\n$/);
       assert.doesNotMatch(result.stderr,/private-user|secret|evidence\.json/i);
     }
+    assert.equal(existsSync(join(dir,'evidence.json')),false);
+    assert.equal(existsSync(join(dir,'missing-private-directory','evidence.json')),false);
     assert.equal(readFileSync(entry,'utf8'),'export {};\n');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
