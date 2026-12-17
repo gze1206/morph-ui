@@ -34,3 +34,19 @@ test('formal v1 accepts a complete plan and rejects unknown and duplicate keys',
   }
   for (const input of variants) { const rejected=run(input); assert.equal(rejected.status,1); assert.equal(rejected.stdout,''); assert.equal(rejected.stderr,'invalid-input\n'); }
 });
+
+test('GH-164 AC-2 formal generator preserves exact plan numbers and writes once', async ()=>{
+  const {mkdtempSync,readFileSync,rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'formal-plan-'));
+  const path=join(dir,'plan.json');
+  try {
+    const facts={commit:'b'.repeat(40),hostHash:hash,runtime:'11.0',browser:{version:'1',sha256:hash,playwright:'1.56.0'},platform:'win32-x64',collectorHash:hash,inputs:[{path:'input',sha256:hash}],os:'os',cpu:'cpu',node:plan.node,jsPlaywright:plan.jsPlaywright};
+    const input=JSON.stringify({request:{formal:plan.formal},facts}).replace('"minIntervalMinutes":0','"minIntervalMinutes":0.000000000000000000001');
+    const create=()=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-plan-create-fixture',path],{input,encoding:'utf8'});
+    const created=create(); assert.equal(created.status,0,created.stderr);
+    const output=readFileSync(path,'utf8'); assert.ok(output.includes('0.000000000000000000001')); assert.equal(run(output).status,0);
+    assert.equal(create().status,1); assert.equal(readFileSync(path,'utf8'),output);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
