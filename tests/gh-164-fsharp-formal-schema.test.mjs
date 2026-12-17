@@ -180,6 +180,8 @@ test('GH-164 AC-2 public formal generator checks real provenance and output safe
    const aliasRequest={...pilotRequest,collectorPath:join(alias,'runtimes/threejs/gh51-browser-runner.mjs')};
    const linkedPilot=(tag,bytes)=>{writeFileSync(host,bytes);writeFileSync(requestPath,JSON.stringify(aliasRequest));return spawnSync('dotnet',[aliasHost,'pilot-plan-create',requestPath,join(dir,tag)],{cwd:alias,encoding:'utf8',timeout:90000});};
    const oldLink=linkedPilot('old-link.json',oldBytes),newLink=linkedPilot('new-link.json',hostBytes);
+   assert.equal(oldLink.status,0,oldLink.stderr);
+   assert.equal(newLink.status,0,newLink.stderr);
    assert.deepEqual([newLink.status,newLink.stdout,newLink.stderr],[oldLink.status,oldLink.stdout,oldLink.stderr]);
    if(oldLink.status===0) assert.equal(normalize(join(dir,'old-link.json')),normalize(join(dir,'new-link.json')));
    writeFileSync(host,hostBytes);
