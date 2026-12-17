@@ -2989,6 +2989,14 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-plan-run"; planPath; freeze; start; browserDll; browserPath; collectorPath; _nodePath; _playwrightPath; _outputPath |] ->
+        let bytes = readBounded planPath rawLimit
+        use plan = JsonDocument.Parse(bytes, JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth plan.RootElement
+        validateFsharpPilotPlan plan.RootElement
+        if (field plan.RootElement "schema").GetString() <> "gh164-fsharp-pilot-v2" then invalidArg "plan" "Expected v2 pilot plan"
+        pilotSeriesCli planPath freeze start browserDll browserPath collectorPath |> ignore
+        invalidArg "pilot" "Execution is not implemented"
     | [| "pilot-series-check"; plan; freeze; start; browserDll; browserPath; collectorPath |] ->
         try
             Console.OutputEncoding <- UTF8Encoding(false)
