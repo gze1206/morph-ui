@@ -307,6 +307,7 @@ let private validateFsharpPilotPlan (root: JsonElement) =
     shape ["revision";"platform";"sha256";"version"] browser
     exact "revision" "1194" browser
     if not (List.contains (str (get "platform" browser)) ["win32-x64"; "linux-x64"]) then fail ()
+    if schema = "gh164-fsharp-pilot-v2" && str (get "platform" (get "node" root)) <> str (get "platform" browser) then fail ()
     hash browser
     pattern "version" @"\A[0-9]+(?:\.[0-9]+){0,3}\z" browser
     let collector = get "collector" root
@@ -2033,7 +2034,22 @@ let private seriesApproved (mapping: JsonElement) (plan: JsonElement) planId pla
                     value.ValueKind = JsonValueKind.Object && (objectEntries value |> Array.map fst |> Set.ofArray) = Set.ofList expected
                 let platformMap = field item "platforms"
                 let binaries = field platformMap platform
-                exactNames ["planId";"sourceCommit";"platforms"] item &&
+                let v2 = text "schema" plan = "gh164-fsharp-pilot-v2"
+                let provenance =
+                    if not v2 then exactNames ["planId";"sourceCommit";"platforms"] item
+                    else
+                        let sameFields names (a: JsonElement) (b: JsonElement) =
+                            exactNames names a && exactNames names b && (names |> List.forall (fun name -> text name a = text name b))
+                        exactNames ["planId";"sourceCommit";"platforms";"node";"jsPlaywright"] item &&
+                        platformMap.ValueKind = JsonValueKind.Object &&
+                        (objectEntries platformMap |> Array.forall (fun (key, value) ->
+                            List.contains key ["win32-x64"; "linux-x64"] &&
+                            exactNames ["measurementHost";"measurementBrowser"] value &&
+                            validHash (text "measurementHost" value) && validHash (text "measurementBrowser" value))) &&
+                        sameFields ["version";"platform";"sha256"] (field item "node") (field plan "node") &&
+                        sameFields ["version";"sha256"] (field item "jsPlaywright") (field plan "jsPlaywright") &&
+                        text "platform" (field plan "node") = platform
+                provenance &&
                 exactNames ["measurementHost";"measurementBrowser"] binaries &&
                 text "sourceCommit" item = text "commit" (field plan "source") &&
                 text "measurementHost" binaries = hostHash && text "measurementBrowser" binaries = browserHash
@@ -2089,7 +2105,9 @@ let private makePilotPlan (request: JsonElement) (facts: JsonElement) =
     let allowed (pattern: string) (value: string) =
         if not (System.Text.RegularExpressions.Regex.IsMatch(value, pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant)) then fail ()
     fields ["seriesId";"warmup";"attempts"] request
-    fields ["commit";"hostHash";"runtime";"browser";"platform";"collectorHash";"inputs";"os";"cpu"] facts
+    let v2 = (objectEntries facts |> Array.exists (fun (name, _) -> name = "node" || name = "jsPlaywright"))
+    let factFields = ["commit";"hostHash";"runtime";"browser";"platform";"collectorHash";"inputs";"os";"cpu"]
+    fields (if v2 then factFields @ ["node";"jsPlaywright"] else factFields) facts
     let browser = field facts "browser"
     fields ["version";"sha256";"playwright"] browser
     if text "playwright" browser <> "1.56.0" then fail ()
@@ -2101,7 +2119,8 @@ let private makePilotPlan (request: JsonElement) (facts: JsonElement) =
     let hash name value = quote (text name value)
     let metrics = [|"prepare-ms";"first-draw-ms";"frame-ms"|] |> Array.map (fun name -> "{\"name\":" + quote name + ",\"unit\":\"ms\",\"direction\":\"lower-is-better\"}") |> String.concat ","
     let rules = """{"primary":"frame-ms","guards":[{"metric":"prepare-ms","statistic":"p50"},{"metric":"first-draw-ms","statistic":"p95"}],"validTarget":30,"floorMs":0.01,"gainShare":0.05,"guardShare":0.1,"warmupPolicy":60,"warmupShare":0.05,"trendShare":0.25,"trendFloorMs":0.01,"tailIterations":10,"sideCostCapMs":16.7,"maxAttemptsFloor":48,"attemptMargin":1.25}"""
-    let plan = "{\"schema\":\"gh164-fsharp-pilot-v1\",\"seriesId\":" + quote (text "seriesId" request) + ",\"generator\":{\"sha256\":" + hash "hostHash" facts + ",\"runtime\":" + quote runtime + "},\"source\":{\"commit\":" + quote (text "commit" facts) + ",\"clean\":true},\"browser\":{\"revision\":\"1194\",\"platform\":" + quote (text "platform" facts) + ",\"sha256\":" + hash "sha256" browser + ",\"version\":" + quote version + "},\"collector\":{\"id\":\"measurement-collector-v1\",\"sha256\":" + hash "collectorHash" facts + "},\"playwright\":{\"package\":\"Microsoft.Playwright\",\"version\":\"1.56.0\"},\"inputs\":" + stringifyTree (field facts "inputs") + ",\"groups\":[\"pass-off\",\"pass-on\",\"manual-optimized\"],\"metrics\":[" + metrics + "],\"cache\":\"warm\",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + ",\"rules\":" + rules + ",\"environment\":{\"os\":" + quote os + ",\"cpu\":" + quote cpu + "}}"
+    let extra = if v2 then ",\"node\":" + stringifyTree (field facts "node") + ",\"jsPlaywright\":" + stringifyTree (field facts "jsPlaywright") else ""
+    let plan = "{\"schema\":" + quote (if v2 then "gh164-fsharp-pilot-v2" else "gh164-fsharp-pilot-v1") + ",\"seriesId\":" + quote (text "seriesId" request) + ",\"generator\":{\"sha256\":" + hash "hostHash" facts + ",\"runtime\":" + quote runtime + "},\"source\":{\"commit\":" + quote (text "commit" facts) + ",\"clean\":true},\"browser\":{\"revision\":\"1194\",\"platform\":" + quote (text "platform" facts) + ",\"sha256\":" + hash "sha256" browser + ",\"version\":" + quote version + "},\"collector\":{\"id\":\"measurement-collector-v1\",\"sha256\":" + hash "collectorHash" facts + "},\"playwright\":{\"package\":\"Microsoft.Playwright\",\"version\":\"1.56.0\"},\"inputs\":" + stringifyTree (field facts "inputs") + ",\"groups\":[\"pass-off\",\"pass-on\",\"manual-optimized\"],\"metrics\":[" + metrics + "],\"cache\":\"warm\",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + ",\"rules\":" + rules + ",\"environment\":{\"os\":" + quote os + ",\"cpu\":" + quote cpu + "}" + extra + "}"
     use parsed = JsonDocument.Parse(plan, JsonDocumentOptions(MaxDepth = 8192))
     validateFsharpPilotPlan parsed.RootElement
     prettyJson parsed.RootElement + "\n"
@@ -2126,7 +2145,7 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     let request = requestDoc.RootElement
     checkDepth request
     let names = objectEntries request |> Array.map fst
-    if names.Length <> 5 || Set.ofArray names <> set ["seriesId";"warmup";"attempts";"browserPath";"collectorPath"] then invalidArg "request" "Unexpected request fields"
+    if names.Length <> 7 || Set.ofArray names <> set ["seriesId";"warmup";"attempts";"browserPath";"collectorPath";"nodePath";"jsPlaywrightPath"] then invalidArg "request" "Unexpected request fields"
     let text name =
         let value = field request name
         if value.ValueKind <> JsonValueKind.String || String.IsNullOrEmpty(value.GetString()) then invalidArg name "Expected string"
@@ -2180,13 +2199,43 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     use observation = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
     let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else invalidArg "platform" "Unsupported"
     let platform = os + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+    let localFile name =
+        let path = text name
+        if not (Path.IsPathFullyQualified path) then invalidArg name "Absolute path required"
+        let full = Path.GetFullPath path
+        let mutable part = full
+        while not (String.IsNullOrEmpty part) do
+            if (File.GetAttributes(part) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg name "Linked path"
+            let parent = Path.GetDirectoryName(part)
+            part <- if parent = part then null else parent
+        if (File.GetAttributes(full) &&& FileAttributes.Directory) <> enum<FileAttributes>(0) then invalidArg name "Expected file"
+        full
+    let nodePath, jsPath = localFile "nodePath", localFile "jsPlaywrightPath"
+    if Path.GetFileName(jsPath) <> "index.mjs" then invalidArg "jsPlaywrightPath" "Expected index.mjs"
+    let packagePath = Path.Combine(Path.GetDirectoryName(jsPath), "package.json")
+    if (File.GetAttributes(packagePath) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg "package" "Linked package"
+    let packageBytes = readBounded packagePath rawLimit
+    use package = JsonDocument.Parse(packageBytes, JsonDocumentOptions(MaxDepth = 256))
+    if (field package.RootElement "name").GetString() <> "playwright-core" then invalidArg "package" "Wrong package"
+    let jsVersion = (field package.RootElement "version").GetString()
+    let hashFile path =
+        use stream = openRegularFile path
+        Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()
+    let nodeHash, jsHash = hashFile nodePath, hashFile jsPath
+    let nodeExit, nodeOutput, nodeError = invoke nodePath ["-p"; "JSON.stringify({version:process.versions.node,platform:process.platform+'-'+process.arch})"] [||]
+    if nodeExit <> 0 || nodeOutput.Length > 4096 || nodeError.Length > 4096 then invalidArg "node" "Observation failed"
+    use nodeObserved = JsonDocument.Parse(nodeOutput, JsonDocumentOptions(MaxDepth = 256))
+    let nodeVersion = (field nodeObserved.RootElement "version").GetString()
+    if (field nodeObserved.RootElement "platform").GetString() <> platform then invalidArg "node" "Platform differs"
+    let nodeJson = "{\"version\":" + quote nodeVersion + ",\"platform\":" + quote platform + ",\"sha256\":" + quote nodeHash + "}"
+    let jsJson = "{\"version\":" + quote jsVersion + ",\"sha256\":" + quote jsHash + "}"
     let inputJson = before |> Array.map (fun (path, digest) -> "{\"path\":" + quote path + ",\"sha256\":" + quote digest + "}") |> String.concat ","
-    let factsJson = "{\"commit\":" + quote commit + ",\"hostHash\":" + quote hostHash + ",\"runtime\":" + quote (Environment.Version.ToString()) + ",\"browser\":" + stringifyTree observation.RootElement + ",\"platform\":" + quote platform + ",\"collectorHash\":" + quote collectorHash + ",\"inputs\":[" + inputJson + "],\"os\":" + quote (if os = "win32" then "Windows" else "Linux") + ",\"cpu\":" + quote (RuntimeInformation.ProcessArchitecture.ToString()) + "}"
+    let factsJson = "{\"commit\":" + quote commit + ",\"hostHash\":" + quote hostHash + ",\"runtime\":" + quote (Environment.Version.ToString()) + ",\"browser\":" + stringifyTree observation.RootElement + ",\"platform\":" + quote platform + ",\"collectorHash\":" + quote collectorHash + ",\"inputs\":[" + inputJson + "],\"os\":" + quote (if os = "win32" then "Windows" else "Linux") + ",\"cpu\":" + quote (RuntimeInformation.ProcessArchitecture.ToString()) + ",\"node\":" + nodeJson + ",\"jsPlaywright\":" + jsJson + "}"
     let creation = "{\"seriesId\":" + quote (text "seriesId") + ",\"warmup\":" + (field request "warmup").GetRawText() + ",\"attempts\":" + (field request "attempts").GetRawText() + "}"
     use facts = JsonDocument.Parse(factsJson, JsonDocumentOptions(MaxDepth = 8192))
     use cleanRequest = JsonDocument.Parse(creation)
     let plan = makePilotPlan cleanRequest.RootElement facts.RootElement
-    if hashes () <> before || hash collector <> collectorHash || hash browserDll <> browserHash || hash (Assembly.GetExecutingAssembly().Location) <> hostHash then invalidArg "source" "Inputs changed"
+    if hashes () <> before || hash collector <> collectorHash || hash browserDll <> browserHash || hash (Assembly.GetExecutingAssembly().Location) <> hostHash || hashFile nodePath <> nodeHash || hashFile jsPath <> jsHash || readBounded packagePath rawLimit <> packageBytes then invalidArg "source" "Inputs changed"
     checkSource ()
     let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
     let home = Environment.GetEnvironmentVariable homeVariable
