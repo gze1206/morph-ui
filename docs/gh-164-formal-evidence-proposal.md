@@ -1,6 +1,6 @@
 # GH-164 정식 실행 증거와 유효성 재계산 제안
 
-상태: **제안, 미승인**. 이 문서는 구현, 측정, 승인 매핑 등록을 허용하지 않는다. `fsharpSeries`는 빈 상태를 유지한다. 아래 제한과 정규화는 기존 JS의 저장 형식이 아니라 새 계약의 제안이다. 기준은 `tools/gh51-formal.mjs`의 `classifyGh51FormalAttempt`, `tools/gh51-pilot.mjs`의 `collectorMismatch`와 `recheckGh51Fixed`, `tools/gh51-pilot-process.mjs`, `runtimes/threejs/gh51-browser-runner.mjs`다. `tests/measurement-host-formal-runner-differential.test.mjs`는 실제 JS의 중단과 재개 차이를 검증하지만 이 스키마나 수집기 전체의 등가성을 입증하지 않는다.
+상태: **증거 스키마와 유효성 재계산 승인**. 운영자가 2026-12-17에 이 계약의 순수 구현을 승인했다. 열린 결정은 그대로 유지하며 측정과 승인 매핑 등록은 허용하지 않는다. `fsharpSeries`는 빈 상태를 유지한다. 아래 제한과 정규화는 기존 JS의 저장 형식이 아닌 승인된 새 계약이다. 기준은 `tools/gh51-formal.mjs`의 `classifyGh51FormalAttempt`, `tools/gh51-pilot.mjs`의 `collectorMismatch`와 `recheckGh51Fixed`, `tools/gh51-pilot-process.mjs`, `runtimes/threejs/gh51-browser-runner.mjs`다. `tests/measurement-host-formal-runner-differential.test.mjs`는 실제 JS의 중단과 재개 차이를 검증하지만 이 스키마나 수집기 전체의 등가성을 입증하지 않는다.
 
 ## 공통 계약
 
@@ -53,7 +53,7 @@ BOM 없는 UTF-8 JSON과 마지막 LF를 쓴다. 중복 키, 알 수 없는 키,
 
 ## 열린 결정과 검증
 
-- 운영자가 이 형식, 정규화로 잃는 원본 정보, 크기 상한과 legacy보다 엄격한 입력 거부를 승인해야 한다. 기존 승인 스키마에서 유효하지만 새 상한에 걸리는 계획을 실행 전에 거부할지, 직렬화 후 초과 시 어떤 복구를 허용할지 결정해야 한다. 계획 이름과 실제 모든 수집기 출력을 대조해 상한 및 허용 상태의 완전성을 시험한다.
+- 운영자는 이 형식, 정규화로 잃는 원본 정보, 크기 상한과 legacy보다 엄격한 입력 거부를 승인했다. 기존 승인 스키마에서 유효하지만 새 상한에 걸리는 계획을 실행 전에 거부할지, 직렬화 후 초과 시 어떤 복구를 허용할지 결정해야 한다. 계획 이름과 실제 모든 수집기 출력을 대조해 상한 및 허용 상태의 완전성을 시험한다.
 - 초과 stdout/stderr의 비공개 정보 판정과 `output-limit`의 우선순위, 탐지와 정리 미확인의 동시 발생 시 중단 사유 및 UTF-8 디코딩 실패 처리의 최종 정책을 결정해야 한다. 탐지 방법의 누락 가능성과 필요한 추가 비밀 검사도 결정해야 한다.
 - 측정 준비 및 wrappers 비교에 필요한 비공개 안전 증거의 정확한 스키마와 재계산, `private-evidence` 게시 형식을 결정해야 한다. 이 항목이 해결되기 전 소비자 전환은 금지한다.
 - 미완료 시도 수동 복구와 영구 중단 판단 권한, 전역 잠금과 출력 루트 등록은 별도 운영자 결정이다.
