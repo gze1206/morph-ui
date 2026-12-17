@@ -281,8 +281,22 @@ let private validateFsharpPilotPlan (root: JsonElement) =
         if a.ValueKind <> JsonValueKind.Array then fail ()
         a.EnumerateArray() |> Seq.toArray
     unique root
-    shape ["schema";"seriesId";"generator";"source";"browser";"collector";"playwright";"inputs";"groups";"metrics";"cache";"warmup";"attempts";"rules";"environment"] root
-    exact "schema" "gh164-fsharp-pilot-v1" root
+    let schema = str (get "schema" root)
+    let baseFields = ["schema";"seriesId";"generator";"source";"browser";"collector";"playwright";"inputs";"groups";"metrics";"cache";"warmup";"attempts";"rules";"environment"]
+    match schema with
+    | "gh164-fsharp-pilot-v1" -> shape baseFields root
+    | "gh164-fsharp-pilot-v2" ->
+        shape (baseFields @ ["node";"jsPlaywright"]) root
+        let node = get "node" root
+        shape ["version";"platform";"sha256"] node
+        pattern "version" @"\A[0-9]+\.[0-9]+\.[0-9]+\z" node
+        if not (List.contains (str (get "platform" node)) ["win32-x64"; "linux-x64"]) then fail ()
+        hash node
+        let js = get "jsPlaywright" root
+        shape ["version";"sha256"] js
+        pattern "version" @"\A[0-9]+\.[0-9]+\.[0-9]+\z" js
+        hash js
+    | _ -> fail ()
     pattern "seriesId" "\\Afsharp-[A-Za-z0-9._-]{1,128}\\z" root
     let generator = get "generator" root
     shape ["sha256";"runtime"] generator; hash generator; pattern "runtime" @"\A[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.-]+)?\z" generator
