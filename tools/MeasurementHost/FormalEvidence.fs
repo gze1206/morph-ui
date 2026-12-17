@@ -87,7 +87,9 @@ let private readSamples (p:Plan) order x =
  require (List.map (fun (s:Sample) -> s.Group,s.Metric) samples = [for g in order do for m in p.Metrics do yield g,m]); samples
 let private changed f = f.Source <> "clean" || f.Inputs <> "unchanged" || f.External <> "unchanged"
 let private goodCollector (p:Plan) (c:Collector) = c.Warmup && (not p.Fixed || (c.Source && c.Browser)) && c.Replay && c.Pixels && List.forall (fun (m:Metric) -> m.Value.IsSome) c.Metrics
-let validate (p:Plan) (sampleBytes:byte[]) (evidenceBytes:byte[]) : Result<Evidence,Error> =
+type SampleDetail = { group:string; metric:string; status:string; value:float option; reasons:string list }
+// Diagnostic categories describe only information retained in normalized evidence.
+let validateDetailed (p:Plan) (sampleBytes:byte[]) (evidenceBytes:byte[]) : Result<Evidence * string list * SampleDetail list,Error> =
  try
   validPlan p
   let order = match permutation p.Groups p.Attempt with Ok o -> o | _ -> fail()
@@ -129,8 +131,41 @@ let validate (p:Plan) (sampleBytes:byte[]) (evidenceBytes:byte[]) : Result<Evide
          (if validity=Valid then "ok" else "excluded"),value
        yield {Group=proc.Group;Metric=name;Status=status;Value=value} ]
   require (samples=expected)
-  Ok {Validity=validity;Stop=computedStop;Consistent=true}
+  let processReasons =
+   [ for proc in ps do
+     yield [ let group code = proc.Group + ":" + code
+      if proc.Status <> "ok" || unconfirmed method' proc then yield group "process"
+      else
+       match proc.Collector with
+       | None -> yield group "collector"
+       | Some c ->
+        if not c.Warmup then yield group "warmup"
+        if p.Fixed && not c.Source then yield group "source"
+        elif p.Fixed && not c.Browser then yield group "browser"
+        if not c.Replay then yield group "replay"
+        if not c.Pixels then yield group "pixels"
+        for m in c.Metrics do
+         if m.Value.IsNone then yield group ("metric:"+m.Name) ] ]
+  let reasons =
+   [ yield! List.concat processReasons
+     if frameBad then yield "frame"
+     if after <> "unchanged" then yield "isolation"
+     if p.Fixed && fixed'.IsNone then yield "fixed-missing"
+     if fixed' |> Option.exists changed then yield "fixed-changed" ]
+  let details =
+   expected |> List.map (fun s ->
+    let detail =
+     match s.Status with
+     | "missing" -> [s.Group+":process"]
+     | "failed" -> List.zip ps processReasons |> List.find (fun (proc,_) -> proc.Group=s.Group) |> snd
+     | "excluded" -> reasons
+     | _ -> []
+    {group=s.Group;metric=s.Metric;status=s.Status;value=s.Value;reasons=detail})
+  Ok ({Validity=validity;Stop=computedStop;Consistent=true}, reasons, details)
  with _ -> Error EvidenceConflict
+
+let validate p samples evidence =
+ validateDetailed p samples evidence |> Result.map (fun (result,_,_) -> result)
 
 // No raw text or finding is returned; unknown or incomplete bytes must be held.
 let inspectPublic (home:string) (user:string) (bytes:byte[]) =
