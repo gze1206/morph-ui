@@ -2337,6 +2337,22 @@ let private pilotEvidence (input: JsonElement) =
         quote name + ":" + number.ToString("R", CultureInfo.InvariantCulture))
     "{\"kind\":\"pilot\",\"planId\":" + quote planId + ",\"group\":" + quote group + ",\"metrics\":{" + String.concat "," values + "}}\n"
 
+let private collectPilot (plan: JsonElement) planId nodePath collectorPath browserPath playwrightPath =
+    let attempts = (field plan "attempts").GetInt32()
+    let warmup = (field plan "warmup").GetInt32().ToString(CultureInfo.InvariantCulture)
+    let groups = [| "pass-off"; "pass-on"; "manual-optimized" |]
+    let samples = ResizeArray<string>()
+    for attempt in 0 .. attempts - 1 do
+        for position in 0 .. groups.Length - 1 do
+            let group = groups[(attempt + position) % groups.Length]
+            let output = runPilotChild nodePath [collectorPath; browserPath; playwrightPath; "-"; group; "wrappers"; warmup] (Directory.GetCurrentDirectory()) 120000
+            use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
+            if (field observed.RootElement "group").GetString() <> group then invalidArg "collector" "Group mismatch"
+            let evidenceInput = "{\"planId\":" + quote planId + ",\"group\":" + quote group + ",\"metrics\":" + stringifyTree (field observed.RootElement "metrics") + "}"
+            use evidence = JsonDocument.Parse(evidenceInput)
+            samples.Add(pilotEvidence evidence.RootElement |> fun value -> value.Trim())
+    "{\"kind\":\"pilot\",\"planId\":" + quote planId + ",\"samples\":[" + String.concat "," samples + "]}\n"
+
 let private verifyPilotRuntime (plan: JsonElement) (nodePath: string) (playwrightPath: string) =
     let localFile (path: string) =
         if not (Path.IsPathFullyQualified path) then invalidArg "runtime" "Expected absolute path"
@@ -3103,6 +3119,15 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
+    | [| "pilot-measure-fixture"; nodePath; scriptPath |] ->
+        use input = readJsonInput()
+        let bytes, plan = seriesPlan input.RootElement
+        use plan = plan
+        let id = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+        let text name = (field input.RootElement name).GetString()
+        if not (seriesApproved (field input.RootElement "approval") plan.RootElement id (text "platform") (text "hostSha256") (text "browserSha256")) then raise (RawError "unapproved-implementation")
+        Console.Write(collectPilot plan.RootElement id nodePath scriptPath "unused-browser" "unused-playwright")
+        0
     | [| "pilot-cleanup-fixture"; nodePath; scriptPath |] ->
         Console.Write(runPilotChild nodePath [scriptPath] (Directory.GetCurrentDirectory()) 10000)
         0
@@ -3117,16 +3142,42 @@ let run args =
         verifyPilotRuntime input.RootElement nodePath playwrightPath
         Console.Write("true\n")
         0
-    | [| "pilot-plan-run"; planPath; freeze; start; browserDll; browserPath; collectorPath; nodePath; playwrightPath; _outputPath |] ->
+    | [| "pilot-plan-run"; planPath; freeze; start; browserDll; browserPath; collectorPath; nodePath; playwrightPath; outputPath |] ->
         let bytes = readBounded planPath rawLimit
         use plan = JsonDocument.Parse(bytes, JsonDocumentOptions(MaxDepth = 8192))
         checkDepth plan.RootElement
         validateFsharpPilotPlan plan.RootElement
         if (field plan.RootElement "schema").GetString() <> "gh164-fsharp-pilot-v2" then invalidArg "plan" "Expected v2 pilot plan"
         pilotSeriesCli planPath freeze start browserDll browserPath collectorPath |> ignore
+        if File.Exists(outputPath) || Directory.Exists(outputPath) || isLink outputPath then invalidArg "output" "Output exists"
+        let rec sourceRoot (directory: DirectoryInfo) =
+            if isNull directory then invalidArg "source" "No source checkout"
+            elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+            else sourceRoot directory.Parent
+        let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
+        let expectedCollector = Path.GetFullPath(Path.Combine(root, "runtimes", "threejs", "gh51-browser-runner.mjs"))
+        let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+        if not (String.Equals(Path.GetFullPath collectorPath, expectedCollector, comparison)) then invalidArg "collector" "Unexpected collector"
+        let checkInputs () =
+            for input in (field plan.RootElement "inputs").EnumerateArray() do
+                let path = (field input "path").GetString()
+                let expected = (field input "sha256").GetString()
+                let actual = Convert.ToHexString(SHA256.HashData(readBounded (Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar))) rawLimit)).ToLowerInvariant()
+                if actual <> expected then invalidArg "input" "Input changed"
+        use source = JsonDocument.Parse("{\"planCommit\":" + stringifyTree (field (field plan.RootElement "source") "commit") + "}")
+        let checkSource () = warmSourceChecked root source.RootElement None false |> ignore
+        checkInputs ()
         if readBounded planPath rawLimit <> bytes then invalidArg "plan" "Plan changed"
         verifyPilotRuntime plan.RootElement nodePath playwrightPath
-        raise (RawError "cleanup-unconfirmed")
+        let id = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+        let output = collectPilot plan.RootElement id nodePath collectorPath browserPath playwrightPath
+        if readBounded planPath rawLimit <> bytes then invalidArg "plan" "Plan changed"
+        verifyPilotRuntime plan.RootElement nodePath playwrightPath
+        validateLocalCollector plan.RootElement collectorPath
+        checkInputs ()
+        checkSource ()
+        writeNewPilot outputPath output
+        0
     | [| "pilot-series-check"; plan; freeze; start; browserDll; browserPath; collectorPath |] ->
         try
             Console.OutputEncoding <- UTF8Encoding(false)
