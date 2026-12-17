@@ -1,6 +1,6 @@
 # GH-164 정식 실행 증거와 유효성 재계산 제안
 
-상태: **증거 스키마와 유효성 재계산 승인**. 운영자가 2026-12-17에 이 계약의 순수 구현을 승인했다. 열린 결정은 그대로 유지하며 측정과 승인 매핑 등록은 허용하지 않는다. `fsharpSeries`는 빈 상태를 유지한다. 아래 제한과 정규화는 기존 JS의 저장 형식이 아니라 새 계약의 제안이다. 기준은 `tools/gh51-formal.mjs`의 `classifyGh51FormalAttempt`, `tools/gh51-pilot.mjs`의 `collectorMismatch`와 `recheckGh51Fixed`, `tools/gh51-pilot-process.mjs`, `runtimes/threejs/gh51-browser-runner.mjs`다. `tests/measurement-host-formal-runner-differential.test.mjs`는 실제 JS의 중단과 재개 차이를 검증하지만 이 스키마나 수집기 전체의 등가성을 입증하지 않는다.
+상태: **증거 스키마와 유효성 재계산 승인**. 운영자가 2026-12-17에 이 계약의 순수 구현을 승인했다. 열린 결정은 그대로 유지하며 측정과 승인 매핑 등록은 허용하지 않는다. `fsharpSeries`는 빈 상태를 유지한다. 아래 제한과 정규화는 기존 JS의 저장 형식이 아닌 승인된 새 계약이다. 기준은 `tools/gh51-formal.mjs`의 `classifyGh51FormalAttempt`, `tools/gh51-pilot.mjs`의 `collectorMismatch`와 `recheckGh51Fixed`, `tools/gh51-pilot-process.mjs`, `runtimes/threejs/gh51-browser-runner.mjs`다. `tests/measurement-host-formal-runner-differential.test.mjs`는 실제 JS의 중단과 재개 차이를 검증하지만 이 스키마나 수집기 전체의 등가성을 입증하지 않는다.
 
 ## 공통 계약
 

@@ -20,8 +20,13 @@ test('GH-164 archived JS decisions and samples match normalized evidence',{timeo
   const base={plan,series:plan.series[0],attempt,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
   const variants=[base];
   for(const field of ['warmup','replayPass','hasPixels','frameSha256','sourceClean']){const x=structuredClone(base),r=x.processRecords[0],d=JSON.parse(Buffer.from(r.stdoutBase64,'base64'));d[field]=field==='warmup'?999:field==='frameSha256'?'b'.repeat(64):false;r.stdoutBase64=Buffer.from(JSON.stringify(d)).toString('base64');variants.push(x);}
-  for(const [status,cleanup] of [['timeout','confirmed'],['not-run','unverified'],['exit-failed','unverified']]){const x=structuredClone(base);x.processRecords[0].status=status;x.processRecords[0].treeCleanup=cleanup;variants.push(x);}
+  for(const [status,cleanup] of [['timeout','confirmed'],['spawn-error','not-started'],['output-limit','confirmed'],['runner-error','confirmed'],['not-run','unverified'],['exit-failed','unverified']]){const x=structuredClone(base);x.processRecords[0].status=status;x.processRecords[0].treeCleanup=cleanup;variants.push(x);}
   {const x=structuredClone(base);x.fixedAfter={source:'dirty',inputs:'unchanged',external:'unchanged'};variants.push(x);}
+  {const x=structuredClone(base);x.fixedAfter=null;variants.push(x);}
+  {const x=structuredClone(base);x.isolationAfter='changed';variants.push(x);}
+  {const x=structuredClone(base);x.processRecords[0].stdoutBase64=Buffer.from('invalid JSON').toString('base64');variants.push(x);}
+  {const x=structuredClone(base),r=x.processRecords[0],d=JSON.parse(Buffer.from(r.stdoutBase64,'base64'));d.group='other';r.stdoutBase64=Buffer.from(JSON.stringify(d)).toString('base64');variants.push(x);}
+  {const x=structuredClone(base),r=x.processRecords[0],d=JSON.parse(Buffer.from(r.stdoutBase64,'base64'));d.metrics[plan.metrics[0].name]=-1;r.stdoutBase64=Buffer.from(JSON.stringify(d)).toString('base64');variants.push(x);}
   for(const x of variants){
    const result=classifyGh51FormalAttempt(plan,x.series,attempt,x);
    const common={planId:hash,runId:'formal-1',cache:'cold',attempt};

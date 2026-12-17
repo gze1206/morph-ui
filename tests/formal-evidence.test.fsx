@@ -61,4 +61,10 @@ reject plan sb (evidence sb "true" "null" "windows-job" "unchanged" "{\"source\"
 reject plan sb (evidence sb "true" "null" "windows-job" "unchanged" "{\"source\":\"clean\",\"inputs\":\"unchanged\"}" ps)
 let malformed = [samples (sample "ok" "null"); samples (sample "ok" "-1"); samples (sample "ok" "\"2\""); samples ((sample "ok" "2").Replace("pass-on","pass-off")); samples ((sample "ok" "2").Replace("frame-ms","other"))]
 for bad in malformed do reject plan bad (evidence bad "true" "null" "windows-job" "unchanged" "null" ps)
-if inspectPublication "C:\\Users\\alice" "alice" (privateBytes "C:\\Users\\alice\\file") (Array.zeroCreate (1024*1024+1)) sb eb <> Hold then failwith "unresolved private/oversize precedence was decided"
+if inspectPublication "C:\\Users\\alice" "alice" false false (privateBytes "C:\\Users\\alice\\file") (Array.zeroCreate (1024*1024+1)) sb eb <> Hold then failwith "unresolved private/oversize precedence was decided"
+
+let privateRaw = privateBytes "C:\\Users\\alice\\file"
+let empty = [||]
+if inspectPublication "C:\\Users\\alice" "alice" false true privateRaw empty sb eb <> Hold then failwith "cleanup/private priority must remain unresolved"
+if inspectPublication "" "" true false empty empty sb eb <> Hold then failwith "output-limit must be held"
+if inspectPublication "C:\\Users\\alice" "alice" false false privateRaw empty sb eb <> Private then failwith "private output not detected"
