@@ -45,3 +45,49 @@ Windows 실행기는 ADR 0005의 Job 보조기로 자식을 격리하고 종료 
 제안 결정: 정식 v1 실행기는 본 문서의 시도 마커와 해시 연결 증거를 사용한다. 실행기는 영구 중단을 증거에서 복원한다. 실행기는 등록과 구현 승인을 별도로 검증한다. 실행기는 실제 JS와 차등 시험을 유지한다. Windows Job과 Linux 프로세스 그룹은 각각 검증한 범위만 보장한다. 실제 구현 승인 항목은 운영자가 별도로 등록한다.
 
 대안: JS 파일 형식을 그대로 쓰면 호환성이 높지만 새 F# 출처와 증거의 의미를 별도로 정의해야 한다. 완성된 증거 없이 시도를 재측정하면 선택적 재측정 편향을 만들 수 있다. 제안은 시작 마커를 보존하고 다음 순번부터 재개한다. 영향: 증거 형식과 파일 쓰기는 공개 계약이 된다. 계획과 증거의 변경은 새 버전과 등록 검토가 필요하다. 운영자는 제안의 고정 입력 완전성, 원자성 한계, 오류 코드와 JS 차이를 승인하거나 수정해야 한다.
+
+## 수집기의 고정 입력 목록
+
+다음 목록은 `runtimes/threejs/gh51-browser-runner.mjs`의 `artifactPaths`, `fixturePaths`, `replayPath`를 기준으로 한 제안이다. 수집기 자신은 `collector.sha256`으로 고정한다. 나머지 파일은 `inputs`에 정확한 저장소 상대 경로와 실제 바이트 SHA-256을 기록한다. 각 workload는 공통 목록과 자기 fixture 목록 및 replay를 사용한다. `inputs`의 순서는 공통 목록, 선택한 fixture 목록, replay 순서로 고정한다. 해시 예시는 실제 해시가 아니다.
+
+공통 artifact 목록:
+
+1. `runtimes/threejs/gh51-runner-support.mjs`
+2. `runtimes/threejs/gh51-wrapper-group.js`
+3. `runtimes/threejs/gh51-wrapper-compare.js`
+4. `runtimes/threejs/gh51-wrapper-logical.js`
+5. `runtimes/threejs/builder.js`
+6. `runtimes/threejs/uil-loader.js`
+7. `runtimes/threejs/binding-analysis.js`
+8. `runtimes/threejs/bindings.js`
+9. `runtimes/threejs/benchmark-manual.js`
+10. `runtimes/threejs/vendor/three.module.min.js`
+11. `runtimes/threejs/gh51-hud-group.js`
+12. `runtimes/threejs/gh51-hud-compare.js`
+13. `runtimes/threejs/gh51-group-checks.js`
+14. `runtimes/threejs/benchmark-manual-hud.js`
+15. `runtimes/threejs/gh51-inventory-group.js`
+16. `runtimes/threejs/benchmark-manual-inventory.js`
+17. `tools/phase2-benchmark.mjs`
+
+| workload | fixture 목록 |
+| --- | --- |
+| `wrappers` | `tests/fixtures/phase2/wrappers.json` |
+| `hud` | `tests/fixtures/uil-v1/hud.json`, `games/assets/ui/hero-portrait.png`, `games/assets/ui/health-bar.png`, `games/assets/ui/health-fill.png`, `games/assets/ui/gold.png`, `games/assets/ui/button.png`, `games/assets/ui/corner.png` |
+| `inventory-24` | `tests/fixtures/inventory/24-6.json`, `games/assets/ui/panel-frame-small.png`, `games/assets/items/sword.png` |
+| `inventory-100` | `tests/fixtures/inventory/100-10.json`, `games/assets/ui/panel-frame-small.png` |
+
+모든 workload의 replay는 `tests/fixtures/phase2/replay.json`이다. `inventory-100`의 기존 수집기는 첫 replay에서 없는 아이콘 파일을 요청한다. 존재하지 않는 파일의 해시를 지어내지 않는다. 요청 실패의 의미와 동적 의존성 전체는 구현 전에 검증해야 한다. 목록은 기존 수집기의 명시적 해시 목록이며 전이 import, 패키지 전체, 동적 요청의 완전성을 보증하지 않는다. 실행기는 실제 의존성이 목록 밖에 있으면 거부한다. 실행 중 목록 밖 요청을 차단하는 방법과 패키지 전이 의존성의 완전한 고정 방법은 승인 전 미결 사항이다.
+
+유효 예시: `wrappers`의 계획에 공통 17개, `tests/fixtures/phase2/wrappers.json`, replay의 실제 해시가 순서대로 있고 수집기의 별도 해시가 일치한다. 무효 예시: `hud` 계획에서 `games/assets/ui/gold.png`가 빠졌거나 해시가 실제 바이트와 다르다. 두 예시는 목록 계약만 설명하며 실행 승인이나 전이 의존성 완전성을 뜻하지 않는다.
+
+## 계약별 판정 예시
+
+- 명령과 승인: 등록된 `formal-1`과 일치하는 계획 해시 및 승인된 플랫폼 DLL 해시는 다음 검증 단계로 진행한다. 미등록 ID 또는 빈 승인 매핑은 `unapproved-implementation`이다.
+- 시작 마커: 같은 `planId`, `runId`, `cache`, `attempt`의 마커가 증거보다 먼저 게시되면 유효하다. 표본의 순번이 마커와 다르면 무효다.
+- 해시와 복구: 표본 바이트의 SHA-256이 증거의 `samplesSha256`과 같고 유효성을 다시 계산한 결과도 일치하면 다음 순번으로 재개할 수 있다. 해시가 다르거나 증거만 존재하면 재개를 거부한다.
+- 게시 원자성: 빈 목적지에 임시 파일을 flush하고 덮어쓰기 없이 게시하면 유효하다. 목적지 파일이 이미 있거나 게시 성공 여부를 확인할 수 없으면 자식을 시작하거나 기존 증거를 덮어쓰지 않는다.
+- 중단과 간격: 일시 정지 후 검증된 증거는 재개할 수 있다. 영구 중단 증거 또는 이전 반복 종료가 없는 기록은 새 시도를 금지한다. 최소 15분에서 정확히 15분은 유효하고 14분 59초는 무효다.
+- 순수 상태 기계와 플랫폼 연결: 파일 I/O 없이 고정 입력으로 순열과 중단 상태를 산출하는 시험은 첫 PR에 속한다. 첫 PR에서 실제 브라우저를 실행하거나 두 번째 PR에서 격리 실패를 성공으로 처리하는 것은 범위를 벗어난다.
+- 플랫폼 격리: Windows Job 또는 Linux 프로세스 그룹의 종료 확인이 성공하면 다음 군으로 진행할 수 있다. 시간 초과 뒤 종료 확인이 실패하면 영구 중단한다.
+- ADR 개정: 운영자가 제안된 증거 형식과 격리 한계를 승인하고 승인 기록을 남기면 ADR 개정을 채택할 수 있다. 이 초안만으로 실제 매핑 등록이나 측정 실행을 승인하는 해석은 무효다.
