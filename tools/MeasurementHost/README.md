@@ -122,3 +122,7 @@ Windows에서는 JS와 .NET의 유니코드 소문자 변환 차이로 중복 �
 `formal-plan-validate`는 표준 입력의 `gh164-fsharp-formal-v1` 스키마와 공개 경로를 검증한다. 유효하면 `true`를 출력하며 등록이나 실행 승인을 뜻하지 않는다. `formal-plan-create <request.json> <new-plan.json>`은 예비 v2 생성기와 같은 로컬 출처를 관측한다. 요청에는 `formal`, 저장소 상대 경로 배열 `inputPaths`, `browserPath`, `collectorPath`, `nodePath`, `jsPlaywrightPath`가 필요하다. 모든 측정 입력을 빠짐없이 지정할 책임은 계획 작성자에게 있으며 실행기의 고정 입력은 아직 확정되지 않았다. 결과는 BOM 없는 UTF-8과 마지막 개행으로 새 파일에 기록하고 개인 경로를 포함하지 않는다. 기존 파일은 덮어쓰지 않으며 공개 등록과 구현 승인은 별도다. `formal-plan-create-fixture`의 주입 출처는 테스트 전용이다.
 
 정식 공개 생성기의 실제 브라우저 통합 시험은 `GH164_BROWSER`에 신뢰된 Chromium 실행 파일 경로를 지정하고 `tests/gh-164-fsharp-formal-schema.test.mjs`를 실행한다. `GH164_BASE_DLL`에 이전 MeasurementHost DLL을 지정하면 예비 생성의 성공 출력과 실패 진단을 이전 버전과 비교한다. 두 변수 없이 실행하는 일반 검증에서는 브라우저 통합 시험을 건너뛴다.
+
+`FormalRunner.fs`는 파일 및 프로세스 연결 없이 이미 판정된 유효성과 검증 결과를 받아 순열, 시도 조합, 중단, 시도 상한과 반복 간격을 계산한다. `recover`의 일치 여부는 호출자가 검증한 추상 입력이며 실제 파일이나 해시를 검증하지 않는다. 원시 증거에 기반한 유효성 재계산과 증거 필드 형식은 운영자 결정 대기다. 전역 잠금 보장이 없으면 새 반복을 거부한다.
+
+완료 파일의 주장은 `validateRunCompletion`으로 등록된 모든 계열의 종결과 완료 목록 일치를 함께 검사한다. 영구 중단 기록이 있으면 마지막 미완료 시도를 보존한 상태로 중단 사유를 반환할 수 있으며 모순된 파일 조합과 중단 사유는 거부한다.
