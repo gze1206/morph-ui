@@ -42,11 +42,61 @@ test('GH-164 AC-2 formal generator preserves exact plan numbers and writes once'
   const dir=mkdtempSync(join(tmpdir(),'formal-plan-'));
   const path=join(dir,'plan.json');
   try {
-    const facts={commit:'b'.repeat(40),hostHash:hash,runtime:'11.0',browser:{version:'1',sha256:hash,playwright:'1.56.0'},platform:'win32-x64',collectorHash:hash,inputs:[{path:'input',sha256:hash}],os:'os',cpu:'cpu',node:plan.node,jsPlaywright:plan.jsPlaywright};
+    const facts={commit:'b'.repeat(40),hostHash:hash,runtime:'11.0',browser:{version:'1.0',sha256:hash,playwright:'1.56.0'},platform:'win32-x64',collectorHash:hash,inputs:[{path:'input',sha256:hash}],os:'os',cpu:'cpu',node:plan.node,jsPlaywright:plan.jsPlaywright};
     const input=JSON.stringify({request:{formal:plan.formal},facts}).replace('"minIntervalMinutes":0','"minIntervalMinutes":0.000000000000000000001');
     const create=()=>spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-plan-create-fixture',path],{input,encoding:'utf8'});
     const created=create(); assert.equal(created.status,0,created.stderr);
     const output=readFileSync(path,'utf8'); assert.ok(output.includes('0.000000000000000000001')); assert.equal(run(output).status,0);
     assert.equal(create().status,1); assert.equal(readFileSync(path,'utf8'),output);
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+
+test('GH-164 AC-2 rejects schema, relationship, decimal and privacy violations',()=>{
+ const invalid=[
+  p=>p.formal.target.extra=1,p=>p.formal.metrics[0].extra=1,p=>p.formal.series[0].extra=1,
+  p=>p.formal.runs.extra=1,p=>p.formal.comparisons[0].extra=1,p=>p.formal.comparisons[0].primary.noise.extra=1,
+  p=>p.formal.comparisons[0].guardrails[0].extra=1,p=>p.formal.comparisons[0].sideCost.extra=1,
+  p=>p.formal.conformance.extra=1,p=>p.formal.conformance.evidence[0].extra=1,p=>p.formal.rationale.extra=1,
+  p=>p.formal.rationale.pilot[0].extra=1,p=>p.formal.decision.extra=1,p=>p.formal.decision.target.extra=1,
+  p=>p.formal.target.workload='unknown',p=>p.formal.groups[0]=p.formal.groups[1],p=>p.formal.metrics[1].name='frame-ms',
+  p=>p.formal.series[0].validTarget=49,p=>p.formal.runs.count=1,p=>p.formal.runs.ids[0]='invalid',
+  p=>p.formal.comparisons[0].baseline='pass-on',p=>delete p.formal.comparisons[0].stage,
+  p=>p.formal.comparisons[0].primary.statistic='p95',p=>p.formal.comparisons[0].primary.workload='hud',
+  p=>p.formal.comparisons[0].primary.noise.unit='%',p=>p.formal.comparisons[0].primary.minimumGain=-1,
+  p=>p.formal.comparisons[0].guardrails[0].zeroDenominator='allow',p=>p.formal.comparisons[0].guardrails[0].metric='frame-ms',
+  p=>p.formal.comparisons[0].sideCost.cap=16.8,p=>p.formal.validity='other',p=>p.formal.conformance.evidence=[],
+  p=>p.formal.rationale.pilot[0].ref='docs/benchmarks/gh-51/pilot-20261212w/summary.json',
+  p=>p.formal.decision.affectedTargets=[],p=>p.formal.decision.series=['warm'],
+  p=>p.formal.rationale.pilot[0].ref='/home/private/file',p=>p.formal.rationale.pilot[0].ref='private%2fpath',
+  p=>p.formal.conformance.evidence[0].sha256='A'.repeat(64),p=>p.node.platform='linux-x64'
+ ];
+ for(const mutate of invalid) {const p=structuredClone(plan);mutate(p);const r=run(JSON.stringify(p));assert.equal(r.status,1,mutate.toString());assert.equal(r.stdout,'');assert.equal(r.stderr,'invalid-input\n');}
+ const valid=JSON.stringify(plan);
+ for(const input of [valid.replace('"timeoutMs":1000','"timeoutMs":1e3'),valid.replace('"cap":16.7','"cap":16.700000000000000001'),valid.replace('"value":0.1','"value":-0.00000000000000001'),valid.replace('"metric":"frame-ms"','"metric":"frame-ms","metr\\u0069c":"frame-ms"')]) assert.equal(run(input).status,1,input);
+ for(const input of [valid.replace('"cap":16.7','"cap":167e-1'),valid.replace('"minIntervalMinutes":0','"minIntervalMinutes":1e-1000')]) assert.equal(run(input).status,0,input);
+ const permutation=structuredClone(plan); permutation.formal.groups.reverse(); assert.equal(run(JSON.stringify(permutation)).status,0);
+});
+
+test('GH-164 AC-2 requires all nonoptional nested fields',()=>{
+ const objects=[[],['generator'],['source'],['browser'],['collector'],['playwright'],['node'],['jsPlaywright'],['environment'],['inputs',0],['formal'],['formal','target'],['formal','metrics',0],['formal','series',0],['formal','runs'],['formal','comparisons',0],['formal','comparisons',0,'primary'],['formal','comparisons',0,'primary','noise'],['formal','comparisons',0,'guardrails',0],['formal','comparisons',0,'guardrails',0,'noise'],['formal','comparisons',0,'sideCost'],['formal','conformance'],['formal','conformance','evidence',0],['formal','rationale'],['formal','rationale','pilot',0],['formal','decision'],['formal','decision','target']];
+ for(const path of objects){let source=plan;for(const k of path)source=source[k];for(const key of Object.keys(source)){
+  if(path.join('.')==='formal.comparisons.0.primary' && key==='statistic') continue;
+  const p=structuredClone(plan);let item=p;for(const k of path)item=item[k];delete item[key];
+  assert.equal(run(JSON.stringify(p)).status,1,`${path.join('.')}.${key}`);
+ }}
+});
+
+test('GH-164 AC-2 accepts manual and warm series with conditional fields',()=>{
+ const p=structuredClone(plan);
+ p.formal.series=[{cache:'warm',warmup:1,validTarget:1,maxAttempts:1}];
+ p.formal.decision.series=['warm'];
+ p.formal.comparisons[0].kind='pass'; delete p.formal.comparisons[0].stage;
+ p.formal.comparisons[0].candidate='manual-optimized';
+ p.formal.comparisons[0].sideCost={status:'not-applicable',reason:'manual'};
+ delete p.formal.comparisons[0].primary.statistic;
+ p.formal.conformance={status:'unverified',evidence:[]};
+ assert.equal(run(JSON.stringify(p)).status,0);
+ p.formal.comparisons[0].sideCost.extra=true;
+ assert.equal(run(JSON.stringify(p)).status,1);
 });
