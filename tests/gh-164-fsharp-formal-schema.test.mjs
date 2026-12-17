@@ -125,7 +125,7 @@ test('GH-164 AC-2 comparison and decision conditional boundaries',()=>{
 });
 
 test('GH-164 AC-2 public formal generator checks real provenance and output safety',{skip:!process.env.GH164_BROWSER,timeout:180000},async()=>{
- const {mkdtempSync,rmSync,mkdirSync,copyFileSync,cpSync,writeFileSync,readFileSync,existsSync,symlinkSync}=await import('node:fs');
+ const {mkdtempSync,rmSync,mkdirSync,copyFileSync,cpSync,writeFileSync,readFileSync,existsSync,symlinkSync,renameSync}=await import('node:fs');
  const {tmpdir}=await import('node:os');
  const {join,resolve,dirname}=await import('node:path');
  const {createHash}=await import('node:crypto');
@@ -156,14 +156,21 @@ test('GH-164 AC-2 public formal generator checks real provenance and output safe
   const linkedOutput=join(dir,'linked.json'),linkedResult=call(linkedRequest,linkedOutput);
   assert.equal(linkedResult.status,1);assert.equal(linkedResult.stdout,'');assert.equal(linkedResult.stderr,'invalid-input\n');assert.equal(existsSync(linkedOutput),false);
   const repeat=call(base);assert.equal(repeat.status,1);assert.equal(repeat.stdout,'');assert.equal(repeat.stderr,'invalid-input\n');assert.deepEqual(readFileSync(output),bytes);
+  // The observed Node executable runs after the first input hashes and before their recheck.
+  const proxyDir=join(dir,'node-proxy');mkdirSync(proxyDir);
+  writeFileSync(join(proxyDir,'proxy.csproj'),'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><UseAppHost>true</UseAppHost></PropertyGroup></Project>');
+  writeFileSync(join(proxyDir,'Program.cs'),`using System; using System.IO; class Program { static void Main() { var p = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "input-path")); File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "invoked"), "yes"); if (File.Exists(Path.Combine(AppContext.BaseDirectory, "mutate"))) File.AppendAllText(p, " "); Console.Write(${JSON.stringify(JSON.stringify({version:process.versions.node,platform:`${process.platform}-${process.arch}`}))}); } }`);
+  const built=spawnSync('dotnet',['build',join(proxyDir,'proxy.csproj'),'--nologo'],{cwd:proxyDir,encoding:'utf8',timeout:90000});assert.equal(built.status,0,built.stdout+built.stderr);
+  const proxyBin=join(proxyDir,'bin/Debug/net11.0'),proxy=join(proxyBin,process.platform==='win32'?'proxy.exe':'proxy');
   const changingPath=join(root,base.inputPaths[0]),original=readFileSync(changingPath),changingOutput=join(dir,'changing.json');
-  writeFileSync(requestPath,JSON.stringify(base));
-  const {spawn}=await import('node:child_process');
-  const child=spawn('dotnet',[join(root,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll'),'formal-plan-create',requestPath,changingOutput],{cwd:root});
-  let stdout='',stderr='';child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);
-  const timer=setTimeout(()=>writeFileSync(changingPath,Buffer.concat([original,Buffer.from(' ')])),1000);
-  const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});clearTimeout(timer);writeFileSync(changingPath,original);
-  assert.equal(code,1);assert.equal(stdout,'');assert.equal(stderr,'invalid-input\n');assert.equal(existsSync(changingOutput),false);
+  writeFileSync(join(proxyBin,'input-path'),changingPath);
+  const changingRequest={...base,nodePath:proxy};
+  const control=call(changingRequest,join(dir,'unchanged.json'));assert.equal(control.status,0,control.stderr);assert.deepEqual(readFileSync(changingPath),original);
+  writeFileSync(join(proxyBin,'mutate'),'yes');
+  const changed=call(changingRequest,changingOutput);
+  assert.equal(existsSync(join(proxyBin,'invoked')),true);assert.notDeepEqual(readFileSync(changingPath),original);
+  writeFileSync(changingPath,original);
+  assert.equal(changed.status,1);assert.equal(changed.stdout,'');assert.equal(changed.stderr,'invalid-input\n');assert.equal(existsSync(changingOutput),false);
   if(process.env.GH164_BASE_DLL){
    const host=join(root,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll');
    const hostBytes=readFileSync(host),oldBytes=readFileSync(process.env.GH164_BASE_DLL);
@@ -175,15 +182,14 @@ test('GH-164 AC-2 public formal generator checks real provenance and output safe
    assert.equal(normalize(join(dir,'old.json')),normalize(join(dir,'current.json')));
    const bad={...pilotRequest,unexpected:true};const oldBad=pilot('bad-old.json',oldBytes,bad),newBad=pilot('bad-new.json',hostBytes,bad);
    assert.deepEqual([newBad.status,newBad.stdout,newBad.stderr],[oldBad.status,oldBad.stdout,oldBad.stderr]);
-   const alias=join(dir,'repo-link');symlinkSync(root,alias,process.platform==='win32'?'junction':'dir');
-   const aliasHost=join(alias,'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll');
-   const aliasRequest={...pilotRequest,collectorPath:join(alias,'runtimes/threejs/gh51-browser-runner.mjs')};
-   const linkedPilot=(tag,bytes)=>{writeFileSync(host,bytes);writeFileSync(requestPath,JSON.stringify(aliasRequest));return spawnSync('dotnet',[aliasHost,'pilot-plan-create',requestPath,join(dir,tag)],{cwd:alias,encoding:'utf8',timeout:90000});};
-   const oldLink=linkedPilot('old-link.json',oldBytes),newLink=linkedPilot('new-link.json',hostBytes);
-   assert.equal(oldLink.status,0,oldLink.stderr);
-   assert.equal(newLink.status,0,newLink.stderr);
+   const fixtureDir=join(root,'tests/fixtures/phase2'),realFixtureDir=join(dir,'real-phase2');
+   renameSync(fixtureDir,realFixtureDir);symlinkSync(realFixtureDir,fixtureDir,process.platform==='win32'?'junction':'dir');
+   assert.equal(git('status','--porcelain=v1','--untracked-files=all'),'');
+   const oldLink=pilot('old-link.json',oldBytes,pilotRequest),newLink=pilot('new-link.json',hostBytes,pilotRequest);
+   assert.equal(oldLink.status,0,oldLink.stderr);assert.equal(newLink.status,0,newLink.stderr);
    assert.deepEqual([newLink.status,newLink.stdout,newLink.stderr],[oldLink.status,oldLink.stdout,oldLink.stderr]);
-   if(oldLink.status===0) assert.equal(normalize(join(dir,'old-link.json')),normalize(join(dir,'new-link.json')));
+   assert.equal(normalize(join(dir,'old-link.json')),normalize(join(dir,'new-link.json')));
+   rmSync(fixtureDir);renameSync(realFixtureDir,fixtureDir);
    writeFileSync(host,hostBytes);
   }
   for(const mutate of [x=>x.extra=true,x=>x.inputPaths.push(x.inputPaths[0]),x=>x.inputPaths=['../secret'],x=>delete x.browserPath]){
