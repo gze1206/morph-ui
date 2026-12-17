@@ -12,7 +12,9 @@ let strings (e:JsonElement) = e.EnumerateArray() |> Seq.map (fun x -> x.GetStrin
 let output = doc.RootElement.EnumerateArray() |> Seq.map (fun x ->
  let p = { PlanId=String.replicate 64 "a"; RunId="formal-1"; Cache="cold"; Attempt=(get x "attempt").GetInt32(); Groups=get x "groups" |> strings; Metrics=get x "metrics" |> strings; Fixed=(get x "fixed").GetBoolean() }
  let b name = (get x name).GetString() |> Encoding.UTF8.GetBytes
- match validate p (b "samples") (b "evidence") with
- | Ok e -> if e.Validity=Valid then "true" else "false"
- | Error _ -> "conflict") |> Seq.toArray
+ match validateDetailed p (b "samples") (b "evidence") with
+ | Ok (e,reasons,samples) ->
+   let primary = match e.Validity with Valid -> "valid" | Invalid ProcessFailed -> "process" | Invalid CollectorInvalid -> "collector" | Invalid FrameMismatch -> "frame" | Invalid IsolationChanged -> "isolation" | Invalid FixedInputMismatch -> "fixed"
+   {| valid=e.Validity=Valid; primary=primary; reasons=reasons; samples=samples; stop=(e.Stop |> Option.map (function CleanupUnconfirmed -> "cleanup-unconfirmed" | FixedInputChanged -> "fixed-input-changed" | PrivateEvidence -> "private-evidence")) |}
+ | Error _ -> failwith "evidence conflict") |> Seq.toArray
 printfn "%s" (JsonSerializer.Serialize output)
