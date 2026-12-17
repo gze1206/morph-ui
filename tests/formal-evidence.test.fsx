@@ -36,3 +36,29 @@ let dirty = "{\"source\":\"dirty\",\"inputs\":\"unchanged\",\"external\":\"uncha
 check (Invalid FixedInputMismatch) plan excluded (evidence excluded "false" "\"fixed-input-changed\"" "windows-job" "unchanged" dirty ps)
 reject plan excluded (evidence excluded "true" "null" "windows-job" "unchanged" dirty ps)
 printfn "formal evidence tests passed"
+let privateBytes (s:string) = Encoding.UTF8.GetBytes s
+let privateCheck s = inspectPublic "C:\\Users\\alice" "alice" (privateBytes s)
+for s in ["C:\\Users\\alice\\file"; "C:%5cUsers%5calice%5cfile"; "C:\\u005cUsers\\u005calice\\u005cfile"; Convert.ToBase64String(privateBytes "C:\\Users\\alice\\file"); Convert.ToBase64String(Encoding.Unicode.GetBytes "C:\\Users\\alice\\file")] do
+ if privateCheck s <> Private then failwith "private evidence accepted"
+if privateCheck "ordinary measurement" <> Public then failwith "public evidence rejected"
+if inspectPublic "" "" [|0xffuy|] <> Hold then failwith "invalid UTF-8 accepted"
+if inspectPublic "" "" (Array.zeroCreate (1024*1024+1)) <> Hold then failwith "oversized stream accepted"
+let rows states = List.zip plan.Groups states |> List.map (fun (g,(s,v)) -> sprintf "{\"group\":\"%s\",\"metric\":\"frame-ms\",\"status\":\"%s\",\"value\":%s}" g s v) |> String.concat "," |> samples
+let failed = rows ["failed","null";"excluded","2";"excluded","2"]
+let metricNull = proc plan.Groups[0] "ok" "confirmed" (collector hash "null") :: ps.Tail
+check (Invalid CollectorInvalid) plan failed (evidence failed "false" "null" "windows-job" "unchanged" "null" metricNull)
+let timeout = proc plan.Groups[0] "timeout" "confirmed" "null" :: ps.Tail
+check (Invalid ProcessFailed) plan failed (evidence failed "false" "null" "windows-job" "unchanged" "null" timeout)
+let missing = rows ["missing","null";"excluded","2";"excluded","2"]
+let notRun = proc plan.Groups[0] "not-run" "not-started" "null" :: ps.Tail
+check (Invalid ProcessFailed) plan missing (evidence missing "false" "\"cleanup-unconfirmed\"" "windows-job" "unchanged" "null" notRun)
+let fixedPlan = {plan with Fixed=true}
+check (Invalid FixedInputMismatch) fixedPlan excluded (evidence excluded "false" "null" "windows-job" "unchanged" "null" ps)
+let clean = "{\"source\":\"clean\",\"inputs\":\"unchanged\",\"external\":\"unchanged\"}"
+check Valid fixedPlan sb (evidence sb "true" "null" "windows-job" "unchanged" clean ps)
+reject plan failed (evidence failed "false" "null" "windows-job" "unchanged" "null" (proc plan.Groups[0] "timeout" "confirmed" (collector hash "2") :: ps.Tail))
+reject plan sb (evidence sb "true" "null" "windows-job" "unchanged" "{\"source\":\"unknown\",\"inputs\":\"unchanged\",\"external\":\"unchanged\"}" ps)
+reject plan sb (evidence sb "true" "null" "windows-job" "unchanged" "{\"source\":\"clean\",\"inputs\":\"unchanged\"}" ps)
+let malformed = [samples (sample "ok" "null"); samples (sample "ok" "-1"); samples (sample "ok" "\"2\""); samples ((sample "ok" "2").Replace("pass-on","pass-off")); samples ((sample "ok" "2").Replace("frame-ms","other"))]
+for bad in malformed do reject plan bad (evidence bad "true" "null" "windows-job" "unchanged" "null" ps)
+if inspectPublication "C:\\Users\\alice" "alice" (privateBytes "C:\\Users\\alice\\file") (Array.zeroCreate (1024*1024+1)) sb eb <> Hold then failwith "unresolved private/oversize precedence was decided"
