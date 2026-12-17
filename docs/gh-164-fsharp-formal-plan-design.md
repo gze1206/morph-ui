@@ -39,9 +39,9 @@
 
 ### comparisons
 
-`comparisons`는 비어 있지 않은 배열이다. 각 원소는 `{kind,baseline,candidate,primary,guardrails,sideCost}`를 필수로 가진다. `stage`는 `kind=contract`에서만 필수이며 공백을 제외한 문자열이다. `kind`는 `pass`, `code`, `contract`다. 기준과 후보는 서로 다른 등록 군이다. 종류에 따른 추가 군 조합 제한은 제안하지 않는다.
+`comparisons`는 비어 있지 않은 배열이다. 각 원소는 `{kind,baseline,candidate,primary,guardrails,sideCost}`를 필수로 가진다. `stage`는 `kind=contract`에서만 필수이며 공백만으로 이루어지지 않은 문자열이다. `kind`는 `pass`, `code`, `contract`다. 기준과 후보는 서로 다른 등록 군이다. 종류에 따른 추가 군 조합 제한은 제안하지 않는다.
 
-`primary`의 필수 키는 `metric`, `unit`, `direction`, `denominator`, `thresholdUnit`, `workload`, `noise`, `minimumGain`, `maxRegression`이다. `statistic`은 선택 키이며 `p50` 또는 `p95`다. `contract`에서는 `statistic=p50`이 필수다. `zeroDenominator`는 상대 분모에서만 필수다. `guardrails`는 비어 있지 않다. 각 가드의 필수 키는 `metric`, `unit`, `direction`, `denominator`, `thresholdUnit`, `noise`, `maxRegression`, `statistic`이다. 가드의 선택 키 `workload`가 있으면 주 지표의 workload와 같아야 한다. 가드의 `statistic`은 `p50` 또는 `p95`다. 주 지표와 가드의 metric은 서로 달라야 하며 등록된 `metrics`의 이름·단위·방향과 같아야 한다. 주 지표의 workload는 `target.workload`와 같다.
+`primary`의 필수 키는 `metric`, `unit`, `direction`, `denominator`, `thresholdUnit`, `workload`, `noise`, `minimumGain`, `maxRegression`이다. `statistic`은 선택 키이며 `p50` 또는 `p95`다. `contract`에서는 `statistic=p50`이 필수다. `zeroDenominator`는 상대 분모에서만 필수다. `guardrails`는 비어 있지 않다. 각 가드의 필수 키는 `metric`, `unit`, `direction`, `denominator`, `thresholdUnit`, `noise`, `maxRegression`, `statistic`이다. 가드의 조건부 키 `zeroDenominator`는 분모가 `none`이면 금지하며 상대 분모이면 `defer`로 필수다. 가드의 선택 키 `workload`가 있으면 주 지표의 workload와 같아야 한다. 가드의 `statistic`은 `p50` 또는 `p95`다. 각 가드의 metric은 주 지표 및 다른 가드의 metric과 달라야 한다. 각 지표는 등록된 `metrics`의 이름·단위·방향과 같아야 한다. 주 지표의 workload는 `target.workload`와 같다.
 
 각 지표의 `denominator`는 `none`, `baseline`, `candidate`다. `none`이면 `thresholdUnit`은 `unit`과 같고 `zeroDenominator`는 없어야 한다. 나머지 분모에서는 `thresholdUnit`이 `%`이고 `zeroDenominator`는 `defer`다. `noise`는 `{value,unit,method}`다. 값은 음수가 아닌 정확한 십진수이며 단위는 `thresholdUnit`과 같다. 방법은 공백을 제외하고 비어 있지 않다. `minimumGain`과 `maxRegression`은 음수가 아닌 정확한 십진수다.
 
