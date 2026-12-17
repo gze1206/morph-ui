@@ -510,7 +510,7 @@ let private warmSourceChecked root (input: JsonElement) (checkApproval: (string 
 
 let private warmSource root input = warmSourceChecked root input None true
 
-let invoke executable (arguments: string list) (input: byte array) =
+let private invokeWith cleanNodeEnvironment executable (arguments: string list) (input: byte array) =
     let start = ProcessStartInfo(executable)
     start.UseShellExecute <- false
     start.RedirectStandardInput <- true
@@ -519,6 +519,12 @@ let invoke executable (arguments: string list) (input: byte array) =
     start.StandardInputEncoding <- UTF8Encoding(false)
     start.StandardOutputEncoding <- UTF8Encoding(false)
     start.StandardErrorEncoding <- UTF8Encoding(false)
+    if cleanNodeEnvironment then
+        for key in start.Environment.Keys |> Seq.toArray do
+            if key.StartsWith("NODE_", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("LD_", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("DYLD_", StringComparison.OrdinalIgnoreCase) then
+                start.Environment.Remove(key) |> ignore
     for arg in arguments do start.ArgumentList.Add arg
     use child = Process.Start start
     use stdout = new MemoryStream()
@@ -534,6 +540,8 @@ let invoke executable (arguments: string list) (input: byte array) =
     output.GetAwaiter().GetResult()
     error.GetAwaiter().GetResult()
     child.ExitCode, stdout.ToArray(), stderr.ToArray()
+
+let invoke executable arguments input = invokeWith false executable arguments input
 
 let compareFixtures directory =
     let referencePath = Path.GetFullPath("tools/measurement-host-reference.mjs")
@@ -2222,7 +2230,7 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
         use stream = openRegularFile path
         Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()
     let nodeHash, jsHash = hashFile nodePath, hashFile jsPath
-    let nodeExit, nodeOutput, nodeError = invoke nodePath ["-p"; "JSON.stringify({version:process.versions.node,platform:process.platform+'-'+process.arch})"] [||]
+    let nodeExit, nodeOutput, nodeError = invokeWith true nodePath ["-p"; "JSON.stringify({version:process.versions.node,platform:process.platform+'-'+process.arch})"] [||]
     if nodeExit <> 0 || nodeOutput.Length > 4096 || nodeError.Length > 4096 then invalidArg "node" "Observation failed"
     use nodeObserved = JsonDocument.Parse(nodeOutput, JsonDocumentOptions(MaxDepth = 256))
     let nodeVersion = (field nodeObserved.RootElement "version").GetString()
