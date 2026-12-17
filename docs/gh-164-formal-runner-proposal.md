@@ -126,4 +126,4 @@ ADR 0007 개정 초안은 현재 ADR의 정식 스키마 미승인 문구를 202
 
 승인된 증거 스키마와 유효성 재계산 및 남은 결정은 [증거 계약](gh-164-formal-evidence-proposal.md)을 참조한다.
 
-플랫폼 연결과 복구의 미승인 세부안은 [플랫폼 제안](gh-164-formal-platform-proposal.md)을 따른다.
+플랫폼 연결과 복구의 미승인 세부안은 [플랫폼 제안](gh-164-formal-platform-proposal.md)을 참조한다. 기존 승인 범위는 바뀌지 않는다.
