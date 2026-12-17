@@ -75,6 +75,18 @@ test('GH-164 AC-4 pilot cleanup terminates surviving grandchildren', async () =>
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
 
+test('GH-164 AC-4 pilot collector timeout has an explicit error', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh164-timeout-'));
+  try {
+    const script = join(dir, 'wait.mjs');
+    writeFileSync(script, 'setTimeout(()=>{},15000);\n');
+    const run = spawnSync('dotnet', [dll,'pilot-timeout-fixture',process.execPath,script], {encoding:'utf8',timeout:30000});
+    assert.equal(run.status,1);
+    assert.equal(run.stderr,'collector-timeout\n');
+    assert.equal(run.stdout,'');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
 test('GH-164 AC-4 pilot evidence reconstructs only allowed fields', () => {
   const value = {planId:hash, group:'pass-off', metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3}, rawResponse:'C:/Users/private/raw', username:'private'};
   const run = spawnSync('dotnet', [dll,'pilot-evidence-fixture'], {input:JSON.stringify(value),encoding:'utf8'});
