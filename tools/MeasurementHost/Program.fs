@@ -3449,4 +3449,11 @@ let main args =
     | :? JsonException -> Console.Error.Write("invalid-json\n"); 1
     | :? ArgumentException | :? InvalidOperationException | :? Collections.Generic.KeyNotFoundException | :? FormatException ->
         Console.Error.Write("invalid-input\n"); 1
-    | _ -> Console.Error.Write("invalid-input\n"); 1
+    | ex ->
+        let pilotBoundary =
+            args.Length > 0 &&
+            List.contains args[0] ["pilot-plan-run"; "pilot-runtime-fixture"; "pilot-evidence-fixture";
+                                   "pilot-measure-fixture"; "pilot-cleanup-fixture"; "pilot-timeout-fixture";
+                                   "pilot-plan-create"; "pilot-plan-create-fixture"]
+        Console.Error.Write((if pilotBoundary then "invalid-input" else ex.Message) + "\n")
+        1
