@@ -31,6 +31,12 @@ const normalizeSample=(sample, reasons, groups)=>{
  if(sample.status==='excluded')detail=reasons;
  return {group:sample.group,metric:sample.metric,status:sample.status,value:sample.value,reasons:detail};
 };
+test('GH-164 excluded sample reason is read independently of attempt reasons',()=>{
+ const sample={group:'pass-off',metric:'frame-ms',status:'excluded',value:2,reason:'attempt invalid: isolation changed'};
+ const normalized=normalizeSample(sample,['frame'],['pass-off']);
+ assert.deepEqual(normalized.reasons,['isolation']);
+ assert.notDeepEqual(normalized.reasons,['frame']);
+});
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const hash='a'.repeat(64);
 const publicCollector=(record, input)=>{

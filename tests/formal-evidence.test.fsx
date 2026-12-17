@@ -126,9 +126,19 @@ check Valid plan sbMax ebMaxSamples
 let ebMax = withPadding eb (1024*1024)
 check Valid plan sb ebMax
 reject plan sb (Array.append ebMax [|10uy|])
-let badSampleUtf8 = Array.copy sb
-badSampleUtf8[10] <- 0xffuy
-reject plan badSampleUtf8 eb
+// A valid replacement-character fixture proves every other field is consistent.
+// A permissive decoder would decode the invalid byte to that same character.
+let replacementGroup = "pass-\uFFFDff"
+let utf8Plan = {plan with Groups=[replacementGroup;plan.Groups[1];plan.Groups[2]]}
+let validUtf8Samples = mutate plan.Groups[0] replacementGroup sb
+let utf8Processes = ps |> List.map (fun item -> item.Replace(plan.Groups[0],replacementGroup))
+let validUtf8Evidence = evidence validUtf8Samples "true" "null" "windows-job" "unchanged" "null" utf8Processes
+check Valid utf8Plan validUtf8Samples validUtf8Evidence
+let replacement = [|0xefuy;0xbfuy;0xbduy|]
+let at = validUtf8Samples |> Array.windowed 3 |> Array.findIndex ((=) replacement)
+let badSampleUtf8 = Array.concat [validUtf8Samples[0..at-1]; [|0xffuy|]; validUtf8Samples[at+3..]]
+let badUtf8Evidence = evidence badSampleUtf8 "true" "null" "windows-job" "unchanged" "null" utf8Processes
+reject utf8Plan badSampleUtf8 badUtf8Evidence
 let sampleExtra = mutate "\"samples\":" "\"extra\":1,\"samples\":" sb
 reject plan sampleExtra (evidence sampleExtra "true" "null" "windows-job" "unchanged" "null" ps)
 let sampleDuplicate = mutate "\"metric\":\"frame-ms\"" "\"metric\":\"frame-ms\",\"metric\":\"frame-ms\"" sb
