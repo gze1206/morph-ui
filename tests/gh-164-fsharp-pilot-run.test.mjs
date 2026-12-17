@@ -111,7 +111,7 @@ test('GH-164 AC-4 injected pilot runs a collector and emits only allowed evidenc
   const dir = mkdtempSync(join(tmpdir(), 'gh164-measure-'));
   try {
     const planPath = join(dir, 'plan.json'), script = join(dir, 'collector.mjs');
-    writeFileSync(script, "const group=process.argv[5]; console.log(JSON.stringify({group,metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3},secret:'C:/Users/private'}));\n");
+    writeFileSync(script, "const group=process.argv[5]; console.log(JSON.stringify({group,browser:'141.0.7390.37',sourceCommit:'b'.repeat(40),sourceClean:true,metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3},secret:'C:/Users/private'}));\n");
     const f = {...structuredClone(facts),platform:`${process.platform}-${process.arch}`,node:{version:process.versions.node,platform:`${process.platform}-${process.arch}`,sha256:hash},jsPlaywright:{version:'1.56.1',sha256:hash}};
     assert.equal(spawnSync('dotnet',[dll,'pilot-plan-create-fixture',planPath],{input:JSON.stringify({request,facts:f}),encoding:'utf8'}).status,0);
     const bytes = readFileSync(planPath), planId = createHash('sha256').update(bytes).digest('hex');
@@ -124,6 +124,10 @@ test('GH-164 AC-4 injected pilot runs a collector and emits only allowed evidenc
     assert.equal(output.planId,planId);
     assert.equal(output.samples.length,3);
     assert.doesNotMatch(run.stdout,/private|secret/);
+    writeFileSync(script, "console.log(JSON.stringify({group:process.argv[5],browser:'0.0.0',sourceCommit:'b'.repeat(40),sourceClean:true,metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3}}));\n");
+    const badSource = spawnSync('dotnet',[dll,'pilot-measure-fixture',process.execPath,script],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+    assert.equal(badSource.status,1);
+    assert.equal(badSource.stdout,'');
     input.approval.fsharpSeries = [];
     const rejected = spawnSync('dotnet',[dll,'pilot-measure-fixture',process.execPath,script],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
     assert.equal(rejected.stderr,'unapproved-implementation\n');
