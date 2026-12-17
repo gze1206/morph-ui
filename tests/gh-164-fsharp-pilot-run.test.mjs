@@ -58,6 +58,23 @@ test('GH-164 AC-4 pilot child refuses execution when cleanup is unavailable', ()
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
 
+test('GH-164 AC-4 pilot cleanup terminates surviving grandchildren', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh164-tree-'));
+  try {
+    const script = join(dir, 'child.mjs');
+    writeFileSync(script, "import {spawn} from 'node:child_process'; const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},15000)'], {stdio:'ignore'}); console.log(JSON.stringify({pid:child.pid})); child.unref();\n");
+    const run = spawnSync('dotnet', [dll,'pilot-cleanup-fixture',process.execPath,script], {encoding:'utf8',timeout:30000});
+    assert.equal(run.status, 0, run.stderr);
+    const {pid} = JSON.parse(run.stdout);
+    let alive = true;
+    for (let n = 0; n < 40 && alive; n++) {
+      try { process.kill(pid, 0); } catch (error) { if (error.code === 'ESRCH') alive = false; else throw error; }
+      if (alive) await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(alive, false, 'grandchild remained alive after cleanup');
+  } finally { rmSync(dir, {recursive:true,force:true}); }
+});
+
 test('GH-164 AC-4 pilot evidence reconstructs only allowed fields', () => {
   const value = {planId:hash, group:'pass-off', metrics:{'prepare-ms':1,'first-draw-ms':2,'frame-ms':3}, rawResponse:'C:/Users/private/raw', username:'private'};
   const run = spawnSync('dotnet', [dll,'pilot-evidence-fixture'], {input:JSON.stringify(value),encoding:'utf8'});
