@@ -93,4 +93,6 @@ NuGet 서버가 보고한 패키지 크기는 196,457,090바이트다. 다운로
 
 `pilot-plan-run`은 예비 계획 v2의 승인과 출처를 검사한 뒤 수집기를 실행하고 허용된 지표만 증거로 작성한다. Windows에서는 Job을 만든 후 프로세스 시작 직후 할당한다. 시작과 할당 사이에 자식이 먼저 생성될 수 있는 경쟁 구간은 수용된 로컬 개발 위협 모델의 한계다. Linux에서는 별도 프로세스 그룹을 만들어 정리한다. 정리를 확인하지 못하거나 시간 제한을 넘으면 실패한다. 실제 승인 매핑은 비어 있으며 시험은 주입한 매핑과 가짜 수집기를 사용한다.
 
+명령은 `dotnet MeasurementHost.dll pilot-plan-run <plan> <freeze> <start> <browser-dll> <browser> <collector> <node> <playwright-entry> <output>`이다. 성공은 종료 코드 0이고 새 증거 파일을 만든다. 실패는 종료 코드 1과 빈 표준 출력을 사용하며 미승인은 `unapproved-implementation`, 정리 실패는 `cleanup-unconfirmed`, 수집 시간 초과는 `collector-timeout`이다. 경로는 실행 인자에만 쓰고 증거에 기록하지 않는다. 현재 승인 스키마는 Windows x64와 Linux x64에 한정된다.
+
 이 예비 계획은 정식 계획이 아니다. 정식 실행기 대체를 검토할 때는 `target`, `series`, `runs`, `comparisons`, `validity`, `conformance`의 사전 등록과 그 명세를 별도로 결정해야 한다. 기존 정식 측정 계약은 유지한다.
