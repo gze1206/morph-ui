@@ -1,10 +1,10 @@
 # GH-164 — 정식 F# 계획 v1과 실행기 설계
 
-상태: 초안. 운영자는 2026-12-17 별도 정식 계열, 기존 규칙과 부하 유지, 별도 구현 승인이라는 세 방향을 승인했다. 이 문서의 형식과 정책은 아직 승인되지 않았고 실행이나 실제 승인 매핑 등록을 허용하지 않는다. 기존 [GH-51 명세](spec/GH-51-performance-baseline.md), [종료 명세](gh-164-js-retirement-proposal.md), [ADR 0006](decisions/0006-measurement-host-compatibility.md)과 [ADR 0007](decisions/0007-measurement-js-retirement.md)이 우선한다. 이 작업은 기존 측정 계약을 바꾸지 않는다.
+상태: 정식 v1 스키마 승인. 운영자는 2026-12-17 별도 정식 계열, 기존 규칙과 부하 유지, 별도 구현 승인과 이 문서의 정식 v1 스키마를 승인했다. 공개 등록과 실제 구현 승인은 별도이며 이 승인은 측정 실행이나 실제 승인 매핑 등록을 허용하지 않는다. 기존 [GH-51 명세](spec/GH-51-performance-baseline.md), [종료 명세](gh-164-js-retirement-proposal.md), [ADR 0006](decisions/0006-measurement-host-compatibility.md)과 [ADR 0007](decisions/0007-measurement-js-retirement.md)이 우선한다. 이 작업은 기존 측정 계약을 바꾸지 않는다.
 
 ## 범위와 접근
 
-새 `gh164-fsharp-formal-v1`을 별도 계열로 제안한다. [예비 v2 설계](gh-164-fsharp-pilot-plan-design.md)의 출처·공개 등록 경계를 재사용하고 아래 정식 측정 필드를 추가한다. 실제 JSON은 루트에 `schema`, 예비 v2의 `generator`, `source`, `browser`, `collector`, `playwright`, `node`, `jsPlaywright`, `inputs`, `environment`와 아래 `formal` 객체를 둔다. `formal`은 `target`, `groups`, `metrics`, `timeoutMs`, `series`, `runs`, `comparisons`, `validity`, `conformance`, `rationale`, `decision`만 가진다. 예비 전용 `cache`, `warmup`, `attempts`, `rules`, `seriesId`는 정식 루트에 두지 않는다. 예비 계획을 정식 계획으로 암묵 변환하지 않는다. 이 구조는 제안이며 구현된 스키마가 아니다.
+새 `gh164-fsharp-formal-v1`을 별도 계열로 제안한다. [예비 v2 설계](gh-164-fsharp-pilot-plan-design.md)의 출처·공개 등록 경계를 재사용하고 아래 정식 측정 필드를 추가한다. 실제 JSON은 루트에 `schema`, 예비 v2의 `generator`, `source`, `browser`, `collector`, `playwright`, `node`, `jsPlaywright`, `inputs`, `environment`와 아래 `formal` 객체를 둔다. `formal`은 `target`, `groups`, `metrics`, `timeoutMs`, `series`, `runs`, `comparisons`, `validity`, `conformance`, `rationale`, `decision`만 가진다. 예비 전용 `cache`, `warmup`, `attempts`, `rules`, `seriesId`는 정식 루트에 두지 않는다. 예비 계획을 정식 계획으로 암묵 변환하지 않는다. 이 구조는 승인된 스키마이며 구현은 별도 PR에서 진행한다.
 
 대안은 기존 JS 계획에 F# 출처를 덧붙이는 것이다. 기존 검증기와 사전 등록된 바이트·런타임 출처의 의미를 바꾸므로 채택하지 않는다. 정식 계획은 예비 v2의 실제 수집기·입력 해시와 관측 환경 필드 및 검증을 그대로 요구한다. 공개 경로에 로컬 경로를 넣지 않고 실제 경로는 별도 실행 인자로 검증한다. `inputs`는 측정에 필요한 fixture·에셋과 코드 입력의 완전한 목록이어야 하며 수집기·Node·Playwright·브라우저는 각 출처 필드로 고정한다. 소스 커밋과 깨끗한 작업 트리, 실제 플랫폼과 파일을 실행 전과 각 시도 후 다시 확인한다. 기존 JS `commands`와 `fixed`는 원래 JS 실행 명령·출처이므로 그대로 복사하지 않는다. 새 실행 명령의 고정 인자와 입력 집합을 구체적으로 결정하기 전에는 실행할 수 없다.
 
@@ -12,7 +12,7 @@
 
 ## 필드 대응과 검증
 
-기존 의미의 기준은 [정식 검증기](../tools/gh51-formal.mjs), [비교 규칙](../tools/phase2-benchmark.mjs), [실제 계획](benchmarks/gh-51/formal-2026-12-14.json)이다. 아래 새 계열 제약은 구현 전 명세 제안이다.
+기존 의미의 기준은 [정식 검증기](../tools/gh51-formal.mjs), [비교 규칙](../tools/phase2-benchmark.mjs), [실제 계획](benchmarks/gh-51/formal-2026-12-14.json)이다. 아래 새 계열 제약은 승인된 스키마다.
 
 | 필드 | 기존 JS 정식 계열 | 새 계열 형식과 검증 제안 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 
 ## 정식 v1 스키마 제안
 
-상태: **제안, 미승인**. 이 절은 구현이나 실행을 승인하지 않는다. 숫자와 문자열의 공통 제한, 정확한 파일 바이트 해시와 공개 경로 검사는 이 문서의 범위와 접근 절을 따른다. 모든 객체는 나열한 키만 받는다. 필수와 선택을 별도로 표시하지 않은 키는 모두 필수다. 예시는 부분 객체이며 실제 계획이나 실측 결과가 아니다. 예시의 해시 `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`는 형식만 나타낸다.
+상태: **승인**. 운영자는 2026-12-17 이 절의 스키마를 승인했다. 측정 실행과 실제 승인 매핑 등록에는 별도 승인이 필요하다. 숫자와 문자열의 공통 제한, 정확한 파일 바이트 해시와 공개 경로 검사는 이 문서의 범위와 접근 절을 따른다. 모든 객체는 나열한 키만 받는다. 필수와 선택을 별도로 표시하지 않은 키는 모두 필수다. 예시는 부분 객체이며 실제 계획이나 실측 결과가 아니다. 예시의 해시 `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`는 형식만 나타낸다.
 
 ### 루트와 출처
 
