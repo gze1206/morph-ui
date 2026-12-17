@@ -15,14 +15,14 @@ for m in [false;true] do
    let expected = if not m && not s && not e then Ok Absent elif m && not e then Error EvidenceConflict elif m && s && e then Ok (Finished ev) else Error EvidenceConflict
    eq expected (classifyAttempt (attempt m s (if e then Some ev else None)))
 eq (Error EvidenceConflict) (classifyAttempt (attempt true true (Some {ev with Consistent=false})))
-eq (Ok (PermanentStop CleanupUnconfirmed)) (decide 2 4 1 [ev] (Some CleanupUnconfirmed) false)
-eq (Ok (PermanentStop FixedInputChanged)) (decide 2 4 1 [{ev with Stop=Some FixedInputChanged}] None false)
-eq (Ok Pause) (decide 2 4 0 [ev] None false)
-eq (Ok Complete) (decide 1 4 1 [ev] None false)
-eq (Ok Defer) (decide 2 2 1 [{ev with Validity=Invalid ProcessFailed};{ev with Validity=Invalid ProcessFailed}] None false)
-eq (Ok StartNext) (decide 2 4 1 [ev] None false)
-eq (Error EvidenceConflict) (decide 1 4 1 [ev;ev] None false)
-eq (Error EvidenceConflict) (decide 2 4 1 [ev] (Some PrivateEvidence) true)
+eq (Ok (PermanentStop CleanupUnconfirmed)) (decide 2 4 1 [ev] (Some CleanupUnconfirmed))
+eq (Ok (PermanentStop FixedInputChanged)) (decide 2 4 1 [{ev with Stop=Some FixedInputChanged}] None)
+eq (Ok Pause) (decide 2 4 0 [ev] None)
+eq (Ok Complete) (decide 1 4 1 [ev] None)
+eq (Ok Defer) (decide 2 2 1 [{ev with Validity=Invalid ProcessFailed};{ev with Validity=Invalid ProcessFailed}] None)
+eq (Ok StartNext) (decide 2 4 1 [ev] None)
+eq (Error EvidenceConflict) (decide 1 4 1 [ev;ev] None)
+eq (Error EvidenceConflict) (validateRunCompletion true (Some PrivateEvidence) true [{Target=2; Maximum=4; Attempts=[ev]}])
 let at n = DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero).AddMinutes(float n)
 eq (Ok ()) (newRunInterval true 15 (at 75) [{Started=at 0; Ended=Some(at 60)}])
 eq (Error EvidenceConflict) (newRunInterval true 15 (at 74) [{Started=at 0; Ended=Some(at 60)}])
@@ -43,11 +43,11 @@ eq "evidence-conflict" (errorCode EvidenceConflict)
 
 let comparisons = [ []; [true]; [false;true]; [true;true]; [false;false;false;false] ]
 let decisionText = function Ok Complete -> "complete" | Ok Defer -> "defer" | Ok StartNext -> "continue" | x -> failwithf "unexpected %A" x
-let reference = {| orders = [0..11] |> List.map (fun i -> permutation groups i |> Result.defaultWith (fun _ -> failwith "order")); progress = comparisons |> List.map (fun values -> values |> List.map (fun b -> {ev with Validity=if b then Valid else Invalid ProcessFailed}) |> fun evidence -> decide 2 4 1 evidence None false |> decisionText) |}
+let reference = {| orders = [0..11] |> List.map (fun i -> permutation groups i |> Result.defaultWith (fun _ -> failwith "order")); progress = comparisons |> List.map (fun values -> values |> List.map (fun b -> {ev with Validity=if b then Valid else Invalid ProcessFailed}) |> fun evidence -> decide 2 4 1 evidence None |> decisionText) |}
 printfn "REFERENCE:%s" (System.Text.Json.JsonSerializer.Serialize reference)
 
 eq (Error EvidenceConflict) (newRunInterval true 15 (at 100) [{Started=at 0; Ended=Some(at 40)};{Started=at 50; Ended=Some(at 60)}])
 eq (Ok ()) (newRunInterval true 15 (at 100) [{Started=at 55; Ended=Some(at 60)};{Started=at 0; Ended=Some(at 40)}])
-eq (Error EvidenceConflict) (decide 2 4 1 [{ev with Stop=Some PrivateEvidence};ev] None false)
-eq (Error EvidenceConflict) (decide 2 4 1 [{ev with Stop=Some PrivateEvidence}] None true)
-eq (Error InvalidInput) (decide 3 2 1 [] None false)
+eq (Error EvidenceConflict) (decide 2 4 1 [{ev with Stop=Some PrivateEvidence};ev] None)
+eq (Error EvidenceConflict) (validateRunCompletion true None true [{Target=2; Maximum=4; Attempts=[{ev with Stop=Some PrivateEvidence}]}])
+eq (Error InvalidInput) (decide 3 2 1 [] None)

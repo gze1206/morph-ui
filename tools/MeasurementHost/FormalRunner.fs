@@ -12,6 +12,7 @@ type Attempt = { Marker: bool; Samples: bool; Evidence: Evidence option }
 type AttemptState = Absent | Finished of Evidence
 type Decision = PermanentStop of StopReason | Pause | Complete | Defer | StartNext
 type Run = { Started: DateTimeOffset; Ended: DateTimeOffset option }
+type Series = { Target: int; Maximum: int; Attempts: Evidence list }
 
 let permutation groups attempt =
     if List.length groups <> 3 || (Set.ofList groups).Count <> 3 || List.exists (fun g -> String.IsNullOrWhiteSpace g || g <> g.Trim()) groups || attempt < 0 then Error InvalidInput
@@ -26,9 +27,8 @@ let classifyAttempt attempt =
     | true, true, Some evidence when evidence.Consistent -> Ok (Finished evidence)
     | _ -> Error EvidenceConflict
 
-let decide target maximum limit (attempts: Evidence list) stopped complete =
+let decide target maximum limit (attempts: Evidence list) (stopped: StopReason option) =
     if target <= 0 || maximum < target || limit < 0 then Error InvalidInput
-    elif complete && Option.isSome stopped then Error EvidenceConflict
     elif attempts |> List.exists (fun x -> not x.Consistent) then Error EvidenceConflict
     else
         let mutable valid = 0
@@ -40,15 +40,22 @@ let decide target maximum limit (attempts: Evidence list) stopped complete =
             if e.Stop.IsSome || valid >= target then terminal <- true
         let stops = attempts |> List.choose (fun e -> e.Stop) |> List.distinct
         if attempts.Length > maximum || conflict || stops.Length > 1 || (stopped.IsSome && stops |> List.exists ((<>) stopped.Value)) then Error EvidenceConflict
-        elif complete && (stops.Length > 0 || (valid < target && attempts.Length < maximum)) then Error EvidenceConflict
         else
             match stopped, stops with
             | Some reason, _ | None, [reason] -> Ok (PermanentStop reason)
             | _ when valid >= target -> Ok Complete
             | _ when attempts.Length >= maximum -> Ok Defer
-            | _ when complete -> Error EvidenceConflict
             | _ when limit = 0 -> Ok Pause
             | _ -> Ok StartNext
+
+// Completion is a run-wide claim; every registered series must be terminal.
+let validateRunCompletion complete (stopped: StopReason option) completionMatches (series: Series list) =
+    if not complete then Ok ()
+    elif stopped.IsSome || not completionMatches || series.IsEmpty then Error EvidenceConflict
+    else
+        let decisions = series |> List.map (fun item -> decide item.Target item.Maximum 1 item.Attempts None)
+        if decisions |> List.forall (function Ok Complete | Ok Defer -> true | _ -> false) then Ok ()
+        else Error EvidenceConflict
 
 let newRunInterval hasGlobalLock minutes now (runs: Run list) =
     if minutes < 0 then Error InvalidInput
@@ -71,11 +78,15 @@ let recover (attempts: (int * Attempt) list) (stopped: StopReason option) comple
         let ordered = attempts |> List.sortBy fst
         if ordered |> List.mapi (fun i (index, _) -> i = index) |> List.exists not then Error EvidenceConflict
         else
-            let classified = ordered |> List.map (snd >> classifyAttempt)
-            if classified |> List.exists (function Error _ | Ok Absent -> true | _ -> false) then Error EvidenceConflict
+            let incompleteAllowed i (attempt: Attempt) =
+                stopped.IsSome && not complete && i = ordered.Length - 1 && attempt.Marker && attempt.Evidence.IsNone
+            let classified = ordered |> List.mapi (fun i (_, attempt) ->
+                if incompleteAllowed i attempt then Ok Absent else classifyAttempt attempt)
+            if classified |> List.mapi (fun i value -> match value with Error _ -> true | Ok Absent -> not (incompleteAllowed i (snd ordered[i])) | _ -> false) |> List.exists id then Error EvidenceConflict
             else
                 let evidence = classified |> List.choose (function Ok (Finished e) -> Some e | _ -> None)
                 let stops = evidence |> List.choose (fun e -> e.Stop) |> List.distinct
                 if stops.Length > 1 || (stopped.IsSome && stops |> List.exists ((<>) stopped.Value)) || (complete && not stops.IsEmpty) then Error EvidenceConflict
                 else Ok evidence
+
 
