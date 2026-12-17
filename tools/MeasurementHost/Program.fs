@@ -2252,6 +2252,35 @@ let private createPilotPublic (requestPath: string) (outputPath: string) =
     if (field publicResult.RootElement "safe").ValueKind <> JsonValueKind.True then invalidArg "plan" "Private data"
     writeNewPilot outputPath plan
 
+let private verifyPilotRuntime (plan: JsonElement) (nodePath: string) (playwrightPath: string) =
+    let localFile (path: string) =
+        if not (Path.IsPathFullyQualified path) then invalidArg "runtime" "Expected absolute path"
+        let full = Path.GetFullPath path
+        let mutable part = full
+        while not (String.IsNullOrEmpty part) do
+            if (File.GetAttributes(part) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes>(0) then invalidArg "runtime" "Linked path"
+            let parent = Path.GetDirectoryName part
+            part <- if parent = part then null else parent
+        if (File.GetAttributes(full) &&& FileAttributes.Directory) <> enum<FileAttributes>(0) then invalidArg "runtime" "Expected file"
+        full
+    let node = localFile nodePath
+    let entry = localFile playwrightPath
+    if Path.GetFileName(entry) <> "index.mjs" then invalidArg "runtime" "Expected entry point"
+    let package = localFile (Path.Combine(Path.GetDirectoryName(entry), "package.json"))
+    let hash path =
+        use stream = openRegularFile path
+        Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()
+    let nodeHash, entryHash, packageBytes = hash node, hash entry, readBounded package rawLimit
+    use packageJson = JsonDocument.Parse(packageBytes, JsonDocumentOptions(MaxDepth = 256))
+    let js = field plan "jsPlaywright"
+    let expectedNode = field plan "node"
+    let text name value = (field value name).GetString()
+    if text "name" packageJson.RootElement <> "playwright-core" || text "version" packageJson.RootElement <> text "version" js || entryHash <> text "sha256" js || nodeHash <> text "sha256" expectedNode then invalidArg "runtime" "Provenance differs"
+    let code, output, error = invokeWith true node ["-p"; "JSON.stringify({version:process.versions.node,platform:process.platform+'-'+process.arch})"] [||]
+    if code <> 0 || output.Length > 4096 || error.Length > 4096 then invalidArg "runtime" "Observation failed"
+    use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
+    if text "version" observed.RootElement <> text "version" expectedNode || text "platform" observed.RootElement <> text "platform" expectedNode || hash node <> nodeHash || hash entry <> entryHash || readBounded package rawLimit <> packageBytes then invalidArg "runtime" "Provenance differs"
+
 // A public series check reads its approval from Git HEAD and invokes the approved browser component.
 let private pilotSeriesCli planPath freezePath startPath (browserDll: string) (browserPath: string) (collectorPath: string) =
     let rec sourceRoot (directory: DirectoryInfo) =
@@ -2989,13 +3018,20 @@ let run args =
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(prettyJson doc.RootElement + "\n")
         0
-    | [| "pilot-plan-run"; planPath; freeze; start; browserDll; browserPath; collectorPath; _nodePath; _playwrightPath; _outputPath |] ->
+    | [| "pilot-runtime-fixture"; nodePath; playwrightPath |] ->
+        use input = readJsonInput()
+        verifyPilotRuntime input.RootElement nodePath playwrightPath
+        Console.Write("true\n")
+        0
+    | [| "pilot-plan-run"; planPath; freeze; start; browserDll; browserPath; collectorPath; nodePath; playwrightPath; _outputPath |] ->
         let bytes = readBounded planPath rawLimit
         use plan = JsonDocument.Parse(bytes, JsonDocumentOptions(MaxDepth = 8192))
         checkDepth plan.RootElement
         validateFsharpPilotPlan plan.RootElement
         if (field plan.RootElement "schema").GetString() <> "gh164-fsharp-pilot-v2" then invalidArg "plan" "Expected v2 pilot plan"
         pilotSeriesCli planPath freeze start browserDll browserPath collectorPath |> ignore
+        if readBounded planPath rawLimit <> bytes then invalidArg "plan" "Plan changed"
+        verifyPilotRuntime plan.RootElement nodePath playwrightPath
         invalidArg "pilot" "Execution is not implemented"
     | [| "pilot-series-check"; plan; freeze; start; browserDll; browserPath; collectorPath |] ->
         try
