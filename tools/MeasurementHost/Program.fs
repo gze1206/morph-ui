@@ -2346,6 +2346,9 @@ let private collectPilot (plan: JsonElement) planId nodePath collectorPath brows
             let output = runPilotChild nodePath [collectorPath; browserPath; playwrightPath; "-"; group; "wrappers"; warmup] (Directory.GetCurrentDirectory()) 120000
             use observed = JsonDocument.Parse(output, JsonDocumentOptions(MaxDepth = 256))
             if (field observed.RootElement "group").GetString() <> group then invalidArg "collector" "Group mismatch"
+            if (field observed.RootElement "browser").GetString() <> (field (field plan "browser") "version").GetString() ||
+               (field observed.RootElement "sourceCommit").GetString() <> (field (field plan "source") "commit").GetString() ||
+               (field observed.RootElement "sourceClean").ValueKind <> JsonValueKind.True then invalidArg "collector" "Collector provenance mismatch"
             let evidenceInput = "{\"planId\":" + quote planId + ",\"group\":" + quote group + ",\"metrics\":" + stringifyTree (field observed.RootElement "metrics") + "}"
             use evidence = JsonDocument.Parse(evidenceInput)
             samples.Add(pilotEvidence evidence.RootElement |> fun value -> value.Trim())
