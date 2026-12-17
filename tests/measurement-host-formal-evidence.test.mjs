@@ -24,18 +24,24 @@ const normalizeReason=(message, groups)=>{
  else throw new Error('unknown JS reason '+message);
  return group+':'+reason;
 };
-const normalizeSample=(sample, reasons, groups)=>{
+const normalizeSample=(sample, groups)=>{
  let detail=[];
  if(sample.status==='missing')detail=[sample.group+':process'];
  if(sample.status==='failed')detail=sample.reason.split('; ').map(x=>normalizeReason(sample.group+': '+x,groups));
- if(sample.status==='excluded')detail=reasons;
+ if(sample.status==='excluded'){
+  assert.equal(typeof sample.reason,'string');
+  const prefix='attempt invalid: ';
+  assert.ok(sample.reason.startsWith(prefix));
+  detail=sample.reason.slice(prefix.length).split('; ').map(x=>normalizeReason(x,groups));
+ }
  return {group:sample.group,metric:sample.metric,status:sample.status,value:sample.value,reasons:detail};
 };
 test('GH-164 excluded sample reason is read independently of attempt reasons',()=>{
  const sample={group:'pass-off',metric:'frame-ms',status:'excluded',value:2,reason:'attempt invalid: isolation changed'};
- const normalized=normalizeSample(sample,['frame'],['pass-off']);
+ const normalized=normalizeSample(sample,['pass-off']);
  assert.deepEqual(normalized.reasons,['isolation']);
  assert.notDeepEqual(normalized.reasons,['frame']);
+ assert.throws(()=>normalizeSample({...sample,reason:undefined},['pass-off']));
 });
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const hash='a'.repeat(64);
@@ -74,7 +80,7 @@ test('GH-164 archived JS decisions and samples match normalized evidence',{timeo
    const stop={'process cleanup not confirmed':'cleanup-unconfirmed','fixed source, inputs or external files changed':'fixed-input-changed'}[result.stop]??null;
    const processes=x.processRecords.map(r=>({group:r.group,status:r.status,treeCleanup:r.treeCleanup,collector:publicCollector(r,x)}));
    const evidence=JSON.stringify({schema:'gh164-formal-attempt-evidence-v1',...common,endedUtc:'2026-01-01T00:00:00.000Z',samplesSha256:sha(samples),valid:result.blockValid,stop,isolationMethod:x.isolation.method,isolationAfter:x.isolationAfter,processes,fixedAfter:x.fixedAfter})+'\n';
-   cases.push({attempt,groups:plan.groups,metrics:plan.metrics.map(m=>m.name),fixed:!!x.plan.fixed,samples,evidence});const reasons=result.invalidReasons.map(r=>normalizeReason(r,plan.groups));const primary=reasons.some(r=>r.endsWith(':process'))?'process':reasons.some(r=>r.includes(':'))?'collector':reasons.includes('frame')?'frame':reasons.includes('isolation')?'isolation':reasons.length?'fixed':'valid';expected.push({valid:result.blockValid,primary,reasons,samples:result.samples.map(s=>normalizeSample(s,reasons,plan.groups)),stop});
+   cases.push({attempt,groups:plan.groups,metrics:plan.metrics.map(m=>m.name),fixed:!!x.plan.fixed,samples,evidence});const reasons=result.invalidReasons.map(r=>normalizeReason(r,plan.groups));const primary=reasons.some(r=>r.endsWith(':process'))?'process':reasons.some(r=>r.includes(':'))?'collector':reasons.includes('frame')?'frame':reasons.includes('isolation')?'isolation':reasons.length?'fixed':'valid';expected.push({valid:result.blockValid,primary,reasons,samples:result.samples.map(s=>normalizeSample(s,plan.groups)),stop});
   }
  }
  const r=spawnSync('dotnet',['fsi','tests/formal-evidence-differential.fsx'],{input:JSON.stringify(cases),encoding:'utf8',timeout:120000});
