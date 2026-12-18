@@ -12,8 +12,10 @@ try {
     Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/*.fs') $test
     Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/*.fsproj') $test
     $mutations = @(
-        @{ File = 'FirstState.fs'; Old = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld'; New = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.AccessHeld' },
-        @{ File = 'InitialChain.fs'; Old = 'state.InitialRegistry.IsNone && state.InitialBarrier.IsNone'; New = 'state.InitialBarrier.IsNone' }
+        @{ File = 'FirstState.fs'; Old = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld'; New = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.AccessHeld'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.False\(\) Failure' },
+        @{ File = 'InitialChain.fs'; Old = 'state.InitialRegistry.IsNone && state.InitialBarrier.IsNone'; New = 'state.InitialBarrier.IsNone'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.True\(\) Failure' },
+        @{ File = 'FirstState.fs'; Old = 'if shared.ReservationAbandoned && shared.State.Reservation.IsSome then'; New = 'if false && shared.State.Reservation.IsSome then'; Filter = 'automatic initialization restores after abandoned reservation'; Evidence = 'stage 0 shared authority' },
+        @{ File = 'FirstState.fs'; Old = 'Service(initial, saved.IsSome && initial.Reservation.IsSome)'; New = 'Service(initial, false)'; Filter = 'automatic initialization restores after abandoned reservation'; Evidence = 'stage 0 restored authority' }
     )
     foreach ($mutation in $mutations) {
         $path = Join-Path $source $mutation.File
@@ -22,12 +24,13 @@ try {
         if ($modified -eq $original) { throw "Mutation did not match: $($mutation.File)" }
         try {
             [IO.File]::WriteAllText($path, $modified)
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~automatic initialization activates once' --nologo 2>&1 | Out-String
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$($mutation.Filter)" --nologo 2>&1 | Out-String
             Write-Host $output
-            if ($LASTEXITCODE -eq 0 -or $output -notmatch 'automatic initialization activates once and refuses ambiguity.*\[FAIL\]' -or $output -notmatch 'Assert\.(True|False)\(\) Failure') { throw "Mutation was not rejected by the assertion: $($mutation.File)" }
-            Write-Host "Mutation rejected: $($mutation.File)"
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $mutation.Evidence) { throw "Mutation was not rejected by the assertion: $($mutation.File)" }
+            Write-Host "Mutation rejected: $($mutation.File), $($mutation.Evidence)"
         } finally { [IO.File]::WriteAllText($path, $original) }
     }
 } finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
+exit 0

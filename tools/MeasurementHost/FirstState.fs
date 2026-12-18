@@ -37,10 +37,12 @@ module FirstState =
     let internal sign (p: Proof) = { p with Signature = signature p }
 
     // A shared service object represents one authority across runner restarts.
-    type internal Service(initial: Snapshot) =
+    type internal Service(initial: Snapshot, abandoned: bool) =
         let gate = obj()
         let mutable state = initial
         member val InitialOwner: obj option = None with get, set
+        member val ReservationOwner: obj option = None with get, set
+        member val ReservationAbandoned = abandoned with get, set
         member _.Gate = gate
         member _.State with get() = state and set value = state <- value
         member val BeforeConsume: unit -> unit = ignore with get, set
@@ -51,8 +53,9 @@ module FirstState =
             { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
               UsedNonces = Set.empty; History = history; RestoreRequired = false; InitialRegistry = None; InitialBarrier = None })
         let initial = if saved.IsSome && not initial.Anchor.Operations.IsEmpty then { initial with RestoreRequired = true } else initial
-        let shared = service |> Option.defaultWith (fun () -> Service(initial))
+        let shared = service |> Option.defaultWith (fun () -> Service(initial, saved.IsSome && initial.Reservation.IsSome))
         let gate = shared.Gate
+        let owner = obj ()
         // A reservation cannot be adopted after a process restart or lost response.
         let mutable liveReservation = false
         // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
@@ -76,6 +79,7 @@ module FirstState =
                 false
             else
                 shared.State <- { shared.State with Reservation = Some { Token = token; Host = host; Install = install }; RestoreRequired = fault <> NoFault }
+                shared.ReservationOwner <- Some owner
                 liveReservation <- fault = NoFault
                 fault = NoFault)
         member this.Reserve(token: string) = this.ReserveWithFault(token, NoFault)
@@ -200,6 +204,13 @@ module FirstState =
             liveReservation <- false)
         member _.RequireRestoreIfUnreserved() = lock gate (fun () ->
             if shared.State.State = Virgin && shared.State.Reservation.IsNone then
+                shared.State <- { shared.State with RestoreRequired = true })
+        // The observer is a test double; real process-death evidence is not implemented.
+        member _.ObserveOwnerStopped() = lock gate (fun () ->
+            if shared.ReservationOwner |> Option.exists (fun x -> obj.ReferenceEquals(x, owner)) then
+                shared.ReservationAbandoned <- true)
+        member _.RequireRestoreIfAbandoned() = lock gate (fun () ->
+            if shared.ReservationAbandoned && shared.State.Reservation.IsSome then
                 shared.State <- { shared.State with RestoreRequired = true })
         member _.RequireRestoreIfActiveLoss(localMissing: unit -> bool) = lock gate (fun () ->
             match shared.State.State with
@@ -335,7 +346,8 @@ module Bootstrap =
             normal |> Option.iter (fun x -> x.Dispose())
             guard |> Option.iter (fun x -> x.Dispose())
             normal <- None
-            guard <- None)
+            guard <- None
+            service.ObserveOwnerStopped())
         interface IDisposable with member this.Dispose() = this.Crash()
 
     // Recovery simulation: the authorization and stopped-process evidence are fixtures.

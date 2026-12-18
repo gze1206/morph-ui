@@ -445,6 +445,11 @@ let ``automatic initialization serializes contenders and rejects total local del
         handoff.Crash(); rival2.Crash()
         for path in System.IO.Directory.GetFiles dir do System.IO.File.Delete path
         service.InjectInitial(None, None)
+        let attacker = service.Attach()
+        use retryForged = new MeasurementHost.Bootstrap.Handoff(attacker, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(attacker, retryForged).Run({ goodProof () with Signature = "forged" }, goodInspection, now, "forged", "none"))
+        Assert.True(service.Snapshot().RestoreRequired)
+        Assert.True(service.ActiveAnchor().IsNone)
         let fresh = service.Attach()
         use retry2 = new MeasurementHost.Bootstrap.Handoff(fresh, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
         Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(fresh, retry2).Run(goodProof (), goodInspection, now, "new", "none"))

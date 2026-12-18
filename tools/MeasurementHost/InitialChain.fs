@@ -64,12 +64,13 @@ module AutoInit =
             let faults = set ["none"; "reservation"; "guard"; "consume"; "confirmation"; "lock"; "registry"; "barrier"; "activation"; "readback"]
             if not (faults.Contains fault) || not (handoff.Owns service) then false
             elif not pristine then
+                service.RequireRestoreIfAbandoned()
                 service.RequireRestoreIfUnreserved()
                 service.RequireRestoreIfActiveLoss(fun () -> not handoff.LocalFilesPresent)
                 false
             elif not (handoff.BeginWithFault(token, if fault = "reservation" then "after-reservation" elif fault = "guard" then "after-create" else "none")) then
                 if handoff.Reserved token then fail ()
-                else service.RequireRestoreIfUnreserved(); false
+                else service.RequireRestoreIfAbandoned(); service.RequireRestoreIfUnreserved(); false
             elif not (service.ConsumeWithFault(proof, inspection, now, token, if fault = "consume" then MeasurementHost.FirstState.AfterCommit else MeasurementHost.FirstState.NoFault)) then fail ()
             elif not (service.CompleteConsumption(token, if fault = "confirmation" then "crash-after-receipt-store" else "none")) then fail ()
             elif not (handoff.AcquireNormalWithFault(token, (fault = "lock"))) then fail ()
