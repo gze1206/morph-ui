@@ -42,7 +42,18 @@ type internal ObservedLockProvider() =
 /// Anchor storage is intentionally unavailable until its trust model is implemented.
 type IAnchorStore =
     abstract Read: unit -> unit
+    abstract Prepare: MeasurementHost.AnchorContract.Request -> bool
+    abstract Decide: MeasurementHost.AnchorContract.Request -> MeasurementHost.AnchorContract.Decision option
+    abstract Acknowledge: MeasurementHost.AnchorContract.Request -> bool
+    abstract Complete: MeasurementHost.AnchorContract.Request * bool -> bool
+    abstract ConfirmFinalResponse: MeasurementHost.AnchorContract.Request -> bool
 
 type RefusingAnchorStore() =
     interface IAnchorStore with
         member _.Read() = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Prepare(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Decide(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Acknowledge(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Complete(_, _) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.ConfirmFinalResponse(_) = raise (NotSupportedException("anchor storage is unavailable"))
+

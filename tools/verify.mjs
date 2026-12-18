@@ -60,7 +60,7 @@ for (const project of ['Morph.Core.Tests', 'Morph.Emit.Uxml.Tests', 'Morph.Backe
 }
 
 if (hasSdk) {
-  run('Measurement host publish, lock, barrier and platform tests', 'dotnet', ['test', 'tests/MeasurementHost.Tests', '--disable-build-servers']);
+  run('Measurement host publish, lock, barrier, anchor contract and platform tests', 'dotnet', ['test', 'tests/MeasurementHost.Tests', '--disable-build-servers']);
   run('Measurement host equivalence', process.execPath, ['--test', 'tests/measurement-host-equivalence.test.mjs', 'tests/measurement-host-inventory.test.mjs'], 180000);
   run('Measurement host JSONL', process.execPath, ['--test', 'tests/measurement-host-jsonl.test.mjs'], 180000);
   run('Measurement host evidence', process.execPath, ['--test', '--test-concurrency=4', 'tests/measurement-host-evidence.test.mjs', 'tests/measurement-host-warm.test.mjs', 'tests/measurement-host-warm-statistics.test.mjs', 'tests/measurement-host-warm-settle.test.mjs', 'tests/measurement-host-warm-report.test.mjs', 'tests/measurement-host-paired.test.mjs', 'tests/measurement-host-formal-progress.test.mjs', 'tests/measurement-host-formal-runner.test.mjs', 'tests/measurement-host-formal-runner-differential.test.mjs', 'tests/measurement-host-formal-evidence.test.mjs', 'tests/measurement-host-formal-series.test.mjs', 'tests/measurement-host-formal-report.test.mjs', 'tests/measurement-host-pilot-report.test.mjs', 'tests/measurement-host-offline-plan.test.mjs', 'tests/measurement-host-consumers.test.mjs', 'tests/measurement-host-warm-format.test.mjs', 'tests/measurement-host-warm-rules.test.mjs', 'tests/measurement-host-warm-assembly.test.mjs', 'tests/measurement-host-block-evidence.test.mjs', 'tests/measurement-host-evidence-file.test.mjs', 'tests/measurement-host-evidence-pair.test.mjs', 'tests/measurement-host-warm-consumer.test.mjs', 'tests/measurement-host-formal-consumer.test.mjs', 'tests/gh-190-formal-matrix.test.mjs', 'tests/gh-190-collector-fixed.test.mjs', 'tests/gh-190-collector-reasons.test.mjs', 'tests/gh-190-frame-reasons.test.mjs', 'tests/gh-190-environment-state.test.mjs', 'tests/gh-190-attempt-validity.test.mjs', 'tests/gh-190-attempt-samples.test.mjs', 'tests/gh-190-attempt-collectors.test.mjs', 'tests/gh-190-wrapper-provenance.test.mjs', 'tests/gh-190-wrapper-input-cost.test.mjs', 'tests/gh-190-wrapper-observations.test.mjs', 'tests/gh-190-wrapper-applicability.test.mjs', 'tests/gh-190-wrapper-identity.test.mjs', 'tests/gh-190-wrapper-verdict.test.mjs', 'tests/gh-190-process-state.test.mjs', 'tests/gh-190-collector-decode.test.mjs', 'tests/measurement-host-js-keys.test.mjs', 'tests/gh-194-surrogate-matrix.test.mjs', 'tests/gh-194-provenance-keys.test.mjs', 'tests/gh-174-warm-source.test.mjs', 'tests/gh-174-warm-files.test.mjs', 'tests/gh-174-public-check.test.mjs', 'tests/gh-174-warm-cli.test.mjs', 'tests/gh-174-warm-approval.test.mjs', 'tests/gh-194-runner-hash.test.mjs', 'tests/measurement-host-lookup-scale.test.mjs', 'tests/measurement-host-lookup-working-set.test.mjs'], 360000);
@@ -68,7 +68,7 @@ if (hasSdk) {
   run('Measurement host approval fixture independence', process.execPath, ['--test', 'tests/gh-164-fixture-independence.test.mjs'], 180000);
   run('Measurement host offline JS reference', process.execPath, ['--test', 'tests/gh-164-offline-reference.test.mjs'], 240000);
 } else {
-  record('Measurement host publish, lock, barrier and platform tests', 'SKIP', sdkRequired);
+  record('Measurement host publish, lock, barrier, anchor contract and platform tests', 'SKIP', sdkRequired);
   record('Measurement host approval fixture independence', 'SKIP', sdkRequired);
   record('Measurement host offline JS reference', 'SKIP', sdkRequired);
   record('Measurement host equivalence', 'SKIP', sdkRequired);
@@ -172,3 +172,4 @@ for (const { name, status, detail } of results) {
   console.log(`${status} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 if (results.some(({ status }) => status === 'FAIL')) process.exitCode = 1;
+
