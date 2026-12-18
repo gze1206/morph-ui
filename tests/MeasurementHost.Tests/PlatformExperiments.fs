@@ -245,3 +245,12 @@ let ``publication concurrent callers preserve one winner`` () =
         Assert.NotEqual(first.Result, second.Result)
         Assert.Contains(File.ReadAllBytes(Path.Combine(root, "result"))[0], [| 1uy; 2uy |])
         Assert.Single(Directory.GetFiles(root, ".publish-*.tmp")) |> ignore)
+
+// GH-164 AC-9: publication errors never disclose filesystem paths or nested exceptions.
+[<Fact>]
+let ``publication sanitizes an actual missing directory error`` () =
+    let root = Path.Combine(Path.GetTempPath(), "private-" + Guid.NewGuid().ToString("N"))
+    let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> invokeObserved root "result" [| 1uy |] (fun _ -> ())))
+    let inner = Assert.IsAssignableFrom<IOException>(error.InnerException)
+    Assert.Equal("publication failed", inner.Message)
+    Assert.Null(inner.InnerException)
