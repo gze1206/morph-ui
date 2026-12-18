@@ -585,6 +585,7 @@ module Recovery =
         ResolvedOperationIds: string list; PreviousRecoveryHash: string; Signature: string
     }
     type ReleaseEvidence = AnchorContract.ReleaseEvidence
+    type ReleaseProof = { RecoveryId: string; Evidence: ReleaseEvidence; Signature: string }
 
     // Exact fixture bytes are deterministic camel-case JSON in declared field order, encoded as UTF-8.
     let private jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
@@ -641,7 +642,7 @@ module Recovery =
                    ids.Count <> record.ResolvedOperationIds.Length || not (Set.intersect ids resolved).IsEmpty then valid <- false
                 else previous <- recordHash record; seen <- seen.Add record.RecoveryId; resolved <- Set.union resolved ids
         valid && previous = state.RecoveryHead && seen = state.RecoveryIds && resolved = state.RecoveredOperations
-    type Snapshot = { RestoreRequired: bool; Fence: string option; Registry: RootRegistry.Record list; Barrier: MeasurementHost.CleanupBarrier.Record list; Records: Record list; Intent: Record option; ReleaseEvidence: ReleaseEvidence option; ReleaseSignature: string option; NormalLockCreated: bool; GuardRemoved: bool; GuardDeletionDurable: bool; Completed: bool; Stopped: bool; Phase: string; BackupCandidates: string list }
+    type Snapshot = { RestoreRequired: bool; Fence: string option; Registry: RootRegistry.Record list; Barrier: MeasurementHost.CleanupBarrier.Record list; Records: Record list; Intent: Record option; ReleaseEvidence: ReleaseEvidence option; ReleaseSignature: string option; ReleaseProofs: ReleaseProof list; NormalLockCreated: bool; GuardRemoved: bool; GuardDeletionDurable: bool; Completed: bool; Stopped: bool; Phase: string; BackupCandidates: string list }
 
     type internal Shared(anchor: AnchorProtocol.TestDouble, barrier: MeasurementHost.CleanupBarrier.Record list, observation: Evidence, saved: Snapshot option) =
         let gate = obj()
@@ -654,6 +655,7 @@ module Recovery =
         member val Intent: Record option = saved |> Option.bind _.Intent with get, set
         member val ReleaseEvidence: ReleaseEvidence option = saved |> Option.bind _.ReleaseEvidence with get, set
         member val ReleaseSignature: string option = saved |> Option.bind _.ReleaseSignature with get, set
+        member val ReleaseProofs: ReleaseProof list = saved |> Option.map _.ReleaseProofs |> Option.defaultValue [] with get, set
         member val NormalLockCreated = saved |> Option.map _.NormalLockCreated |> Option.defaultValue false with get, set
         member val GuardRemoved = saved |> Option.map _.GuardRemoved |> Option.defaultValue false with get, set
         member val GuardDeletionDurable = saved |> Option.map _.GuardDeletionDurable |> Option.defaultValue false with get, set
@@ -692,7 +694,7 @@ module Recovery =
             let valid = not shared.RestoreRequired && not state.RestoreRequired && not shared.Stopped && state.RecoveryFence.IsNone && not shared.Anchor.Unresolved && chainValid && validHistory state shared.Records && releaseValid
             valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead))
         member _.Snapshot() = lock shared.Gate (fun () ->
-            { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
+            { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
         member _.ChangeObservation(value) = lock shared.Gate (fun () ->
             if value <> shared.Observation then
                 shared.Observation <- copyEvidence value
@@ -902,5 +904,6 @@ module Recovery =
                     else
                         shared.ReleaseEvidence <- Some completion
                         shared.ReleaseSignature <- Some release
+                        shared.ReleaseProofs <- shared.ReleaseProofs @ [{ RecoveryId = record.RecoveryId; Evidence = completion; Signature = release }]
                         if not (shared.Anchor.ReleaseOfflineRecovery(record.FenceId, operatorId, recordBytes record, completion, now, release)) then fail ()
                         else shared.RestoreRequired <- false; shared.Phase <- "released"; true)
