@@ -492,3 +492,33 @@ module RootRegistry =
                     elif fault = "before-final" || not (service.ConfirmFinalResponse r) || fault = "after-final" then fail ()
                     elif fault = "readback" || not (validChain ()) then fail ()
                     else true)
+
+module Recovery =
+
+    // All authorities, signatures and storage in this module are test doubles.
+    open System
+    open MeasurementHost.CleanupBarrier
+
+    type Evidence = {
+        ProcessesStopped: bool; DescendantsEnded: bool; BootstrapHeld: bool; NormalLockHeld: bool
+        AccessHeld: bool; Offline: bool; EvidenceHashes: string list; LocalSnapshotHash: string
+        ObserverHead: string; RegistryHead: string; ServiceGeneration: int64; FenceGeneration: int64
+    }
+
+    type Record = {
+        SchemaVersion: int; RecoveryId: string; HostId: string; InstallId: string; OperationId: string
+        Scope: string; Reason: string; BeforeAnchor: int; AfterAnchor: int; RegistryHead: string
+        BarrierHead: string; EvidenceHashes: string list; Decision: string; ApproverId: string
+        ApprovalTime: DateTimeOffset; ApprovalExpiry: DateTimeOffset; FenceId: string
+        FenceGeneration: int64; ServiceGeneration: int64; ObserverHead: string; LocalSnapshotHash: string
+        ResolvedOperationIds: string list; PreviousRecoveryHash: string; Signature: string
+    }
+
+    type Snapshot = { RestoreRequired: bool; Fence: string option; Barrier: MeasurementHost.CleanupBarrier.Record list; Records: Record list }
+
+    type internal Fixture(anchor: AnchorProtocol.TestDouble, barrier: MeasurementHost.CleanupBarrier.Record list) =
+        let mutable fenced = None
+        member _.Fence(id: string) = if fenced.IsSome then false else fenced <- Some id; true
+        member _.CanRun() = false
+        member _.Snapshot() = { RestoreRequired = true; Fence = fenced; Barrier = barrier; Records = [] }
+        member _.Recover(_operatorId: string, _record: Record, _evidence: Evidence, _now: DateTimeOffset, _fault: string) = false

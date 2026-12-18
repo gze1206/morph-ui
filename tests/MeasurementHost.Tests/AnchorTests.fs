@@ -1609,3 +1609,32 @@ let ``registry CAS rejects independently rehashed invalid payloads`` () =
         Assert.True(s.DecideRegistry(r, update).IsNone, name)
         Assert.Equal(Some b, s.Snapshot().Baselines)
         Assert.Equal(2, s.Current)
+
+open System
+open Xunit
+open MeasurementHost.CleanupBarrier
+open MeasurementHost.Recovery
+open MeasurementHost.AnchorProtocol
+
+let genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
+let active: MeasurementHost.CleanupBarrier.Record =
+    { Sequence = 1L; PreviousHash = recordHash genesis; Event = Active { Token = "child"; PlanId = "plan"; RunId = "run"; Series = "warm"; Attempt = 0; Group = "group"; Isolation = "isolation" } }
+let recoveryNow = DateTimeOffset.Parse("2026-12-19T00:00:00Z")
+let evidence = { ProcessesStopped = true; DescendantsEnded = true; BootstrapHeld = true; NormalLockHeld = true; AccessHeld = true; Offline = true; EvidenceHashes = [String.replicate 64 "a"]; LocalSnapshotHash = String.replicate 64 "b"; ObserverHead = String.replicate 64 "c"; RegistryHead = String.replicate 64 "d"; ServiceGeneration = 1L; FenceGeneration = 1L }
+let approval = { SchemaVersion = 1; RecoveryId = "recovery"; HostId = "host"; InstallId = "install"; OperationId = "operation"; Scope = "barrier"; Reason = "interrupted"; BeforeAnchor = 0; AfterAnchor = 1; RegistryHead = evidence.RegistryHead; BarrierHead = recordHash active; EvidenceHashes = evidence.EvidenceHashes; Decision = "resolve"; ApproverId = "approver"; ApprovalTime = recoveryNow; ApprovalExpiry = recoveryNow.AddMinutes 5.; FenceId = "recovery"; FenceGeneration = 1L; ServiceGeneration = 1L; ObserverHead = evidence.ObserverHead; LocalSnapshotHash = evidence.LocalSnapshotHash; ResolvedOperationIds = []; PreviousRecoveryHash = ""; Signature = "fixture" }
+
+// GH-164 AC-9: a fenced host remains closed until an independently approved recovery resolves its active barrier.
+[<Fact>]
+let ``approved recovery appends a resolution without replacing the original`` () =
+    let anchor = TestDouble(0)
+    let service = Fixture(anchor, [genesis; active])
+    Assert.False(service.CanRun())
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("operator", approval, evidence, recoveryNow, "none"))
+    let state = service.Snapshot()
+    Assert.False(state.RestoreRequired)
+    Assert.Equal(None, state.Fence)
+    Assert.Equal(3, state.Barrier.Length)
+    Assert.Equal(active, state.Barrier.[1])
+    Assert.Equal(1, state.Records.Length)
+    Assert.True(service.CanRun())
