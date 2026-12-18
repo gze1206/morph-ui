@@ -75,7 +75,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
         | _ -> None)
     // Reservation-only fencing shares the same fixture service boundary as CAS.
     member _.FenceReservation(r: Request, authorization: RecoveryAuthorization) = lock gate (fun () ->
-        if recoveryFence.IsSome || not operations.IsEmpty || current <> r.Expected || not (valid r)
+        if recoveryFence.IsSome || not (valid r)
            || authorization.OperationId <> r.Id || authorization.RequestHash <> r.Hash
            || String.IsNullOrWhiteSpace authorization.Fence || authorization.Issuer <> "fixture-approver"
            || authorization.Signature <> recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer then false

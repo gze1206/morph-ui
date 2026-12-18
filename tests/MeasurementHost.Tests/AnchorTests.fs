@@ -851,24 +851,31 @@ let ``reservation fence verifies authorization and identity`` () =
     Assert.True(f.FenceReservation("token", good))
     Assert.False(f.FenceReservation("token", good))
 
-// GH-164 AC-9: fence and initial CAS are serialized at one fixture boundary.
+// GH-164 AC-9: both orders are forced at the service transaction boundary.
 [<Fact>]
-let ``reservation fence races first state CAS`` () =
-    for _ in 1..20 do
-        let f = firstFixture ()
-        Assert.True(f.Reserve "token")
+let ``reservation fence serializes with first state CAS`` () =
+    for fenceFirst in [true; false] do
+        let runner = firstFixture ()
+        Assert.True(runner.Reserve "token")
+        let recovery = runner.Attach()
         let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
         let auth = issuer.IssueRecoveryAuthorization(r, "fence")
-        use start = new System.Threading.Barrier(2)
-        let run work = System.Threading.Tasks.Task.Factory.StartNew((fun () -> start.SignalAndWait() |> ignore; work ()), System.Threading.Tasks.TaskCreationOptions.LongRunning)
-        let fence = run (fun () -> f.FenceReservation("token", auth))
-        let consume = run (fun () -> f.Consume(goodProof (), goodInspection, now, "token"))
-        System.Threading.Tasks.Task.WaitAll([| fence :> System.Threading.Tasks.Task; consume :> System.Threading.Tasks.Task |])
-        Assert.NotEqual(fence.Result, consume.Result)
-        if fence.Result then
-            Assert.Equal(Some "fence", f.Snapshot().Anchor.RecoveryFence)
-            Assert.Equal(MeasurementHost.FirstState.Virgin, f.Snapshot().State)
-        else Assert.True(f.Snapshot().Anchor.RecoveryFence.IsNone)
+        use entered = new System.Threading.ManualResetEventSlim(false)
+        use release = new System.Threading.ManualResetEventSlim(false)
+        let pause () = entered.Set(); if not (release.Wait(TimeSpan.FromSeconds(10.0))) then failwith "boundary timeout"
+        if fenceFirst then recovery.BeforeFence <- pause else runner.BeforeConsume <- pause
+        let run work = System.Threading.Tasks.Task.Factory.StartNew((fun () -> work ()), System.Threading.Tasks.TaskCreationOptions.LongRunning)
+        let first = run (fun () -> if fenceFirst then recovery.FenceReservation("token", auth) else runner.Consume(goodProof (), goodInspection, now, "token"))
+        try
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10.0)), "first operation did not reach boundary")
+            Assert.False((if fenceFirst then runner else recovery).TryServiceGate(), "callers do not share the held service boundary")
+            release.Set()
+            Assert.True(first.Wait(TimeSpan.FromSeconds(10.0)))
+            let second = if fenceFirst then runner.Consume(goodProof (), goodInspection, now, "token") else recovery.FenceReservation("token", auth)
+            Assert.True(first.Result)
+            Assert.Equal(not fenceFirst, second)
+            Assert.Equal(Some "fence", runner.Snapshot().Anchor.RecoveryFence)
+        finally release.Set()
 
 // GH-164 AC-9: reservation recovery fences the same service before opening the guard.
 [<Fact>]
@@ -918,7 +925,7 @@ let ``recovery fences applied first state without discarding its decision`` () =
             Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
             Assert.False(runner.CompleteConsumption("token", "completion-lost"))
         let before = runner.Snapshot()
-        let recovered = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, before)
+        let recovered = runner.Attach()
         let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
         let auth = issuer.IssueRecoveryAuthorization(r, "fence")
         Assert.True(recovered.FenceReservation("token", auth))
@@ -927,9 +934,42 @@ let ``recovery fences applied first state without discarding its decision`` () =
         Assert.Equal(before.Anchor.Current, snapshot.Anchor.Current)
         Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
         for _ in 1..2 do
-            let restarted = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+            let restarted = runner.Attach()
             Assert.False(restarted.Consume(goodProof (), goodInspection, now, "token"))
             Assert.False(restarted.CompleteConsumption("token", "none"))
             snapshot <- restarted.Snapshot()
             Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
             Assert.True(before.Anchor.Operations = snapshot.Anchor.Operations)
+
+// GH-164 AC-9: recovery after a confirmed CAS also blocks normal lock handoff.
+[<Fact>]
+let ``shared fence blocks completion and normal lock handoff`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let runner = firstFixture ()
+        use handoff = new MeasurementHost.Bootstrap.Handoff(runner, guard, normal)
+        Assert.True(handoff.Begin "token")
+        Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.True(runner.CompleteConsumption("token", "none"))
+        let recovery = runner.Attach()
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        Assert.True(recovery.FenceReservation("token", issuer.IssueRecoveryAuthorization(r, "fence")))
+        Assert.False(handoff.AcquireNormal "token")
+        Assert.False(System.IO.File.Exists normal)
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: an in-flight runner cannot confirm after a recovery fence.
+[<Fact>]
+let ``shared fence blocks pending CAS completion`` () =
+    let runner = firstFixture ()
+    Assert.True(runner.Reserve "token")
+    Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
+    let recovery = runner.Attach()
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    Assert.True(recovery.FenceReservation("token", issuer.IssueRecoveryAuthorization(r, "fence")))
+    let before = runner.Snapshot()
+    Assert.False(runner.CompleteConsumption("token", "none"))
+    Assert.Equal(before, runner.Snapshot())

@@ -35,45 +35,61 @@ module FirstState =
 
     let internal sign (p: Proof) = { p with Signature = signature p }
 
-    type internal Fixture(host: string, install: string, scopes: Set<string>, history: int, ?saved: Snapshot) =
+    // A shared service object represents one authority across runner restarts.
+    type internal Service(initial: Snapshot) =
         let gate = obj()
-        let mutable persisted = saved |> Option.defaultWith (fun () ->
+        let mutable state = initial
+        member _.Gate = gate
+        member _.State with get() = state and set value = state <- value
+        member val BeforeConsume: unit -> unit = ignore with get, set
+        member val BeforeFence: unit -> unit = ignore with get, set
+
+    type internal Fixture(host: string, install: string, scopes: Set<string>, history: int, ?saved: Snapshot, ?service: Service) =
+        let initial = saved |> Option.defaultWith (fun () ->
             { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
               UsedNonces = Set.empty; History = history; RestoreRequired = false })
-        do
-            // A snapshot cannot prove that the runner received the final response.
-            if saved.IsSome && not persisted.Anchor.Operations.IsEmpty then
-                persisted <- { persisted with RestoreRequired = true }
+        let initial = if saved.IsSome && not initial.Anchor.Operations.IsEmpty then { initial with RestoreRequired = true } else initial
+        let shared = service |> Option.defaultWith (fun () -> Service(initial))
+        let gate = shared.Gate
         // A reservation cannot be adopted after a process restart or lost response.
         let mutable liveReservation = false
         // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
         let mutable inFlight: (TestDouble * Request) option = None
         let mutable confirmationService: TestDouble option = None
-        member _.Snapshot() = lock gate (fun () -> persisted)
+        member _.Attach() = Fixture(host, install, scopes, history, service = shared)
+        member _.TryServiceGate() =
+            let acquired = System.Threading.Monitor.TryEnter(gate)
+            if acquired then System.Threading.Monitor.Exit(gate)
+            acquired
+        member _.BeforeConsume with set value = shared.BeforeConsume <- value
+        member _.BeforeFence with set value = shared.BeforeFence <- value
+        member _.Snapshot() = lock gate (fun () -> shared.State)
         member _.FinalConfirmationCount = lock gate (fun () -> confirmationService |> Option.map _.ConfirmationCount |> Option.defaultValue 0)
         member _.ReserveWithFault(token: string, fault: Fault) = lock gate (fun () ->
-            if String.IsNullOrWhiteSpace token || persisted.Reservation.IsSome || persisted.Anchor.Operations.Count <> 0 || persisted.Anchor.RecoveryFence.IsSome || persisted.State <> Virgin || persisted.RestoreRequired then false
+            if String.IsNullOrWhiteSpace token || shared.State.Reservation.IsSome || shared.State.Anchor.Operations.Count <> 0 || shared.State.Anchor.RecoveryFence.IsSome || shared.State.State <> Virgin || shared.State.RestoreRequired then false
             elif fault = ConfirmedNotApplied then false
             elif fault = BeforeCommit then
-                persisted <- { persisted with RestoreRequired = true }
+                shared.State <- { shared.State with RestoreRequired = true }
                 false
             else
-                persisted <- { persisted with Reservation = Some { Token = token; Host = host; Install = install }; RestoreRequired = fault <> NoFault }
+                shared.State <- { shared.State with Reservation = Some { Token = token; Host = host; Install = install }; RestoreRequired = fault <> NoFault }
                 liveReservation <- fault = NoFault
                 fault = NoFault)
         member this.Reserve(token: string) = this.ReserveWithFault(token, NoFault)
         member _.FenceReservation(token: string, authorization: RecoveryAuthorization) = lock gate (fun () ->
-            if persisted.State <> Virgin || persisted.Reservation <> Some { Token = token; Host = host; Install = install }
-               || not persisted.Anchor.Operations.IsEmpty || persisted.Anchor.RecoveryFence.IsSome then false
+            let validState = shared.State.State = Virgin || shared.State.State = Initializing token
+            if not validState || shared.State.Reservation <> Some { Token = token; Host = host; Install = install }
+               || shared.State.Anchor.RecoveryFence.IsSome then false
             else
                 let request = { Id = token; Hash = sprintf "%A" (host, install, token); Expected = 0; Next = 1 }
-                let service = TestDouble.Restore(persisted.Anchor)
+                shared.BeforeFence()
+                let service = TestDouble.Restore(shared.State.Anchor)
                 if not (service.FenceReservation(request, authorization)) then false
                 else
-                    persisted <- { persisted with Anchor = service.Snapshot() }
+                    shared.State <- { shared.State with Anchor = service.Snapshot() }
                     liveReservation <- false
                     true)
-        member _.ChangeHistory(value: int) = lock gate (fun () -> persisted <- { persisted with History = value })
+        member _.ChangeHistory(value: int) = lock gate (fun () -> shared.State <- { shared.State with History = value })
         member _.ConsumeWithFault(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string, fault: Fault) = lock gate (fun () ->
             let nonempty x = not (String.IsNullOrWhiteSpace x)
             let validRequest =
@@ -81,34 +97,35 @@ module FirstState =
                 proof.Host = host && proof.Install = install && proof.Scopes = scopes && not (Set.isEmpty scopes) && Set.forall nonempty scopes &&
                 proof.Issuer = "fixture-installer" && proof.Signature = signature proof &&
                 proof.Issued <= now && now < proof.Expires && proof.Expires > proof.Issued &&
-                proof.Expires - proof.Issued <= TimeSpan.FromMinutes(15.0) && not (persisted.UsedNonces.Contains proof.Nonce) &&
-                persisted.State = Virgin && liveReservation && not persisted.RestoreRequired &&
-                persisted.Reservation = Some { Token = token; Host = host; Install = install } && persisted.Anchor.Operations.IsEmpty && persisted.Anchor.RecoveryFence.IsNone
+                proof.Expires - proof.Issued <= TimeSpan.FromMinutes(15.0) && not (shared.State.UsedNonces.Contains proof.Nonce) &&
+                shared.State.State = Virgin && liveReservation && not shared.State.RestoreRequired &&
+                shared.State.Reservation = Some { Token = token; Host = host; Install = install } && shared.State.Anchor.Operations.IsEmpty && shared.State.Anchor.RecoveryFence.IsNone
             let validInspection =
-                proof.History = persisted.History && inspection.ClockTrusted && inspection.NotRevoked && inspection.CompleteHistory &&
+                proof.History = shared.State.History && inspection.ClockTrusted && inspection.NotRevoked && inspection.CompleteHistory &&
                 inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld && inspection.GuardHeld &&
                 inspection.NormalLockAbsent && inspection.RegistryAbsent && inspection.CurrentHash = proof.InspectionHash
             if not validRequest then false
             elif not validInspection then
-                persisted <- { persisted with RestoreRequired = true }
+                shared.State <- { shared.State with RestoreRequired = true }
                 liveReservation <- false
                 false
             elif fault = BeforeCommit then
                 liveReservation <- false
                 false
             else
+                shared.BeforeConsume()
                 // Prepare and decide on a detached snapshot; publish all fields as one fixture transaction.
-                let candidate = TestDouble.Restore(persisted.Anchor)
+                let candidate = TestDouble.Restore(shared.State.Anchor)
                 let request = { Id = proof.Id; Hash = signature proof; Expected = 0; Next = 1 }
                 if not (candidate.Prepare request) then false
                 elif fault = AfterPrepare then liveReservation <- false; false
                 elif candidate.Decide request <> Some Applied then false
                 elif fault = AfterDecision then liveReservation <- false; false
                 else
-                    persisted <- { persisted with Anchor = candidate.Snapshot(); UsedNonces = persisted.UsedNonces.Add proof.Nonce; State = Initializing token }
+                    shared.State <- { shared.State with Anchor = candidate.Snapshot(); UsedNonces = shared.State.UsedNonces.Add proof.Nonce; State = Initializing token }
                     if fault = AfterCommit then liveReservation <- false
                     else
-                        candidate.SetStorageSink(fun anchor -> persisted <- { persisted with Anchor = anchor })
+                        candidate.SetStorageSink(fun anchor -> shared.State <- { shared.State with Anchor = anchor })
                         inFlight <- Some (candidate, request)
                         confirmationService <- Some candidate
                     fault = NoFault)
@@ -124,11 +141,11 @@ module FirstState =
         member _.CompleteConsumption(token: string, fault: string) = lock gate (fun () ->
             let allowed = Set.ofList [ "none"; "before-decision-delivery"; "before-receipt"; "receipt-lost"; "before-completion"; "completion-lost"; "before-final-confirmation"; "crash-after-receipt-store"; "crash-after-completion-store" ]
             match inFlight with
-            | Some (service, request) when allowed.Contains fault && liveReservation && not persisted.RestoreRequired && persisted.State = Initializing token && persisted.Reservation |> Option.exists (fun r -> r.Token = token) ->
-                let persist () = persisted <- { persisted with Anchor = service.Snapshot() }
+            | Some (service, request) when allowed.Contains fault && liveReservation && not shared.State.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone && shared.State.State = Initializing token && shared.State.Reservation |> Option.exists (fun r -> r.Token = token) ->
+                let persist () = shared.State <- { shared.State with Anchor = service.Snapshot() }
                 let fail () =
                     persist ()
-                    persisted <- { persisted with RestoreRequired = true }
+                    shared.State <- { shared.State with RestoreRequired = true }
                     liveReservation <- false
                     inFlight <- None
                     false
@@ -202,7 +219,7 @@ module Bootstrap =
             let state = service.Snapshot()
             let liveGuard = guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)
             if failed || token <> Some value || not liveGuard || normal.IsSome ||
-               state.RestoreRequired || state.State <> FirstState.Initializing value ||
+               state.RestoreRequired || state.Anchor.RecoveryFence.IsSome || state.State <> FirstState.Initializing value ||
                service.FinalConfirmationCount <> 1 then false
             else
                 try
