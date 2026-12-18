@@ -140,6 +140,21 @@ let ``recovery fence blocks a delayed prepared CAS`` () =
     Assert.Equal(None, service.Decide delayed)
     Assert.Equal(0, service.Current)
 
+// GH-164 AC-9: the fence also blocks completion of an in-flight operation.
+[<Fact>]
+let ``recovery fence blocks delayed acknowledgements`` () =
+    for afterReceipt in [false; true] do
+        let service = TestDouble(0)
+        let r = request "in-flight"
+        prepare service r
+        let receipt = issuer.IssueReceipt r
+        Assert.True(service.SendReceipt r)
+        if afterReceipt then Assert.True(service.Acknowledge(r, receipt, true))
+        let reservation = request "reservation"
+        Assert.True(service.FenceReservation(reservation, issuer.IssueRecoveryAuthorization(reservation, "fence")))
+        if afterReceipt then Assert.False(service.Complete(r, issuer.IssueEvidence receipt, true))
+        else Assert.False(service.Acknowledge(r, receipt, true))
+
 // GH-164 AC-9: production anchor is unavailable regardless of fixture evidence.
 [<Fact>]
 let ``real anchor refuses the protocol`` () =
