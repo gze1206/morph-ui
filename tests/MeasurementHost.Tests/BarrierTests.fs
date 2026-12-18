@@ -72,19 +72,43 @@ let ``another plan remains blocked while any token is active`` () =
     Assert.Equal(Some (Incomplete (Set.singleton "token-b")), inspect (anchor doneA) [genesis; a; b; doneA])
 
 // Fake append-only publication exercises crash observations without claiming durable IO.
+type Fault = NoFault | Reject | Uncertain
+
 type FakeStore(initial: Record) =
     let mutable stored = Map.ofList [ initial.Sequence, initial ]
     let mutable currentAnchor = Option.get (anchor initial)
+    let mutable publishFault = NoFault
+    let mutable commitFault = NoFault
+    let mutable publishCalls = 0
+    let mutable commitCalls = 0
+    let mutable anchorReads = 0
     member _.Records = stored |> Map.toList |> List.map snd
-    member _.Anchor = Some currentAnchor
+    member _.Anchor = anchorReads <- anchorReads + 1; Some currentAnchor
+    member _.PublishCalls = publishCalls
+    member _.CommitCalls = commitCalls
+    member _.AnchorReads = anchorReads
+    member _.SetPublishFault(value) = publishFault <- value
+    member _.SetCommitFault(value) = commitFault <- value
     member _.Publish(record: Record) =
+        publishCalls <- publishCalls + 1
         if stored.ContainsKey(record.Sequence) then false
-        else stored <- stored.Add(record.Sequence, record); true
+        else
+            match publishFault with
+            | Reject -> false
+            | Uncertain ->
+                stored <- stored.Add(record.Sequence, record)
+                currentAnchor <- { currentAnchor with Pending = true }
+                false
+            | NoFault -> stored <- stored.Add(record.Sequence, record); true
     member _.SetPending() = currentAnchor <- { currentAnchor with Pending = true }
     member _.Commit(record: Record) =
+        commitCalls <- commitCalls + 1
         if currentAnchor.Pending then false
-        else currentAnchor <- Option.get (anchor record); true
-
+        else
+            match commitFault with
+            | Reject -> false
+            | Uncertain -> currentAnchor <- { (Option.get (anchor record)) with Pending = true }; false
+            | NoFault -> currentAnchor <- Option.get (anchor record); true
 type StopPoint = BeforePublish | AfterPublish | AfterAnchor | NoCrash
 
 // Test-only orchestrator: a callback stands in for child creation; no production path uses it.
@@ -247,3 +271,42 @@ let ``wrong initial baseline and wrong chain kind are rejected`` () =
     let wrongKind = { genesis with Event = Genesis(Registry, "host", "install") }
     let matchedWrongKind = Some { InitialSequence = 0L; InitialHash = recordHash wrongKind; Sequence = 0L; Hash = recordHash wrongKind; Pending = false }
     Assert.Equal(None, inspect matchedWrongKind [wrongKind])
+
+// GH-164 AC-9: failing publication must stop before anchor update or child start.
+[<Fact>]
+let ``failed publish calls never start a child`` () =
+    for fault in [ Reject; Uncertain ] do
+        let store = FakeStore(genesis)
+        store.SetPublishFault(fault)
+        let mutable starts = 0
+        let start () = starts <- starts + 1
+        Assert.False(attemptStart store "plan-a" "token-a" NoCrash start)
+        Assert.Equal(1, store.PublishCalls)
+        Assert.Equal(0, store.CommitCalls)
+        Assert.Equal(1, store.AnchorReads)
+        Assert.Equal(0, starts)
+        if fault = Uncertain then
+            store.SetPublishFault(NoFault)
+            for _ in 1..2 do
+                Assert.False(attemptStart store "plan-a" "retry-a" NoCrash start)
+                Assert.False(attemptStart store "plan-b" "retry-b" NoCrash start)
+            Assert.Equal(0, starts)
+
+// GH-164 AC-9: failing anchor update must stop before reinspection or child start.
+[<Fact>]
+let ``failed anchor calls never start a child`` () =
+    for fault in [ Reject; Uncertain ] do
+        let store = FakeStore(genesis)
+        store.SetCommitFault(fault)
+        let mutable starts = 0
+        let start () = starts <- starts + 1
+        Assert.False(attemptStart store "plan-a" "token-a" NoCrash start)
+        Assert.Equal(1, store.PublishCalls)
+        Assert.Equal(1, store.CommitCalls)
+        Assert.Equal(1, store.AnchorReads)
+        Assert.Equal(0, starts)
+        store.SetCommitFault(NoFault)
+        for _ in 1..2 do
+            Assert.False(attemptStart store "plan-a" "retry-a" NoCrash start)
+            Assert.False(attemptStart store "plan-b" "retry-b" NoCrash start)
+        Assert.Equal(0, starts)
