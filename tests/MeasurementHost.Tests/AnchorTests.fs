@@ -403,3 +403,10 @@ let ``inspection uncertainty requires offline restore`` () =
     Assert.True(f.Reserve "token")
     Assert.False(f.Consume(goodProof (), { goodInspection with AccessHeld = false }, now, "token"))
     Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
+
+// GH-164 AC-9: decision boundaries must be injectable independently.
+[<Fact>]
+let ``first state transaction exposes each interruption boundary`` () =
+    let cases = Microsoft.FSharp.Reflection.FSharpType.GetUnionCases(typeof<MeasurementHost.FirstState.Fault>) |> Array.map _.Name
+    Assert.Contains("AfterPrepare", cases)
+    Assert.Contains("AfterDecision", cases)
