@@ -201,6 +201,11 @@ module FirstState =
         member _.RequireRestoreIfUnreserved() = lock gate (fun () ->
             if shared.State.State = Virgin && shared.State.Reservation.IsNone then
                 shared.State <- { shared.State with RestoreRequired = true })
+        member _.RequireRestoreIfActiveLoss(localMissing: unit -> bool) = lock gate (fun () ->
+            match shared.State.State with
+            | Active _ when localMissing () || shared.State.InitialRegistry.IsNone || shared.State.InitialBarrier.IsNone ->
+                shared.State <- { shared.State with RestoreRequired = true }
+            | _ -> ())
 
         // The live active service retains confirmed operations; a restored snapshot does not.
         member _.ActiveAnchor() = lock gate (fun () ->
@@ -292,6 +297,7 @@ module Bootstrap =
                     with _ -> failed <- true; false)
         member this.Begin(value: string) = this.BeginWithFault(value, "none")
         member _.Reserved(value: string) = lock gate (fun () -> token = Some value)
+        member _.LocalFilesPresent = System.IO.File.Exists guardPath && System.IO.File.Exists lockPath
         member _.AcquireNormalWithFault(value: string, fault: bool) = lock gate (fun () ->
             let state = service.Snapshot()
             let liveGuard = guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)

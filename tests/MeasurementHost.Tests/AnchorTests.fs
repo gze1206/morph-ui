@@ -403,7 +403,9 @@ let ``automatic initialization serializes contenders and rejects total local del
         service.InjectInitial(None, None)
         let fresh = service.Attach()
         use retry2 = new MeasurementHost.Bootstrap.Handoff(fresh, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
-        Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(fresh, retry2).Run(goodProof (), goodInspection, now, "new", "none")))
+        Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(fresh, retry2).Run(goodProof (), goodInspection, now, "new", "none"))
+        Assert.True(service.Snapshot().RestoreRequired)
+        Assert.True(service.ActiveAnchor().IsNone))
 
 // GH-164 AC-9: absent evidence and altered identity or inspection must not consume virgin state.
 [<Fact>]

@@ -63,7 +63,10 @@ module AutoInit =
                            state.InitialRegistry.IsNone && state.InitialBarrier.IsNone
             let faults = set ["none"; "reservation"; "guard"; "consume"; "confirmation"; "lock"; "registry"; "barrier"; "activation"; "readback"]
             if not (faults.Contains fault) || not (handoff.Owns service) then false
-            elif not pristine then service.RequireRestoreIfUnreserved(); false
+            elif not pristine then
+                service.RequireRestoreIfUnreserved()
+                service.RequireRestoreIfActiveLoss(fun () -> not handoff.LocalFilesPresent)
+                false
             elif not (handoff.BeginWithFault(token, if fault = "reservation" then "after-reservation" elif fault = "guard" then "after-create" else "none")) then
                 if handoff.Reserved token then fail ()
                 else service.RequireRestoreIfUnreserved(); false
