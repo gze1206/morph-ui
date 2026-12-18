@@ -824,7 +824,7 @@ let ``reservation recovery fence blocks the delayed first-state CAS`` () =
     Assert.True(f.Reserve "token")
     let methodInfo = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("FenceReservation", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
     Assert.NotNull(methodInfo)
-    let r = { Id = "token"; Hash = "reservation:host:install:token"; Expected = 0; Next = 1 }
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
     let auth = issuer.IssueRecoveryAuthorization(r, "fence")
     Assert.True(methodInfo.Invoke(f, [| box "token"; box auth |]) :?> bool)
     Assert.Equal(Some "fence", f.Snapshot().Anchor.RecoveryFence)
@@ -836,3 +836,58 @@ let ``reservation recovery fence blocks the delayed first-state CAS`` () =
         Assert.False(restored.Consume(goodProof (), goodInspection, now, "token"))
         snapshot <- restored.Snapshot()
         Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
+
+// GH-164 AC-9: the reservation fence rejects a forged or differently bound approval.
+[<Fact>]
+let ``reservation fence verifies authorization and identity`` () =
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    let good = issuer.IssueRecoveryAuthorization(r, "fence")
+    for bad in [ { good with Signature = "forged" }; issuer.SignRecovery { good with OperationId = "other" }; issuer.SignRecovery { good with RequestHash = "other" }; issuer.SignRecovery { good with Issuer = "other" } ] do
+        Assert.False(f.FenceReservation("token", bad))
+        Assert.True(f.Snapshot().Anchor.RecoveryFence.IsNone)
+    Assert.False(f.FenceReservation("other", good))
+    Assert.True(f.FenceReservation("token", good))
+    Assert.False(f.FenceReservation("token", good))
+
+// GH-164 AC-9: fence and initial CAS are serialized at one fixture boundary.
+[<Fact>]
+let ``reservation fence races first state CAS`` () =
+    for _ in 1..20 do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        use start = new System.Threading.Barrier(2)
+        let run work = System.Threading.Tasks.Task.Factory.StartNew((fun () -> start.SignalAndWait() |> ignore; work ()), System.Threading.Tasks.TaskCreationOptions.LongRunning)
+        let fence = run (fun () -> f.FenceReservation("token", auth))
+        let consume = run (fun () -> f.Consume(goodProof (), goodInspection, now, "token"))
+        System.Threading.Tasks.Task.WaitAll([| fence :> System.Threading.Tasks.Task; consume :> System.Threading.Tasks.Task |])
+        Assert.NotEqual(fence.Result, consume.Result)
+        if fence.Result then
+            Assert.Equal(Some "fence", f.Snapshot().Anchor.RecoveryFence)
+            Assert.Equal(MeasurementHost.FirstState.Virgin, f.Snapshot().State)
+        else Assert.True(f.Snapshot().Anchor.RecoveryFence.IsNone)
+
+// GH-164 AC-9: reservation recovery fences the same service before opening the guard.
+[<Fact>]
+let ``reservation recovery holds fence before guard`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        use recovery = new MeasurementHost.Bootstrap.Recovery(f, "token", auth, guard, normal)
+        Assert.False(recovery.AcquireGuard true)
+        Assert.True(recovery.Fence())
+        Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.False(recovery.AcquireNormal())
+        Assert.True(recovery.AcquireGuard true)
+        Assert.True(System.IO.File.Exists guard)
+        Assert.False(recovery.AcquireNormal())
+    finally System.IO.Directory.Delete(dir, true)
