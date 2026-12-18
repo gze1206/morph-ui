@@ -535,3 +535,28 @@ let ``reservation and uncertainty independently block new reservations`` () =
         Assert.False(r.Reserve "other")
         Assert.Equal(snapshot, r.Snapshot())
 
+
+// GH-164 AC-9: completion must use the same live CAS, never adopt it after a crash.
+[<Fact>]
+let ``first state completion retains live transaction and fences every interruption`` () =
+    let methodInfo = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("CompleteConsumption")
+    Assert.NotNull(methodInfo)
+    let call (f: MeasurementHost.FirstState.Fixture) fault = methodInfo.Invoke(f, [| box "token"; box fault |]) :?> bool
+    let normal = firstFixture ()
+    Assert.True(normal.Reserve "token")
+    Assert.True(normal.Consume(goodProof (), goodInspection, now, "token"))
+    Assert.True(call normal "none")
+    Assert.Equal(Completed Applied, normal.Snapshot().Anchor.Operations["proof"].Stage)
+    Assert.False(call normal "none")
+    for fault in [ "before-decision-delivery"; "before-receipt"; "receipt-lost"; "before-completion"; "completion-lost"; "before-final-confirmation" ] do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.False(call f fault)
+        Assert.False(call f "none")
+        let mutable snapshot = f.Snapshot()
+        for _ in 1..2 do
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+            Assert.False(call restored "none")
+            Assert.False(restored.Reserve "other")
+            snapshot <- restored.Snapshot()
