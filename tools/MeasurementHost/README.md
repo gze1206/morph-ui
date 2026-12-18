@@ -129,4 +129,5 @@ Windows에서는 JS와 .NET의 유니코드 소문자 변환 차이로 중복 �
 
 정식 게시 경로는 검증된 호스트·파일 시스템·접근 제어 정책이 없어 거부한다. 내부 플랫폼 게시 실험은 같은 디렉터리의 독점 임시 파일, 파일 flush, 무교체 이동과 디렉터리 flush를 사용하며 정식 실행에 연결하지 않는다. Windows NTFS와 WSL tmpfs의 기존 관측은 전원 장애 내구성과 다른 파일 시스템의 지원을 입증하지 않는다. 임시 파일이나 게시 후 flush 실패는 자동 복구하지 않는다.
 
-The anchor protocol fixture models prepared, CAS decision, receipt, completion and final response in memory. A process restart treats every prior operation as unresolved, including a completed operation. It does not implement an independent observer, signing, consensus, durable storage or recovery, and cannot authorize a formal run. The real anchor provider continues to refuse all operations.
+앵커 프로토콜 대역은 준비, CAS 결정, 수신 확인, 완료 및 최종 응답을 메모리에서 모형화한다. 프로세스가 재시작하면 완료된 작업을 포함하여 이전 작업은 모두 미해결이다. 이 대역은 독립 관찰자, 서명, 합의, 내구성 저장 또는 복원을 구현하지 않으며 정식 실행을 승인하지 않는다. 실제 앵커 제공자는 모든 연산을 계속 거부한다.
+
