@@ -8,7 +8,7 @@ open Microsoft.Win32.SafeHandles
 open Xunit
 open Xunit.Abstractions
 
-// GH-164 AC-9: exclusive creation must choose exactly one concurrent bootstrap owner.
+// GH-164 AC-9: two scheduled exclusive creates have one winner; overlap is not established.
 [<Fact>]
 let ``bootstrap exclusive create has one winner`` () =
     let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
@@ -41,6 +41,17 @@ type WindowsFactAttribute() as this =
 type LinuxFactAttribute() as this =
     inherit FactAttribute()
     do if not (OperatingSystem.IsLinux()) then this.Skip <- "renameat2 experiment requires Linux"
+
+// GH-164 AC-9: an unrelated failure must not be classified as the observed delete-pending result.
+[<Fact>]
+let ``guard failure classification rejects unexpected errors`` () =
+    let probe = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.PlatformProbe")
+    let validate = probe.GetMethod("ValidateGuardCreateFailure")
+    Assert.True(not (isNull validate), "guard failure classification is missing")
+    validate.Invoke(null, [| box true; box 5 |]) |> ignore
+    for invalid, errorCode in [ true, 32; true, 183; false, 0 ] do
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box invalid; box errorCode |]) |> ignore))
+        Assert.IsType<System.ComponentModel.Win32Exception>(error.InnerException) |> ignore
 
 // GH-164 AC-9: deletion remains pending until the last duplicated guard handle closes.
 [<WindowsFact>]
