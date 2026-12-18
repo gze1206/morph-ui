@@ -9,6 +9,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tests/MeasurementHost.Tests/BarrierTests.fs` | .NET 테스트 | 가짜 앵커와 불변 정리 장벽의 구조 및 장애 경계 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 실행 전 정리 장벽 대역 검증 |
 | `tests/MeasurementHost.Tests/LockTests.fs` | .NET 테스트 | 실험용 OS 잠금 경쟁과 보유자 종료 및 미검증 정책 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 잠금 신뢰 검증 전 실험 |
 | `tests/MeasurementHost.Tests/PlatformExperiments.fs` | .NET 테스트 | 플랫폼 API 관찰, 게시 실패 및 프로세스 종료 시험의 임시 파일 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 게시 전 플랫폼 실험 |
+| `tools/MeasurementHost/PlatformProbe.fs` | MeasurementHost 어셈블리; .NET 테스트 | 독점 생성과 Windows 가드 삭제 관찰 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/PlatformExperiments.fs` | 유지: 테스트 전용 플랫폼 탐침 |
+| `tests/MeasurementHost.Tests/linux_publication_probe.py` | Debian 수동 실험 | 파일·디렉터리 fsync와 무교체 게시 관찰 | `docs/gh-164-platform-experiment-results.md` | 유지: 기존 관찰의 별도 재현 절차; 자동 검증에 등록하지 않음 |
 | `runtimes/threejs/benchmark-browser.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.mjs` | 유지: 브라우저 계측 코드 |
 | `runtimes/threejs/benchmark-browser.mjs` | Node 호스트 | 래퍼 측정 JSON 파일 | `tools/run-phase2-benchmark.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `runtimes/threejs/benchmark-manual-hud.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/README.md`; `runtimes/threejs/gh51-browser-runner.mjs`; `runtimes/threejs/gh51-hud-group.js`; `runtimes/threejs/gh51-runner-support.test.mjs`; `runtimes/threejs/renderer.browser-test.js` | 유지: 브라우저 계측 코드; AC-11 artifactPaths |
