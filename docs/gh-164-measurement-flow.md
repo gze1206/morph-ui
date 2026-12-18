@@ -6,7 +6,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
-| `tools/MeasurementHost/FirstState.fs`의 부트스트랩 인계 대역 | .NET 테스트 | 예약과 CAS 확인 뒤 잠금 겹침, 복원 펜스 순서 | `tools/MeasurementHost/InitialChain.fs`; `tests/MeasurementHost.Tests/AnchorTests.fs`; `tools/verify.mjs` | 유지: 초기 사슬 시험과 연결하며 실제 플랫폼 연결은 별도 |
+| `tools/MeasurementHost/FirstState.fs`의 부트스트랩 인계 대역 | .NET 테스트 | 예약과 CAS 확인 뒤 잠금 겹침, 복원 펜스 순서 | `tools/MeasurementHost/FirstState.fs`의 `RootRegistry` 대역 | .NET 테스트 | 출력 루트 레코드 사슬과 앵커 머리 CAS | `tests/MeasurementHost.Tests/AnchorTests.fs`; `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 주입된 경로와 식별자만 검사하며 실제 등록은 비활성 |
+| `tools/MeasurementHost/InitialChain.fs`; `tests/MeasurementHost.Tests/AnchorTests.fs`; `tools/verify.mjs` | 유지: 초기 사슬 시험과 연결하며 실제 플랫폼 연결은 별도 |
 | `tools/MeasurementHost/InitialChain.fs` | .NET 테스트 | 초기 등록부·장벽 레코드와 두 기준 해시의 대역 CAS | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs`; `tools/verify.mjs` | 유지: 메모리 대역이며 실제 서비스와 정식 실행은 비활성 |
 | `tests/MeasurementHost.Tests/AnchorTests.fs` | .NET 테스트 | 관찰자·서비스 CAS와 초기 사슬 대역의 장애 및 재시작 미해결 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 실제 신뢰 앵커와 별도 대역 시험 |
 | `tools/MeasurementHost/AnchorContract.fs`, `AnchorProtocol.fs`, `FirstState.fs` | MeasurementHost 어셈블리; .NET 테스트 | 앵커 계약과 최초 상태 증명·CAS 완료 확인 및 공유 복원 펜스 메모리 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs` | 유지: 실제 서비스와 정식 실행은 비활성 |

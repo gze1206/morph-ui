@@ -58,6 +58,7 @@ module FirstState =
         // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
         let mutable inFlight: (TestDouble * Request) option = None
         let mutable confirmationService: TestDouble option = None
+        let mutable activationConfirmed = false
         member _.Attach() = Fixture(host, install, scopes, history, service = shared)
         member _.TryServiceGate() =
             let acquired = System.Threading.Monitor.TryEnter(gate)
@@ -202,7 +203,7 @@ module FirstState =
         member _.ActiveAnchor() = lock gate (fun () ->
             if not shared.State.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone then
                 match shared.State.State, confirmationService with
-                | Active _, Some service when service.ConfirmationCount = 2 -> Some service
+                | Active _, Some service when activationConfirmed && not service.Unresolved -> Some service
                 | _ -> None
             else None)
 
@@ -237,7 +238,10 @@ module FirstState =
                     elif not (service.Complete(r, issuer.IssueEvidence receipt, true)) then fail ()
                     elif fault = "before-final" || not (service.ConfirmFinalResponse r) then fail ()
                     elif fault = "after-final" then fail ()
-                    else shared.State <- { shared.State with Anchor = service.Snapshot() }; true
+                    else
+                        shared.State <- { shared.State with Anchor = service.Snapshot() }
+                        activationConfirmed <- true
+                        true
             | _ -> false)
 
 module Bootstrap =
