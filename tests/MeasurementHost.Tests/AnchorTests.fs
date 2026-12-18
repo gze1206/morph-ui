@@ -376,6 +376,14 @@ let ``automatic initialization activates once and refuses ambiguity`` () =
         System.IO.File.Delete path
         Assert.True(service.Snapshot().RestoreRequired)
         Assert.False(init.Run(goodProof (), goodInspection, now, "retry", "none")))
+    withAuto (fun _ service handoff ->
+        let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        Assert.True(init.Run(goodProof (), goodInspection, now, "token", "none"))
+        let s = service.Snapshot()
+        service.InjectInitial(Some { s.InitialRegistry.Value with PreviousHash = "altered" }, s.InitialBarrier)
+        Assert.False(init.Run(goodProof (), goodInspection, now, "token", "none"))
+        Assert.True(service.Snapshot().RestoreRequired)
+        Assert.True(service.ActiveAnchor().IsNone))
 
 // GH-164 AC-9: interruption leaves no reusable virgin state.
 [<Fact>]

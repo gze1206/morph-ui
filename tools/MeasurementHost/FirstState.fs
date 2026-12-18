@@ -203,8 +203,16 @@ module FirstState =
                 shared.State <- { shared.State with RestoreRequired = true })
         member _.RequireRestoreIfActiveLoss(localMissing: unit -> bool) = lock gate (fun () ->
             match shared.State.State with
-            | Active _ when localMissing () || shared.State.InitialRegistry.IsNone || shared.State.InitialBarrier.IsNone ->
-                shared.State <- { shared.State with RestoreRequired = true }
+            | Active token ->
+                let valid =
+                    match shared.State.Anchor.Baselines, shared.State.InitialRegistry, shared.State.InitialBarrier with
+                    | Some b, Some r, Some c ->
+                        let genesis kind : MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, host, install) }
+                        b.Host = host && b.Install = install && b.Token = token && r = genesis MeasurementHost.CleanupBarrier.Registry && c = genesis MeasurementHost.CleanupBarrier.Barrier &&
+                        (b.RegistrySequence <> 0L || b.RegistryHash = MeasurementHost.CleanupBarrier.recordHash r) &&
+                        (b.BarrierSequence <> 0L || b.BarrierHash = MeasurementHost.CleanupBarrier.recordHash c)
+                    | _ -> false
+                if localMissing () || not valid then shared.State <- { shared.State with RestoreRequired = true }
             | _ -> ())
 
         // The live active service retains confirmed operations; a restored snapshot does not.
