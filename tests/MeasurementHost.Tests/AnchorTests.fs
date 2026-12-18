@@ -620,3 +620,356 @@ let ``first state success observes exactly one final confirmation`` () =
     Assert.False(f.CompleteConsumption("token", "none"))
     Assert.Equal(1, property.GetValue(f) :?> int)
 
+
+// GH-164 AC-9: bootstrap handoff fixture is required.
+[<Fact>]
+let ``bootstrap handoff fixture is available`` () =
+    let fixture = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.Bootstrap+Handoff")
+    Assert.NotNull(fixture)
+
+// GH-164 AC-9: lock creation requires a live guard and a confirmed first-state CAS.
+[<Fact>]
+let ``bootstrap requires confirmed CAS and retains both locks`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let f = firstFixture ()
+        use h = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+        Assert.True(h.Begin "token")
+        Assert.False(h.AcquireNormal "token")
+        Assert.False(System.IO.File.Exists normal)
+        Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.False(h.AcquireNormal "token")
+        Assert.True(f.CompleteConsumption("token", "none"))
+        Assert.False(h.AcquireNormal "wrong")
+        Assert.True(h.AcquireNormal "token")
+        Assert.True(h.BothHeld)
+        Assert.Throws<System.IO.IOException>(fun () -> MeasurementHost.FormalLock.observedAcquire normal |> ignore) |> ignore
+        Assert.False(h.AcquireNormal "token")
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: crash preserves the guard and reservation; neither restart can adopt it.
+[<Fact>]
+let ``bootstrap crash refuses restart at each handoff boundary`` () =
+    for boundary in 0..2 do
+        let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        System.IO.Directory.CreateDirectory(dir) |> ignore
+        let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+        let normal = System.IO.Path.Combine(dir, "normal.lock")
+        try
+            let f = firstFixture ()
+            use h = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+            Assert.True(h.Begin "token")
+            if boundary >= 1 then
+                Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+                Assert.True(f.CompleteConsumption("token", "none"))
+            if boundary >= 2 then Assert.True(h.AcquireNormal "token")
+            h.Crash()
+            Assert.True(System.IO.File.Exists guard)
+            let mutable snapshot = f.Snapshot()
+            for _ in 1..2 do
+                let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+                use retry = new MeasurementHost.Bootstrap.Handoff(restored, guard, normal)
+                Assert.False(retry.Begin "other")
+                Assert.False(retry.AcquireNormal "token")
+                snapshot <- restored.Snapshot()
+        finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: separate contenders share a single reservation and guard.
+[<Fact>]
+let ``bootstrap concurrent reservation has one winner`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let f = firstFixture ()
+        use a = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+        use b = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+        use start = new System.Threading.Barrier(2)
+        let run (h: MeasurementHost.Bootstrap.Handoff) token =
+            System.Threading.Tasks.Task.Factory.StartNew((fun () -> start.SignalAndWait() |> ignore; h.Begin token), System.Threading.Tasks.TaskCreationOptions.LongRunning)
+        let one, two = run a "one", run b "two"
+        System.Threading.Tasks.Task.WaitAll([| one :> System.Threading.Tasks.Task; two :> System.Threading.Tasks.Task |])
+        Assert.Equal(1, [one.Result; two.Result] |> List.filter id |> List.length)
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: recovery fences the in-flight CAS before opening either lock.
+[<Fact>]
+let ``recovery fences and verifies stopped processes before lock acquisition`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        System.IO.File.WriteAllText(normal, "evidence")
+        let original = TestDouble(0)
+        let r = request "recovery-bootstrap"
+        Assert.True(original.Prepare r)
+        let restored = TestDouble.Restore(original.Snapshot())
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        use recovery = new MeasurementHost.Bootstrap.Recovery(restored, r, auth, guard, normal)
+        Assert.False(recovery.AcquireGuard true)
+        Assert.False(recovery.AcquireNormal())
+        Assert.True(recovery.Fence())
+        Assert.False(recovery.AcquireGuard false)
+        Assert.False(System.IO.File.Exists guard)
+        Assert.False(recovery.AcquireNormal())
+        Assert.True(recovery.AcquireGuard true)
+        Assert.True(recovery.AcquireNormal())
+        (recovery :> IDisposable).Dispose()
+        Assert.Equal("evidence", System.IO.File.ReadAllText(normal))
+        Assert.False(restored.Prepare(request "delayed"))
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: an uncertain CAS must never create the normal lock.
+[<Fact>]
+let ``bootstrap refuses uncertain CAS completion`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let f = firstFixture ()
+        use h = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+        Assert.True(h.Begin "token")
+        Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.False(f.CompleteConsumption("token", "completion-lost"))
+        Assert.False(h.AcquireNormal "token")
+        Assert.False(System.IO.File.Exists normal)
+        h.Crash()
+        let snapshot = f.Snapshot()
+        for _ in 1..2 do
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+            use retry = new MeasurementHost.Bootstrap.Handoff(restored, guard, normal)
+            Assert.False(retry.Begin "other")
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: a pre-existing guard or normal lock is preserved and cannot be adopted.
+[<Fact>]
+let ``bootstrap preserves existing files`` () =
+    for existing in ["bootstrap.guard"; "normal.lock"] do
+        let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        System.IO.Directory.CreateDirectory(dir) |> ignore
+        let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+        let normal = System.IO.Path.Combine(dir, "normal.lock")
+        let target = System.IO.Path.Combine(dir, existing)
+        try
+            System.IO.File.WriteAllText(target, "original")
+            let f = firstFixture ()
+            use h = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+            Assert.False(h.Begin "token")
+            Assert.Equal("original", System.IO.File.ReadAllText(target))
+            Assert.True(f.Snapshot().Reservation.IsNone)
+        finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: a crash after reservation or guard creation cannot be retried.
+[<Fact>]
+let ``bootstrap interrupted reservation or guard requires restore`` () =
+    for fault in ["after-reservation"; "after-create"] do
+        let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        System.IO.Directory.CreateDirectory(dir) |> ignore
+        let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+        let normal = System.IO.Path.Combine(dir, "normal.lock")
+        try
+            let f = firstFixture ()
+            use h = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+            Assert.False(h.BeginWithFault("token", fault))
+            Assert.True(f.Snapshot().Reservation.IsSome)
+            Assert.Equal((fault = "after-create"), System.IO.File.Exists guard)
+            Assert.False(h.Begin "token")
+            for _ in 1..2 do
+                let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, f.Snapshot())
+                use retry = new MeasurementHost.Bootstrap.Handoff(restored, guard, normal)
+                Assert.False(retry.Begin "other")
+                Assert.False(retry.AcquireNormal "token")
+        finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: a crash between exclusive create and lock leaves the file as evidence.
+[<Fact>]
+let ``bootstrap create and lock gap requires restore`` () =
+    for normalGap in [false; true] do
+        let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        System.IO.Directory.CreateDirectory(dir) |> ignore
+        let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+        let normal = System.IO.Path.Combine(dir, "normal.lock")
+        try
+            let f = firstFixture ()
+            use h = new MeasurementHost.Bootstrap.Handoff(f, guard, normal)
+            if normalGap then
+                Assert.True(h.Begin "token")
+                Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+                Assert.True(f.CompleteConsumption("token", "none"))
+                Assert.False(h.AcquireNormalWithFault("token", true))
+                Assert.True(System.IO.File.Exists normal)
+            else
+                Assert.False(h.BeginWithFault("token", "guard-created-before-lock"))
+            Assert.True(System.IO.File.Exists guard)
+            Assert.False(h.AcquireNormal "token")
+            h.Crash()
+            let mutable snapshot = f.Snapshot()
+            for _ in 1..2 do
+                let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+                use retry = new MeasurementHost.Bootstrap.Handoff(restored, guard, normal)
+                Assert.False(retry.Begin "new")
+                snapshot <- restored.Snapshot()
+        finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: a recovery fence must serialize with reservation-only initialization.
+[<Fact>]
+let ``reservation recovery fence blocks the delayed first-state CAS`` () =
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    let methodInfo = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("FenceReservation", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(methodInfo)
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+    Assert.True(methodInfo.Invoke(f, [| box "token"; box auth |]) :?> bool)
+    Assert.Equal(Some "fence", f.Snapshot().Anchor.RecoveryFence)
+    Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
+    let mutable snapshot = f.Snapshot()
+    for _ in 1..2 do
+        let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+        Assert.False(restored.Reserve "other")
+        Assert.False(restored.Consume(goodProof (), goodInspection, now, "token"))
+        snapshot <- restored.Snapshot()
+        Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
+
+// GH-164 AC-9: the reservation fence rejects a forged or differently bound approval.
+[<Fact>]
+let ``reservation fence verifies authorization and identity`` () =
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    let good = issuer.IssueRecoveryAuthorization(r, "fence")
+    for bad in [ { good with Signature = "forged" }; issuer.SignRecovery { good with OperationId = "other" }; issuer.SignRecovery { good with RequestHash = "other" }; issuer.SignRecovery { good with Issuer = "other" } ] do
+        Assert.False(f.FenceReservation("token", bad))
+        Assert.True(f.Snapshot().Anchor.RecoveryFence.IsNone)
+    Assert.False(f.FenceReservation("other", good))
+    Assert.True(f.FenceReservation("token", good))
+    Assert.False(f.FenceReservation("token", good))
+
+// GH-164 AC-9: both orders are forced at the service transaction boundary.
+[<Fact>]
+let ``reservation fence serializes with first state CAS`` () =
+    for fenceFirst in [true; false] do
+        let runner = firstFixture ()
+        Assert.True(runner.Reserve "token")
+        let recovery = runner.Attach()
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        use entered = new System.Threading.ManualResetEventSlim(false)
+        use release = new System.Threading.ManualResetEventSlim(false)
+        let pause () = entered.Set(); if not (release.Wait(TimeSpan.FromSeconds(10.0))) then failwith "boundary timeout"
+        if fenceFirst then recovery.BeforeFence <- pause else runner.BeforeConsume <- pause
+        let run work = System.Threading.Tasks.Task.Factory.StartNew((fun () -> work ()), System.Threading.Tasks.TaskCreationOptions.LongRunning)
+        let first = run (fun () -> if fenceFirst then recovery.FenceReservation("token", auth) else runner.Consume(goodProof (), goodInspection, now, "token"))
+        try
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10.0)), "first operation did not reach boundary")
+            Assert.False((if fenceFirst then runner else recovery).TryServiceGate(), "callers do not share the held service boundary")
+            release.Set()
+            Assert.True(first.Wait(TimeSpan.FromSeconds(10.0)))
+            let second = if fenceFirst then runner.Consume(goodProof (), goodInspection, now, "token") else recovery.FenceReservation("token", auth)
+            Assert.True(first.Result)
+            Assert.Equal(not fenceFirst, second)
+            Assert.Equal(Some "fence", runner.Snapshot().Anchor.RecoveryFence)
+        finally release.Set()
+
+// GH-164 AC-9: reservation recovery fences the same service before opening the guard.
+[<Fact>]
+let ``reservation recovery holds fence before guard`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        use recovery = new MeasurementHost.Bootstrap.Recovery(f, "token", auth, guard, normal)
+        Assert.False(recovery.AcquireGuard true)
+        Assert.True(recovery.Fence())
+        Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.False(recovery.AcquireNormal())
+        Assert.True(recovery.AcquireGuard true)
+        Assert.True(System.IO.File.Exists guard)
+        Assert.False(recovery.AcquireNormal())
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: a recovery client and a delayed runner share the service fence.
+[<Fact>]
+let ``recovery fence reaches the original runner through shared service`` () =
+    let runner = firstFixture ()
+    Assert.True(runner.Reserve "token")
+    let attach = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("Attach", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(attach)
+    let recovery = attach.Invoke(runner, [||]) :?> MeasurementHost.FirstState.Fixture
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    let auth = issuer.IssueRecoveryAuthorization(r, "shared-fence")
+    Assert.True(recovery.FenceReservation("token", auth))
+    Assert.False(runner.Consume(goodProof (), goodInspection, now, "token"))
+    Assert.Equal(Some "shared-fence", runner.Snapshot().Anchor.RecoveryFence)
+
+// GH-164 AC-9: an applied decision and lost completion remain fenced and unchanged.
+[<Fact>]
+let ``recovery fences applied first state without discarding its decision`` () =
+    for fault in [ "after-decision"; "completion-lost" ] do
+        let runner = firstFixture ()
+        Assert.True(runner.Reserve "token")
+        if fault = "after-decision" then
+            Assert.False(runner.ConsumeWithFault(goodProof (), goodInspection, now, "token", MeasurementHost.FirstState.AfterCommit))
+        else
+            Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.False(runner.CompleteConsumption("token", "completion-lost"))
+        let before = runner.Snapshot()
+        let recovered = runner.Attach()
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        Assert.True(recovered.FenceReservation("token", auth))
+        let mutable snapshot = recovered.Snapshot()
+        Assert.True(before.Anchor.Operations = snapshot.Anchor.Operations)
+        Assert.Equal(before.Anchor.Current, snapshot.Anchor.Current)
+        Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
+        for _ in 1..2 do
+            let restarted = runner.Attach()
+            Assert.False(restarted.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.False(restarted.CompleteConsumption("token", "none"))
+            snapshot <- restarted.Snapshot()
+            Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
+            Assert.True(before.Anchor.Operations = snapshot.Anchor.Operations)
+
+// GH-164 AC-9: recovery after a confirmed CAS also blocks normal lock handoff.
+[<Fact>]
+let ``shared fence blocks completion and normal lock handoff`` () =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory(dir) |> ignore
+    let guard = System.IO.Path.Combine(dir, "bootstrap.guard")
+    let normal = System.IO.Path.Combine(dir, "normal.lock")
+    try
+        let runner = firstFixture ()
+        use handoff = new MeasurementHost.Bootstrap.Handoff(runner, guard, normal)
+        Assert.True(handoff.Begin "token")
+        Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.True(runner.CompleteConsumption("token", "none"))
+        let recovery = runner.Attach()
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        Assert.True(recovery.FenceReservation("token", issuer.IssueRecoveryAuthorization(r, "fence")))
+        Assert.False(handoff.AcquireNormal "token")
+        Assert.False(System.IO.File.Exists normal)
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: an in-flight runner cannot confirm after a recovery fence.
+[<Fact>]
+let ``shared fence blocks pending CAS completion`` () =
+    let runner = firstFixture ()
+    Assert.True(runner.Reserve "token")
+    Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
+    let recovery = runner.Attach()
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    Assert.True(recovery.FenceReservation("token", issuer.IssueRecoveryAuthorization(r, "fence")))
+    let before = runner.Snapshot()
+    Assert.False(runner.CompleteConsumption("token", "none"))
+    Assert.Equal(before, runner.Snapshot())
