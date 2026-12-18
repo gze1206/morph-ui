@@ -81,3 +81,25 @@ let ``observed lock is released when holder is killed`` () =
 let ``anchor store refuses access`` () =
     let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
     Assert.Throws<NotSupportedException>(fun () -> store.Read()) |> ignore
+
+// GH-164 AC-9: the holder test must work when the SDK is available on PATH without DOTNET_ROOT.
+[<Fact>]
+let ``holder test works without dotnet root`` () =
+    let root = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+    let executable = if String.IsNullOrEmpty(root) then "dotnet" else Path.Combine(root, if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+    let info = System.Diagnostics.ProcessStartInfo(executable)
+    info.ArgumentList.Add("test")
+    info.ArgumentList.Add(Path.Combine(__SOURCE_DIRECTORY__, "MeasurementHost.Tests.fsproj"))
+    info.ArgumentList.Add("--no-build")
+    info.ArgumentList.Add("--filter")
+    info.ArgumentList.Add("FullyQualifiedName~observed lock is released when holder is killed")
+    info.UseShellExecute <- false
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    info.Environment.Remove("DOTNET_ROOT") |> ignore
+    if not (String.IsNullOrEmpty(root)) then info.Environment.["PATH"] <- root + string Path.PathSeparator + info.Environment.["PATH"]
+    use child = System.Diagnostics.Process.Start(info)
+    let stdout = child.StandardOutput.ReadToEndAsync()
+    let stderr = child.StandardError.ReadToEndAsync()
+    if not (child.WaitForExit(60000)) then child.Kill(true); failwith "nested holder test timed out"
+    Assert.True(child.ExitCode = 0, stdout.Result + stderr.Result)
