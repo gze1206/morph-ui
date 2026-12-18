@@ -96,7 +96,7 @@ let ``uncertain receipt storage cannot be retried`` () =
     Assert.True(service.SendReceipt r)
     Assert.False(service.Acknowledge(r, receipt, false))
     Assert.False(service.Acknowledge(r, receipt, true))
-    Assert.True(service.Find(r.Id).Value.Uncertain)
+    Assert.True(service.RunnerUncertain(r.Id))
     Assert.Equal(None, service.Find(r.Id).Value.Receipt)
     verifyRestarts service r (Decided Applied)
 
@@ -150,17 +150,15 @@ let ``lost decision response and lost receipt transmission preserve distinct bou
     let a = request "decision-lost"
     Assert.True(decisionLost.Prepare a)
     Assert.Equal(Some Applied, decisionLost.Decide a)
-    let decisionRecord = decisionLost.Find(a.Id).Value
-    Assert.False(decisionRecord.DecisionDelivered)
-    Assert.False(decisionRecord.ReceiptSent)
+    Assert.False(decisionLost.RunnerDecisionDelivered(a.Id))
+    Assert.False(decisionLost.RunnerReceiptSent(a.Id))
     Assert.False(decisionLost.SendReceipt a)
     verifyRestarts decisionLost a (Decided Applied)
     let receiptLost = TestDouble(0)
     let b = request "receipt-lost"
     prepare receiptLost b
-    let receiptRecord = receiptLost.Find(b.Id).Value
-    Assert.True(receiptRecord.DecisionDelivered)
-    Assert.False(receiptRecord.ReceiptSent)
+    Assert.True(receiptLost.RunnerDecisionDelivered(b.Id))
+    Assert.False(receiptLost.RunnerReceiptSent(b.Id))
     Assert.False(receiptLost.Acknowledge(b, issuer.IssueReceipt b, true))
     verifyRestarts receiptLost b (Decided Applied)
 // GH-164 AC-9: uncertain completion storage blocks replay across reconstruction.
@@ -173,7 +171,7 @@ let ``uncertain completion storage cannot be retried`` () =
     let evidence = issuer.IssueEvidence receipt
     Assert.False(service.Complete(r, evidence, false))
     Assert.False(service.Complete(r, evidence, true))
-    Assert.True(service.Find(r.Id).Value.Uncertain)
+    Assert.True(service.RunnerUncertain(r.Id))
     Assert.Equal(None, service.Find(r.Id).Value.Evidence)
     verifyRestarts service r (Receipt Applied)
 
@@ -216,7 +214,7 @@ let ``receipt response loss preserves write and blocks progress`` () =
     Assert.True(service.SendReceipt r)
     Assert.False(service.AcknowledgeLostResponse(r, receipt))
     let op = service.Find(r.Id).Value
-    Assert.True(op.Uncertain)
+    Assert.True(service.RunnerUncertain(r.Id))
     Assert.Equal(Receipt Applied, op.Stage)
     Assert.Equal(Some receipt, op.Receipt)
     Assert.False(service.Acknowledge(r, receipt, true))
@@ -240,7 +238,7 @@ let ``completed response loss preserves evidence and blocks progress`` () =
     let evidence = issuer.IssueEvidence receipt
     Assert.False(service.CompleteLostResponse(r, evidence))
     let op = service.Find(r.Id).Value
-    Assert.True(op.Uncertain)
+    Assert.True(service.RunnerUncertain(r.Id))
     Assert.Equal(Completed Applied, op.Stage)
     Assert.Equal(Some evidence, op.Evidence)
     Assert.False(service.ConfirmFinalResponse r)
@@ -289,6 +287,7 @@ let ``receipt response loss leaves the same external snapshot`` () =
     Assert.False(lost.Complete(r, issuer.IssueEvidence receipt, true))
     verifyRestarts received r (Receipt Applied)
     verifyRestarts lost r (Receipt Applied)
+    Assert.True(received.Complete(r, issuer.IssueEvidence receipt, true))
 
 // GH-164 AC-9: service records cannot reveal whether completion response arrived.
 [<Fact>]
@@ -306,3 +305,7 @@ let ``completion response loss leaves the same external snapshot`` () =
     Assert.False(lost.ConfirmFinalResponse r)
     verifyRestarts received r (Completed Applied)
     verifyRestarts lost r (Completed Applied)
+    Assert.True(received.ConfirmFinalResponse r)
+
+
+

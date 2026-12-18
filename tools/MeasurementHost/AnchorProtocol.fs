@@ -40,18 +40,24 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
+    let mutable runnerUncertain: Set<string> = Set.empty
+    let mutable decisionDelivered: Set<string> = Set.empty
+    let mutable receiptSent: Set<string> = Set.empty
     let valid (r: Request) = not (String.IsNullOrWhiteSpace r.Id || String.IsNullOrWhiteSpace r.Hash)
     let unresolved () = operations |> Map.exists (fun id _ -> not (confirmed.Contains id))
     static member Restore(snapshot: Snapshot) = TestDouble(snapshot.Current, snapshot)
     member _.Current = lock gate (fun () -> current)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
     member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence })
-    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty)
+    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty)
     member _.Unresolved = lock gate unresolved
+    member _.RunnerUncertain(id) = lock gate (fun () -> runnerUncertain.Contains id)
+    member _.RunnerDecisionDelivered(id) = lock gate (fun () -> decisionDelivered.Contains id)
+    member _.RunnerReceiptSent(id) = lock gate (fun () -> receiptSent.Contains id)
     member _.Prepare(r: Request) = lock gate (fun () ->
         if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
         else
-            operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Uncertain = false; Receipt = None; Evidence = None; DecisionDelivered = false; ReceiptSent = false })
+            operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
             live <- live.Add r.Id
             true)
     member _.Decide(r: Request) = lock gate (fun () ->
@@ -81,37 +87,39 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
         | _ -> false)
     member _.DeliverDecision(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && not op.DecisionDelivered && not op.Uncertain ->
-            operations <- operations.Add(r.Id, { op with DecisionDelivered = true }); true
+        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && not (decisionDelivered.Contains r.Id) && not (runnerUncertain.Contains r.Id) ->
+            decisionDelivered <- decisionDelivered.Add r.Id; true
         | _ -> false)
     member _.SendReceipt(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && op.DecisionDelivered && not op.ReceiptSent && not op.Uncertain ->
-            operations <- operations.Add(r.Id, { op with ReceiptSent = true }); true
+        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && decisionDelivered.Contains r.Id && not (receiptSent.Contains r.Id) && not (runnerUncertain.Contains r.Id) ->
+            receiptSent <- receiptSent.Add r.Id; true
         | _ -> false)
     member private _.AcknowledgeCore(r: Request, receipt: Receipt, stored: bool, responseLost: bool) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && op.DecisionDelivered && op.ReceiptSent && not op.Uncertain
+        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && decisionDelivered.Contains r.Id && receiptSent.Contains r.Id && not (runnerUncertain.Contains r.Id)
                        && receipt.OperationId = r.Id && receipt.ResponseHash = responseHash r && receipt.Issuer = "fixture-runner"
                        && receipt.Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer ->
             if not stored then
-                operations <- operations.Add(r.Id, { op with Uncertain = true }); false
+                runnerUncertain <- runnerUncertain.Add r.Id; false
             else
-                operations <- operations.Add(r.Id, { op with Stage = Receipt Applied; Receipt = Some receipt; Uncertain = responseLost })
+                operations <- operations.Add(r.Id, { op with Stage = Receipt Applied; Receipt = Some receipt })
+                if responseLost then runnerUncertain <- runnerUncertain.Add r.Id
                 not responseLost
         | _ -> false)
     member this.Acknowledge(r: Request, receipt: Receipt, stored: bool) = this.AcknowledgeCore(r, receipt, stored, false)
     member this.AcknowledgeLostResponse(r: Request, receipt: Receipt) = this.AcknowledgeCore(r, receipt, true, true)
     member private _.CompleteCore(r: Request, evidence: Evidence, stored: bool, responseLost: bool) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Receipt Applied && live.Contains r.Id && not op.Uncertain && op.Receipt.IsSome ->
+        | Some op when op.Request = r && op.Stage = Receipt Applied && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && op.Receipt.IsSome ->
             let digest = receiptHash op.Receipt.Value
             if evidence.OperationId = r.Id && evidence.ReceiptHash = digest && evidence.Issuer = "fixture-observer"
                && evidence.Signature = evidenceSignature evidence.OperationId evidence.ReceiptHash evidence.Issuer then
                 if not stored then
-                    operations <- operations.Add(r.Id, { op with Uncertain = true }); false
+                    runnerUncertain <- runnerUncertain.Add r.Id; false
                 else
-                    operations <- operations.Add(r.Id, { op with Stage = Completed Applied; Evidence = Some evidence; Uncertain = responseLost })
+                    operations <- operations.Add(r.Id, { op with Stage = Completed Applied; Evidence = Some evidence })
+                    if responseLost then runnerUncertain <- runnerUncertain.Add r.Id
                     not responseLost
             else false
         | _ -> false)
@@ -119,7 +127,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member this.CompleteLostResponse(r: Request, evidence: Evidence) = this.CompleteCore(r, evidence, true, true)
     member _.ConfirmFinalResponse(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Completed Applied && live.Contains r.Id && not op.Uncertain && not (confirmed.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Completed Applied && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && not (confirmed.Contains r.Id) ->
             confirmed <- confirmed.Add r.Id; true
         | _ -> false)
     interface MeasurementHost.FormalLock.IAnchorStore with
@@ -131,5 +139,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
         member this.Acknowledge(r, receipt, stored) = this.Acknowledge(r, receipt, stored)
         member this.Complete(r, evidence, stored) = this.Complete(r, evidence, stored)
         member this.ConfirmFinalResponse(r) = this.ConfirmFinalResponse(r)
+
+
 
 
