@@ -1,63 +1,118 @@
 module MeasurementHost.AnchorProtocol
 
-// In-memory contract fixture only. It provides no authentication, durable storage,
-// independent observer, consensus, or authorization for formal execution.
+// In-memory fixture: the keys, signatures and storage are test doubles only.
+open System
+open System.Security.Cryptography
+open System.Text
 open MeasurementHost.AnchorContract
 
-type internal TestDouble(initial: int) =
+let private hash (value: string) = SHA256.HashData(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
+let private sign (key: string) (value: string) = use mac = new HMACSHA256(Encoding.UTF8.GetBytes(key)) in mac.ComputeHash(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
+let private responseHash (r: Request) = hash (sprintf "%A" (r.Id, r.Hash, r.Expected, r.Next, Applied))
+let private receiptHash (r: Receipt) = hash (sprintf "%A" (r.OperationId, r.ResponseHash, r.Issuer, r.Signature))
+let private receiptSignature id response issuer = sign "fixture-runner-key" (sprintf "%A" (id, response, issuer))
+let private evidenceSignature id receipt issuer = sign "fixture-observer-key" (sprintf "%A" (id, receipt, issuer))
+let private recoverySignature id request fence issuer = sign "fixture-approver-key" (sprintf "%A" (id, request, fence, issuer))
+
+type internal FixtureIssuer() =
+    member _.SignReceipt(receipt: Receipt) =
+        { receipt with Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer }
+    member _.SignEvidence(evidence: Evidence) =
+        { evidence with Signature = evidenceSignature evidence.OperationId evidence.ReceiptHash evidence.Issuer }
+    member _.SignRecovery(authorization: RecoveryAuthorization) =
+        { authorization with Signature = recoverySignature authorization.OperationId authorization.RequestHash authorization.Fence authorization.Issuer }
+    member _.IssueReceipt(r: Request) =
+        let issuer = "fixture-runner"
+        let response = responseHash r
+        { OperationId = r.Id; ResponseHash = response; Issuer = issuer; Signature = receiptSignature r.Id response issuer }
+    member _.IssueEvidence(receipt: Receipt) =
+        let issuer = "fixture-observer"
+        let digest = receiptHash receipt
+        { OperationId = receipt.OperationId; ReceiptHash = digest; Issuer = issuer; Signature = evidenceSignature receipt.OperationId digest issuer }
+    member _.IssueRecoveryAuthorization(r: Request, fence: string) =
+        let issuer = "fixture-approver"
+        { OperationId = r.Id; RequestHash = r.Hash; Fence = fence; Issuer = issuer; Signature = recoverySignature r.Id r.Hash fence issuer }
+
+type internal TestDouble(initial: int, ?saved: Snapshot) =
     let gate = obj ()
-    let mutable current = initial
-    let mutable operations: Map<string, Operation> = Map.empty
+    let mutable current = saved |> Option.map _.Current |> Option.defaultValue initial
+    let mutable operations = saved |> Option.map _.Operations |> Option.defaultValue Map.empty
+    let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
+    let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
-    let mutable processEpoch = 0
-    let mutable startedEpoch: Map<string, int> = Map.empty
-    let valid (r: Request) = not (System.String.IsNullOrWhiteSpace r.Id || System.String.IsNullOrWhiteSpace r.Hash)
+    let valid (r: Request) = not (String.IsNullOrWhiteSpace r.Id || String.IsNullOrWhiteSpace r.Hash)
+    let unresolved () = operations |> Map.exists (fun id _ -> not (confirmed.Contains id))
+    static member Restore(snapshot: Snapshot) = TestDouble(snapshot.Current, snapshot)
     member _.Current = lock gate (fun () -> current)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
-    member _.Restart() = lock gate (fun () -> processEpoch <- processEpoch + 1)
-    member _.Unresolved = lock gate (fun () -> operations |> Map.exists (fun id _ -> startedEpoch.[id] <> processEpoch || not (confirmed.Contains id)))
+    member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence })
+    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty)
+    member _.Unresolved = lock gate unresolved
     member _.Prepare(r: Request) = lock gate (fun () ->
-        if not (valid r) || operations.ContainsKey r.Id || (operations |> Map.exists (fun id _ -> startedEpoch.[id] <> processEpoch || not (confirmed.Contains id))) then false
+        if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
         else
-            operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false })
-            startedEpoch <- startedEpoch.Add(r.Id, processEpoch)
+            operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Uncertain = false; Receipt = None })
+            live <- live.Add r.Id
             true)
     member _.Decide(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && startedEpoch.[r.Id] = processEpoch ->
-            let decision = if current = r.Expected then Applied else NotApplied
+        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id ->
+            let decision = if current = r.Expected && r.Expected <> Int32.MaxValue && r.Next = r.Expected + 1 then Applied else NotApplied
             if decision = Applied then current <- r.Next
             operations <- operations.Add(r.Id, { op with Stage = Decided decision; Sealed = decision = NotApplied })
             Some decision
         | _ -> None)
-    member _.SealNotApplied(r: Request) = lock gate (fun () ->
+    member _.BeginRecovery(r: Request, authorization: RecoveryAuthorization) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Prepared ->
+        | Some op when op.Request = r && op.Stage = Prepared && not (live.Contains r.Id) && recoveryFence.IsNone
+                       && authorization.OperationId = r.Id && authorization.RequestHash = r.Hash
+                       && not (String.IsNullOrWhiteSpace authorization.Fence) && authorization.Issuer = "fixture-approver"
+                       && authorization.Signature = recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer ->
+            recoveryFence <- Some authorization.Fence; true
+        | _ -> false)
+    member _.SealNotApplied(r: Request, authorization: RecoveryAuthorization) = lock gate (fun () ->
+        match operations.TryFind r.Id with
+        | Some op when op.Request = r && op.Stage = Prepared && not (live.Contains r.Id)
+                       && authorization.OperationId = r.Id && authorization.RequestHash = r.Hash
+                       && recoveryFence = Some authorization.Fence && authorization.Issuer = "fixture-approver"
+                       && authorization.Signature = recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer ->
             operations <- operations.Add(r.Id, { op with Stage = Decided NotApplied; Sealed = true })
             true
         | _ -> false)
-    member _.Acknowledge(r: Request) = lock gate (fun () ->
+    member _.Acknowledge(r: Request, receipt: Receipt, stored: bool) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && startedEpoch.[r.Id] = processEpoch ->
-            match op.Stage with
-            | Decided Applied -> operations <- operations.Add(r.Id, { op with Stage = Receipt Applied }); true
-            | _ -> false
+        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && not stored ->
+            operations <- operations.Add(r.Id, { op with Uncertain = true }); false
+        | Some op when op.Request = r && op.Stage = Decided Applied && live.Contains r.Id && stored && not op.Uncertain
+                       && receipt.OperationId = r.Id && receipt.ResponseHash = responseHash r && receipt.Issuer = "fixture-runner"
+                       && receipt.Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer ->
+            operations <- operations.Add(r.Id, { op with Stage = Receipt Applied; Receipt = Some receipt }); true
         | _ -> false)
-    member _.Complete(r: Request, independentEvidence: bool) = lock gate (fun () ->
+    member _.Complete(r: Request, evidence: Evidence, stored: bool) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Receipt Applied && independentEvidence && startedEpoch.[r.Id] = processEpoch ->
-            operations <- operations.Add(r.Id, { op with Stage = Completed Applied }); true
+        | Some op when op.Request = r && op.Stage = Receipt Applied && live.Contains r.Id && not stored ->
+            operations <- operations.Add(r.Id, { op with Uncertain = true }); false
+        | Some op when op.Request = r && op.Stage = Receipt Applied && live.Contains r.Id && stored && not op.Uncertain && op.Receipt.IsSome ->
+            let digest = receiptHash op.Receipt.Value
+            if evidence.OperationId = r.Id && evidence.ReceiptHash = digest && evidence.Issuer = "fixture-observer"
+               && evidence.Signature = evidenceSignature evidence.OperationId evidence.ReceiptHash evidence.Issuer then
+                operations <- operations.Add(r.Id, { op with Stage = Completed Applied }); true
+            else false
         | _ -> false)
     member _.ConfirmFinalResponse(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Completed Applied && startedEpoch.[r.Id] = processEpoch ->
-            confirmed <- confirmed.Add r.Id
-            true
+        | Some op when op.Request = r && op.Stage = Completed Applied && live.Contains r.Id && not (confirmed.Contains r.Id) ->
+            confirmed <- confirmed.Add r.Id; true
         | _ -> false)
     interface MeasurementHost.FormalLock.IAnchorStore with
-        member _.Read() = raise (System.NotSupportedException("fixture cannot provide a trusted anchor"))
+        member _.Read() = raise (NotSupportedException("fixture cannot provide a trusted anchor"))
         member this.Prepare(r) = this.Prepare(r)
         member this.Decide(r) = this.Decide(r)
-        member this.Acknowledge(r) = this.Acknowledge(r)
-        member this.Complete(r, evidence) = this.Complete(r, evidence)
+        member this.Acknowledge(r, receipt, stored) = this.Acknowledge(r, receipt, stored)
+        member this.Complete(r, evidence, stored) = this.Complete(r, evidence, stored)
         member this.ConfirmFinalResponse(r) = this.ConfirmFinalResponse(r)
+
+
+
+
+

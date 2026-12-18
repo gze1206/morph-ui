@@ -1,83 +1,121 @@
 module MeasurementHost.AnchorTests
 
-open System.Reflection
+open System
 open Xunit
-
-// GH-164 AC-9: the independent observer and CAS fixture must exist.
-[<Fact>]
-let ``observer CAS contract is available for isolated tests`` () =
-    let fixture = Assembly.Load("MeasurementHost").GetType("MeasurementHost.AnchorProtocol")
-    Assert.NotNull(fixture)
-
 open MeasurementHost.AnchorProtocol
 open MeasurementHost.AnchorContract
 
+let private issuer = FixtureIssuer()
 let request id = { Id = id; Hash = "request-hash"; Expected = 0; Next = 1 }
+let private prepare service r = Assert.True((service: TestDouble).Prepare r); Assert.Equal(Some Applied, service.Decide r)
+let private ack (service: TestDouble) r =
+    let receipt = issuer.IssueReceipt r
+    Assert.True(service.Acknowledge(r, receipt, true))
+    receipt
+let private complete (service: TestDouble) r receipt = Assert.True(service.Complete(r, issuer.IssueEvidence receipt, true))
+let private verifyRestarts (service: TestDouble) r expected =
+    let mutable snapshot = service.Snapshot()
+    for _ in 1..2 do
+        let restored = TestDouble.Restore(snapshot)
+        Assert.True(restored.Unresolved)
+        Assert.Equal(expected, restored.Find(r.Id).Value.Stage)
+        Assert.False(restored.Prepare(request "new"))
+        Assert.Equal(None, restored.Decide r)
+        snapshot <- restored.Snapshot()
 
-// GH-164 AC-9: a completed CAS is still unresolved after a process restart.
+// GH-164 AC-9: each invalid advance and boundary must leave the anchor unchanged.
 [<Fact>]
-let ``completed operation cannot authorize restart`` () =
+let ``CAS rejects nonmonotonic and overflowing advances`` () =
+    for initial, next in [ 0, 0; 0, -1; 0, 100; Int32.MaxValue, Int32.MinValue; Int32.MinValue, Int32.MinValue ] do
+        let service = TestDouble(initial)
+        let r = { (request (string next)) with Expected = initial; Next = next }
+        Assert.True(service.Prepare r)
+        Assert.Equal(Some NotApplied, service.Decide r)
+        Assert.Equal(initial, service.Current)
+    let service = TestDouble(Int32.MaxValue - 1)
+    let r = { (request "upper") with Expected = Int32.MaxValue - 1; Next = Int32.MaxValue }
+    prepare service r
+
+// GH-164 AC-9: signed fixture receipts bind request, response and authorized issuer.
+[<Fact>]
+let ``receipt rejects forgery cross operation issuer and replay`` () =
     let service = TestDouble(0)
     let r = request "one"
-    Assert.True(service.Prepare r)
-    Assert.Equal(Some Applied, service.Decide r)
-    Assert.True(service.Acknowledge r)
-    Assert.False(service.Complete(r, false))
-    Assert.True(service.Complete(r, true))
-    Assert.True(service.ConfirmFinalResponse r)
-    for _ in 1..2 do
-        service.Restart()
-        Assert.True(service.Unresolved)
-        Assert.False(service.Prepare(request "new"))
-    Assert.Equal(1, service.Current)
+    prepare service r
+    let receipt = issuer.IssueReceipt r
+    for bad in [ { receipt with Signature = "forged" }; issuer.SignReceipt { receipt with OperationId = "other" }; issuer.SignReceipt { receipt with ResponseHash = "other" }; issuer.SignReceipt { receipt with Issuer = "other" }; issuer.IssueReceipt(request "other") ] do
+        Assert.False(service.Acknowledge(r, bad, true))
+    Assert.True(service.Acknowledge(r, receipt, true))
+    Assert.False(service.Acknowledge(r, receipt, true))
 
-// GH-164 AC-9: loss at each boundary cannot be cleared by observing the value.
+// GH-164 AC-9: completion requires bound independent fixture evidence and cannot replay.
 [<Fact>]
-let ``crashes at every CAS boundary remain unresolved`` () =
-    for boundary in 0..4 do
+let ``observer evidence rejects forgery cross operation issuer and replay`` () =
+    let service = TestDouble(0)
+    let r = request "one"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    for bad in [ { evidence with Signature = "forged" }; issuer.SignEvidence { evidence with OperationId = "other" }; issuer.SignEvidence { evidence with ReceiptHash = "other" }; issuer.SignEvidence { evidence with Issuer = "other" }; issuer.IssueEvidence(issuer.IssueReceipt(request "other")) ] do
+        Assert.False(service.Complete(r, bad, true))
+    Assert.True(service.Complete(r, evidence, true))
+    Assert.False(service.Complete(r, evidence, true))
+    Assert.True(service.ConfirmFinalResponse r)
+    Assert.False(service.ConfirmFinalResponse r)
+    verifyRestarts service r (Completed Applied)
+
+// GH-164 AC-9: persisted snapshots model distinct crash and lost-response boundaries.
+[<Fact>]
+let ``each uncertain boundary survives reconstruction twice`` () =
+    for boundary in 0..5 do
         let service = TestDouble(0)
-        let r = request "operation"
+        let r = request (string boundary)
         Assert.True(service.Prepare r)
         if boundary >= 1 then Assert.Equal(Some Applied, service.Decide r)
-        if boundary >= 2 then Assert.True(service.Acknowledge r)
-        if boundary >= 3 then Assert.True(service.Complete(r, true))
-        // Boundaries 3 and 4 model loss immediately before or after final response.
-        for _ in 1..2 do
-            service.Restart()
-            Assert.True(service.Unresolved)
-            Assert.False(service.Prepare(request "other"))
-            Assert.False(service.Decide r |> Option.isSome)
+        if boundary >= 2 then
+            let receipt = issuer.IssueReceipt r
+            if boundary = 2 then Assert.False(service.Acknowledge(r, receipt, false))
+            else
+                Assert.True(service.Acknowledge(r, receipt, true))
+                if boundary >= 4 then complete service r receipt
+                if boundary = 5 then Assert.True(service.ConfirmFinalResponse r)
+        let expected = match boundary with 0 -> Prepared | 1 | 2 -> Decided Applied | 3 -> Receipt Applied | _ -> Completed Applied
+        verifyRestarts service r expected
 
-// GH-164 AC-9: a sealed request cannot later alter the anchor, even after delay.
+// GH-164 AC-9: failed receipt storage cannot be retried in the same process.
 [<Fact>]
-let ``sealed and conflicting requests cannot apply`` () =
+let ``uncertain receipt storage cannot be retried`` () =
     let service = TestDouble(0)
-    let r = request "one"
-    Assert.True(service.Prepare r)
-    Assert.False(service.Prepare { r with Hash = "different" })
-    Assert.True(service.SealNotApplied r)
+    let r = request "uncertain"
+    prepare service r
+    let receipt = issuer.IssueReceipt r
+    Assert.False(service.Acknowledge(r, receipt, false))
+    Assert.False(service.Acknowledge(r, receipt, true))
+    Assert.True(service.Find(r.Id).Value.Uncertain)
+    verifyRestarts service r (Decided Applied)
+
+// GH-164 AC-9: sealing requires a separate recovery fence and bound approval.
+[<Fact>]
+let ``sealing requires fenced recovery authorization`` () =
+    let first = TestDouble(0)
+    let r = request "seal"
+    Assert.True(first.Prepare r)
+    let auth = issuer.IssueRecoveryAuthorization(r, "recovery-fence")
+    Assert.False(first.SealNotApplied(r, auth))
+    let service = TestDouble.Restore(first.Snapshot())
+    Assert.False(service.SealNotApplied(r, auth))
+    Assert.False(service.BeginRecovery(r, { auth with Signature = "forged" }))
+    Assert.True(service.BeginRecovery(r, auth))
+    for bad in [ { auth with Signature = "forged" }; issuer.SignRecovery { auth with OperationId = "other" }; issuer.SignRecovery { auth with RequestHash = "other" }; issuer.SignRecovery { auth with Fence = "other" }; issuer.SignRecovery { auth with Issuer = "other" } ] do
+        Assert.False(service.SealNotApplied(r, bad))
+    Assert.Equal(Prepared, service.Find(r.Id).Value.Stage)
+    Assert.True(service.SealNotApplied(r, auth))
+    Assert.False(service.SealNotApplied(r, auth))
     Assert.Equal(None, service.Decide r)
     Assert.Equal(0, service.Current)
-    Assert.False(service.Acknowledge r)
-    service.Restart()
-    Assert.True(service.Unresolved)
+    verifyRestarts service r (Decided NotApplied)
 
-// GH-164 AC-9: a lost final response cannot permit a subsequent request.
-[<Fact>]
-let ``unconfirmed final response blocks same process`` () =
-    let service = TestDouble(0)
-    let r = request "first"
-    Assert.True(service.Prepare r)
-    Assert.False(service.Prepare(request "while-prepared"))
-    Assert.Equal(Some Applied, service.Decide r)
-    Assert.True(service.Acknowledge r)
-    Assert.True(service.Complete(r, true))
-    Assert.False(service.Prepare(request "lost-response"))
-    Assert.True(service.ConfirmFinalResponse r)
-    Assert.True(service.Prepare { (request "second") with Expected = 1; Next = 2 })
-
-
-// GH-164 AC-9: concurrent preparations have exactly one winner.
+// GH-164 AC-9: independent preparations are serialized.
 [<Fact>]
 let ``competing operations cannot both prepare`` () =
     let service = TestDouble(0)
@@ -85,53 +123,46 @@ let ``competing operations cannot both prepare`` () =
     System.Threading.Tasks.Task.WaitAll(tasks |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
     Assert.Equal(1, tasks |> Array.filter (fun t -> t.Result) |> Array.length)
 
-// GH-164 AC-9: the actual anchor remains unavailable for every new method.
+// GH-164 AC-9: production anchor is unavailable regardless of fixture evidence.
 [<Fact>]
 let ``real anchor refuses the protocol`` () =
     let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
+    let fixture = TestDouble(0)
     let r = request "real"
-    Assert.Throws<System.NotSupportedException>(fun () -> store.Prepare r |> ignore) |> ignore
-    Assert.Throws<System.NotSupportedException>(fun () -> store.Decide r |> ignore) |> ignore
-    Assert.Throws<System.NotSupportedException>(fun () -> store.Acknowledge r |> ignore) |> ignore
-    Assert.Throws<System.NotSupportedException>(fun () -> store.Complete(r, true) |> ignore) |> ignore
-    Assert.Throws<System.NotSupportedException>(fun () -> store.ConfirmFinalResponse r |> ignore) |> ignore
+    let receipt = issuer.IssueReceipt r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.Throws<NotSupportedException>(fun () -> store.Prepare r |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Decide r |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Acknowledge(r, receipt, true) |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Complete(r, evidence, true) |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.ConfirmFinalResponse r |> ignore) |> ignore
 
-// GH-164 AC-9: CAS advances exactly once, including integer boundaries.
-[<Fact>]
-let ``CAS rejects nonmonotonic and overflowing advances`` () =
-    for initial, next in [ 0, 0; 0, -1; 0, 100; System.Int32.MaxValue, System.Int32.MinValue ] do
-        let service = TestDouble(initial)
-        let r = { (request (string next)) with Expected = initial; Next = next }
-        Assert.True(service.Prepare r)
-        Assert.Equal(Some NotApplied, service.Decide r)
-        Assert.Equal(initial, service.Current)
 
-// GH-164 AC-9: final response receipt is a single-use event.
+
+// GH-164 AC-9: lost decision and lost receipt transmission are distinct boundaries.
 [<Fact>]
-let ``final response confirmation cannot be replayed`` () =
+let ``lost decision response and lost receipt transmission preserve decision`` () =
+    for loseBeforeReceipt in [ true; false ] do
+        let service = TestDouble(0)
+        let r = request (string loseBeforeReceipt)
+        prepare service r
+        if not loseBeforeReceipt then
+            let receipt = issuer.IssueReceipt r
+            Assert.Equal(r.Id, receipt.OperationId)
+        verifyRestarts service r (Decided Applied)
+
+// GH-164 AC-9: uncertain completion storage blocks replay across reconstruction.
+[<Fact>]
+let ``uncertain completion storage cannot be retried`` () =
     let service = TestDouble(0)
-    let r = request "duplicate"
-    Assert.True(service.Prepare r)
-    Assert.Equal(Some Applied, service.Decide r)
-    Assert.True(service.Acknowledge r)
-    Assert.True(service.Complete(r, true))
-    Assert.True(service.ConfirmFinalResponse r)
-    Assert.False(service.ConfirmFinalResponse r)
+    let r = request "completion-uncertain"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.False(service.Complete(r, evidence, false))
+    Assert.False(service.Complete(r, evidence, true))
+    Assert.True(service.Find(r.Id).Value.Uncertain)
+    verifyRestarts service r (Receipt Applied)
 
-// GH-164 AC-9: ordinary callers cannot seal uncertain operations after restart.
-[<Fact>]
-let ``restart does not authorize sealing`` () =
-    let service = TestDouble(0)
-    let r = request "unapproved"
-    Assert.True(service.Prepare r)
-    service.Restart()
-    Assert.False(service.SealNotApplied r)
-    Assert.Equal(Prepared, service.Find(r.Id).Value.Stage)
 
-// GH-164 AC-9: bound receipt evidence and persistent reconstruction are required.
-[<Fact>]
-let ``fixture exposes bound evidence and persisted reconstruction`` () =
-    let fixture = typeof<TestDouble>
-    Assert.NotNull(fixture.GetMethod("Snapshot"))
-    Assert.NotNull(fixture.GetMethod("IssueReceipt"))
-    Assert.NotNull(fixture.GetMethod("IssueEvidence"))
+
