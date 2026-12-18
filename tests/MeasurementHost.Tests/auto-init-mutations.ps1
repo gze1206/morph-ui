@@ -14,8 +14,10 @@ try {
     $mutations = @(
         @{ File = 'FirstState.fs'; Old = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld'; New = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.AccessHeld'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.False\(\) Failure' },
         @{ File = 'InitialChain.fs'; Old = 'state.InitialRegistry.IsNone && state.InitialBarrier.IsNone'; New = 'state.InitialBarrier.IsNone'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.True\(\) Failure' },
-        @{ File = 'FirstState.fs'; Old = 'if shared.ReservationAbandoned && shared.State.Reservation.IsSome then'; New = 'if false && shared.State.Reservation.IsSome then'; Filter = 'automatic initialization restores after abandoned reservation'; Evidence = 'stage 0 shared authority' },
-        @{ File = 'FirstState.fs'; Old = 'Service(initial, saved.IsSome && initial.Reservation.IsSome)'; New = 'Service(initial, false)'; Filter = 'automatic initialization restores after abandoned reservation'; Evidence = 'stage 0 restored authority' }
+        @{ File = 'FirstState.fs'; Old = 'if shared.ReservationAbandoned && shared.State.Reservation.IsSome then'; New = 'if false && shared.State.Reservation.IsSome then'; Filter = 'automatic initialization restores after abandoned reservation'; Evidence = 'stage 0 restored authority' },
+        @{ File = 'FirstState.fs'; Old = 'Service(initial, saved.IsSome && initial.Reservation.IsSome)'; New = 'Service(initial, false)'; Filter = 'automatic initialization restores after abandoned reservation'; Evidence = 'stage 0 restored authority' },
+        @{ File = 'FirstState.fs'; Old = 'shared.State <- { shared.State with RestoreRequired = true }'; New = '()'; Filter = 'owner abort immediately fences active anchor'; Evidence = 'Assert\.True\(\) Failure' },
+        @{ File = 'FirstState.fs'; Old = 'if token.IsSome then service.ObserveOwnerStopped()'; New = 'service.ObserveOwnerStopped()'; Filter = 'loser cleanup with shared service preserves winner'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $mutations) {
         $path = Join-Path $source $mutation.File

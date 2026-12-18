@@ -208,7 +208,9 @@ module FirstState =
         // The observer is a test double; real process-death evidence is not implemented.
         member _.ObserveOwnerStopped() = lock gate (fun () ->
             if shared.ReservationOwner |> Option.exists (fun x -> obj.ReferenceEquals(x, owner)) then
-                shared.ReservationAbandoned <- true)
+                shared.ReservationAbandoned <- true
+                shared.State <- { shared.State with RestoreRequired = true }
+                liveReservation <- false)
         member _.RequireRestoreIfAbandoned() = lock gate (fun () ->
             if shared.ReservationAbandoned && shared.State.Reservation.IsSome then
                 shared.State <- { shared.State with RestoreRequired = true })
@@ -343,11 +345,11 @@ module Bootstrap =
                 result)
         member _.Crash() = lock gate (fun () ->
             failed <- true
+            if token.IsSome then service.ObserveOwnerStopped()
             normal |> Option.iter (fun x -> x.Dispose())
             guard |> Option.iter (fun x -> x.Dispose())
             normal <- None
-            guard <- None
-            service.ObserveOwnerStopped())
+            guard <- None)
         interface IDisposable with member this.Dispose() = this.Crash()
 
     // Recovery simulation: the authorization and stopped-process evidence are fixtures.
