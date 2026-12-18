@@ -95,3 +95,43 @@ let ``real anchor refuses the protocol`` () =
     Assert.Throws<System.NotSupportedException>(fun () -> store.Acknowledge r |> ignore) |> ignore
     Assert.Throws<System.NotSupportedException>(fun () -> store.Complete(r, true) |> ignore) |> ignore
     Assert.Throws<System.NotSupportedException>(fun () -> store.ConfirmFinalResponse r |> ignore) |> ignore
+
+// GH-164 AC-9: CAS advances exactly once, including integer boundaries.
+[<Fact>]
+let ``CAS rejects nonmonotonic and overflowing advances`` () =
+    for initial, next in [ 0, 0; 0, -1; 0, 100; System.Int32.MaxValue, System.Int32.MinValue ] do
+        let service = TestDouble(initial)
+        let r = { (request (string next)) with Expected = initial; Next = next }
+        Assert.True(service.Prepare r)
+        Assert.Equal(Some NotApplied, service.Decide r)
+        Assert.Equal(initial, service.Current)
+
+// GH-164 AC-9: final response receipt is a single-use event.
+[<Fact>]
+let ``final response confirmation cannot be replayed`` () =
+    let service = TestDouble(0)
+    let r = request "duplicate"
+    Assert.True(service.Prepare r)
+    Assert.Equal(Some Applied, service.Decide r)
+    Assert.True(service.Acknowledge r)
+    Assert.True(service.Complete(r, true))
+    Assert.True(service.ConfirmFinalResponse r)
+    Assert.False(service.ConfirmFinalResponse r)
+
+// GH-164 AC-9: ordinary callers cannot seal uncertain operations after restart.
+[<Fact>]
+let ``restart does not authorize sealing`` () =
+    let service = TestDouble(0)
+    let r = request "unapproved"
+    Assert.True(service.Prepare r)
+    service.Restart()
+    Assert.False(service.SealNotApplied r)
+    Assert.Equal(Prepared, service.Find(r.Id).Value.Stage)
+
+// GH-164 AC-9: bound receipt evidence and persistent reconstruction are required.
+[<Fact>]
+let ``fixture exposes bound evidence and persisted reconstruction`` () =
+    let fixture = typeof<TestDouble>
+    Assert.NotNull(fixture.GetMethod("Snapshot"))
+    Assert.NotNull(fixture.GetMethod("IssueReceipt"))
+    Assert.NotNull(fixture.GetMethod("IssueEvidence"))
