@@ -166,3 +166,18 @@ let ``uncertain completion storage cannot be retried`` () =
 
 
 
+
+// GH-164 AC-9: the final response before and after receipt leaves identical external records.
+[<Fact>]
+let ``final response receipt does not distinguish restarted snapshots`` () =
+    let service = TestDouble(0)
+    let r = request "final-response"
+    prepare service r
+    let receipt = ack service r
+    complete service r receipt
+    let before = service.Snapshot()
+    Assert.True(service.ConfirmFinalResponse r)
+    let after = service.Snapshot()
+    Assert.Equal(before, after)
+    verifyRestarts (TestDouble.Restore(before)) r (Completed Applied)
+    verifyRestarts (TestDouble.Restore(after)) r (Completed Applied)
