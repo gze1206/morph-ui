@@ -49,9 +49,11 @@ let ``guard failure classification rejects unexpected errors`` () =
     let validate = probe.GetMethod("ValidateGuardCreateFailure")
     Assert.True(not (isNull validate), "guard failure classification is missing")
     validate.Invoke(null, [| box true; box 5 |]) |> ignore
-    for invalid, errorCode in [ true, 32; true, 183; false, 0 ] do
+    for invalid, errorCode in [ true, 32; true, 183 ] do
         let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box invalid; box errorCode |]) |> ignore))
         Assert.IsType<System.ComponentModel.Win32Exception>(error.InnerException) |> ignore
+    let success = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box false; box 0 |]) |> ignore))
+    Assert.IsType<InvalidOperationException>(success.InnerException) |> ignore
 
 // GH-164 AC-9: deletion remains pending until the last duplicated guard handle closes.
 [<WindowsFact>]

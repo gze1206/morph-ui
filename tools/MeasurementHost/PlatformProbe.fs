@@ -19,6 +19,10 @@ module private Native =
 
 /// Isolated experiments only; these observations do not authorize a host.
 type PlatformProbe =
+    static member ValidateGuardCreateFailure(invalid: bool, errorCode: int) =
+        if not invalid then raise (InvalidOperationException("guard recreation unexpectedly succeeded"))
+        if errorCode <> 5 then raise (System.ComponentModel.Win32Exception(errorCode))
+
     static member ObserveGuardDeletion(path: string) =
         if not (OperatingSystem.IsWindows()) then raise (PlatformNotSupportedException())
         use guard = Native.CreateFileW(path, 0x40010000u, 0u, 0n, 1u, 0u, 0n)
@@ -33,11 +37,12 @@ type PlatformProbe =
         if not requested then raise (System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()))
         guard.Dispose()
         use contender = Native.CreateFileW(path, 0x40000000u, 0u, 0n, 1u, 0u, 0n)
-        let blocked = contender.IsInvalid
+        let errorCode = Marshal.GetLastPInvokeError()
+        PlatformProbe.ValidateGuardCreateFailure(contender.IsInvalid, errorCode)
         other.Dispose()
         let absent = not (File.Exists(path))
         use recreated = Native.CreateFileW(path, 0x40000000u, 0u, 0n, 1u, 0u, 0n)
-        [| requested; blocked; absent && not recreated.IsInvalid |]
+        [| requested; true; absent && not recreated.IsInvalid |]
 
     static member RaceExclusiveCreate(path: string) =
         use gate = new Barrier(2)
