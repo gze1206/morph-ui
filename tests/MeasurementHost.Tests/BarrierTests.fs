@@ -310,3 +310,9 @@ let ``failed anchor calls never start a child`` () =
             Assert.False(attemptStart store "plan-a" "retry-a" NoCrash start)
             Assert.False(attemptStart store "plan-b" "retry-b" NoCrash start)
         Assert.Equal(0, starts)
+
+// GH-164 AC-9: initial chains have their own test-only protocol.
+[<Fact>]
+let ``initial chain fixture exists`` () =
+    let fixture = Assembly.Load("MeasurementHost").GetType("MeasurementHost.InitialChain")
+    Assert.NotNull(fixture)
