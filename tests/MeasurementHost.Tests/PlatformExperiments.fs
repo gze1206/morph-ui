@@ -42,6 +42,19 @@ type LinuxFactAttribute() as this =
     inherit FactAttribute()
     do if not (OperatingSystem.IsLinux()) then this.Skip <- "renameat2 experiment requires Linux"
 
+// GH-164 AC-9: deletion remains pending until the last duplicated guard handle closes.
+[<WindowsFact>]
+let ``guard deletion waits for duplicate handle`` () =
+    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        let probe = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.PlatformProbe")
+        let methodInfo = probe.GetMethod("ObserveGuardDeletion")
+        Assert.True(not (isNull methodInfo), "Windows guard deletion probe is missing")
+        let observations = methodInfo.Invoke(null, [| box (Path.Combine(root, "bootstrap.guard")) |]) :?> bool array
+        Assert.Equal<bool>([| true; true; true |], observations)
+    finally Directory.Delete(root, true)
+
 let withDirectory f =
     try
         let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
