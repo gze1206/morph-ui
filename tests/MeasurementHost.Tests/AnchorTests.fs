@@ -309,3 +309,9 @@ let ``completion response loss leaves the same external snapshot`` () =
 
 
 
+
+// GH-164 AC-9: first-state proof consumption is an explicit fixture contract.
+[<Fact>]
+let ``first state proof contract is available`` () =
+    let assembly = typeof<TestDouble>.Assembly
+    Assert.NotNull(assembly.GetType("MeasurementHost.FirstState+Fixture"))
