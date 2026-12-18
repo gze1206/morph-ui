@@ -40,6 +40,8 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
           UsedNonces = Set.empty; History = history; RestoreRequired = false })
     // A reservation cannot be adopted after a process restart or lost response.
     let mutable liveReservation = false
+    // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
+    let mutable inFlight: (TestDouble * Request) option = None
     member _.Snapshot() = lock gate (fun () -> persisted)
     member _.ReserveWithFault(token: string, fault: Fault) = lock gate (fun () ->
         if String.IsNullOrWhiteSpace token || persisted.Reservation.IsSome || persisted.Anchor.Operations.Count <> 0 || persisted.State <> Virgin || persisted.RestoreRequired then false
@@ -86,7 +88,7 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
             else
                 persisted <- { persisted with Anchor = candidate.Snapshot(); UsedNonces = persisted.UsedNonces.Add proof.Nonce; State = Initializing token }
                 if fault = AfterCommit then liveReservation <- false
-                // Receipt and observer completion remain unresolved in this unit.
+                else inFlight <- Some (candidate, request)
                 fault = NoFault)
     member this.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) =
         this.ConsumeWithFault(proof, inspection, now, token, NoFault)
@@ -95,3 +97,31 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
 
 
 
+
+    // Fault names represent observed fixture boundaries, not actual durable storage.
+    member _.CompleteConsumption(token: string, fault: string) = lock gate (fun () ->
+        let allowed = Set.ofList [ "none"; "before-decision-delivery"; "before-receipt"; "receipt-lost"; "before-completion"; "completion-lost"; "before-final-confirmation" ]
+        match inFlight with
+        | Some (service, request) when allowed.Contains fault && liveReservation && not persisted.RestoreRequired && persisted.State = Initializing token && persisted.Reservation |> Option.exists (fun r -> r.Token = token) ->
+            let persist () = persisted <- { persisted with Anchor = service.Snapshot() }
+            let fail () =
+                persist ()
+                persisted <- { persisted with RestoreRequired = true }
+                liveReservation <- false
+                inFlight <- None
+                false
+            let issuer = FixtureIssuer()
+            let receipt = issuer.IssueReceipt request
+            if fault = "before-decision-delivery" || not (service.DeliverDecision request) then fail ()
+            elif fault = "before-receipt" || not (service.SendReceipt request) then fail ()
+            elif fault = "receipt-lost" then service.AcknowledgeLostResponse(request, receipt) |> ignore; fail ()
+            elif not (service.Acknowledge(request, receipt, true)) then fail ()
+            elif fault = "before-completion" then fail ()
+            elif fault = "completion-lost" then service.CompleteLostResponse(request, issuer.IssueEvidence receipt) |> ignore; fail ()
+            elif not (service.Complete(request, issuer.IssueEvidence receipt, true)) then fail ()
+            elif fault = "before-final-confirmation" || not (service.ConfirmFinalResponse request) then fail ()
+            else
+                persist ()
+                inFlight <- None
+                true
+        | _ -> false)

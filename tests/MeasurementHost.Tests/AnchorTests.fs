@@ -539,12 +539,13 @@ let ``reservation and uncertainty independently block new reservations`` () =
 // GH-164 AC-9: completion must use the same live CAS, never adopt it after a crash.
 [<Fact>]
 let ``first state completion retains live transaction and fences every interruption`` () =
-    let methodInfo = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("CompleteConsumption")
+    let methodInfo = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("CompleteConsumption", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
     Assert.NotNull(methodInfo)
     let call (f: MeasurementHost.FirstState.Fixture) fault = methodInfo.Invoke(f, [| box "token"; box fault |]) :?> bool
     let normal = firstFixture ()
     Assert.True(normal.Reserve "token")
     Assert.True(normal.Consume(goodProof (), goodInspection, now, "token"))
+    Assert.False(methodInfo.Invoke(normal, [| box "wrong"; box "none" |]) :?> bool)
     Assert.True(call normal "none")
     Assert.Equal(Completed Applied, normal.Snapshot().Anchor.Operations["proof"].Stage)
     Assert.False(call normal "none")
@@ -555,8 +556,12 @@ let ``first state completion retains live transaction and fences every interrupt
         Assert.False(call f fault)
         Assert.False(call f "none")
         let mutable snapshot = f.Snapshot()
+        Assert.True(snapshot.RestoreRequired)
+        let expected = if fault = "completion-lost" || fault = "before-final-confirmation" then Completed Applied elif fault = "before-completion" || fault = "receipt-lost" then Receipt Applied else Decided Applied
+        Assert.Equal(expected, snapshot.Anchor.Operations["proof"].Stage)
         for _ in 1..2 do
             let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
             Assert.False(call restored "none")
             Assert.False(restored.Reserve "other")
             snapshot <- restored.Snapshot()
+
