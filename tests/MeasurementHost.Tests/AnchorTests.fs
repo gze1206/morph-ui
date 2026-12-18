@@ -1234,3 +1234,191 @@ let ``initial contender fences before releasing handoff`` () =
         handoff.BeforeHandoffReturn <- fun () -> observed <- service.Snapshot().RestoreRequired
         Assert.False(rival.PublishRegistry false)
         Assert.True(observed))
+
+// GH-164 AC-9: a registration fixture must be present before roots can be protected.
+[<Fact>]
+let ``registry implementation exists`` () =
+    let registry = typeof<MeasurementHost.AnchorContract.Request>.Assembly.GetType("MeasurementHost.RootRegistry+Fixture")
+    Assert.NotNull(registry)
+
+let private root plan run path id ancestors : MeasurementHost.RootRegistry.Root =
+    { Plan = plan; Run = run; Path = path; Volume = "volume"; FileId = id; Ancestors = ancestors; Created = 1L; Empty = true; Verified = true }
+let private rootA = root "p" "r" "/a" "a" ["root"]
+
+// GH-164 AC-9: the complete chain and its service head advance together.
+[<Fact>]
+let ``registry advances protected head and rejects overlaps in either direction`` () =
+    let f = MeasurementHost.RootRegistry.Fixture()
+    let before = f.Snapshot()
+    Assert.True(f.Register(rootA, "none"))
+    let after = f.Snapshot()
+    Assert.Equal(1, after.Records.Length)
+    Assert.Equal(1L, after.Anchor.Baselines.Value.RegistrySequence)
+    Assert.True(before.Anchor.Baselines.Value.RegistryHash <> after.Anchor.Baselines.Value.RegistryHash)
+    for bad in [ root "p" "r" "/other" "other" ["root"]; root "q" "s" "/a/child" "b" ["root"; "a"]; root "q" "s" "/alias" "a" ["root"]; root "q" "s" "/a" "different" ["root"] ] do
+        Assert.False(f.Register(bad, "none"))
+    Assert.Equal(after, f.Snapshot())
+    let g = MeasurementHost.RootRegistry.Fixture()
+    Assert.True(g.Register(root "p" "r" "/a/child" "b" ["root"; "a"], "none"))
+    Assert.False(g.Register(root "q" "s" "/a" "a" ["root"], "none"))
+    Assert.True(f.Register(root "q" "s" "/ab" "b" ["root"], "none"))
+
+// GH-164 AC-9: every uncertain step preserves evidence and refuses continuation after reconstruction.
+[<Fact>]
+let ``registry injected crashes remain fenced across restarts`` () =
+    for fault in ["before-publish"; "after-publish"; "after-prepare"; "after-decision"; "decision-lost"; "before-receipt"; "receipt-lost"; "after-receipt"; "before-completion"; "completion-lost"; "after-completion"; "before-final"; "after-final"; "readback"] do
+        let f = MeasurementHost.RootRegistry.Fixture()
+        Assert.False(f.Register(rootA, fault))
+        let mutable saved = f.Snapshot()
+        Assert.True(saved.Stopped)
+        Assert.Equal((if fault = "before-publish" then 0 else 1), saved.Records.Length)
+        for _ in 1..2 do
+            let restarted = MeasurementHost.RootRegistry.Fixture(saved = saved)
+            Assert.False(restarted.Register(root "q" "s" "/b" "b" ["root"], "none"))
+            Assert.Equal(saved, restarted.Snapshot())
+            saved <- restarted.Snapshot()
+
+// GH-164 AC-9: shared publication serializes overlapping concurrent requests.
+[<Fact>]
+let ``concurrent registrations serialize the shared chain`` () =
+    let first = MeasurementHost.RootRegistry.Fixture()
+    let second = first.Attach()
+    use barrier = new System.Threading.Barrier(2)
+    let run (f: MeasurementHost.RootRegistry.Fixture) item =
+        System.Threading.Tasks.Task.Factory.StartNew((fun () -> barrier.SignalAndWait() |> ignore; f.Register(item, "none")), System.Threading.Tasks.TaskCreationOptions.LongRunning)
+    let a = run first rootA
+    let b = run second (root "q" "s" "/a/child" "b" ["root"; "a"])
+    System.Threading.Tasks.Task.WaitAll([|a :> System.Threading.Tasks.Task; b :> System.Threading.Tasks.Task|])
+    Assert.Equal(1, [a.Result; b.Result] |> List.filter id |> List.length)
+    Assert.Equal(1, first.Snapshot().Records.Length)
+    Assert.Equal(first.Snapshot(), second.Snapshot())
+
+// GH-164 AC-9: corrupted or rolled-back local evidence never advances the anchor.
+[<Fact>]
+let ``registry refuses tampering and stale anchor`` () =
+    let f = MeasurementHost.RootRegistry.Fixture()
+    Assert.True(f.Register(rootA, "none"))
+    let good = f.Snapshot()
+    let r = good.Records.Head
+    for bad in [ { good with Records = [] }; { good with Records = [{r with PreviousHash = "broken"}] }; { good with Records = [{r with Root = {r.Root with Plan = "changed"}}] } ] do
+        let restarted = MeasurementHost.RootRegistry.Fixture(saved = bad)
+        Assert.False(restarted.Register(root "q" "s" "/b" "b" ["root"], "none"))
+        Assert.True(bad.Records = restarted.Snapshot().Records)
+
+// GH-164 AC-9: atomic head CAS binds old and new values and cannot use the generic decision.
+[<Fact>]
+let ``registry CAS binds identity sequence and hash atomically`` () =
+    let f = MeasurementHost.RootRegistry.Fixture()
+    let initial = f.Snapshot().Anchor
+    let s = TestDouble.Restore(initial)
+    let b = initial.Baselines.Value
+    let next : RegistryUpdate = { Host = b.Host; Install = b.Install; PreviousSequence = 0L; PreviousHash = b.RegistryHash; Sequence = 1L; Hash = String.replicate 64 "b" }
+    let r = { Id = "registry"; Hash = registryRequestHash next; Expected = 2; Next = 3 }
+    Assert.True(s.PrepareRegistry r)
+    Assert.Equal(None, s.Decide r)
+    for bad in [ {next with Host = "other"}; {next with PreviousHash = String.replicate 64 "c"}; {next with Sequence = 2L}; {next with Hash = "bad"} ] do
+        Assert.Equal(None, s.DecideRegistry(r, bad))
+        Assert.Equal(Some b, s.Snapshot().Baselines)
+    Assert.Equal(Some Applied, s.DecideRegistry(r, next))
+    Assert.Equal(3, s.Current)
+    Assert.Equal(1L, s.Snapshot().Baselines.Value.RegistrySequence)
+    Assert.Equal(next.Hash, s.Snapshot().Baselines.Value.RegistryHash)
+
+
+
+// GH-164 AC-9: live local corruption is detected before another publication.
+[<Fact>]
+let ``registry detects changed local chain while live`` () =
+    for change in 0..2 do
+        let f = MeasurementHost.RootRegistry.Fixture()
+        Assert.True(f.Register(rootA, "none"))
+        let r = f.Snapshot().Records.Head
+        let bad = match change with 0 -> [] | 1 -> [{r with PreviousHash = "broken"}] | _ -> [{r with Root = {r.Root with Plan = "changed"}}]
+        f.InjectRecords bad
+        Assert.False(f.Register(root "q" "s" "/b" "b" ["root"], "none"))
+        Assert.True(f.Snapshot().Stopped)
+        Assert.True(f.Snapshot().Records = bad)
+
+// GH-164 AC-9: an unverified or nonempty candidate never enters the registry.
+[<Fact>]
+let ``registry rejects unverified nonempty or malformed candidates`` () =
+    for bad in [{rootA with Empty = false}; {rootA with Verified = false}; {rootA with Path = "/a/../b"}; {rootA with Ancestors = ["a"]}] do
+        let f = MeasurementHost.RootRegistry.Fixture()
+        Assert.False(f.Register(bad, "none"))
+        Assert.Empty(f.Snapshot().Records)
+
+// GH-164 AC-9: even a correctly hashed request cannot advance a different previous head.
+[<Fact>]
+let ``registry CAS rejects a correctly bound stale head`` () =
+    let initial = MeasurementHost.RootRegistry.Fixture().Snapshot().Anchor
+    let s = TestDouble.Restore(initial)
+    let b = initial.Baselines.Value
+    let update : RegistryUpdate = { Host = b.Host; Install = b.Install; PreviousSequence = 0L; PreviousHash = String.replicate 64 "c"; Sequence = 1L; Hash = String.replicate 64 "b" }
+    let r = { Id = "stale"; Hash = registryRequestHash update; Expected = 2; Next = 3 }
+    Assert.True(s.PrepareRegistry r)
+    Assert.Equal(None, s.DecideRegistry(r, update))
+    Assert.Equal(Some b, s.Snapshot().Baselines)
+
+
+// GH-164 AC-9: the registry advances the same live service activated by both initial chains.
+[<Fact>]
+let ``registry uses the activated initial chain service`` () =
+    withInitial (fun service _ chain ->
+        Assert.True(chain.PublishRegistry false)
+        Assert.True(chain.PublishBarrier false)
+        Assert.True(chain.Activate "none")
+        let active = service.ActiveAnchor().Value
+        let f = MeasurementHost.RootRegistry.Fixture(activeAnchor = active)
+        Assert.True(f.Register(rootA, "none"))
+        Assert.Equal(1L, service.Snapshot().Anchor.Baselines.Value.RegistrySequence)
+        Assert.Equal(f.Snapshot().Anchor.Baselines, service.Snapshot().Anchor.Baselines))
+
+
+// GH-164 AC-9: independently constructed runners share the same authority and publication state.
+[<Fact>]
+let ``registry runners on one active authority cannot overlook published evidence`` () =
+    withInitial (fun service _ chain ->
+        Assert.True(chain.PublishRegistry false)
+        Assert.True(chain.PublishBarrier false)
+        Assert.True(chain.Activate "none")
+        let authority = service.ActiveAnchor().Value
+        let first = MeasurementHost.RootRegistry.Fixture(activeAnchor = authority)
+        let second = MeasurementHost.RootRegistry.Fixture(activeAnchor = authority)
+        Assert.False(first.Register(rootA, "after-publish"))
+        Assert.False(second.Register(root "q" "s" "/b" "b" ["root"], "none"))
+        Assert.Equal(first.Snapshot(), second.Snapshot())
+        Assert.Single(second.Snapshot().Records) |> ignore)
+
+// GH-164 AC-9: successful registration must not invalidate initialization confirmation.
+[<Fact>]
+let ``active anchor can be reacquired after completed registry updates`` () =
+    withInitial (fun service _ chain ->
+        Assert.True(chain.PublishRegistry false)
+        Assert.True(chain.PublishBarrier false)
+        Assert.True(service.ActiveAnchor().IsNone)
+        Assert.True(chain.Activate "none")
+        let first = MeasurementHost.RootRegistry.Fixture(activeAnchor = service.ActiveAnchor().Value)
+        Assert.True(first.Register(rootA, "none"))
+        let again = service.ActiveAnchor()
+        Assert.True(again.IsSome)
+        let second = MeasurementHost.RootRegistry.Fixture(activeAnchor = again.Value)
+        Assert.True(second.Register(root "p2" "r2" "/b" "b" ["root"], "none"))
+        Assert.Equal(2L, service.Snapshot().Anchor.Baselines.Value.RegistrySequence))
+
+// GH-164 AC-9: each independent guard rejects an invalid payload even when its request hash matches.
+[<Fact>]
+let ``registry CAS rejects independently rehashed invalid payloads`` () =
+    let initial = MeasurementHost.RootRegistry.Fixture().Snapshot().Anchor
+    let b = initial.Baselines.Value
+    let good : RegistryUpdate = { Host = b.Host; Install = b.Install; PreviousSequence = 0L; PreviousHash = b.RegistryHash; Sequence = 1L; Hash = String.replicate 64 "b" }
+    let cases = [ "host", {good with Host = "other"}; "install", {good with Install = "other"};
+                  "previous-sequence", {good with PreviousSequence = 1L; Sequence = 2L};
+                  "previous-hash", {good with PreviousHash = String.replicate 64 "c"};
+                  "sequence", {good with Sequence = 2L}; "hash", {good with Hash = "bad"} ]
+    for name, update in cases do
+        let s = TestDouble.Restore(initial)
+        let r = { Id = name; Hash = registryRequestHash update; Expected = 2; Next = 3 }
+        Assert.True(s.PrepareRegistry r)
+        Assert.True(s.DecideRegistry(r, update).IsNone, name)
+        Assert.Equal(Some b, s.Snapshot().Baselines)
+        Assert.Equal(2, s.Current)

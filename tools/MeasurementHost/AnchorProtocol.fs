@@ -18,6 +18,10 @@ let internal baselineRequestHash (b: Baselines) =
     let fields = [ b.Host; b.Install; b.Token; string b.RegistrySequence; b.RegistryHash; string b.BarrierSequence; b.BarrierHash ]
     fields |> List.map (fun x -> string (Encoding.UTF8.GetByteCount x) + ":" + x) |> String.concat "" |> hash
 
+let internal registryRequestHash (v: RegistryUpdate) =
+    [ v.Host; v.Install; string v.PreviousSequence; v.PreviousHash; string v.Sequence; v.Hash ]
+    |> List.map (fun x -> string (Encoding.UTF8.GetByteCount x) + ":" + x) |> String.concat "" |> hash
+
 type internal FixtureIssuer() =
     member _.SignReceipt(receipt: Receipt) =
         { receipt with Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer }
@@ -44,11 +48,12 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
     let mutable baselines = saved |> Option.bind _.Baselines
     let mutable initialRequests = saved |> Option.map _.InitialRequests |> Option.defaultValue Set.empty
+    let mutable registryRequests = saved |> Option.map _.RegistryRequests |> Option.defaultValue Set.empty
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
     let mutable confirmationCount = 0
     let mutable storageSink: (Snapshot -> unit) = ignore
-    let publishStorage () = storageSink { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests }
+    let publishStorage () = storageSink { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests; RegistryRequests = registryRequests }
     let mutable runnerUncertain: Set<string> = Set.empty
     let mutable decisionDelivered: Set<string> = Set.empty
     let mutable receiptSent: Set<string> = Set.empty
@@ -59,7 +64,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
     member _.ConfirmationCount = lock gate (fun () -> confirmationCount)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
-    member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests })
+    member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests; RegistryRequests = registryRequests })
     member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty)
     member _.Unresolved = lock gate unresolved
     member _.RunnerUncertain(id) = lock gate (fun () -> runnerUncertain.Contains id)
@@ -80,11 +85,34 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
             true)
     member _.Decide(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && not (initialRequests.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && not (initialRequests.Contains r.Id) && not (registryRequests.Contains r.Id) ->
             let decision = if current = r.Expected && r.Expected <> Int32.MaxValue && r.Next = r.Expected + 1 then Applied else NotApplied
             if decision = Applied then current <- r.Next
             operations <- operations.Add(r.Id, { op with Stage = Decided decision; Sealed = decision = NotApplied })
             Some decision
+        | _ -> None)
+    member _.PrepareRegistry(r: Request) = lock gate (fun () ->
+        if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
+        else
+            operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
+            registryRequests <- registryRequests.Add r.Id
+            live <- live.Add r.Id
+            true)
+    member _.DecideRegistry(r: Request, value: RegistryUpdate) = lock gate (fun () ->
+        let hashValid (h: string) = not (isNull h) && h.Length = 64 && Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) h
+        match operations.TryFind r.Id, baselines with
+        | Some op, Some b when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id
+                               && registryRequests.Contains r.Id && recoveryFence.IsNone && current = r.Expected
+                               && r.Expected < Int32.MaxValue && r.Next = r.Expected + 1
+                               && b.Host = value.Host && b.Install = value.Install
+                               && b.RegistrySequence = value.PreviousSequence && b.RegistryHash = value.PreviousHash
+                               && value.PreviousSequence >= 0L && value.PreviousSequence < Int64.MaxValue
+                               && value.Sequence = value.PreviousSequence + 1L && hashValid value.Hash
+                               && r.Hash = registryRequestHash value ->
+            current <- r.Next
+            baselines <- Some { b with RegistrySequence = value.Sequence; RegistryHash = value.Hash }
+            operations <- operations.Add(r.Id, { op with Stage = Decided Applied })
+            Some Applied
         | _ -> None)
     // The baseline payload and decision are committed under the same fixture lock.
 

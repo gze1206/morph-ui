@@ -58,6 +58,7 @@ module FirstState =
         // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
         let mutable inFlight: (TestDouble * Request) option = None
         let mutable confirmationService: TestDouble option = None
+        let mutable activationConfirmed = false
         member _.Attach() = Fixture(host, install, scopes, history, service = shared)
         member _.TryServiceGate() =
             let acquired = System.Threading.Monitor.TryEnter(gate)
@@ -198,6 +199,14 @@ module FirstState =
             shared.State <- { shared.State with RestoreRequired = true }
             liveReservation <- false)
 
+        // The live active service retains confirmed operations; a restored snapshot does not.
+        member _.ActiveAnchor() = lock gate (fun () ->
+            if not shared.State.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone then
+                match shared.State.State, confirmationService with
+                | Active _, Some service when activationConfirmed && not service.Unresolved -> Some service
+                | _ -> None
+            else None)
+
         // This activation is a fixture transaction, not an implementation of the protected service.
         member _.Activate(token: string, baselines: Baselines, fault: string) = lock gate (fun () ->
             let faults = set [ "none"; "after-prepare"; "after-decision"; "decision-lost"; "receipt-lost"; "completion-lost"; "before-final"; "after-final" ]
@@ -229,7 +238,10 @@ module FirstState =
                     elif not (service.Complete(r, issuer.IssueEvidence receipt, true)) then fail ()
                     elif fault = "before-final" || not (service.ConfirmFinalResponse r) then fail ()
                     elif fault = "after-final" then fail ()
-                    else shared.State <- { shared.State with Anchor = service.Snapshot() }; true
+                    else
+                        shared.State <- { shared.State with Anchor = service.Snapshot() }
+                        activationConfirmed <- true
+                        true
             | _ -> false)
 
 module Bootstrap =
@@ -344,3 +356,107 @@ module Bootstrap =
                 guard |> Option.iter (fun h -> h.Dispose())
                 normal <- None
                 guard <- None
+
+module RootRegistry =
+    // Isolated in-memory model. Paths and identity chains are injected observations, not OS verification.
+    open System
+    open System.IO
+    open System.Text
+    open System.Security.Cryptography
+    open MeasurementHost.AnchorContract
+    open MeasurementHost.AnchorProtocol
+    open MeasurementHost.CleanupBarrier
+
+    type Root = { Plan: string; Run: string; Path: string; Volume: string; FileId: string; Ancestors: string list; Created: int64; Empty: bool; Verified: bool }
+    type Record = { Sequence: int64; PreviousHash: string; Root: Root }
+    type Snapshot = { Records: Record list; Anchor: MeasurementHost.AnchorContract.Snapshot; Stopped: bool }
+    let private genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, "host", "install") }
+    let private genesisHash = recordHash genesis
+    let private digest (r: Record) =
+        use stream = new MemoryStream()
+        use w = new BinaryWriter(stream, UTF8Encoding(false, true), true)
+        w.Write(r.Sequence); w.Write(r.PreviousHash)
+        w.Write(r.Root.Plan); w.Write(r.Root.Run); w.Write(r.Root.Path); w.Write(r.Root.Volume); w.Write(r.Root.FileId)
+        w.Write(r.Root.Ancestors.Length)
+        for id in r.Root.Ancestors do w.Write(id)
+        w.Write(r.Root.Created); w.Write(r.Root.Empty); w.Write(r.Root.Verified); w.Flush()
+        SHA256.HashData(stream.ToArray()) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+    let private textValid (s: string) =
+        not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256 &&
+        (try UTF8Encoding(false, true).GetByteCount s |> ignore; true with :? EncoderFallbackException -> false)
+    let private rootValid (r: Root) =
+        not (obj.ReferenceEquals(r, null)) && [r.Plan; r.Run; r.Path; r.Volume; r.FileId] |> List.forall textValid &&
+        r.Path.StartsWith("/", StringComparison.Ordinal) && not (r.Path.EndsWith("/", StringComparison.Ordinal)) &&
+        not (r.Path.Contains("//")) && (r.Path.Split('/') |> Array.skip 1 |> Array.forall (fun x -> x <> "." && x <> "..")) &&
+        not (obj.ReferenceEquals(r.Ancestors, null)) && (r.Ancestors |> List.forall textValid) &&
+        (r.Ancestors |> Set.ofList |> Set.count) = r.Ancestors.Length && not (List.contains r.FileId r.Ancestors) && r.Created >= 0L && r.Empty && r.Verified
+    let private overlaps a b =
+        (a.Plan = b.Plan && a.Run = b.Run) || a.Path = b.Path ||
+        (a.Volume = b.Volume && (a.FileId = b.FileId || List.contains a.FileId b.Ancestors || List.contains b.FileId a.Ancestors)) ||
+        a.Path.StartsWith(b.Path + "/", StringComparison.Ordinal) || b.Path.StartsWith(a.Path + "/", StringComparison.Ordinal)
+    let private baseline = { Host = "host"; Install = "install"; Token = "token"; RegistrySequence = 0L; RegistryHash = genesisHash; BarrierSequence = 0L; BarrierHash = String.replicate 64 "a" }
+    let private initial () =
+        let anchor = TestDouble(2).Snapshot()
+        { Records = []; Anchor = { anchor with Baselines = Some baseline }; Stopped = false }
+    type internal Shared(saved: Snapshot option, activeAnchor: TestDouble option) =
+        let gate = obj()
+        let state = defaultArg saved (initial ())
+        let service = activeAnchor |> Option.defaultWith (fun () -> TestDouble.Restore(state.Anchor))
+        let mutable records = state.Records
+        let mutable stopped = state.Stopped || (saved.IsSome && not state.Anchor.Operations.IsEmpty)
+        member _.Gate = gate
+        member _.Service = service
+        member _.Records with get() = records and set v = records <- v
+        member _.Stopped with get() = stopped and set v = stopped <- v
+    type internal Fixture(?saved: Snapshot, ?shared: Shared, ?activeAnchor: TestDouble) =
+        static let authorities = System.Runtime.CompilerServices.ConditionalWeakTable<TestDouble, Shared>()
+        let shared =
+            match shared, activeAnchor, saved with
+            | Some existing, _, _ -> existing
+            | None, Some authority, None -> authorities.GetValue(authority, fun key -> Shared(None, Some key))
+            | None, None, state -> Shared(state, None)
+            | _ -> invalidArg "saved" "a saved snapshot cannot replace an active authority"
+        let service = shared.Service
+        let snapshot () = { Records = shared.Records; Anchor = service.Snapshot(); Stopped = shared.Stopped }
+        let validChain () =
+            let mutable prev = genesisHash
+            let mutable seen = []
+            let mutable valid = true
+            for i, record in shared.Records |> List.indexed do
+                if obj.ReferenceEquals(record, null) || record.Sequence <> int64 i + 1L || record.PreviousHash <> prev || not (rootValid record.Root) || List.exists (overlaps record.Root) seen then valid <- false
+                else
+                    prev <- digest record
+                    seen <- record.Root :: seen
+            let state = service.Snapshot()
+            valid && state.RecoveryFence.IsNone && not service.Unresolved &&
+            (state.Baselines |> Option.exists (fun b -> b.Host = "host" && b.Install = "install" && b.RegistrySequence = int64 shared.Records.Length && b.RegistryHash = prev))
+        member _.InjectRecords(records: Record list) = lock shared.Gate (fun () -> shared.Records <- records)
+        member _.Attach() = Fixture(shared = shared)
+        member _.Snapshot() = lock shared.Gate snapshot
+        member _.Register(root: Root, fault: string) = lock shared.Gate (fun () ->
+            let fail () = shared.Stopped <- true; false
+            let faults = set ["none"; "before-publish"; "after-publish"; "after-prepare"; "after-decision"; "decision-lost"; "before-receipt"; "receipt-lost"; "after-receipt"; "before-completion"; "completion-lost"; "after-completion"; "before-final"; "after-final"; "readback"]
+            if shared.Stopped || not (faults.Contains fault) then false
+            elif not (validChain ()) then fail ()
+            elif not (rootValid root) || shared.Records |> List.exists (fun x -> overlaps root x.Root) then false
+            elif fault = "before-publish" then fail ()
+            else
+                let b = service.Snapshot().Baselines.Value
+                let record = { Sequence = b.RegistrySequence + 1L; PreviousHash = b.RegistryHash; Root = root }
+                shared.Records <- shared.Records @ [record]
+                if fault = "after-publish" then fail ()
+                else
+                    let update = { Host = b.Host; Install = b.Install; PreviousSequence = b.RegistrySequence; PreviousHash = b.RegistryHash; Sequence = record.Sequence; Hash = digest record }
+                    let r = { Id = Guid.NewGuid().ToString("N"); Hash = registryRequestHash update; Expected = service.Current; Next = service.Current + 1 }
+                    let issuer = FixtureIssuer()
+                    let receipt = issuer.IssueReceipt r
+                    if not (service.PrepareRegistry r) || fault = "after-prepare" then fail ()
+                    elif service.DecideRegistry(r, update) <> Some Applied || fault = "after-decision" || fault = "decision-lost" then fail ()
+                    elif not (service.DeliverDecision r) || fault = "before-receipt" || not (service.SendReceipt r) then fail ()
+                    elif fault = "receipt-lost" then service.AcknowledgeLostResponse(r, receipt) |> ignore; fail ()
+                    elif not (service.Acknowledge(r, receipt, true)) || fault = "after-receipt" || fault = "before-completion" then fail ()
+                    elif fault = "completion-lost" then service.CompleteLostResponse(r, issuer.IssueEvidence receipt) |> ignore; fail ()
+                    elif not (service.Complete(r, issuer.IssueEvidence receipt, true)) || fault = "after-completion" then fail ()
+                    elif fault = "before-final" || not (service.ConfirmFinalResponse r) || fault = "after-final" then fail ()
+                    elif fault = "readback" || not (validChain ()) then fail ()
+                    else true)
