@@ -7,7 +7,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
 | `tests/MeasurementHost.Tests/AnchorTests.fs` | .NET 테스트 | 관찰자·서비스 CAS 대역의 단계와 재시작 미해결 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 실제 신뢰 앵커와 별도 대역 시험 |
-| `tools/MeasurementHost/AnchorContract.fs`, `AnchorProtocol.fs` | MeasurementHost 어셈블리; .NET 테스트 | 앵커 계약과 메모리 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs` | 유지: 실제 서비스와 정식 실행은 비활성 |
+| `tools/MeasurementHost/AnchorContract.fs`, `AnchorProtocol.fs`, `FirstState.fs` | MeasurementHost 어셈블리; .NET 테스트 | 앵커 계약과 최초 상태 증명 메모리 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs` | 유지: 실제 서비스와 정식 실행은 비활성 |
 | `tests/MeasurementHost.Tests/BarrierTests.fs` | .NET 테스트 | 가짜 앵커와 불변 정리 장벽의 구조 및 장애 경계 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 실행 전 정리 장벽 대역 검증 |
 | `tests/MeasurementHost.Tests/LockTests.fs` | .NET 테스트 | 실험용 OS 잠금 경쟁과 보유자 종료 및 미검증 정책 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 잠금 신뢰 검증 전 실험 |
 | `tests/MeasurementHost.Tests/PlatformExperiments.fs` | .NET 테스트 | 플랫폼 API 관찰, 게시 실패 및 프로세스 종료 시험의 임시 파일 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 게시 전 플랫폼 실험 |
@@ -150,4 +150,5 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 runner 해시 시험은 실제 JS runner를 실행하되 브라우저를 대역으로 교체한다. runner의 fixture 경로는 네 워크로드에 고정되어 있어 이 시험은 임의의 서로게이트 fixture 키를 주입하지 않는다. 동적 키의 서로게이트 비교는 별도 fixture-hash 시험에서 다룬다.
 
 정식 F# 계획 검증 CLI와 생성기 fixture의 시험 소비자는 `tests/gh-164-fsharp-formal-schema.test.mjs`다. 같은 시험은 브라우저 경로가 제공되면 공개 생성 CLI도 호출한다. 공개 CLI의 저장소 외부 소비자는 확인할 수 없다.
+
 
