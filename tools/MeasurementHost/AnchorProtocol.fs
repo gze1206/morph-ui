@@ -134,7 +134,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
                 let proposed = { snapshot () with RecoveryFence = None; RestoreRequired = false; RecoveryApplied = false; RecoveryCompleted = false; RecoverySuspended = false; RecoveryReleaseHash = releaseHash }
                 if not (recoveryReleaseSink proposed) then false
                 else recoveryFence <- None; restoreRequired <- false; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; recoveryReleaseHash <- releaseHash; localBlocked <- false; publishStorage (); true
-        with :? ArgumentException | :? JsonException | :? InvalidOperationException | :? FormatException -> false)
+        with :? ArgumentException | :? JsonException | :? InvalidOperationException | :? FormatException | :? System.Collections.Generic.KeyNotFoundException -> false)
     member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty; verifiedRecovery <- false; if recoveryHead <> "" then localBlocked <- true)
     member _.Unresolved = lock gate unresolved
     member _.RunnerUncertain(id) = lock gate (fun () -> runnerUncertain.Contains id)
