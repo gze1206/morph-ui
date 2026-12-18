@@ -4,6 +4,7 @@ module MeasurementHost.AnchorProtocol
 open System
 open System.Security.Cryptography
 open System.Text
+open System.Text.Json
 open MeasurementHost.AnchorContract
 
 let private hash (value: string) = SHA256.HashData(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
@@ -41,43 +42,112 @@ type internal FixtureIssuer() =
         let issuer = "fixture-approver"
         { OperationId = r.Id; RequestHash = r.Hash; Fence = fence; Issuer = issuer; Signature = recoverySignature r.Id r.Hash fence issuer }
 
-type internal TestDouble(initial: int, ?saved: Snapshot) =
-    let gate = obj ()
+type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startBlocked: bool) =
+    let gate = defaultArg syncRoot (obj ())
     let mutable current = saved |> Option.map _.Current |> Option.defaultValue initial
     let mutable operations = saved |> Option.map _.Operations |> Option.defaultValue Map.empty
     let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
+    let mutable fenceGeneration = saved |> Option.map _.RecoveryFenceGeneration |> Option.defaultValue 0L
+    let serviceGeneration = saved |> Option.map _.ServiceGeneration |> Option.defaultValue 1L
     let mutable baselines = saved |> Option.bind _.Baselines
     let mutable initialRequests = saved |> Option.map _.InitialRequests |> Option.defaultValue Set.empty
     let mutable registryRequests = saved |> Option.map _.RegistryRequests |> Option.defaultValue Set.empty
+    let mutable recoveredOperations = saved |> Option.map _.RecoveredOperations |> Option.defaultValue Set.empty
+    let mutable recoveryApplied = saved |> Option.map _.RecoveryApplied |> Option.defaultValue false
+    let mutable recoveryCompleted = saved |> Option.map _.RecoveryCompleted |> Option.defaultValue false
+    let mutable recoverySuspended = saved |> Option.map (fun s -> s.RecoverySuspended || s.RecoveryFence.IsSome) |> Option.defaultValue false
+    let mutable restoreRequired = saved |> Option.map (fun s -> s.RestoreRequired || s.RecoveryFence.IsSome) |> Option.defaultValue false
+    let mutable recoveryHead = saved |> Option.map _.RecoveryHead |> Option.defaultValue ""
+    let mutable recoveryIds = saved |> Option.map _.RecoveryIds |> Option.defaultValue Set.empty
+    let mutable recoveryReleaseHash = saved |> Option.map _.RecoveryReleaseHash |> Option.defaultValue ""
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
+    let mutable localBlocked = defaultArg startBlocked false
+    let mutable verifiedRecovery = false
     let mutable confirmationCount = 0
     let mutable storageSink: (Snapshot -> unit) = ignore
-    let publishStorage () = storageSink { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests; RegistryRequests = registryRequests }
+    let mutable recoveryReleaseSink: (Snapshot -> bool) = fun _ -> true
+    let snapshot () = { Current = current; Operations = operations; RecoveryFence = recoveryFence; RecoveryFenceGeneration = fenceGeneration; ServiceGeneration = serviceGeneration; Baselines = baselines; InitialRequests = initialRequests; RegistryRequests = registryRequests; RecoveredOperations = recoveredOperations; RecoveryApplied = recoveryApplied; RecoveryCompleted = recoveryCompleted; RecoverySuspended = recoverySuspended; RestoreRequired = restoreRequired; RecoveryHead = recoveryHead; RecoveryIds = recoveryIds; RecoveryReleaseHash = recoveryReleaseHash }
+    let publishStorage () = storageSink (snapshot ())
     let mutable runnerUncertain: Set<string> = Set.empty
     let mutable decisionDelivered: Set<string> = Set.empty
     let mutable receiptSent: Set<string> = Set.empty
     let valid (r: Request) = not (String.IsNullOrWhiteSpace r.Id || String.IsNullOrWhiteSpace r.Hash)
-    let unresolved () = operations |> Map.exists (fun id _ -> not (confirmed.Contains id))
-    static member Restore(snapshot: Snapshot) = TestDouble(snapshot.Current, snapshot)
+    let unresolved () = operations |> Map.exists (fun id _ -> not (confirmed.Contains id || recoveredOperations.Contains id))
+    static member Restore(snapshot: Snapshot, ?syncRoot: obj, ?startBlocked: bool) = TestDouble(snapshot.Current, snapshot, ?syncRoot = syncRoot, ?startBlocked = startBlocked)
     member _.Current = lock gate (fun () -> current)
     member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
+    member _.SetRecoveryReleaseSink(sink: Snapshot -> bool) = lock gate (fun () -> recoveryReleaseSink <- sink)
     member _.ConfirmationCount = lock gate (fun () -> confirmationCount)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
-    member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests; RegistryRequests = registryRequests })
-    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty)
+    member _.Snapshot() = lock gate snapshot
+    member _.MarkRecoveryVerified(head: string) = lock gate (fun () ->
+        if head = "" || head <> recoveryHead || restoreRequired || recoveryFence.IsSome || unresolved () then false
+        else verifiedRecovery <- true; true)
+    member _.InvalidateRecoveryVerification() = lock gate (fun () ->
+        verifiedRecovery <- false; localBlocked <- true; restoreRequired <- true; publishStorage ())
+    member _.EnableVerifiedRecovery() = lock gate (fun () ->
+        if not verifiedRecovery || restoreRequired || recoveryFence.IsSome || unresolved () then false
+        else localBlocked <- false; true)
+    member _.RequireOfflineRecovery() = lock gate (fun () -> restoreRequired <- true; publishStorage ())
+    // Recovery-only fixture operations share the CAS serialization lock.
+    member _.BeginOfflineRecovery(id: string) = lock gate (fun () ->
+        if String.IsNullOrWhiteSpace id || recoveryFence.IsSome || recoveryIds.Contains id || fenceGeneration = Int64.MaxValue then false
+        else fenceGeneration <- fenceGeneration + 1L; recoveryFence <- Some id; restoreRequired <- true; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; publishStorage (); true)
+    member _.SuspendOfflineRecovery(id: string) = lock gate (fun () ->
+        if recoveryFence <> Some id then false
+        else recoverySuspended <- true; publishStorage (); true)
+    member _.ApplyOfflineRecovery(id: string, expected: Baselines option, next: Baselines, ids: Set<string>, previousRecovery: string, nextRecovery: string) = lock gate (fun () ->
+        let pending = operations |> Map.toSeq |> Seq.map fst |> Set.ofSeq |> fun all -> Set.difference all recoveredOperations
+        let decided = ids |> Set.forall (fun opId -> operations |> Map.tryFind opId |> Option.exists (fun op -> op.Stage <> Prepared))
+        let monotonic =
+            match expected with
+            | Some b -> next.Host = b.Host && next.Install = b.Install && next.Token = b.Token && next.RegistrySequence = b.RegistrySequence && next.RegistryHash = b.RegistryHash &&
+                        next.BarrierSequence >= b.BarrierSequence && (next.BarrierSequence <> b.BarrierSequence || next.BarrierHash = b.BarrierHash)
+            | None -> next.RegistrySequence = 0L && next.BarrierSequence = 0L && not (String.IsNullOrWhiteSpace next.Host || String.IsNullOrWhiteSpace next.Install || String.IsNullOrWhiteSpace next.Token)
+        if recoveryFence <> Some id || recoveryApplied || recoverySuspended || baselines <> expected || current = Int32.MaxValue || ids <> pending || not decided || not monotonic ||
+           recoveryIds.Contains id || previousRecovery <> recoveryHead || String.IsNullOrWhiteSpace nextRecovery then false
+        else
+            current <- current + 1
+            baselines <- Some next
+            recoveredOperations <- Set.union recoveredOperations ids
+            recoveryHead <- nextRecovery
+            recoveryIds <- recoveryIds.Add id
+            recoveryApplied <- true
+            publishStorage (); true)
+    member _.CompleteOfflineRecovery(id: string, expectedHead: string) = lock gate (fun () ->
+        if recoveryFence <> Some id || not recoveryApplied || recoveryCompleted || recoverySuspended || expectedHead <> recoveryHead then false
+        else recoveryCompleted <- true; publishStorage (); true)
+    member _.ReleaseOfflineRecovery(id: string, operatorId: string, recordBytes: byte array, evidence: ReleaseEvidence, now: DateTimeOffset, approval: string) = lock gate (fun () ->
+        try
+            let digest = SHA256.HashData(recordBytes) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+            use document = JsonDocument.Parse(recordBytes.AsMemory())
+            let issued = document.RootElement.GetProperty("approvalTime").GetDateTimeOffset()
+            let expiry = document.RootElement.GetProperty("approvalExpiry").GetDateTimeOffset()
+            let options = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
+            let payload = Array.append recordBytes (JsonSerializer.SerializeToUtf8Bytes(evidence, options))
+            let signature = sign "recovery-fixture-release" (Encoding.UTF8.GetString(payload)) |> fun x -> x.ToLowerInvariant()
+            let releaseHash = SHA256.HashData(Array.append payload (Encoding.UTF8.GetBytes(approval))) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+            if recoveryFence <> Some id || not recoveryApplied || not recoveryCompleted || recoverySuspended || operatorId <> "fixture-operator" || digest <> recoveryHead ||
+               issued > now || now >= expiry || signature <> approval || not (evidence.GuardIdentityValid && evidence.RemovalApproved && evidence.GuardRemoved && evidence.ParentFlushed && evidence.NormalLockHeld && evidence.AccessHeld && evidence.DescendantsEnded && evidence.CompletionReviewed) then false
+            else
+                let proposed = { snapshot () with RecoveryFence = None; RestoreRequired = false; RecoveryApplied = false; RecoveryCompleted = false; RecoverySuspended = false; RecoveryReleaseHash = releaseHash }
+                if not (recoveryReleaseSink proposed) then false
+                else recoveryFence <- None; restoreRequired <- false; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; recoveryReleaseHash <- releaseHash; localBlocked <- false; publishStorage (); true
+        with :? ArgumentException | :? JsonException | :? InvalidOperationException | :? FormatException -> false)
+    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty; verifiedRecovery <- false; if recoveryHead <> "" then localBlocked <- true)
     member _.Unresolved = lock gate unresolved
     member _.RunnerUncertain(id) = lock gate (fun () -> runnerUncertain.Contains id)
     member _.RunnerDecisionDelivered(id) = lock gate (fun () -> decisionDelivered.Contains id)
     member _.RunnerReceiptSent(id) = lock gate (fun () -> receiptSent.Contains id)
     member _.Prepare(r: Request) = lock gate (fun () ->
-        if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
+        if not (valid r) || localBlocked || restoreRequired || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
         else
             operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
             live <- live.Add r.Id
             true)
     member _.PrepareInitial(r: Request) = lock gate (fun () ->
-        if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
+        if not (valid r) || localBlocked || restoreRequired || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
         else
             operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
             initialRequests <- initialRequests.Add r.Id
@@ -85,14 +155,14 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
             true)
     member _.Decide(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && recoveryFence.IsNone && not (initialRequests.Contains r.Id) && not (registryRequests.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && not localBlocked && not restoreRequired && recoveryFence.IsNone && not (initialRequests.Contains r.Id) && not (registryRequests.Contains r.Id) ->
             let decision = if current = r.Expected && r.Expected <> Int32.MaxValue && r.Next = r.Expected + 1 then Applied else NotApplied
             if decision = Applied then current <- r.Next
             operations <- operations.Add(r.Id, { op with Stage = Decided decision; Sealed = decision = NotApplied })
             Some decision
         | _ -> None)
     member _.PrepareRegistry(r: Request) = lock gate (fun () ->
-        if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
+        if not (valid r) || localBlocked || restoreRequired || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
         else
             operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
             registryRequests <- registryRequests.Add r.Id
@@ -102,7 +172,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
         let hashValid (h: string) = not (isNull h) && h.Length = 64 && Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) h
         match operations.TryFind r.Id, baselines with
         | Some op, Some b when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id
-                               && registryRequests.Contains r.Id && recoveryFence.IsNone && current = r.Expected
+                               && registryRequests.Contains r.Id && not localBlocked && not restoreRequired && recoveryFence.IsNone && current = r.Expected
                                && r.Expected < Int32.MaxValue && r.Next = r.Expected + 1
                                && b.Host = value.Host && b.Install = value.Install
                                && b.RegistrySequence = value.PreviousSequence && b.RegistryHash = value.PreviousHash
@@ -119,7 +189,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member _.DecideInitial(r: Request, value: Baselines) = lock gate (fun () ->
         match operations.TryFind r.Id with
         | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id
-                       && initialRequests.Contains r.Id && recoveryFence.IsNone && baselines.IsNone && current = r.Expected
+                       && initialRequests.Contains r.Id && not localBlocked && not restoreRequired && recoveryFence.IsNone && baselines.IsNone && current = r.Expected
                        && r.Expected = 1 && r.Next = 2 && value.RegistrySequence = 0L && value.BarrierSequence = 0L
                        && not (String.IsNullOrWhiteSpace value.Host || String.IsNullOrWhiteSpace value.Install || String.IsNullOrWhiteSpace value.Token)
                        && ([value.RegistryHash; value.BarrierHash] |> List.forall (fun h -> not (isNull h) && h.Length = 64 && (h |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))))
@@ -151,24 +221,24 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
         match operations.TryFind r.Id with
         | Some op when op.Request = r && op.Stage = Prepared && not (live.Contains r.Id)
                        && authorization.OperationId = r.Id && authorization.RequestHash = r.Hash
-                       && recoveryFence = Some authorization.Fence && authorization.Issuer = "fixture-approver"
+                       && recoveryFence = Some authorization.Fence && not recoverySuspended && authorization.Issuer = "fixture-approver"
                        && authorization.Signature = recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer ->
             operations <- operations.Add(r.Id, { op with Stage = Decided NotApplied; Sealed = true })
             true
         | _ -> false)
     member _.DeliverDecision(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Decided Applied && recoveryFence.IsNone && live.Contains r.Id && not (decisionDelivered.Contains r.Id) && not (runnerUncertain.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Decided Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && not (decisionDelivered.Contains r.Id) && not (runnerUncertain.Contains r.Id) ->
             decisionDelivered <- decisionDelivered.Add r.Id; true
         | _ -> false)
     member _.SendReceipt(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Decided Applied && recoveryFence.IsNone && live.Contains r.Id && decisionDelivered.Contains r.Id && not (receiptSent.Contains r.Id) && not (runnerUncertain.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Decided Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && decisionDelivered.Contains r.Id && not (receiptSent.Contains r.Id) && not (runnerUncertain.Contains r.Id) ->
             receiptSent <- receiptSent.Add r.Id; true
         | _ -> false)
     member private _.AcknowledgeCore(r: Request, receipt: Receipt, stored: bool, responseLost: bool) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Decided Applied && recoveryFence.IsNone && live.Contains r.Id && decisionDelivered.Contains r.Id && receiptSent.Contains r.Id && not (runnerUncertain.Contains r.Id)
+        | Some op when op.Request = r && op.Stage = Decided Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && decisionDelivered.Contains r.Id && receiptSent.Contains r.Id && not (runnerUncertain.Contains r.Id)
                        && receipt.OperationId = r.Id && receipt.ResponseHash = responseHash r && receipt.Issuer = "fixture-runner"
                        && receipt.Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer ->
             if not stored then
@@ -183,7 +253,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member this.AcknowledgeLostResponse(r: Request, receipt: Receipt) = this.AcknowledgeCore(r, receipt, true, true)
     member private _.CompleteCore(r: Request, evidence: Evidence, stored: bool, responseLost: bool) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Receipt Applied && recoveryFence.IsNone && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && op.Receipt.IsSome ->
+        | Some op when op.Request = r && op.Stage = Receipt Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && op.Receipt.IsSome ->
             let digest = receiptHash op.Receipt.Value
             if evidence.OperationId = r.Id && evidence.ReceiptHash = digest && evidence.Issuer = "fixture-observer"
                && evidence.Signature = evidenceSignature evidence.OperationId evidence.ReceiptHash evidence.Issuer then
@@ -201,7 +271,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member _.ConfirmFinalResponse(r: Request) = lock gate (fun () ->
         confirmationCount <- confirmationCount + 1
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Completed Applied && recoveryFence.IsNone && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && not (confirmed.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Completed Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && not (confirmed.Contains r.Id) ->
             confirmed <- confirmed.Add r.Id
             true
         | _ -> false)

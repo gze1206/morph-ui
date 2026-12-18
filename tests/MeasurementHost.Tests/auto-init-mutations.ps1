@@ -32,6 +32,36 @@ try {
             Write-Host "Mutation rejected: $($mutation.File), $($mutation.Evidence)"
         } finally { [IO.File]::WriteAllText($path, $original) }
     }
+    $recoveryMutations = @(
+        @{ Name = 'cleanup-proof'; Edits = @(@{ File = 'FirstState.fs'; Old = 'evidence.DescendantsEnded && evidence.BootstrapHeld'; New = 'evidence.BootstrapHeld' }) },
+        @{ Name = 'operator-authority'; Edits = @(@{ File = 'FirstState.fs'; Old = 'operatorId = "fixture-operator" && operatorId <> record.ApproverId'; New = 'operatorId <> record.ApproverId' }) },
+        @{ Name = 'approval-signature'; Edits = @(@{ File = 'FirstState.fs'; Old = 'record.Signature = (sign record).Signature && record.SchemaVersion'; New = 'record.SchemaVersion' }) },
+        @{ Name = 'snapshot-signatures'; Edits = @(@{ File = 'FirstState.fs'; Old = 'validAttestation "fixture-service" record now evidence.ServiceSnapshot && validAttestation "fixture-observer" record now evidence.ObserverSnapshot &&'; New = 'true &&' }) },
+        @{ Name = 'guard-removal'; Edits = @(@{ File = 'FirstState.fs'; Old = 'completion.GuardRemoved && completion.ParentFlushed'; New = 'completion.ParentFlushed' }, @{ File = 'AnchorProtocol.fs'; Old = 'evidence.GuardRemoved && evidence.ParentFlushed'; New = 'evidence.ParentFlushed' }) },
+        @{ Name = 'history-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& chainValid && validHistory state shared.Records'; New = '&& chainValid' }) },
+        @{ Name = 'release-proof'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& validHistory state shared.Records && releaseValid'; New = '&& validHistory state shared.Records' }) },
+        @{ Name = 'restore-required'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '|| restoreRequired || recoveryFence.IsSome'; New = '|| recoveryFence.IsSome' }) },
+        @{ Name = 'crash-stop'; Edits = @(@{ File = 'FirstState.fs'; Old = 'not shared.Stopped && steps.Contains fault'; New = 'steps.Contains fault' }, @{ File = 'FirstState.fs'; Old = '&& not state.RecoverySuspended &&'; New = '&&' }, @{ File = 'AnchorProtocol.fs'; Old = 'let mutable recoverySuspended = saved |> Option.map (fun s -> s.RecoverySuspended || s.RecoveryFence.IsSome) |> Option.defaultValue false'; New = 'let mutable recoverySuspended = false' }, @{ File = 'AnchorProtocol.fs'; Old = 'else recoverySuspended <- true; publishStorage (); true)'; New = 'else publishStorage (); true)' }) },
+        @{ Name = 'lock-scope'; Edits = @(@{ File = 'FirstState.fs'; Old = '(if evidence.NormalLockPresent then evidence.NormalLockHeld else not evidence.NormalLockHeld && (record.Scope = "host-create-lock" || record.Scope = "host-bootstrap"))'; New = 'true' }) },
+        @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) }
+    )
+    foreach ($mutation in $recoveryMutations) {
+        $originals = @{}
+        try {
+            foreach ($edit in $mutation.Edits) {
+                $path = Join-Path $source $edit.File
+                if (-not $originals.ContainsKey($path)) { $originals[$path] = [IO.File]::ReadAllText($path) }
+                $current = [IO.File]::ReadAllText($path)
+                if (-not $current.Contains($edit.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+                [IO.File]::WriteAllText($path, $current.Replace($edit.Old, $edit.New))
+            }
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~recovery' --nologo 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
+            Write-Host "Mutation rejected: $($mutation.Name)"
+        } finally {
+            foreach ($path in $originals.Keys) { [IO.File]::WriteAllText($path, $originals[$path]) }
+        }
+    }
 } finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }

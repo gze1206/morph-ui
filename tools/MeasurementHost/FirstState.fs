@@ -43,6 +43,7 @@ module FirstState =
         member val InitialOwner: obj option = None with get, set
         member val ReservationOwner: obj option = None with get, set
         member val ReservationAbandoned = abandoned with get, set
+        member val RecoveryAuthority: TestDouble option = None with get, set
         member _.Gate = gate
         member _.State with get() = state and set value = state <- value
         member val BeforeConsume: unit -> unit = ignore with get, set
@@ -52,7 +53,7 @@ module FirstState =
         let initial = saved |> Option.defaultWith (fun () ->
             { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
               UsedNonces = Set.empty; History = history; RestoreRequired = false; InitialRegistry = None; InitialBarrier = None })
-        let initial = if saved.IsSome && not initial.Anchor.Operations.IsEmpty then { initial with RestoreRequired = true } else initial
+        let initial = if saved.IsSome && (not initial.Anchor.Operations.IsEmpty || initial.Anchor.RecoveryHead <> "") then { initial with RestoreRequired = true } else initial
         let shared = service |> Option.defaultWith (fun () -> Service(initial, saved.IsSome && initial.Reservation.IsSome))
         let gate = shared.Gate
         let owner = obj ()
@@ -181,7 +182,8 @@ module FirstState =
         // Shared publication state belongs to the fixture service, not a runner instance.
         member _.PublishInitial(owner: obj, registry: bool, record: MeasurementHost.CleanupBarrier.Record) = lock gate (fun () ->
             let owns = shared.InitialOwner |> Option.exists (fun existing -> obj.ReferenceEquals(existing, owner))
-            if registry && shared.InitialOwner.IsNone && shared.State.InitialRegistry.IsNone && shared.State.InitialBarrier.IsNone then
+            if shared.State.RestoreRequired || shared.State.Anchor.RestoreRequired || shared.State.Anchor.RecoveryFence.IsSome then false
+            elif registry && shared.InitialOwner.IsNone && shared.State.InitialRegistry.IsNone && shared.State.InitialBarrier.IsNone then
                 shared.InitialOwner <- Some owner
                 shared.State <- { shared.State with InitialRegistry = Some record }
                 true
@@ -230,11 +232,60 @@ module FirstState =
 
         // The live active service retains confirmed operations; a restored snapshot does not.
         member _.ActiveAnchor() = lock gate (fun () ->
-            if not shared.State.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone then
+            if not shared.State.RestoreRequired && not shared.State.Anchor.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone then
                 match shared.State.State, confirmationService with
                 | Active _, Some service when activationConfirmed && not service.Unresolved -> Some service
                 | _ -> None
             else None)
+
+        // Both fixture authorities share one lock so release and state adoption are indivisible.
+        member _.RecoveryAnchor() = lock gate (fun () ->
+            if not shared.State.RestoreRequired then None
+            else
+                match shared.RecoveryAuthority with
+                | Some existing -> Some existing
+                | None ->
+                    let candidate = TestDouble.Restore(shared.State.Anchor, syncRoot = gate, startBlocked = true)
+                    let genesis kind : MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, host, install) }
+                    let registry = genesis MeasurementHost.CleanupBarrier.Registry
+                    let barrier = genesis MeasurementHost.CleanupBarrier.Barrier
+                    candidate.SetStorageSink(fun value -> shared.State <- { shared.State with Anchor = value; RestoreRequired = shared.State.RestoreRequired || value.RestoreRequired })
+                    candidate.SetRecoveryReleaseSink(fun value ->
+                        let token = match shared.State.State with Initializing t | Active t -> Some t | _ -> None
+                        let originalMatches (existing: MeasurementHost.CleanupBarrier.Record option) expected = existing.IsNone || existing = Some expected
+                        let valid =
+                            shared.State.RestoreRequired && value.RecoveryHead <> "" && value.RecoveryReleaseHash <> "" && value.RecoveryFence.IsNone &&
+                            not value.RestoreRequired && originalMatches shared.State.InitialRegistry registry && originalMatches shared.State.InitialBarrier barrier &&
+                            (value.Baselines |> Option.exists (fun b ->
+                                token = Some b.Token && b.Host = host && b.Install = install &&
+                                (b.RegistrySequence <> 0L || b.RegistryHash = MeasurementHost.CleanupBarrier.recordHash registry) &&
+                                (b.BarrierSequence <> 0L || b.BarrierHash = MeasurementHost.CleanupBarrier.recordHash barrier)))
+                        if not valid then false
+                        else
+                            shared.State <- { shared.State with State = Active token.Value; Anchor = value; RestoreRequired = false; InitialRegistry = Some registry; InitialBarrier = Some barrier }
+                            shared.ReservationAbandoned <- false
+                            confirmationService <- Some candidate
+                            activationConfirmed <- true
+                            true)
+                    shared.RecoveryAuthority <- Some candidate
+                    Some candidate)
+        member _.ResumeVerifiedRecovery(candidate: TestDouble) = lock gate (fun () ->
+            let owns = shared.RecoveryAuthority |> Option.exists (fun existing -> obj.ReferenceEquals(existing, candidate))
+            let anchor = candidate.Snapshot()
+            let token = match shared.State.State with Active t -> Some t | _ -> None
+            let genesis kind : MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, host, install) }
+            let matches =
+                owns && shared.State.RestoreRequired && shared.State.Anchor = anchor &&
+                shared.State.InitialRegistry = Some (genesis MeasurementHost.CleanupBarrier.Registry) &&
+                shared.State.InitialBarrier = Some (genesis MeasurementHost.CleanupBarrier.Barrier) &&
+                (anchor.Baselines |> Option.exists (fun b -> token = Some b.Token && b.Host = host && b.Install = install))
+            if not matches || not (candidate.EnableVerifiedRecovery()) then false
+            else
+                shared.State <- { shared.State with RestoreRequired = false }
+                shared.ReservationAbandoned <- false
+                confirmationService <- Some candidate
+                activationConfirmed <- true
+                true)
 
         // This activation is a fixture transaction, not an implementation of the protected service.
         member _.Activate(token: string, baselines: Baselines, fault: string) = lock gate (fun () ->
@@ -426,6 +477,15 @@ module RootRegistry =
         (a.Plan = b.Plan && a.Run = b.Run) || a.Path = b.Path ||
         (a.Volume = b.Volume && (a.FileId = b.FileId || List.contains a.FileId b.Ancestors || List.contains b.FileId a.Ancestors)) ||
         a.Path.StartsWith(b.Path + "/", StringComparison.Ordinal) || b.Path.StartsWith(a.Path + "/", StringComparison.Ordinal)
+    let internal validRecords (baseline: Baselines) (records: Record list) =
+        let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, baseline.Host, baseline.Install) }
+        let mutable previous = recordHash genesis
+        let mutable seen = []
+        let mutable valid = true
+        for i, record in records |> List.indexed do
+            if obj.ReferenceEquals(record, null) || record.Sequence <> int64 i + 1L || record.PreviousHash <> previous || not (rootValid record.Root) || List.exists (overlaps record.Root) seen then valid <- false
+            else previous <- digest record; seen <- record.Root :: seen
+        valid && baseline.RegistrySequence = int64 records.Length && baseline.RegistryHash = previous
     let private baseline = { Host = "host"; Install = "install"; Token = "token"; RegistrySequence = 0L; RegistryHash = genesisHash; BarrierSequence = 0L; BarrierHash = String.replicate 64 "a" }
     let private initial () =
         let anchor = TestDouble(2).Snapshot()
@@ -460,7 +520,7 @@ module RootRegistry =
                     prev <- digest record
                     seen <- record.Root :: seen
             let state = service.Snapshot()
-            valid && state.RecoveryFence.IsNone && not service.Unresolved &&
+            valid && not state.RestoreRequired && state.RecoveryFence.IsNone && not service.Unresolved &&
             (state.Baselines |> Option.exists (fun b -> b.Host = "host" && b.Install = "install" && b.RegistrySequence = int64 shared.Records.Length && b.RegistryHash = prev))
         member _.InjectRecords(records: Record list) = lock shared.Gate (fun () -> shared.Records <- records)
         member _.Attach() = Fixture(shared = shared)
@@ -497,28 +557,350 @@ module Recovery =
 
     // All authorities, signatures and storage in this module are test doubles.
     open System
+    open System.Security.Cryptography
+    open System.Text
+    open System.Text.Json
     open MeasurementHost.CleanupBarrier
 
+    type AnchorView = { Revision: int; Baselines: AnchorContract.Baselines option }
+    type Attestation = {
+        Issuer: string; HostId: string; InstallId: string; OperationId: string; FenceId: string; FenceGeneration: int64
+        ServiceGeneration: int64; Anchor: AnchorView; ObserverHead: string; Issued: DateTimeOffset; Signature: string
+    }
     type Evidence = {
-        ProcessesStopped: bool; DescendantsEnded: bool; BootstrapHeld: bool; NormalLockHeld: bool
-        AccessHeld: bool; Offline: bool; EvidenceHashes: string list; LocalSnapshotHash: string
+        ProcessesStopped: bool; DescendantsEnded: bool; BootstrapHeld: bool; NormalLockPresent: bool; NormalLockHeld: bool
+        AccessHeld: bool; Offline: bool; ClockTrusted: bool; NotRevoked: bool; SnapshotsSigned: bool
+        LogsContinuous: bool; DecisionsSealed: bool; FileIdentityHeld: bool; NoConflict: bool
+        EvidenceBytes: byte array list; EvidenceHashes: string list; LocalSnapshotBytes: byte array; LocalSnapshotHash: string
         ObserverHead: string; RegistryHead: string; ServiceGeneration: int64; FenceGeneration: int64
+        ServiceSnapshot: Attestation option; ObserverSnapshot: Attestation option
     }
 
     type Record = {
         SchemaVersion: int; RecoveryId: string; HostId: string; InstallId: string; OperationId: string
-        Scope: string; Reason: string; BeforeAnchor: int; AfterAnchor: int; RegistryHead: string
+        Scope: string; Reason: string; BeforeAnchor: AnchorView; AfterAnchor: AnchorView; RegistryHead: string
         BarrierHead: string; EvidenceHashes: string list; Decision: string; ApproverId: string
         ApprovalTime: DateTimeOffset; ApprovalExpiry: DateTimeOffset; FenceId: string
         FenceGeneration: int64; ServiceGeneration: int64; ObserverHead: string; LocalSnapshotHash: string
         ResolvedOperationIds: string list; PreviousRecoveryHash: string; Signature: string
     }
+    type ReleaseEvidence = AnchorContract.ReleaseEvidence
 
-    type Snapshot = { RestoreRequired: bool; Fence: string option; Barrier: MeasurementHost.CleanupBarrier.Record list; Records: Record list }
+    // Exact fixture bytes are deterministic camel-case JSON in declared field order, encoded as UTF-8.
+    let private jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
+    let internal recordBytes (record: Record) = JsonSerializer.SerializeToUtf8Bytes(record, jsonOptions)
+    let private mac purpose (data: byte array) =
+        use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-fixture-" + purpose))
+        hmac.ComputeHash(data) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+    let internal sign (record: Record) = { record with Signature = mac "approval" (recordBytes { record with Signature = "" }) }
+    let internal releaseSignature record (evidence: ReleaseEvidence) =
+        mac "release" (Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions)))
+    let private releaseHash record (evidence: ReleaseEvidence) (signature: string) =
+        let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
+        SHA256.HashData(Array.append payload (Encoding.UTF8.GetBytes(signature))) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+    let internal recordHash record = SHA256.HashData(recordBytes record) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+    let private attestationSignature issuer (value: Attestation) =
+        mac ("snapshot-" + issuer) (JsonSerializer.SerializeToUtf8Bytes({ value with Signature = "" }, jsonOptions))
+    let private makeAttestation issuer (record: Record) =
+        let value = { Issuer = issuer; HostId = record.HostId; InstallId = record.InstallId; OperationId = record.OperationId; FenceId = record.FenceId
+                      FenceGeneration = record.FenceGeneration; ServiceGeneration = record.ServiceGeneration; Anchor = record.BeforeAnchor
+                      ObserverHead = record.ObserverHead; Issued = record.ApprovalTime.AddSeconds(-1.); Signature = "" }
+        { value with Signature = attestationSignature issuer value }
+    let internal signSnapshots record evidence =
+        { evidence with ServiceSnapshot = Some (makeAttestation "fixture-service" record); ObserverSnapshot = Some (makeAttestation "fixture-observer" record) }
+    let private validAttestation issuer (record: Record) now value =
+        match value with
+        | Some a when not (obj.ReferenceEquals(a, null)) ->
+            a.Issuer = issuer && a.HostId = record.HostId && a.InstallId = record.InstallId && a.OperationId = record.OperationId && a.FenceId = record.FenceId &&
+            a.FenceGeneration = record.FenceGeneration && a.ServiceGeneration = record.ServiceGeneration && a.Anchor = record.BeforeAnchor &&
+            a.ObserverHead = record.ObserverHead && a.Issued <= record.ApprovalTime && a.Issued <= now &&
+            a.Signature = attestationSignature issuer a
+        | _ -> false
+    let private validHash (s: string) =
+        not (isNull s) && s.Length = 64 && Seq.forall (fun c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f') s
+    let private validCode (s: string) =
+        not (String.IsNullOrEmpty s) && s.Length <= 128 &&
+        Seq.forall (fun c -> c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c = '-') s
+    let private digest (data: byte array) = SHA256.HashData(data) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+    let private copyEvidence (evidence: Evidence) =
+        { evidence with EvidenceBytes = evidence.EvidenceBytes |> List.map Array.copy; LocalSnapshotBytes = Array.copy evidence.LocalSnapshotBytes }
+    let private validEvidenceShape (evidence: Evidence) =
+        not (obj.ReferenceEquals(evidence, null)) && not (obj.ReferenceEquals(evidence.EvidenceHashes, null)) &&
+        not (obj.ReferenceEquals(evidence.EvidenceBytes, null)) && not (obj.ReferenceEquals(evidence.LocalSnapshotBytes, null)) &&
+        not (evidence.EvidenceBytes |> List.exists (fun bytes -> obj.ReferenceEquals(bytes, null)))
+    let private validHistory (state: AnchorContract.Snapshot) (records: Record list) =
+        let mutable previous = ""
+        let mutable seen = Set.empty
+        let mutable resolved = Set.empty
+        let mutable valid = true
+        for record in records do
+            if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(record.ResolvedOperationIds, null) then valid <- false
+            else
+                let ids = Set.ofList record.ResolvedOperationIds
+                if record.PreviousRecoveryHash <> previous || seen.Contains record.RecoveryId || record.Signature <> (sign record).Signature ||
+                   ids.Count <> record.ResolvedOperationIds.Length || not (Set.intersect ids resolved).IsEmpty then valid <- false
+                else previous <- recordHash record; seen <- seen.Add record.RecoveryId; resolved <- Set.union resolved ids
+        valid && previous = state.RecoveryHead && seen = state.RecoveryIds && resolved = state.RecoveredOperations
+    type Snapshot = { RestoreRequired: bool; Fence: string option; Registry: RootRegistry.Record list; Barrier: MeasurementHost.CleanupBarrier.Record list; Records: Record list; Intent: Record option; ReleaseEvidence: ReleaseEvidence option; ReleaseSignature: string option; NormalLockCreated: bool; GuardRemoved: bool; GuardDeletionDurable: bool; Completed: bool; Stopped: bool; Phase: string; BackupCandidates: string list }
 
-    type internal Fixture(anchor: AnchorProtocol.TestDouble, barrier: MeasurementHost.CleanupBarrier.Record list) =
-        let mutable fenced = None
-        member _.Fence(id: string) = if fenced.IsSome then false else fenced <- Some id; true
-        member _.CanRun() = false
-        member _.Snapshot() = { RestoreRequired = true; Fence = fenced; Barrier = barrier; Records = [] }
-        member _.Recover(_operatorId: string, _record: Record, _evidence: Evidence, _now: DateTimeOffset, _fault: string) = false
+    type internal Shared(anchor: AnchorProtocol.TestDouble, barrier: MeasurementHost.CleanupBarrier.Record list, observation: Evidence, saved: Snapshot option) =
+        let gate = obj()
+        do if saved.IsNone then anchor.RequireOfflineRecovery()
+        member _.Gate = gate
+        member _.Anchor = anchor
+        member val Registry: RootRegistry.Record list = saved |> Option.map _.Registry |> Option.defaultValue [] with get, set
+        member val Barrier = saved |> Option.map _.Barrier |> Option.defaultValue barrier with get, set
+        member val Records: Record list = saved |> Option.map _.Records |> Option.defaultValue [] with get, set
+        member val Intent: Record option = saved |> Option.bind _.Intent with get, set
+        member val ReleaseEvidence: ReleaseEvidence option = saved |> Option.bind _.ReleaseEvidence with get, set
+        member val ReleaseSignature: string option = saved |> Option.bind _.ReleaseSignature with get, set
+        member val NormalLockCreated = saved |> Option.map _.NormalLockCreated |> Option.defaultValue false with get, set
+        member val GuardRemoved = saved |> Option.map _.GuardRemoved |> Option.defaultValue false with get, set
+        member val GuardDeletionDurable = saved |> Option.map _.GuardDeletionDurable |> Option.defaultValue false with get, set
+        member val Completed = saved |> Option.map _.Completed |> Option.defaultValue false with get, set
+        member val BackupCandidates = saved |> Option.map _.BackupCandidates |> Option.defaultValue [] with get, set
+        member val Observation = copyEvidence observation with get, set
+        member val RestoreRequired = saved |> Option.map _.RestoreRequired |> Option.defaultValue true with get, set
+        member val Stopped = saved |> Option.map _.Stopped |> Option.defaultValue false with get, set
+        member val Phase = saved |> Option.map _.Phase |> Option.defaultValue "required" with get, set
+
+    type internal Fixture private (shared: Shared) =
+        static let authorities = System.Runtime.CompilerServices.ConditionalWeakTable<AnchorProtocol.TestDouble, Shared>()
+        new(anchor: AnchorProtocol.TestDouble, barrier: MeasurementHost.CleanupBarrier.Record list, observation: Evidence) =
+            Fixture(authorities.GetValue(anchor, fun key -> Shared(key, barrier, observation, None)))
+        static member Restore(anchor: AnchorProtocol.TestDouble, saved: Snapshot, observation: Evidence) =
+            Fixture(authorities.GetValue(anchor, fun key -> Shared(key, saved.Barrier, observation, Some saved)))
+        member _.Attach() = Fixture(shared)
+        member _.Fence(id: string) = lock shared.Gate (fun () ->
+            if shared.Anchor.BeginOfflineRecovery id then shared.Phase <- "fence"; true else false)
+        member _.CanRun() = lock shared.Gate (fun () ->
+            let state = shared.Anchor.Snapshot()
+            let chainValid =
+                match state.Baselines, shared.Barrier with
+                | Some b, first :: _ when not (obj.ReferenceEquals(first, null)) ->
+                    let a = { InitialSequence = 0L; InitialHash = MeasurementHost.CleanupBarrier.recordHash first; Sequence = b.BarrierSequence; Hash = b.BarrierHash; Pending = false }
+                    RootRegistry.validRecords b shared.Registry && first.Event = Genesis(Barrier, b.Host, b.Install) && inspect (Some a) shared.Barrier = Some StructurallyResolved
+                | _ -> false
+            let releaseValid =
+                match List.tryLast shared.Records, shared.ReleaseEvidence, shared.ReleaseSignature with
+                | Some record, Some proof, Some signature ->
+                    shared.Completed && shared.GuardRemoved && shared.GuardDeletionDurable && shared.Intent = Some record &&
+                    proof.GuardIdentityValid && proof.RemovalApproved && proof.GuardRemoved && proof.ParentFlushed && proof.NormalLockHeld &&
+                    proof.AccessHeld && proof.DescendantsEnded && proof.CompletionReviewed && signature = releaseSignature record proof &&
+                    state.RecoveryReleaseHash = releaseHash record proof signature
+                | _ -> false
+            let valid = not shared.RestoreRequired && not state.RestoreRequired && not shared.Stopped && state.RecoveryFence.IsNone && not shared.Anchor.Unresolved && chainValid && validHistory state shared.Records && releaseValid
+            valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead))
+        member _.Snapshot() = lock shared.Gate (fun () ->
+            { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
+        member _.ChangeObservation(value) = lock shared.Gate (fun () ->
+            if value <> shared.Observation then
+                shared.Observation <- copyEvidence value
+                shared.Anchor.InvalidateRecoveryVerification()
+                match shared.Anchor.Snapshot().RecoveryFence with
+                | Some id -> shared.Stopped <- true; shared.Anchor.SuspendOfflineRecovery(id) |> ignore
+                | None -> ())
+        member _.ChangeRegistry(value) = lock shared.Gate (fun () ->
+            if value <> shared.Registry then
+                shared.Registry <- value
+                shared.Anchor.InvalidateRecoveryVerification()
+                match shared.Anchor.Snapshot().RecoveryFence with
+                | Some id -> shared.Stopped <- true; shared.Anchor.SuspendOfflineRecovery(id) |> ignore
+                | None -> ())
+        member _.OfferBackup(hash: string) = lock shared.Gate (fun () ->
+            if not (validHash hash) then false
+            else shared.BackupCandidates <- shared.BackupCandidates @ [hash]; true)
+        member _.Recover(operatorId: string, record: Record, evidence: Evidence, now: DateTimeOffset, fault: string) =
+          if obj.ReferenceEquals(record, null) || not (validEvidenceShape evidence) || obj.ReferenceEquals(record.BeforeAnchor, null) ||
+             obj.ReferenceEquals(record.AfterAnchor, null) || obj.ReferenceEquals(record.ResolvedOperationIds, null) ||
+             obj.ReferenceEquals(record.EvidenceHashes, null) then false
+          else lock shared.Gate (fun () ->
+            let evidence = copyEvidence evidence
+            let state = shared.Anchor.Snapshot()
+            let fail () = shared.Stopped <- true; shared.Anchor.SuspendOfflineRecovery(record.FenceId) |> ignore; false
+            let steps = set ["none"; "after-fence"; "after-containment"; "after-snapshot"; "after-offline"; "after-validation"; "after-intent"; "after-lock"; "after-barrier-publish"; "after-publish"; "after-anchor"; "after-verify"; "after-complete"]
+            let validEvidence =
+                evidence = shared.Observation && evidence.ProcessesStopped && evidence.DescendantsEnded && evidence.BootstrapHeld &&
+                (if evidence.NormalLockPresent then evidence.NormalLockHeld else not evidence.NormalLockHeld && (record.Scope = "host-create-lock" || record.Scope = "host-bootstrap")) &&
+                evidence.AccessHeld && evidence.Offline && evidence.ClockTrusted && evidence.NotRevoked && evidence.SnapshotsSigned &&
+                evidence.LogsContinuous && evidence.DecisionsSealed && evidence.FileIdentityHeld && evidence.NoConflict &&
+                validAttestation "fixture-service" record now evidence.ServiceSnapshot && validAttestation "fixture-observer" record now evidence.ObserverSnapshot &&
+                not evidence.EvidenceHashes.IsEmpty && List.forall validHash evidence.EvidenceHashes &&
+                evidence.EvidenceBytes.Length = evidence.EvidenceHashes.Length &&
+                List.map digest evidence.EvidenceBytes = evidence.EvidenceHashes && digest evidence.LocalSnapshotBytes = evidence.LocalSnapshotHash &&
+                validHash evidence.LocalSnapshotHash && validHash evidence.ObserverHead && validHash evidence.RegistryHead
+            let ids = Set.ofList record.ResolvedOperationIds
+            let pending = state.Operations |> Map.toSeq |> Seq.map fst |> Set.ofSeq |> fun xs -> Set.difference xs state.RecoveredOperations
+            let decided = ids |> Set.forall (fun id ->
+                state.Operations |> Map.tryFind id |> Option.exists (fun op ->
+                    match op.Stage with
+                    | AnchorContract.Prepared -> false
+                    | AnchorContract.Decided AnchorContract.NotApplied -> op.Sealed
+                    | _ -> true))
+            let prior = shared.Records |> List.tryLast |> Option.map recordHash |> Option.defaultValue ""
+            let approved =
+                operatorId = "fixture-operator" && operatorId <> record.ApproverId && record.ApproverId = "fixture-approver" &&
+                record.Signature = (sign record).Signature && record.SchemaVersion = 1 && record.RecoveryId = record.FenceId &&
+                state.RecoveryFence = Some record.FenceId && not state.RecoverySuspended &&
+                ([record.RecoveryId; record.FenceId; record.HostId; record.InstallId; record.OperationId; record.Reason] |> List.forall validCode) &&
+                (record.Scope = "barrier" || record.Scope = "host" || record.Scope = "host-create-lock" || record.Scope = "host-bootstrap") && record.Decision = "resolve" &&
+                record.BeforeAnchor = { Revision = state.Current; Baselines = state.Baselines } &&
+                state.Current < Int32.MaxValue && record.AfterAnchor.Revision = state.Current + 1 && record.RegistryHead = evidence.RegistryHead &&
+                record.EvidenceHashes = evidence.EvidenceHashes && record.FenceGeneration = evidence.FenceGeneration && record.FenceGeneration = state.RecoveryFenceGeneration &&
+                record.ServiceGeneration = evidence.ServiceGeneration && record.ServiceGeneration = state.ServiceGeneration && record.ObserverHead = evidence.ObserverHead &&
+                record.LocalSnapshotHash = evidence.LocalSnapshotHash && record.PreviousRecoveryHash = prior &&
+                record.ApprovalTime.Offset = TimeSpan.Zero && record.ApprovalExpiry.Offset = TimeSpan.Zero &&
+                record.ApprovalTime <= now && now < record.ApprovalExpiry && ids.Count = record.ResolvedOperationIds.Length && Set.forall validCode ids && ids = pending && decided &&
+                (ids.IsEmpty || ids.Contains record.OperationId) && validHistory state shared.Records && prior = state.RecoveryHead &&
+                not (shared.Records |> List.exists (fun r -> r.RecoveryId = record.RecoveryId))
+            match state.Baselines, shared.Barrier with
+            | Some baseline, first :: _ when not (obj.ReferenceEquals(first, null)) && not shared.Stopped && steps.Contains fault && validEvidence && approved &&
+                    baseline.Host = record.HostId && baseline.Install = record.InstallId && baseline.RegistryHash = record.RegistryHead && RootRegistry.validRecords baseline shared.Registry &&
+                    baseline.BarrierHash = record.BarrierHead && baseline.BarrierSequence < Int64.MaxValue &&
+                    first.Event = Genesis(Barrier, record.HostId, record.InstallId) ->
+                let barrierAnchor = Some { InitialSequence = 0L; InitialHash = MeasurementHost.CleanupBarrier.recordHash first; Sequence = baseline.BarrierSequence; Hash = baseline.BarrierHash; Pending = false }
+                let pendingTokens =
+                    match inspect barrierAnchor shared.Barrier with
+                    | Some (Incomplete tokens) -> Some tokens
+                    | Some StructurallyResolved when record.Scope = "host" || record.Scope = "host-create-lock" -> Some Set.empty
+                    | _ -> None
+                match pendingTokens with
+                | Some tokens when int64 tokens.Count <= Int64.MaxValue - baseline.BarrierSequence ->
+                    let mutable sequence = baseline.BarrierSequence
+                    let mutable lastHash = baseline.BarrierHash
+                    let appended =
+                        tokens |> Set.toList |> List.map (fun token ->
+                            let resolved = { Sequence = sequence + 1L; PreviousHash = lastHash; Event = Resolved(token, IsolationEnded) }
+                            sequence <- resolved.Sequence
+                            lastHash <- MeasurementHost.CleanupBarrier.recordHash resolved
+                            resolved)
+                    let expectedAfter = { Revision = state.Current + 1; Baselines = Some { baseline with BarrierSequence = sequence; BarrierHash = lastHash } }
+                    let mutable interrupted = false
+                    for phase in ["fence"; "containment"; "snapshot"; "offline"; "validation"] do
+                        if not interrupted then
+                            shared.Phase <- phase
+                            interrupted <- fault = "after-" + phase
+                    if interrupted || record.AfterAnchor <> expectedAfter then fail ()
+                    else
+                        shared.Intent <- Some record
+                        shared.Phase <- "intent"
+                        if fault = "after-intent" then fail ()
+                        else
+                            if not evidence.NormalLockPresent then shared.NormalLockCreated <- true
+                            shared.Phase <- "lock"
+                            if fault = "after-lock" then fail ()
+                            else
+                                shared.Barrier <- shared.Barrier @ appended
+                                shared.Phase <- "barrier-publish"
+                                if fault = "after-barrier-publish" then fail ()
+                                else
+                                    shared.Records <- shared.Records @ [record]
+                                    shared.Phase <- "publish"
+                                    if fault = "after-publish" then fail ()
+                                    elif not (shared.Anchor.ApplyOfflineRecovery(record.FenceId, Some baseline, expectedAfter.Baselines.Value, ids, prior, recordHash record)) then fail ()
+                                    else
+                                        shared.Phase <- "anchor"
+                                        if fault = "after-anchor" then fail ()
+                                        elif inspect (Some { barrierAnchor.Value with Sequence = sequence; Hash = lastHash }) shared.Barrier <> Some StructurallyResolved then fail ()
+                                        else
+                                            shared.Phase <- "verify"
+                                            if fault = "after-verify" then fail ()
+                                            elif not (shared.Anchor.CompleteOfflineRecovery(record.FenceId, recordHash record)) then fail ()
+                                            else
+                                                shared.Completed <- true
+                                                shared.Phase <- "complete"
+                                                if fault = "after-complete" then fail () else true
+                | _ -> false
+            | None, existing when not shared.Stopped && steps.Contains fault && validEvidence && approved && record.Scope = "host-bootstrap" && state.Current = 1 ->
+                let registryGenesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, record.HostId, record.InstallId) }
+                let barrierGenesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, record.HostId, record.InstallId) }
+                match record.AfterAnchor.Baselines with
+                | Some target when target.Host = record.HostId && target.Install = record.InstallId && not (String.IsNullOrWhiteSpace target.Token) &&
+                        target.RegistrySequence = 0L && target.BarrierSequence = 0L && shared.Registry.IsEmpty &&
+                        target.RegistryHash = MeasurementHost.CleanupBarrier.recordHash registryGenesis && target.RegistryHash = record.RegistryHead &&
+                        target.BarrierHash = MeasurementHost.CleanupBarrier.recordHash barrierGenesis && target.BarrierHash = record.BarrierHead &&
+                        (existing.IsEmpty || existing = [barrierGenesis]) ->
+                    let mutable interrupted = false
+                    for phase in ["fence"; "containment"; "snapshot"; "offline"; "validation"] do
+                        if not interrupted then
+                            shared.Phase <- phase
+                            interrupted <- fault = "after-" + phase
+                    if interrupted then fail ()
+                    else
+                        shared.Intent <- Some record
+                        shared.Phase <- "intent"
+                        if fault = "after-intent" then fail ()
+                        else
+                            if not evidence.NormalLockPresent then shared.NormalLockCreated <- true
+                            shared.Phase <- "lock"
+                            if fault = "after-lock" then fail ()
+                            else
+                                if existing.IsEmpty then shared.Barrier <- [barrierGenesis]
+                                shared.Phase <- "barrier-publish"
+                                if fault = "after-barrier-publish" then fail ()
+                                else
+                                    shared.Records <- shared.Records @ [record]
+                                    shared.Phase <- "publish"
+                                    if fault = "after-publish" then fail ()
+                                    elif not (shared.Anchor.ApplyOfflineRecovery(record.FenceId, None, target, ids, prior, recordHash record)) then fail ()
+                                    else
+                                        shared.Phase <- "anchor"
+                                        if fault = "after-anchor" then fail ()
+                                        else
+                                            let a = { InitialSequence = 0L; InitialHash = target.BarrierHash; Sequence = 0L; Hash = target.BarrierHash; Pending = false }
+                                            if not (RootRegistry.validRecords target shared.Registry) || inspect (Some a) shared.Barrier <> Some StructurallyResolved then fail ()
+                                            else
+                                                shared.Phase <- "verify"
+                                                if fault = "after-verify" then fail ()
+                                                elif not (shared.Anchor.CompleteOfflineRecovery(record.FenceId, recordHash record)) then fail ()
+                                                else
+                                                    shared.Completed <- true
+                                                    shared.Phase <- "complete"
+                                                    if fault = "after-complete" then fail () else true
+                | _ -> false
+            | _ when state.RecoveryFence.IsSome && operatorId = "fixture-operator" && not validEvidence -> fail ()
+            | _ -> false)
+        member _.Release(operatorId: string, record: Record, evidence: Evidence, completion: ReleaseEvidence, now: DateTimeOffset, release: string, fault: string) =
+          if obj.ReferenceEquals(record, null) || not (validEvidenceShape evidence) || obj.ReferenceEquals(completion, null) then false
+          else lock shared.Gate (fun () ->
+            let evidence = copyEvidence evidence
+            let state = shared.Anchor.Snapshot()
+            let barrierValid =
+                match state.Baselines, shared.Barrier with
+                | Some b, first :: _ when not (obj.ReferenceEquals(first, null)) ->
+                    let a = { InitialSequence = 0L; InitialHash = MeasurementHost.CleanupBarrier.recordHash first; Sequence = b.BarrierSequence; Hash = b.BarrierHash; Pending = false }
+                    b.Host = record.HostId && b.Install = record.InstallId && b.RegistryHash = record.RegistryHead && RootRegistry.validRecords b shared.Registry &&
+                    first.Event = Genesis(Barrier, b.Host, b.Install) && inspect (Some a) shared.Barrier = Some StructurallyResolved
+                | _ -> false
+            let valid =
+                operatorId = "fixture-operator" && shared.Completed && not shared.Stopped && shared.Intent = Some record &&
+                state.RecoveryFence = Some record.FenceId && state.RecoveryApplied && state.RecoveryCompleted && not state.RecoverySuspended &&
+                state.RecoveryFenceGeneration = record.FenceGeneration && state.ServiceGeneration = record.ServiceGeneration &&
+                record.AfterAnchor = { Revision = state.Current; Baselines = state.Baselines } && validHistory state shared.Records && barrierValid &&
+                evidence = shared.Observation && evidence.AccessHeld && evidence.BootstrapHeld && (evidence.NormalLockHeld || shared.NormalLockCreated) &&
+                evidence.ProcessesStopped && evidence.DescendantsEnded && evidence.Offline && evidence.NotRevoked && evidence.ClockTrusted &&
+                completion.GuardIdentityValid && completion.RemovalApproved && completion.GuardRemoved && completion.ParentFlushed &&
+                completion.NormalLockHeld && completion.AccessHeld && completion.DescendantsEnded && completion.CompletionReviewed &&
+                record.ApprovalTime <= now && now < record.ApprovalExpiry && release = releaseSignature record completion
+            if not valid && operatorId = "fixture-operator" && shared.Completed && state.RecoveryFence = Some record.FenceId &&
+               release = releaseSignature record completion && completion.GuardRemoved && not completion.ParentFlushed then
+                shared.GuardRemoved <- true
+                shared.Phase <- "guard-remove"
+                shared.Stopped <- true
+                shared.Anchor.SuspendOfflineRecovery(record.FenceId) |> ignore
+                false
+            elif not valid || not (set ["none"; "after-guard-remove"; "after-guard-flush"; "release-lost"] |> Set.contains fault) then false
+            else
+                let fail () = shared.Stopped <- true; shared.Anchor.SuspendOfflineRecovery(record.FenceId) |> ignore; false
+                shared.GuardRemoved <- true
+                shared.Phase <- "guard-remove"
+                if fault = "after-guard-remove" then fail ()
+                else
+                    shared.GuardDeletionDurable <- true
+                    shared.Phase <- "guard-flush"
+                    if fault = "after-guard-flush" || fault = "release-lost" then fail ()
+                    else
+                        shared.ReleaseEvidence <- Some completion
+                        shared.ReleaseSignature <- Some release
+                        if not (shared.Anchor.ReleaseOfflineRecovery(record.FenceId, operatorId, recordBytes record, completion, now, release)) then fail ()
+                        else shared.RestoreRequired <- false; shared.Phase <- "released"; true)
