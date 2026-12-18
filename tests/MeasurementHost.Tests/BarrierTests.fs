@@ -80,7 +80,9 @@ type FakeStore(initial: Record) =
         if stored.ContainsKey(record.Sequence) then false
         else stored <- stored.Add(record.Sequence, record); true
     member _.SetPending() = currentAnchor <- { currentAnchor with Pending = true }
-    member _.Commit(record: Record) = currentAnchor <- Option.get (anchor record)
+    member _.Commit(record: Record) =
+        if currentAnchor.Pending then false
+        else currentAnchor <- Option.get (anchor record); true
 
 // GH-164 AC-9: injected crashes around fake no-replace publication preserve uncertain state.
 [<Fact>]
@@ -95,14 +97,19 @@ let ``fake publication preserves crash boundary evidence`` () =
     Assert.Equal(None, inspect before.Anchor before.Records)
     before.SetPending()
     Assert.Equal(None, inspect before.Anchor before.Records)
-    // A confirmed fake update leaves an unresolved record across two inspections.
-    before.Commit(started)
-    Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect before.Anchor before.Records)
-    Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect before.Anchor before.Records)
+    // An uncertain update is not cleared by retrying it.
+    Assert.False(before.Commit(started))
+    Assert.Equal(None, inspect before.Anchor before.Records)
+    // An independent confirmed update leaves an unresolved record across restarts.
+    let confirmed = FakeStore(genesis)
+    Assert.True(confirmed.Publish(started))
+    Assert.True(confirmed.Commit(started))
+    Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect confirmed.Anchor confirmed.Records)
+    Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect confirmed.Anchor confirmed.Records)
     let ended = append started (Resolved("token-a", IsolationEnded))
-    Assert.True(before.Publish(ended))
-    Assert.Equal(None, inspect before.Anchor before.Records)
-    before.SetPending()
-    Assert.Equal(None, inspect before.Anchor before.Records)
-    before.Commit(ended)
-    Assert.Equal(Some StructurallyResolved, inspect before.Anchor before.Records)
+    Assert.True(confirmed.Publish(ended))
+    Assert.Equal(None, inspect confirmed.Anchor confirmed.Records)
+    confirmed.SetPending()
+    Assert.Equal(None, inspect confirmed.Anchor confirmed.Records)
+    Assert.False(confirmed.Commit(ended))
+    Assert.Equal(None, inspect confirmed.Anchor confirmed.Records)
