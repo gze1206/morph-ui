@@ -181,3 +181,23 @@ let ``final response receipt does not distinguish restarted snapshots`` () =
     Assert.Equal(before, after)
     verifyRestarts (TestDouble.Restore(before)) r (Completed Applied)
     verifyRestarts (TestDouble.Restore(after)) r (Completed Applied)
+
+// GH-164 AC-9: completed records retain the evidence used to authorize completion.
+[<Fact>]
+let ``completed snapshot retains observer evidence`` () =
+    let service = TestDouble(0)
+    let r = request "persisted-evidence"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.True(service.Complete(r, evidence, true))
+    let restored = TestDouble.Restore(service.Snapshot())
+    let property = typeof<Operation>.GetProperty("Evidence")
+    Assert.NotNull(property)
+    Assert.Equal(box (Some evidence), property.GetValue(restored.Find(r.Id).Value))
+
+// GH-164 AC-9: response loss after storage preserves the write but refuses progress.
+[<Fact>]
+let ``persisted write followed by response loss is injectable`` () =
+    Assert.NotNull(typeof<TestDouble>.GetMethod("AcknowledgeLostResponse"))
+    Assert.NotNull(typeof<TestDouble>.GetMethod("CompleteLostResponse"))
