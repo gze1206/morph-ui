@@ -8,9 +8,10 @@ open System.Text
 // These records are structural fixtures. They do not authenticate cleanup or enable execution.
 type Active = { Token: string; PlanId: string; RunId: string; Series: string; Attempt: int; Group: string; Isolation: string }
 type Resolution = NotStarted | IsolationEnded
-type Event = Genesis of hostId: string * installId: string | Active of Active | Resolved of token: string * evidence: Resolution
+type ChainKind = Barrier | Registry
+type Event = Genesis of kind: ChainKind * hostId: string * installId: string | Active of Active | Resolved of token: string * evidence: Resolution
 type Record = { Sequence: int64; PreviousHash: string; Event: Event }
-type Anchor = { Sequence: int64; Hash: string; Pending: bool }
+type Anchor = { InitialSequence: int64; InitialHash: string; Sequence: int64; Hash: string; Pending: bool }
 type Inspection = Incomplete of Set<string> | StructurallyResolved
 
 let private fieldValid (value: string) =
@@ -21,7 +22,7 @@ let private hashValid (value: string) =
     not (isNull value) && value.Length = 64 && value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
 
 let private eventValid = function
-    | Genesis(host, install) -> fieldValid host && fieldValid install
+    | Genesis(_, host, install) -> fieldValid host && fieldValid install
     | Active a -> not (obj.ReferenceEquals(a, null)) && fieldValid a.Token && fieldValid a.PlanId && fieldValid a.RunId && fieldValid a.Series && a.Attempt >= 0 && fieldValid a.Group && fieldValid a.Isolation
     | Resolved(token, _) -> fieldValid token
 
@@ -32,7 +33,7 @@ let recordHash (record: Record) =
     writer.Write(record.Sequence)
     writer.Write(record.PreviousHash)
     match record.Event with
-    | Genesis(host, install) -> writer.Write(0uy); writer.Write(host); writer.Write(install)
+    | Genesis(kind, host, install) -> writer.Write(0uy); writer.Write(if kind = Barrier then 0uy else 1uy); writer.Write(host); writer.Write(install)
     | Active a ->
         writer.Write(1uy); writer.Write(a.Token); writer.Write(a.PlanId); writer.Write(a.RunId)
         writer.Write(a.Series); writer.Write(a.Attempt); writer.Write(a.Group); writer.Write(a.Isolation)
@@ -46,7 +47,7 @@ let recordHash (record: Record) =
 let inspect (anchor: Anchor option) (records: Record list) =
     try
         match anchor, records with
-        | Some a, first :: _ when not (obj.ReferenceEquals(a, null)) && not a.Pending && a.Sequence >= 0L && hashValid a.Hash ->
+        | Some a, first :: _ when not (obj.ReferenceEquals(a, null)) && not a.Pending && a.InitialSequence = 0L && hashValid a.InitialHash && a.Sequence >= 0L && hashValid a.Hash ->
             let mutable previous = ""
             let mutable active = Set.empty
             let mutable seen = Set.empty
@@ -56,7 +57,7 @@ let inspect (anchor: Anchor option) (records: Record list) =
                 elif record.Sequence <> int64 index || record.PreviousHash <> previous || not (eventValid record.Event) then valid <- false
                 else
                     match index, record.Event with
-                    | 0, Genesis _ -> ()
+                    | 0, Genesis(Barrier, _, _) when recordHash record = a.InitialHash -> ()
                     | 0, _ | _, Genesis _ -> valid <- false
                     | _, Active item when not (seen.Contains item.Token) ->
                         active <- active.Add item.Token

@@ -13,10 +13,10 @@ let ``cleanup barrier validator exists`` () =
 
 open MeasurementHost.CleanupBarrier
 
-let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis("host", "install") }
+let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
 let active token = Active { Token = token; PlanId = "plan-a"; RunId = "run-a"; Series = "warm"; Attempt = 0; Group = "baseline"; Isolation = "job-token" }
 let append (previous: Record) event = { Sequence = previous.Sequence + 1L; PreviousHash = recordHash previous; Event = event }
-let anchor (record: Record) = Some { Sequence = record.Sequence; Hash = recordHash record; Pending = false }
+let anchor (record: Record) = Some { InitialSequence = 0L; InitialHash = recordHash genesis; Sequence = record.Sequence; Hash = recordHash record; Pending = false }
 
 // GH-164 AC-9: missing and uncertain anchors cannot establish a valid chain.
 [<Fact>]
@@ -85,6 +85,54 @@ type FakeStore(initial: Record) =
         if currentAnchor.Pending then false
         else currentAnchor <- Option.get (anchor record); true
 
+type StopPoint = BeforePublish | AfterPublish | AfterAnchor | NoCrash
+
+// Test-only orchestrator: a callback stands in for child creation; no production path uses it.
+let attemptStart (store: FakeStore) plan token stopPoint (startChild: unit -> unit) =
+    match inspect store.Anchor store.Records with
+    | Some StructurallyResolved when stopPoint <> BeforePublish ->
+        let last = List.last store.Records
+        let event = match active token with Active item -> Active { item with PlanId = plan } | _ -> failwith "fixture"
+        let started = append last event
+        if not (store.Publish(started)) || stopPoint = AfterPublish then false
+        elif not (store.Commit(started)) || stopPoint = AfterAnchor then false
+        elif inspect store.Anchor store.Records <> Some (Incomplete (Set.singleton token)) then false
+        else startChild(); true
+    | _ -> false
+
+// GH-164 AC-9: crashes before publication, before anchor and before child creation fail closed.
+[<Fact>]
+let ``fake child start is gated by confirmed active and unresolved restarts`` () =
+    let mutable starts = 0
+    let child () = starts <- starts + 1
+    let before = FakeStore(genesis)
+    Assert.False(attemptStart before "plan-a" "before" BeforePublish child)
+    Assert.Equal(0, starts)
+    let afterPublish = FakeStore(genesis)
+    Assert.False(attemptStart afterPublish "plan-a" "published" AfterPublish child)
+    for _ in 1..2 do
+        Assert.False(attemptStart afterPublish "plan-a" "retry-a" NoCrash child)
+        Assert.False(attemptStart afterPublish "plan-b" "retry-b" NoCrash child)
+    let afterAnchor = FakeStore(genesis)
+    Assert.False(attemptStart afterAnchor "plan-a" "anchored" AfterAnchor child)
+    for _ in 1..2 do
+        Assert.False(attemptStart afterAnchor "plan-a" "retry-a" NoCrash child)
+        Assert.False(attemptStart afterAnchor "plan-b" "retry-b" NoCrash child)
+    Assert.Equal(0, starts)
+    let running = FakeStore(genesis)
+    let guardedChild () =
+        Assert.Equal(Some (Incomplete (Set.singleton "running")), inspect running.Anchor running.Records)
+        child()
+    Assert.True(attemptStart running "plan-a" "running" NoCrash guardedChild)
+    Assert.Equal(1, starts)
+    let activeRecord = List.last running.Records
+    let resolved = append activeRecord (Resolved("running", IsolationEnded))
+    Assert.True(running.Publish(resolved))
+    // Crash after resolved publication but before its anchor update blocks both plans.
+    for _ in 1..2 do
+        Assert.False(attemptStart running "plan-a" "retry-a" NoCrash child)
+        Assert.False(attemptStart running "plan-b" "retry-b" NoCrash child)
+    Assert.Equal(1, starts)
 // GH-164 AC-9: injected crashes around fake no-replace publication preserve uncertain state.
 [<Fact>]
 let ``fake publication preserves crash boundary evidence`` () =
@@ -145,29 +193,57 @@ let ``parent death with a surviving child leaves the fake barrier unresolved`` (
     info.RedirectStandardOutput <- true
     info.RedirectStandardError <- true
     let mutable survivor: System.Diagnostics.Process option = None
-    use parent = System.Diagnostics.Process.Start(info)
+    let mutable parentProcess: System.Diagnostics.Process option = None
+    let store = FakeStore(genesis)
+    Assert.True(attemptStart store "plan-a" "token-a" NoCrash (fun () ->
+        Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect store.Anchor store.Records)
+        parentProcess <- Some (System.Diagnostics.Process.Start(info))))
+    use parent = Option.get parentProcess
+    let stderr = parent.StandardError.ReadToEndAsync()
     try
         let output = parent.StandardOutput.ReadLineAsync()
         Assert.True(output.Wait(TimeSpan.FromSeconds(30.0)), "parent did not start child")
-        if isNull output.Result then failwithf "parent failed: %s" (parent.StandardError.ReadToEnd())
+        if isNull output.Result then
+            Assert.True(stderr.Wait(TimeSpan.FromSeconds(5.0)), "parent stderr did not close")
+            failwithf "parent failed: %s" stderr.Result
         let child = System.Diagnostics.Process.GetProcessById(Int32.Parse(output.Result))
         survivor <- Some child
-        let started = append genesis (active "token-a")
-        let saved = [genesis; started]
         parent.Kill(false)
         Assert.True(parent.WaitForExit(30000))
         Assert.False(child.HasExited)
-        Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect (anchor started) saved)
-        Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect (anchor started) saved)
+        let mutable unexpectedStarts = 0
+        for _ in 1..2 do
+            Assert.False(attemptStart store "plan-a" "retry-a" NoCrash (fun () -> unexpectedStarts <- unexpectedStarts + 1))
+            Assert.False(attemptStart store "plan-b" "retry-b" NoCrash (fun () -> unexpectedStarts <- unexpectedStarts + 1))
+        Assert.Equal(0, unexpectedStarts)
     finally
-        if not parent.HasExited then parent.Kill(true); parent.WaitForExit()
-        survivor |> Option.iter (fun child -> if not child.HasExited then child.Kill(true); child.WaitForExit(); child.Dispose())
-        Directory.Delete(root, true)
+        try
+            if not parent.HasExited then parent.Kill(true)
+            Assert.True(parent.WaitForExit(5000), "parent cleanup timed out")
+        finally
+            try
+                survivor |> Option.iter (fun child ->
+                    try
+                        if not child.HasExited then child.Kill(true)
+                        Assert.True(child.WaitForExit(5000), "child cleanup timed out")
+                    finally child.Dispose())
+            finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a forged genesis must not be accepted merely because the tail is re-anchored.
 [<Fact>]
 let ``rewritten initial record is rejected despite a matching tail`` () =
-    let forgedGenesis = { genesis with Event = Genesis("other-host", "install") }
+    let forgedGenesis = { genesis with Event = Genesis(Barrier, "other-host", "install") }
     let started = append forgedGenesis (active "token-a")
     let resolved = append started (Resolved("token-a", IsolationEnded))
     Assert.Equal(None, inspect (anchor resolved) [forgedGenesis; started; resolved])
+
+// GH-164 AC-9: both the baseline position and chain kind are part of the fixture contract.
+[<Fact>]
+let ``wrong initial baseline and wrong chain kind are rejected`` () =
+    let incorrectBaseline = { (Option.get (anchor genesis)) with InitialSequence = 1L }
+    Assert.Equal(None, inspect (Some incorrectBaseline) [genesis])
+    let incorrectHash = { (Option.get (anchor genesis)) with InitialHash = String('0', 64) }
+    Assert.Equal(None, inspect (Some incorrectHash) [genesis])
+    let wrongKind = { genesis with Event = Genesis(Registry, "host", "install") }
+    let matchedWrongKind = Some { InitialSequence = 0L; InitialHash = recordHash wrongKind; Sequence = 0L; Hash = recordHash wrongKind; Pending = false }
+    Assert.Equal(None, inspect matchedWrongKind [wrongKind])
