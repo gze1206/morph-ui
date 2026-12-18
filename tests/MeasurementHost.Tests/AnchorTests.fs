@@ -1102,3 +1102,45 @@ let ``initial CAS rejects invalid baseline values`` () =
         Assert.Equal(None, service.DecideInitial(r, bad))
         Assert.Equal(1, service.Current)
         Assert.True(service.Snapshot().Baselines.IsNone)
+
+// GH-164 AC-9: publishers sharing one installation must not create independent initial chains.
+[<Fact>]
+let ``initial publishers share creation state across instances`` () =
+    withInitial (fun service handoff first ->
+        let second = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+        Assert.True(first.PublishRegistry false)
+        Assert.False(second.PublishRegistry false)
+        Assert.True(first.Snapshot().Registry.IsSome)
+        Assert.True(service.Snapshot().RestoreRequired))
+
+// GH-164 AC-9: a newly constructed publisher must not adopt partially published records.
+[<Fact>]
+let ``initial publisher cannot restart partial publication without saved snapshot`` () =
+    withInitial (fun service handoff first ->
+        Assert.True(first.PublishRegistry false)
+        let second = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+        Assert.False(second.PublishRegistry false)
+        Assert.False(second.PublishBarrier false)
+        Assert.True(service.Snapshot().RestoreRequired))
+
+// GH-164 AC-9: expected bytes and SHA-256 are independently fixed, not produced by recordHash.
+[<Fact>]
+let ``initial genesis values match independent serialization vectors`` () =
+    withInitial (fun service _ chain ->
+        Assert.True(chain.PublishRegistry false)
+        Assert.True(chain.PublishBarrier false)
+        let local = chain.Snapshot()
+        let r = local.Registry.Value
+        let b = local.Barrier.Value
+        Assert.Equal(0L, r.Sequence)
+        Assert.Equal("", r.PreviousHash)
+        Assert.Equal(MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, "host", "install"), r.Event)
+        Assert.Equal(0L, b.Sequence)
+        Assert.Equal("", b.PreviousHash)
+        Assert.Equal(MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Barrier, "host", "install"), b.Event)
+        Assert.True(chain.Activate "none")
+        let heads = service.Snapshot().Anchor.Baselines.Value
+        // Python hashlib over 000000000000000000000104686f737407696e7374616c6c.
+        Assert.Equal("79c7135a896a4b1f8fb411157342233a910e1c393ed5e03a1632e25483efa7e1", heads.RegistryHash)
+        // Python hashlib over 000000000000000000000004686f737407696e7374616c6c.
+        Assert.Equal("fa588e233bf35bb889793008e40f9c4269d112ba782068b7804f4a21da136978", heads.BarrierHash))
