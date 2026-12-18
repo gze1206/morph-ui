@@ -891,3 +891,45 @@ let ``reservation recovery holds fence before guard`` () =
         Assert.True(System.IO.File.Exists guard)
         Assert.False(recovery.AcquireNormal())
     finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: a recovery client and a delayed runner share the service fence.
+[<Fact>]
+let ``recovery fence reaches the original runner through shared service`` () =
+    let runner = firstFixture ()
+    Assert.True(runner.Reserve "token")
+    let attach = typeof<MeasurementHost.FirstState.Fixture>.GetMethod("Attach", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(attach)
+    let recovery = attach.Invoke(runner, [||]) :?> MeasurementHost.FirstState.Fixture
+    let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+    let auth = issuer.IssueRecoveryAuthorization(r, "shared-fence")
+    Assert.True(recovery.FenceReservation("token", auth))
+    Assert.False(runner.Consume(goodProof (), goodInspection, now, "token"))
+    Assert.Equal(Some "shared-fence", runner.Snapshot().Anchor.RecoveryFence)
+
+// GH-164 AC-9: an applied decision and lost completion remain fenced and unchanged.
+[<Fact>]
+let ``recovery fences applied first state without discarding its decision`` () =
+    for fault in [ "after-decision"; "completion-lost" ] do
+        let runner = firstFixture ()
+        Assert.True(runner.Reserve "token")
+        if fault = "after-decision" then
+            Assert.False(runner.ConsumeWithFault(goodProof (), goodInspection, now, "token", MeasurementHost.FirstState.AfterCommit))
+        else
+            Assert.True(runner.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.False(runner.CompleteConsumption("token", "completion-lost"))
+        let before = runner.Snapshot()
+        let recovered = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, before)
+        let r = { Id = "token"; Hash = sprintf "%A" ("host", "install", "token"); Expected = 0; Next = 1 }
+        let auth = issuer.IssueRecoveryAuthorization(r, "fence")
+        Assert.True(recovered.FenceReservation("token", auth))
+        let mutable snapshot = recovered.Snapshot()
+        Assert.True(before.Anchor.Operations = snapshot.Anchor.Operations)
+        Assert.Equal(before.Anchor.Current, snapshot.Anchor.Current)
+        Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
+        for _ in 1..2 do
+            let restarted = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+            Assert.False(restarted.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.False(restarted.CompleteConsumption("token", "none"))
+            snapshot <- restarted.Snapshot()
+            Assert.Equal(Some "fence", snapshot.Anchor.RecoveryFence)
+            Assert.True(before.Anchor.Operations = snapshot.Anchor.Operations)
