@@ -129,6 +129,17 @@ let ``competing operations cannot both prepare`` () =
     System.Threading.Tasks.Task.WaitAll(tasks |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
     Assert.Equal(1, tasks |> Array.filter (fun t -> t.Result) |> Array.length)
 
+// GH-164 AC-9: a recovery fence rejects a delayed prepared CAS.
+[<Fact>]
+let ``recovery fence blocks a delayed prepared CAS`` () =
+    let service = TestDouble(0)
+    let delayed = request "delayed"
+    let reservation = request "reservation"
+    Assert.True(service.Prepare delayed)
+    Assert.True(service.FenceReservation(reservation, issuer.IssueRecoveryAuthorization(reservation, "fence")))
+    Assert.Equal(None, service.Decide delayed)
+    Assert.Equal(0, service.Current)
+
 // GH-164 AC-9: production anchor is unavailable regardless of fixture evidence.
 [<Fact>]
 let ``real anchor refuses the protocol`` () =
