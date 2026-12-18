@@ -113,3 +113,11 @@ let ``fake publication preserves crash boundary evidence`` () =
     Assert.Equal(None, inspect confirmed.Anchor confirmed.Records)
     Assert.False(confirmed.Commit(ended))
     Assert.Equal(None, inspect confirmed.Anchor confirmed.Records)
+
+// GH-164 AC-9: invalid UTF-16 cannot collapse into the same replacement bytes in the hash.
+[<Fact>]
+let ``malformed unicode fields are rejected`` () =
+    let bad = String([| char 0xD800 |])
+    let malformed = append genesis (active bad)
+    let fakeAnchor = Some { Sequence = malformed.Sequence; Hash = String('0', 64); Pending = false }
+    Assert.Equal(None, inspect fakeAnchor [genesis; malformed])

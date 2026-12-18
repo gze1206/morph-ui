@@ -15,6 +15,7 @@ type Inspection = Incomplete of Set<string> | StructurallyResolved
 
 let private fieldValid (value: string) =
     not (String.IsNullOrWhiteSpace(value)) && value = value.Trim() && value.Length <= 256
+    && (try UTF8Encoding(false, true).GetByteCount(value) |> ignore; true with :? EncoderFallbackException -> false)
 
 let private hashValid (value: string) =
     not (isNull value) && value.Length = 64 && value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
