@@ -30,39 +30,62 @@ extern int private publishFsync(int fd)
 extern int private publishClose(int fd)
 
 // Test-only primitive: no policy is authorized to invoke it for formal runs.
-let internal publishObserved (root: string) (name: string) (bytes: byte array) (checkpoint: string -> unit) =
+let private publishObservedUnsafe (root: string) (name: string) (bytes: byte array) (checkpoint: string -> unit) (inject: string -> unit) =
     if String.IsNullOrEmpty(name) || name = "." || name = ".." || Path.GetFileName(name) <> name then invalidArg "name" "invalid name"
     if not (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) then raise (NotSupportedException("platform unavailable"))
+    let operation op action =
+        try
+            inject op
+            action ()
+        with
+        | :? IOException | :? UnauthorizedAccessException | :? System.Security.SecurityException ->
+            raise (IOException("publication failed"))
     let tmp = Path.Combine(root, ".publish-" + Guid.NewGuid().ToString("N") + ".tmp")
     let dest = Path.Combine(root, name)
     checkpoint "before-create"
-    use stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+    use stream = operation "create" (fun () -> new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
     checkpoint "after-create"
     checkpoint "before-write"
-    stream.Write(bytes, 0, bytes.Length)
+    operation "write" (fun () -> stream.Write(bytes, 0, bytes.Length))
     checkpoint "after-write"
     checkpoint "before-file-flush"
-    stream.Flush(true)
+    operation "file-flush" (fun () -> stream.Flush(true))
     checkpoint "after-file-flush"
-    stream.Dispose()
+    operation "file-close" stream.Dispose
     checkpoint "before-publish"
-    if OperatingSystem.IsWindows() then
-        if not (MoveFileExW(tmp, dest, 0u)) then raise (IOException("no-replace publish failed"))
-    else
-        if publishRenameAt2(-100, tmp, -100, dest, 1u) <> 0 then raise (IOException("no-replace publish failed"))
+    operation "publish" (fun () ->
+        if OperatingSystem.IsWindows() then
+            if not (MoveFileExW(tmp, dest, 0u)) then raise (IOException())
+        else
+            if publishRenameAt2(-100, tmp, -100, dest, 1u) <> 0 then raise (IOException()))
     checkpoint "after-publish"
     checkpoint "before-directory-flush"
     if OperatingSystem.IsWindows() then
-        use h = CreateFileW(root, 0x40000000u, 7u, 0n, 3u, 0x02000000u, 0n)
-        if h.IsInvalid || not (FlushFileBuffers(h)) then raise (IOException("directory flush failed"))
+        use h = operation "directory-open" (fun () ->
+            let handle = CreateFileW(root, 0x40000000u, 7u, 0n, 3u, 0x02000000u, 0n)
+            if handle.IsInvalid then
+                handle.Dispose()
+                raise (IOException())
+            handle)
+        operation "directory-flush" (fun () -> if not (FlushFileBuffers(h)) then raise (IOException()))
     else
-        let fd = publishOpen(root, 0x10000)
-        if fd < 0 then raise (IOException("directory open failed"))
+        let fd = operation "directory-open" (fun () ->
+            let value = publishOpen(root, 0x10000)
+            if value < 0 then raise (IOException())
+            value)
         try
-            if publishFsync(fd) <> 0 then raise (IOException("directory flush failed"))
+            operation "directory-flush" (fun () -> if publishFsync(fd) <> 0 then raise (IOException()))
         finally publishClose(fd) |> ignore
     checkpoint "after-directory-flush"
 
+let internal publishObservedWith root name bytes checkpoint inject =
+    try publishObservedUnsafe root name bytes checkpoint inject
+    with
+    | :? IOException | :? UnauthorizedAccessException | :? System.Security.SecurityException ->
+        raise (IOException("publication failed"))
+
+let internal publishObserved root name bytes checkpoint =
+    publishObservedWith root name bytes checkpoint ignore
 
 type AtomicPublish private () =
     // No host/filesystem/ACL policy has yet been verified for formal execution.
