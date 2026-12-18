@@ -1887,12 +1887,15 @@ let ``recovery rejects earlier history tampering after a second recovery`` () =
     Assert.True(service.Fence("recovery-two"))
     Assert.True(service.Recover("fixture-operator", next, nextEvidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", next, nextEvidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature next releaseEvidence, "none"))
+    Assert.True(service.CanRun())
     let saved = service.Snapshot()
     Assert.Equal(2, saved.Records.Length)
     Assert.Equal(2, saved.ReleaseProofs.Length)
     let badProof = { saved.ReleaseProofs.Head with Evidence = { saved.ReleaseProofs.Head.Evidence with GuardRemoved = false } }
     let missingApproval = { saved with ReleaseProofs = [badProof; saved.ReleaseProofs.[1]] }
     Assert.False(MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), missingApproval, nextEvidence).CanRun())
+    let removedApproval = { saved with ReleaseProofs = [saved.ReleaseProofs.[1]] }
+    Assert.False(MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), removedApproval, nextEvidence).CanRun())
     let altered = { saved with Records = [ { saved.Records.Head with Reason = "altered" }; saved.Records.[1] ] }
     let restarted = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), altered, nextEvidence)
     Assert.False(restarted.CanRun())

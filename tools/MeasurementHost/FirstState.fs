@@ -596,9 +596,9 @@ module Recovery =
     let internal sign (record: Record) = { record with Signature = mac "approval" (recordBytes { record with Signature = "" }) }
     let internal releaseSignature record (evidence: ReleaseEvidence) =
         mac "release" (Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions)))
-    let private releaseHash record (evidence: ReleaseEvidence) (signature: string) =
+    let private releaseHash (previous: string) record (evidence: ReleaseEvidence) (signature: string) =
         let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
-        SHA256.HashData(Array.append payload (Encoding.UTF8.GetBytes(signature))) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+        SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(previous); payload; Encoding.UTF8.GetBytes(signature)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let internal recordHash record = SHA256.HashData(recordBytes record) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let private attestationSignature issuer (value: Attestation) =
         mac ("snapshot-" + issuer) (JsonSerializer.SerializeToUtf8Bytes({ value with Signature = "" }, jsonOptions))
@@ -685,11 +685,22 @@ module Recovery =
                 | _ -> false
             let releaseValid =
                 match List.tryLast shared.Records, shared.ReleaseEvidence, shared.ReleaseSignature with
-                | Some record, Some proof, Some signature ->
+                | Some record, Some proof, Some signature when not (obj.ReferenceEquals(record, null) || obj.ReferenceEquals(proof, null)) && not (isNull signature) ->
+                    let mutable previous = ""
+                    let mutable proofsValid = shared.Records.Length = shared.ReleaseProofs.Length
+                    if proofsValid then
+                        for record, entry in List.zip shared.Records shared.ReleaseProofs do
+                            if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(entry, null) || obj.ReferenceEquals(entry.Evidence, null) || isNull entry.Signature then proofsValid <- false
+                            else
+                                let e = entry.Evidence
+                                if entry.RecoveryId <> record.RecoveryId || entry.Signature <> releaseSignature record e ||
+                                   not (e.GuardIdentityValid && e.RemovalApproved && e.GuardRemoved && e.ParentFlushed && e.NormalLockHeld && e.AccessHeld && e.DescendantsEnded && e.CompletionReviewed) then proofsValid <- false
+                                previous <- releaseHash previous record e entry.Signature
                     shared.Completed && shared.GuardRemoved && shared.GuardDeletionDurable && shared.Intent = Some record &&
                     proof.GuardIdentityValid && proof.RemovalApproved && proof.GuardRemoved && proof.ParentFlushed && proof.NormalLockHeld &&
                     proof.AccessHeld && proof.DescendantsEnded && proof.CompletionReviewed && signature = releaseSignature record proof &&
-                    state.RecoveryReleaseHash = releaseHash record proof signature
+                    proofsValid && state.RecoveryReleaseHash = previous &&
+                    (shared.ReleaseProofs |> List.tryLast |> Option.exists (fun last -> last.RecoveryId = record.RecoveryId && last.Evidence = proof && last.Signature = signature))
                 | _ -> false
             let valid = not shared.RestoreRequired && not state.RestoreRequired && not shared.Stopped && state.RecoveryFence.IsNone && not shared.Anchor.Unresolved && chainValid && validHistory state shared.Records && releaseValid
             valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead))

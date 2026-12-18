@@ -127,7 +127,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
             let options = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
             let payload = Array.append recordBytes (JsonSerializer.SerializeToUtf8Bytes(evidence, options))
             let signature = sign "recovery-fixture-release" (Encoding.UTF8.GetString(payload)) |> fun x -> x.ToLowerInvariant()
-            let releaseHash = SHA256.HashData(Array.append payload (Encoding.UTF8.GetBytes(approval))) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+            let releaseHash = SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(recoveryReleaseHash); payload; Encoding.UTF8.GetBytes(approval)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
             if recoveryFence <> Some id || not recoveryApplied || not recoveryCompleted || recoverySuspended || operatorId <> "fixture-operator" || digest <> recoveryHead ||
                issued > now || now >= expiry || signature <> approval || not (evidence.GuardIdentityValid && evidence.RemovalApproved && evidence.GuardRemoved && evidence.ParentFlushed && evidence.NormalLockHeld && evidence.AccessHeld && evidence.DescendantsEnded && evidence.CompletionReviewed) then false
             else
