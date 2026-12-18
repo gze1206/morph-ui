@@ -43,7 +43,7 @@ try {
         @{ Name = 'release-chain'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'Encoding.UTF8.GetBytes(recoveryReleaseHash); payload'; New = 'Encoding.UTF8.GetBytes(""); payload' }) },
         @{ Name = 'observer-revalidation'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& releaseValid && observerValid'; New = '&& releaseValid' }) },
         @{ Name = 'restore-required'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '|| restoreRequired || recoveryFence.IsSome'; New = '|| recoveryFence.IsSome' }) },
-        @{ Name = 'reconstructed-anchor'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'let mutable localBlocked = requiresHandoff || (saved.IsSome && recoveryHead <> "")'; New = 'let mutable localBlocked = requiresHandoff' }) },
+        @{ Name = 'reconstructed-anchor'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'let mutable localBlocked = requiresHandoff || (saved.IsSome && (recoveryHead <> "" || recoveryReleaseHash <> "" || not recoveryIds.IsEmpty || not recoveredOperations.IsEmpty || fenceGeneration > 0L || recoveryApplied || recoveryCompleted || recoverySuspended))'; New = 'let mutable localBlocked = requiresHandoff' }) },
         @{ Name = 'reconstruction-verification-proof'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '|| proof <> expected ||'; New = '||' }) },
         @{ Name = 'verification-full-operations'; Edits = @(@{ File = 'AnchorContract.fs'; Old = 'for id in s.RecoveredOperations do writer.Write(id)'; New = 'for id in s.RecoveredOperations do ignore id' }) },
         @{ Name = 'verified-standalone-enable'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if not requiresHandoff then localBlocked <- false'; New = '()' }) },

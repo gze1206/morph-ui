@@ -66,7 +66,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
     let requiresHandoff = defaultArg startBlocked false
-    let mutable localBlocked = requiresHandoff || (saved.IsSome && recoveryHead <> "")
+    let mutable localBlocked = requiresHandoff || (saved.IsSome && (recoveryHead <> "" || recoveryReleaseHash <> "" || not recoveryIds.IsEmpty || not recoveredOperations.IsEmpty || fenceGeneration > 0L || recoveryApplied || recoveryCompleted || recoverySuspended))
     let mutable verifiedRecovery = false
     let mutable confirmationCount = 0
     let mutable storageSink: (Snapshot -> unit) = ignore
