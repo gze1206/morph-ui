@@ -1,6 +1,7 @@
 module MeasurementHost.BarrierTests
 
 open System
+open System.IO
 open System.Reflection
 open Xunit
 
@@ -121,3 +122,44 @@ let ``malformed unicode fields are rejected`` () =
     let malformed = append genesis (active bad)
     let fakeAnchor = anchor malformed
     Assert.Equal(None, inspect fakeAnchor [genesis; malformed])
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type LinuxSurvivorFactAttribute() as this =
+    inherit FactAttribute()
+    do if not (OperatingSystem.IsLinux()) then this.Skip <- "Windows child survival after parent death is unverified"
+
+// GH-164 AC-9: parent death while its child survives is never a cleanup resolution.
+[<LinuxSurvivorFact>]
+let ``parent death with a surviving child leaves the fake barrier unresolved`` () =
+    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    let parentScript = Path.Combine(root, "parent.fsx")
+    File.WriteAllText(parentScript, "open System\nopen System.Diagnostics\nlet info = if OperatingSystem.IsWindows() then ProcessStartInfo(\"powershell.exe\") else ProcessStartInfo(\"sleep\")\ninfo.UseShellExecute <- false\ninfo.CreateNoWindow <- true\ninfo.RedirectStandardOutput <- true\nif OperatingSystem.IsWindows() then info.ArgumentList.Add(\"-NoProfile\"); info.ArgumentList.Add(\"-Command\"); info.ArgumentList.Add(\"Start-Sleep -Seconds 120\") else info.ArgumentList.Add(\"120\")\nlet child = Process.Start(info)\nprintfn \"%d\" child.Id\nConsole.Out.Flush()\nSystem.Threading.Thread.Sleep(-1)\n")
+    let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+    let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+    let info = System.Diagnostics.ProcessStartInfo(executable)
+    info.ArgumentList.Add("fsi")
+    info.ArgumentList.Add("--exec")
+    info.ArgumentList.Add(parentScript)
+    info.UseShellExecute <- false
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    let mutable survivor: System.Diagnostics.Process option = None
+    use parent = System.Diagnostics.Process.Start(info)
+    try
+        let output = parent.StandardOutput.ReadLineAsync()
+        Assert.True(output.Wait(TimeSpan.FromSeconds(30.0)), "parent did not start child")
+        if isNull output.Result then failwithf "parent failed: %s" (parent.StandardError.ReadToEnd())
+        let child = System.Diagnostics.Process.GetProcessById(Int32.Parse(output.Result))
+        survivor <- Some child
+        let started = append genesis (active "token-a")
+        let saved = [genesis; started]
+        parent.Kill(false)
+        Assert.True(parent.WaitForExit(30000))
+        Assert.False(child.HasExited)
+        Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect (anchor started) saved)
+        Assert.Equal(Some (Incomplete (Set.singleton "token-a")), inspect (anchor started) saved)
+    finally
+        if not parent.HasExited then parent.Kill(true); parent.WaitForExit()
+        survivor |> Option.iter (fun child -> if not child.HasExited then child.Kill(true); child.WaitForExit(); child.Dispose())
+        Directory.Delete(root, true)
