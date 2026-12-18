@@ -8,7 +8,8 @@ type Receipt = { OperationId: string; ResponseHash: string; Issuer: string; Sign
 type Evidence = { OperationId: string; ReceiptHash: string; Issuer: string; Signature: string }
 type RecoveryAuthorization = { OperationId: string; RequestHash: string; Fence: string; Issuer: string; Signature: string }
 type Operation = { Request: Request; Stage: Stage; Sealed: bool; Receipt: Receipt option; Evidence: Evidence option }
-type Snapshot = { Current: int; Operations: Map<string, Operation>; RecoveryFence: string option }
+type Baselines = { Host: string; Install: string; Token: string; RegistrySequence: int64; RegistryHash: string; BarrierSequence: int64; BarrierHash: string }
+type Snapshot = { Current: int; Operations: Map<string, Operation>; RecoveryFence: string option; Baselines: Baselines option; InitialRequests: Set<string> }
 
 
 

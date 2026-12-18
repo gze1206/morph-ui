@@ -19,7 +19,7 @@ module FirstState =
         AccessHeld: bool; GuardHeld: bool; NormalLockAbsent: bool; RegistryAbsent: bool; ClockTrusted: bool; NotRevoked: bool
         CurrentHash: string
     }
-    type State = Virgin | Initializing of string
+    type State = Virgin | Initializing of string | Active of string
     type Reservation = { Token: string; Host: string; Install: string }
     type Snapshot = {
         Anchor: MeasurementHost.AnchorContract.Snapshot; State: State; Reservation: Reservation option
@@ -171,6 +171,49 @@ module FirstState =
                     true
             | _ -> false)
 
+        member _.CanPublish(token: string) = lock gate (fun () ->
+            liveReservation && inFlight.IsNone && not shared.State.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone
+            && shared.State.State = Initializing token && shared.State.Reservation = Some { Token = token; Host = host; Install = install }
+            && (confirmationService |> Option.exists (fun c -> c.ConfirmationCount = 1)))
+        member _.MatchesIdentity(h: string, i: string) = h = host && i = install
+        member _.RequireRestore() = lock gate (fun () ->
+            shared.State <- { shared.State with RestoreRequired = true }
+            liveReservation <- false)
+
+        // This activation is a fixture transaction, not an implementation of the protected service.
+        member _.Activate(token: string, baselines: Baselines, fault: string) = lock gate (fun () ->
+            let faults = set [ "none"; "after-prepare"; "after-decision"; "decision-lost"; "receipt-lost"; "completion-lost"; "before-final"; "after-final" ]
+            match confirmationService with
+            | Some service when faults.Contains fault && liveReservation && inFlight.IsNone && not shared.State.RestoreRequired
+                                && shared.State.Anchor.RecoveryFence.IsNone && shared.State.State = Initializing token
+                                && shared.State.Reservation = Some { Token = token; Host = host; Install = install }
+                                && baselines.Host = host && baselines.Install = install && baselines.Token = token
+                                && baselines.RegistrySequence = 0L && baselines.BarrierSequence = 0L
+                                && service.ConfirmationCount = 1 ->
+                let r = { Id = "activate-" + token; Hash = baselineRequestHash baselines; Expected = 1; Next = 2 }
+                let fail () =
+                    shared.State <- { shared.State with Anchor = service.Snapshot(); RestoreRequired = true }
+                    liveReservation <- false
+                    false
+                if not (service.PrepareInitial r) then fail ()
+                elif fault = "after-prepare" then fail ()
+                elif service.DecideInitial(r, baselines) <> Some Applied then fail ()
+                else
+                    // State and both heads are published as a single fixture transaction.
+                    shared.State <- { shared.State with Anchor = service.Snapshot(); State = Active token }
+                    let issuer = FixtureIssuer()
+                    let receipt = issuer.IssueReceipt r
+                    if fault = "after-decision" || fault = "decision-lost" || not (service.DeliverDecision r) then fail ()
+                    elif not (service.SendReceipt r) then fail ()
+                    elif fault = "receipt-lost" then service.AcknowledgeLostResponse(r, receipt) |> ignore; fail ()
+                    elif not (service.Acknowledge(r, receipt, true)) then fail ()
+                    elif fault = "completion-lost" then service.CompleteLostResponse(r, issuer.IssueEvidence receipt) |> ignore; fail ()
+                    elif not (service.Complete(r, issuer.IssueEvidence receipt, true)) then fail ()
+                    elif fault = "before-final" || not (service.ConfirmFinalResponse r) then fail ()
+                    elif fault = "after-final" then fail ()
+                    else shared.State <- { shared.State with Anchor = service.Snapshot() }; true
+            | _ -> false)
+
 module Bootstrap =
     open System
     open System.IO
@@ -230,6 +273,11 @@ module Bootstrap =
         member _.BothHeld = lock gate (fun () ->
             (guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)) &&
             (normal |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)))
+        member _.Owns(value: FirstState.Fixture) = obj.ReferenceEquals(service, value)
+        member _.WhileBothHeld(value: string, action: unit -> bool) = lock gate (fun () ->
+            if failed || token <> Some value || not (guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed))
+               || not (normal |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)) then false
+            else action ())
         member _.Crash() = lock gate (fun () ->
             failed <- true
             normal |> Option.iter (fun x -> x.Dispose())
