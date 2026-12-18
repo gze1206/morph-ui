@@ -273,3 +273,36 @@ let ``interface exposes the delivery boundaries`` () =
     let refusing = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
     Assert.Throws<NotSupportedException>(fun () -> refusing.DeliverDecision r |> ignore) |> ignore
     Assert.Throws<NotSupportedException>(fun () -> refusing.SendReceipt r |> ignore) |> ignore
+
+// GH-164 AC-9: service records cannot reveal whether the receipt response arrived.
+[<Fact>]
+let ``receipt response loss leaves the same external snapshot`` () =
+    let r = request "same-receipt"
+    let receipt = issuer.IssueReceipt r
+    let received, lost = TestDouble(0), TestDouble(0)
+    for service in [received; lost] do
+        prepare service r
+        Assert.True(service.SendReceipt r)
+    Assert.True(received.Acknowledge(r, receipt, true))
+    Assert.False(lost.AcknowledgeLostResponse(r, receipt))
+    Assert.Equal(received.Snapshot(), lost.Snapshot())
+    Assert.False(lost.Complete(r, issuer.IssueEvidence receipt, true))
+    verifyRestarts received r (Receipt Applied)
+    verifyRestarts lost r (Receipt Applied)
+
+// GH-164 AC-9: service records cannot reveal whether completion response arrived.
+[<Fact>]
+let ``completion response loss leaves the same external snapshot`` () =
+    let r = request "same-completion"
+    let received, lost = TestDouble(0), TestDouble(0)
+    prepare received r
+    prepare lost r
+    let receipt = ack received r
+    Assert.Equal(receipt, ack lost r)
+    let evidence = issuer.IssueEvidence receipt
+    Assert.True(received.Complete(r, evidence, true))
+    Assert.False(lost.CompleteLostResponse(r, evidence))
+    Assert.Equal(received.Snapshot(), lost.Snapshot())
+    Assert.False(lost.ConfirmFinalResponse r)
+    verifyRestarts received r (Completed Applied)
+    verifyRestarts lost r (Completed Applied)
