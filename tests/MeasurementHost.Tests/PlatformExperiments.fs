@@ -8,6 +8,21 @@ open Microsoft.Win32.SafeHandles
 open Xunit
 open Xunit.Abstractions
 
+// GH-164 AC-9: exclusive creation must choose exactly one concurrent bootstrap owner.
+[<Fact>]
+let ``bootstrap exclusive create has one winner`` () =
+    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        let assembly = System.Reflection.Assembly.Load("MeasurementHost")
+        let experiment = assembly.GetType("MeasurementHost.PlatformProbe")
+        Assert.True(not (isNull experiment), "bootstrap exclusive-create probe is missing")
+        let methodInfo = experiment.GetMethod("RaceExclusiveCreate")
+        Assert.NotNull(methodInfo)
+        let winners = methodInfo.Invoke(null, [| box (Path.Combine(root, "bootstrap.guard")) |]) :?> int
+        Assert.Equal(1, winners)
+    finally Directory.Delete(root, true)
+
 [<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern bool MoveFileExW(string existing, string destination, uint32 flags)
 [<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
