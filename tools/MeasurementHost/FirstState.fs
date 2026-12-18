@@ -599,6 +599,10 @@ module Recovery =
     let private releaseHash (previous: string) record (evidence: ReleaseEvidence) (signature: string) =
         let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
         SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(previous); payload; Encoding.UTF8.GetBytes(signature)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+    let private verificationSignature (s: AnchorContract.Snapshot) =
+        let value = sprintf "%A" (s.Current, s.Baselines, s.RecoveryHead, s.RecoveryReleaseHash, s.RecoveredOperations, s.RecoveryIds, s.RecoveryFenceGeneration, s.ServiceGeneration)
+        use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
+        hmac.ComputeHash(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
     let internal recordHash record = SHA256.HashData(recordBytes record) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let private attestationSignature issuer (value: Attestation) =
         mac ("snapshot-" + issuer) (JsonSerializer.SerializeToUtf8Bytes({ value with Signature = "" }, jsonOptions))
@@ -714,7 +718,7 @@ module Recovery =
                     validAttestation "fixture-observer" record record.ApprovalTime observed.ObserverSnapshot
                 | _ -> false
             let valid = not shared.RestoreRequired && not state.RestoreRequired && not shared.Stopped && state.RecoveryFence.IsNone && not shared.Anchor.Unresolved && chainValid && validHistory state shared.Records && releaseValid && observerValid
-            valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead) && shared.Anchor.EnableVerifiedRecoveryIfStandalone())
+            valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead, verificationSignature state) && shared.Anchor.EnableVerifiedRecoveryIfStandalone())
         member _.Snapshot() = lock shared.Gate (fun () ->
             { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
         member _.ChangeObservation(value) = lock shared.Gate (fun () ->

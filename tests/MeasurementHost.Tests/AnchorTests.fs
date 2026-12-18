@@ -1696,7 +1696,7 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
     let savedAnchor = anchor.Snapshot()
     let savedRecovery = service.Snapshot()
     let untrusted = TestDouble.Restore(savedAnchor)
-    Assert.False(untrusted.MarkRecoveryVerified(savedAnchor.RecoveryHead))
+    Assert.False(untrusted.MarkRecoveryVerified(savedAnchor.RecoveryHead, "forged"))
     Assert.False(untrusted.EnableVerifiedRecoveryIfStandalone())
     Assert.False(untrusted.Prepare(request "forged-verification"))
     for corrupted in [ { savedRecovery with Records = [] }; { savedRecovery with ReleaseProofs = [] }; { savedRecovery with Barrier = [genesis; active] } ] do
