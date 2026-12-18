@@ -23,7 +23,7 @@ type Snapshot = {
     Anchor: MeasurementHost.AnchorContract.Snapshot; State: State; Reservation: Reservation option
     UsedNonces: Set<string>; History: int; RestoreRequired: bool
 }
-type Fault = NoFault | BeforeCommit | AfterPrepare | AfterDecision | AfterCommit
+type Fault = NoFault | ConfirmedNotApplied | BeforeCommit | AfterPrepare | AfterDecision | AfterCommit
 
 let private signature (p: Proof) =
     let fields = [ p.Id; p.Host; p.Install; string p.Scopes.Count ] @ Set.toList p.Scopes @ [ string p.History; p.Issued.ToString("O"); p.Expires.ToString("O"); p.Nonce; p.InspectionHash; p.Issuer ]
@@ -43,9 +43,12 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
     member _.Snapshot() = lock gate (fun () -> persisted)
     member _.ReserveWithFault(token: string, fault: Fault) = lock gate (fun () ->
         if String.IsNullOrWhiteSpace token || persisted.Reservation.IsSome || persisted.Anchor.Operations.Count <> 0 || persisted.State <> Virgin || persisted.RestoreRequired then false
-        elif fault = BeforeCommit then false
+        elif fault = ConfirmedNotApplied then false
+        elif fault = BeforeCommit then
+            persisted <- { persisted with RestoreRequired = true }
+            false
         else
-            persisted <- { persisted with Reservation = Some { Token = token; Host = host; Install = install } }
+            persisted <- { persisted with Reservation = Some { Token = token; Host = host; Install = install }; RestoreRequired = fault <> NoFault }
             liveReservation <- fault = NoFault
             fault = NoFault)
     member this.Reserve(token: string) = this.ReserveWithFault(token, NoFault)
@@ -87,6 +90,8 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
                 fault = NoFault)
     member this.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) =
         this.ConsumeWithFault(proof, inspection, now, token, NoFault)
+
+
 
 
 

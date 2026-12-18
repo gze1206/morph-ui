@@ -475,6 +475,7 @@ let ``reservation faults preserve absence or an unadoptable reservation`` () =
         Assert.False(f.ReserveWithFault("token", fault))
         let mutable s = f.Snapshot()
         Assert.Equal((fault = MeasurementHost.FirstState.AfterCommit), s.Reservation.IsSome)
+        Assert.True(s.RestoreRequired)
         for _ in 1..2 do
             let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
             Assert.False(r.Reserve "other")
@@ -509,4 +510,28 @@ let ``malformed request does not poison inspection`` () =
     Assert.False(f.Consume({ goodProof () with Signature = "forged" }, { goodInspection with AccessHeld = false }, now, "token"))
     Assert.False(f.Snapshot().RestoreRequired)
     Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+
+
+
+// GH-164 AC-9: a confirmed rejection is distinct from a lost response.
+[<Fact>]
+let ``confirmed unapplied reservation can be attempted again`` () =
+    let f = firstFixture ()
+    Assert.False(f.ReserveWithFault("token", MeasurementHost.FirstState.ConfirmedNotApplied))
+    let s = f.Snapshot()
+    Assert.False(s.RestoreRequired)
+    Assert.True(s.Reservation.IsNone)
+    let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
+    Assert.True(r.Reserve "other")
+
+// GH-164 AC-9: each persisted reservation guard blocks independently.
+[<Fact>]
+let ``reservation and uncertainty independently block new reservations`` () =
+    let seed = firstFixture ()
+    let baseline = seed.Snapshot()
+    let reservation: MeasurementHost.FirstState.Reservation = { Token = "token"; Host = "host"; Install = "install" }
+    for snapshot in [ { baseline with RestoreRequired = true }; { baseline with Reservation = Some reservation } ] do
+        let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+        Assert.False(r.Reserve "other")
+        Assert.Equal(snapshot, r.Snapshot())
 
