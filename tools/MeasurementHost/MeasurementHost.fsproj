@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
-  <ItemGroup><Compile Include="CleanupBarrier.fs" /><Compile Include="FormalRunner.fs" /><Compile Include="FormalEvidence.fs" /><Compile Include="Program.fs" /></ItemGroup>
+  <ItemGroup><Compile Include="AssemblyInfo.fs" /><Compile Include="FormalLock.fs" /><Compile Include="CleanupBarrier.fs" /><Compile Include="FormalRunner.fs" /><Compile Include="FormalEvidence.fs" /><Compile Include="Program.fs" /></ItemGroup>
 </Project>
