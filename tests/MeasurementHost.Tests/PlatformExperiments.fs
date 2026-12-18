@@ -122,3 +122,19 @@ let ``missing file failure hides its temporary path`` () =
         withDirectory (fun root -> File.ReadAllText(Path.Combine(root, "missing")) |> ignore)))
     Assert.Equal("platform experiment file operation failed", error.Message)
     Assert.Null(error.InnerException)
+// GH-164 AC-9: an unverified filesystem must be refused before creating any artifact.
+[<Fact>]
+let ``unverified filesystem refuses publication without side effects`` () =
+    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        let host = System.Reflection.Assembly.Load("MeasurementHost")
+        let publisher = host.GetType("MeasurementHost.AtomicPublish")
+        Assert.NotNull(publisher)
+        let methodInfo = publisher.GetMethod("Publish")
+        Assert.NotNull(methodInfo)
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> methodInfo.Invoke(null, [| box root; box "result.json"; box [| 1uy |] |]) |> ignore))
+        Assert.IsType<NotSupportedException>(error.InnerException) |> ignore
+        Assert.Empty(Directory.GetFileSystemEntries(root))
+    finally Directory.Delete(root, true)
+
