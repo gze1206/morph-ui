@@ -390,7 +390,7 @@ let ``reservation and uncertain CAS survive restarts`` () =
             let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
             Assert.False(restored.Reserve "other")
             Assert.False(restored.Consume(goodProof (), goodInspection, now, "token"))
-            Assert.Equal(snapshot, restored.Snapshot())
+            Assert.Equal({ snapshot with RestoreRequired = consume || snapshot.RestoreRequired }, restored.Snapshot())
             snapshot <- restored.Snapshot()
 
 
@@ -464,7 +464,7 @@ let ``crash boundaries preserve atomic transaction across two restarts`` () =
             let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
             Assert.False(r.Reserve "other")
             Assert.False(r.Consume(goodProof (), goodInspection, now, "token"))
-            Assert.Equal(s, r.Snapshot())
+            Assert.Equal({ s with RestoreRequired = (not s.Anchor.Operations.IsEmpty) || s.RestoreRequired }, r.Snapshot())
             s <- r.Snapshot()
 
 // GH-164 AC-9: reservation write and lost response are distinguishable only by retained state.

@@ -40,6 +40,9 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
+    let mutable confirmationCount = 0
+    let mutable storageSink: (Snapshot -> unit) = ignore
+    let publishStorage () = storageSink { Current = current; Operations = operations; RecoveryFence = recoveryFence }
     let mutable runnerUncertain: Set<string> = Set.empty
     let mutable decisionDelivered: Set<string> = Set.empty
     let mutable receiptSent: Set<string> = Set.empty
@@ -47,6 +50,8 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     let unresolved () = operations |> Map.exists (fun id _ -> not (confirmed.Contains id))
     static member Restore(snapshot: Snapshot) = TestDouble(snapshot.Current, snapshot)
     member _.Current = lock gate (fun () -> current)
+    member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
+    member _.ConfirmationCount = lock gate (fun () -> confirmationCount)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
     member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence })
     member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty)
@@ -104,6 +109,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
                 runnerUncertain <- runnerUncertain.Add r.Id; false
             else
                 operations <- operations.Add(r.Id, { op with Stage = Receipt Applied; Receipt = Some receipt })
+                publishStorage ()
                 if responseLost then runnerUncertain <- runnerUncertain.Add r.Id
                 not responseLost
         | _ -> false)
@@ -119,6 +125,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
                     runnerUncertain <- runnerUncertain.Add r.Id; false
                 else
                     operations <- operations.Add(r.Id, { op with Stage = Completed Applied; Evidence = Some evidence })
+                    publishStorage ()
                     if responseLost then runnerUncertain <- runnerUncertain.Add r.Id
                     not responseLost
             else false
@@ -126,9 +133,11 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member this.Complete(r: Request, evidence: Evidence, stored: bool) = this.CompleteCore(r, evidence, stored, false)
     member this.CompleteLostResponse(r: Request, evidence: Evidence) = this.CompleteCore(r, evidence, true, true)
     member _.ConfirmFinalResponse(r: Request) = lock gate (fun () ->
+        confirmationCount <- confirmationCount + 1
         match operations.TryFind r.Id with
         | Some op when op.Request = r && op.Stage = Completed Applied && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && not (confirmed.Contains r.Id) ->
-            confirmed <- confirmed.Add r.Id; true
+            confirmed <- confirmed.Add r.Id
+            true
         | _ -> false)
     interface MeasurementHost.FormalLock.IAnchorStore with
         member _.Read() = raise (NotSupportedException("fixture cannot provide a trusted anchor"))

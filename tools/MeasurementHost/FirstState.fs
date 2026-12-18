@@ -38,11 +38,17 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
     let mutable persisted = saved |> Option.defaultWith (fun () ->
         { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
           UsedNonces = Set.empty; History = history; RestoreRequired = false })
+    do
+        // A snapshot cannot prove that the runner received the final response.
+        if saved.IsSome && not persisted.Anchor.Operations.IsEmpty then
+            persisted <- { persisted with RestoreRequired = true }
     // A reservation cannot be adopted after a process restart or lost response.
     let mutable liveReservation = false
     // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
     let mutable inFlight: (TestDouble * Request) option = None
+    let mutable confirmationService: TestDouble option = None
     member _.Snapshot() = lock gate (fun () -> persisted)
+    member _.FinalConfirmationCount = lock gate (fun () -> confirmationService |> Option.map _.ConfirmationCount |> Option.defaultValue 0)
     member _.ReserveWithFault(token: string, fault: Fault) = lock gate (fun () ->
         if String.IsNullOrWhiteSpace token || persisted.Reservation.IsSome || persisted.Anchor.Operations.Count <> 0 || persisted.State <> Virgin || persisted.RestoreRequired then false
         elif fault = ConfirmedNotApplied then false
@@ -88,7 +94,10 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
             else
                 persisted <- { persisted with Anchor = candidate.Snapshot(); UsedNonces = persisted.UsedNonces.Add proof.Nonce; State = Initializing token }
                 if fault = AfterCommit then liveReservation <- false
-                else inFlight <- Some (candidate, request)
+                else
+                    candidate.SetStorageSink(fun anchor -> persisted <- { persisted with Anchor = anchor })
+                    inFlight <- Some (candidate, request)
+                    confirmationService <- Some candidate
                 fault = NoFault)
     member this.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) =
         this.ConsumeWithFault(proof, inspection, now, token, NoFault)
@@ -100,7 +109,7 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
 
     // Fault names represent observed fixture boundaries, not actual durable storage.
     member _.CompleteConsumption(token: string, fault: string) = lock gate (fun () ->
-        let allowed = Set.ofList [ "none"; "before-decision-delivery"; "before-receipt"; "receipt-lost"; "before-completion"; "completion-lost"; "before-final-confirmation" ]
+        let allowed = Set.ofList [ "none"; "before-decision-delivery"; "before-receipt"; "receipt-lost"; "before-completion"; "completion-lost"; "before-final-confirmation"; "crash-after-receipt-store"; "crash-after-completion-store" ]
         match inFlight with
         | Some (service, request) when allowed.Contains fault && liveReservation && not persisted.RestoreRequired && persisted.State = Initializing token && persisted.Reservation |> Option.exists (fun r -> r.Token = token) ->
             let persist () = persisted <- { persisted with Anchor = service.Snapshot() }
@@ -110,15 +119,21 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
                 liveReservation <- false
                 inFlight <- None
                 false
+            let crash () =
+                liveReservation <- false
+                inFlight <- None
+                false
             let issuer = FixtureIssuer()
             let receipt = issuer.IssueReceipt request
             if fault = "before-decision-delivery" || not (service.DeliverDecision request) then fail ()
             elif fault = "before-receipt" || not (service.SendReceipt request) then fail ()
             elif fault = "receipt-lost" then service.AcknowledgeLostResponse(request, receipt) |> ignore; fail ()
             elif not (service.Acknowledge(request, receipt, true)) then fail ()
+            elif fault = "crash-after-receipt-store" then crash ()
             elif fault = "before-completion" then fail ()
             elif fault = "completion-lost" then service.CompleteLostResponse(request, issuer.IssueEvidence receipt) |> ignore; fail ()
             elif not (service.Complete(request, issuer.IssueEvidence receipt, true)) then fail ()
+            elif fault = "crash-after-completion-store" then crash ()
             elif fault = "before-final-confirmation" || not (service.ConfirmFinalResponse request) then fail ()
             else
                 persist ()
