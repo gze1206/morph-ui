@@ -410,3 +410,101 @@ let ``first state transaction exposes each interruption boundary`` () =
     let cases = Microsoft.FSharp.Reflection.FSharpType.GetUnionCases(typeof<MeasurementHost.FirstState.Fault>) |> Array.map _.Name
     Assert.Contains("AfterPrepare", cases)
     Assert.Contains("AfterDecision", cases)
+
+// GH-164 AC-9: the same nonce must be rejected even without other blocking guards.
+[<Fact>]
+let ``consumed nonce independently rejects replay`` () =
+    let seed = firstFixture ()
+    let snapshot = { seed.Snapshot() with UsedNonces = Set.singleton "nonce" }
+    let f = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+    Assert.True(f.Reserve "token")
+    Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
+    let fresh = MeasurementHost.FirstState.sign { goodProof () with Id = "fresh"; Nonce = "new-nonce" }
+    Assert.True(f.Consume(fresh, goodInspection, now, "token"))
+
+// GH-164 AC-9: all contenders start together with distinct tokens and proofs.
+[<Fact>]
+let ``reservation and claims have one winner under synchronized races`` () =
+    let f = firstFixture ()
+    let count = 8
+    use start = new System.Threading.Barrier(count)
+    let tasks = [| for i in 1..count -> System.Threading.Tasks.Task.Factory.StartNew((fun () -> start.SignalAndWait() |> ignore; i, f.Reserve(string i)), System.Threading.Tasks.TaskCreationOptions.LongRunning) |]
+    System.Threading.Tasks.Task.WaitAll(tasks |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
+    let winners = tasks |> Array.map _.Result |> Array.filter snd
+    Assert.Single(winners) |> ignore
+    let token = string (fst winners[0])
+    use claimStart = new System.Threading.Barrier(count)
+    let claim i () =
+        let proof = MeasurementHost.FirstState.sign { goodProof () with Id = string i; Nonce = "nonce-" + string i }
+        claimStart.SignalAndWait() |> ignore
+        f.Consume(proof, goodInspection, now, token)
+    let claims = [| for i in 1..count -> System.Threading.Tasks.Task.Factory.StartNew(claim i, System.Threading.Tasks.TaskCreationOptions.LongRunning) |]
+    System.Threading.Tasks.Task.WaitAll(claims |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
+    Assert.Equal(1, claims |> Array.filter _.Result |> Array.length)
+    Assert.Single(f.Snapshot().UsedNonces) |> ignore
+
+// GH-164 AC-9: no observable snapshot may split a CAS decision from its consumed nonce.
+[<Fact>]
+let ``crash boundaries preserve atomic transaction across two restarts`` () =
+    for fault in [MeasurementHost.FirstState.BeforeCommit; MeasurementHost.FirstState.AfterPrepare; MeasurementHost.FirstState.AfterDecision; MeasurementHost.FirstState.AfterCommit] do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        Assert.False(f.ConsumeWithFault(goodProof (), goodInspection, now, "token", fault))
+        let mutable s = f.Snapshot()
+        if fault = MeasurementHost.FirstState.AfterCommit then
+            Assert.Equal(1, s.Anchor.Current)
+            Assert.Equal(MeasurementHost.FirstState.Initializing "token", s.State)
+            Assert.Contains("nonce", s.UsedNonces)
+        else
+            Assert.Equal(0, s.Anchor.Current)
+            Assert.Equal(MeasurementHost.FirstState.Virgin, s.State)
+            Assert.Empty(s.UsedNonces)
+            Assert.Empty(s.Anchor.Operations)
+        for _ in 1..2 do
+            let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
+            Assert.False(r.Reserve "other")
+            Assert.False(r.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.Equal(s, r.Snapshot())
+            s <- r.Snapshot()
+
+// GH-164 AC-9: reservation write and lost response are distinguishable only by retained state.
+[<Fact>]
+let ``reservation faults preserve absence or an unadoptable reservation`` () =
+    for fault in [MeasurementHost.FirstState.BeforeCommit; MeasurementHost.FirstState.AfterCommit] do
+        let f = firstFixture ()
+        Assert.False(f.ReserveWithFault("token", fault))
+        let mutable s = f.Snapshot()
+        Assert.Equal((fault = MeasurementHost.FirstState.AfterCommit), s.Reservation.IsSome)
+        for _ in 1..2 do
+            let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
+            Assert.False(r.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.Equal(s, r.Snapshot())
+            s <- r.Snapshot()
+
+// GH-164 AC-9: compromised evidence stays fenced after retries and restarts.
+[<Fact>]
+let ``inspection fence survives two restarts`` () =
+    for bad in [ { goodInspection with AccessHeld = false }; { goodInspection with CurrentHash = "changed" }; { goodInspection with CompleteHistory = false }; { goodInspection with ClockTrusted = false } ] do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        Assert.False(f.Consume(goodProof (), bad, now, "token"))
+        Assert.True(f.Snapshot().RestoreRequired)
+        Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
+        let mutable s = f.Snapshot()
+        for _ in 1..2 do
+            let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
+            Assert.False(r.Reserve "new")
+            Assert.False(r.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.Equal(s, r.Snapshot())
+            s <- r.Snapshot()
+
+
+
+// GH-164 AC-9: an unauthenticated malformed request cannot poison a valid reservation.
+[<Fact>]
+let ``malformed request does not poison inspection`` () =
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    Assert.False(f.Consume({ goodProof () with Signature = "forged" }, { goodInspection with AccessHeld = false }, now, "token"))
+    Assert.False(f.Snapshot().RestoreRequired)
+    Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))

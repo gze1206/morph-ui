@@ -23,7 +23,7 @@ type Snapshot = {
     Anchor: MeasurementHost.AnchorContract.Snapshot; State: State; Reservation: Reservation option
     UsedNonces: Set<string>; History: int; RestoreRequired: bool
 }
-type Fault = NoFault | BeforeCommit | AfterCommit
+type Fault = NoFault | BeforeCommit | AfterPrepare | AfterDecision | AfterCommit
 
 let private signature (p: Proof) =
     let fields = [ p.Id; p.Host; p.Install; string p.Scopes.Count ] @ Set.toList p.Scopes @ [ string p.History; p.Issued.ToString("O"); p.Expires.ToString("O"); p.Nonce; p.InspectionHash; p.Issuer ]
@@ -76,7 +76,10 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
             // Prepare and decide on a detached snapshot; publish all fields as one fixture transaction.
             let candidate = TestDouble.Restore(persisted.Anchor)
             let request = { Id = proof.Id; Hash = signature proof; Expected = 0; Next = 1 }
-            if not (candidate.Prepare request) || candidate.Decide request <> Some Applied then false
+            if not (candidate.Prepare request) then false
+            elif fault = AfterPrepare then liveReservation <- false; false
+            elif candidate.Decide request <> Some Applied then false
+            elif fault = AfterDecision then liveReservation <- false; false
             else
                 persisted <- { persisted with Anchor = candidate.Snapshot(); UsedNonces = persisted.UsedNonces.Add proof.Nonce; State = Initializing token }
                 if fault = AfterCommit then liveReservation <- false
@@ -84,3 +87,6 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
                 fault = NoFault)
     member this.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) =
         this.ConsumeWithFault(proof, inspection, now, token, NoFault)
+
+
+
