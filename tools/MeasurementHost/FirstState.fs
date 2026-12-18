@@ -714,7 +714,7 @@ module Recovery =
                     validAttestation "fixture-observer" record record.ApprovalTime observed.ObserverSnapshot
                 | _ -> false
             let valid = not shared.RestoreRequired && not state.RestoreRequired && not shared.Stopped && state.RecoveryFence.IsNone && not shared.Anchor.Unresolved && chainValid && validHistory state shared.Records && releaseValid && observerValid
-            valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead))
+            valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead) && shared.Anchor.EnableVerifiedRecoveryIfStandalone())
         member _.Snapshot() = lock shared.Gate (fun () ->
             { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
         member _.ChangeObservation(value) = lock shared.Gate (fun () ->

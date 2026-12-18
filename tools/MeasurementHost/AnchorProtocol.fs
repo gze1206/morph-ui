@@ -62,7 +62,8 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     let mutable recoveryReleaseHash = saved |> Option.map _.RecoveryReleaseHash |> Option.defaultValue ""
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
-    let mutable localBlocked = defaultArg startBlocked false
+    let requiresHandoff = defaultArg startBlocked false
+    let mutable localBlocked = requiresHandoff || (saved.IsSome && recoveryHead <> "")
     let mutable verifiedRecovery = false
     let mutable confirmationCount = 0
     let mutable storageSink: (Snapshot -> unit) = ignore
@@ -89,6 +90,11 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     member _.EnableVerifiedRecovery() = lock gate (fun () ->
         if not verifiedRecovery || restoreRequired || recoveryFence.IsSome || unresolved () then false
         else localBlocked <- false; true)
+    member _.EnableVerifiedRecoveryIfStandalone() = lock gate (fun () ->
+        if not verifiedRecovery || restoreRequired || recoveryFence.IsSome || unresolved () then false
+        else
+            if not requiresHandoff then localBlocked <- false
+            true)
     member _.RequireOfflineRecovery() = lock gate (fun () -> restoreRequired <- true; publishStorage ())
     // Recovery-only fixture operations share the CAS serialization lock.
     member _.BeginOfflineRecovery(id: string) = lock gate (fun () ->
