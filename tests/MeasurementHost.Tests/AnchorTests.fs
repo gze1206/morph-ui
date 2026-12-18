@@ -1223,3 +1223,14 @@ let ``initial publisher cannot replay another publisher's completed records`` ()
         Assert.Equal(originals.Barrier, rival.Snapshot().Barrier)
         Assert.True(service.Snapshot().RestoreRequired)
         Assert.True(service.Snapshot().Anchor.Baselines.IsNone))
+
+// GH-164 AC-9: the restore fence is visible before a rejected contender releases the handoff locks.
+[<Fact>]
+let ``initial contender fences before releasing handoff`` () =
+    withInitial (fun service handoff first ->
+        Assert.True(first.PublishRegistry false)
+        let rival = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+        let mutable observed = false
+        handoff.BeforeHandoffReturn <- fun () -> observed <- service.Snapshot().RestoreRequired
+        Assert.False(rival.PublishRegistry false)
+        Assert.True(observed))

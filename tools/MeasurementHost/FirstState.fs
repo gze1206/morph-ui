@@ -292,10 +292,14 @@ module Bootstrap =
             (guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)) &&
             (normal |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)))
         member _.Owns(value: FirstState.Fixture) = obj.ReferenceEquals(service, value)
-        member _.WhileBothHeld(value: string, action: unit -> bool) = lock gate (fun () ->
+        member val BeforeHandoffReturn: unit -> unit = ignore with get, set
+        member this.WhileBothHeld(value: string, action: unit -> bool) = lock gate (fun () ->
             if failed || token <> Some value || not (guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed))
                || not (normal |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)) then false
-            else action ())
+            else
+                let result = action ()
+                this.BeforeHandoffReturn()
+                result)
         member _.Crash() = lock gate (fun () ->
             failed <- true
             normal |> Option.iter (fun x -> x.Dispose())
