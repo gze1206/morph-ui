@@ -1767,6 +1767,15 @@ let ``recovery rejects missing evidence and record fields`` () =
     Assert.Equal(2, service.Snapshot().Barrier.Length)
     Assert.Equal(Some "recovery", service.Snapshot().Fence)
 
+// GH-164 AC-9: malformed persisted release records are rejected rather than escaping the fixture.
+[<Fact>]
+let ``recovery rejects a malformed persisted release record`` () =
+    let bytes = System.Text.Encoding.UTF8.GetBytes("{}")
+    let saved = { TestDouble(0).Snapshot() with RecoveryFence = Some "recovery"; RecoveryApplied = true; RecoveryCompleted = true; RecoveryHead = recoveryDigest bytes }
+    let anchor = TestDouble.Restore(saved)
+    Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", bytes, releaseEvidence, recoveryNow, "invalid"))
+    Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
+
 // GH-164 AC-9: a lost control invalidates the approval even if the observed value returns.
 [<Fact>]
 let ``recovery cannot release after a lost lock is reacquired`` () =
