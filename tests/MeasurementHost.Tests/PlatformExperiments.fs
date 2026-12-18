@@ -1,0 +1,124 @@
+module MeasurementHost.PlatformExperiments
+
+open System
+open System.IO
+open System.Runtime.InteropServices
+open System.Threading.Tasks
+open Microsoft.Win32.SafeHandles
+open Xunit
+open Xunit.Abstractions
+
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern bool MoveFileExW(string existing, string destination, uint32 flags)
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle CreateFileW(string name, uint32 access, uint32 share, nativeint security, uint32 disposition, uint32 flags, nativeint templateHandle)
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool FlushFileBuffers(SafeFileHandle handle)
+[<DllImport("libc", SetLastError = true, EntryPoint = "renameat2")>]
+extern int renameat2(int olddir, string oldpath, int newdir, string newpath, uint32 flags)
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type WindowsFactAttribute() as this =
+    inherit FactAttribute()
+    do if not (OperatingSystem.IsWindows()) then this.Skip <- "Windows API experiment requires Windows"
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type LinuxFactAttribute() as this =
+    inherit FactAttribute()
+    do if not (OperatingSystem.IsLinux()) then this.Skip <- "renameat2 experiment requires Linux"
+
+let withDirectory f =
+    try
+        let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root) |> ignore
+        try f root finally Directory.Delete(root, true)
+    with
+    | :? IOException
+    | :? UnauthorizedAccessException
+    | :? System.Security.SecurityException ->
+        raise (IOException("platform experiment file operation failed"))
+
+// GH-164 AC-9: no-replace publication preserves an existing destination.
+[<WindowsFact>]
+let ``no replace preserves both files on conflict`` () =
+    withDirectory (fun root ->
+        let source = Path.Combine(root, "source")
+        let destination = Path.Combine(root, "destination")
+        File.WriteAllText(source, "source")
+        File.WriteAllText(destination, "destination")
+        let moved = MoveFileExW(source, destination, 0u)
+        let error = Marshal.GetLastPInvokeError()
+        Assert.False(moved)
+        Assert.Equal(183, error)
+        Assert.Equal("source", File.ReadAllText(source))
+        Assert.Equal("destination", File.ReadAllText(destination)))
+
+// GH-164 AC-9: two scheduled calls have one winner; overlapping execution is not guaranteed.
+[<WindowsFact>]
+let ``windows two moves preserve one winner`` () =
+    withDirectory (fun root ->
+        let destination = Path.Combine(root, "destination")
+        let sources = [| for i in 1..2 -> Path.Combine(root, string i) |]
+        for source in sources do File.WriteAllText(source, Path.GetFileName(source))
+        let tasks = sources |> Array.map (fun source -> Task.Run(fun () -> MoveFileExW(source, destination, 0u)))
+        Task.WaitAll(tasks |> Array.map (fun t -> t :> Task))
+        Assert.Equal(1, tasks |> Array.filter (fun t -> t.Result) |> Array.length)
+        Assert.Contains(File.ReadAllText(destination), [| "1"; "2" |])
+        Assert.Equal(1, sources |> Array.filter File.Exists |> Array.length))
+
+// GH-164 AC-9: record the native directory-flush outcome rather than assume support.
+type DirectoryFlushExperiment(output: ITestOutputHelper) =
+    [<WindowsFact>]
+    member _.``windows directory flush observation`` () =
+        withDirectory (fun root ->
+            use handle = CreateFileW(root, 0x40000000u, 7u, 0n, 3u, 0x02000000u, 0n)
+            if handle.IsInvalid then
+                let error = Marshal.GetLastPInvokeError()
+                output.WriteLine("CreateFileW directory failed: {0}", error)
+            else
+                let result = FlushFileBuffers(handle)
+                let error = if result then 0 else Marshal.GetLastPInvokeError()
+                output.WriteLine("FlushFileBuffers directory: success={0}, error={1}", result, error))
+
+// GH-164 AC-9: Linux must exercise the kernel API, never a replace-capable fallback.
+[<LinuxFact>]
+let ``linux renameat2 no replace conflict`` () =
+    withDirectory (fun root ->
+        let source = Path.Combine(root, "source")
+        let destination = Path.Combine(root, "destination")
+        File.WriteAllText(source, "source")
+        File.WriteAllText(destination, "destination")
+        let result = renameat2(-100, source, -100, destination, 1u)
+        let error = Marshal.GetLastPInvokeError()
+        Assert.Equal(-1, result)
+        Assert.Equal(17, error)
+        Assert.Equal("source", File.ReadAllText(source))
+        Assert.Equal("destination", File.ReadAllText(destination)))
+
+// GH-164 AC-9: the same Linux primitive also publishes when the destination is absent.
+[<LinuxFact>]
+let ``linux renameat2 no replace publishes absent destination`` () =
+    withDirectory (fun root ->
+        let source = Path.Combine(root, "source")
+        let destination = Path.Combine(root, "destination")
+        File.WriteAllText(source, "source")
+        let result = renameat2(-100, source, -100, destination, 1u)
+        Assert.Equal(0, result)
+        Assert.False(File.Exists(source))
+        Assert.Equal("source", File.ReadAllText(destination)))
+
+// GH-164 AC-9: file-operation failures do not publish private temporary paths.
+[<Fact>]
+let ``file operation failures hide the temporary path`` () =
+    let error = Assert.Throws<IOException>(Action(fun () ->
+        withDirectory (fun _ -> raise (IOException("C:\\Users\\example\\private\\fixture")))))
+    Assert.Equal("platform experiment file operation failed", error.Message)
+    Assert.Null(error.InnerException)
+
+// GH-164 AC-9: a real missing-file failure is sanitized before reaching the test runner.
+[<Fact>]
+let ``missing file failure hides its temporary path`` () =
+    let error = Assert.Throws<IOException>(Action(fun () ->
+        withDirectory (fun root -> File.ReadAllText(Path.Combine(root, "missing")) |> ignore)))
+    Assert.Equal("platform experiment file operation failed", error.Message)
+    Assert.Null(error.InnerException)
