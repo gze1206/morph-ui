@@ -46,14 +46,18 @@ let ``observed lock is released when holder is killed`` () =
     File.WriteAllText(path, "existing")
     let assembly = typeof<MeasurementHost.FormalLock.ILockProvider>.Assembly.Location.Replace("\\", "/")
     File.WriteAllText(script, sprintf "#r @\"%s\"\nopen System\nlet methodInfo = Reflection.Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.FormalLock\").GetMethod(\"observedAcquire\", Reflection.BindingFlags.Static ||| Reflection.BindingFlags.NonPublic)\nuse held = methodInfo.Invoke(null, [| box (Environment.GetEnvironmentVariable(\"MORPH_LOCK_TEST_PATH\")) |]) :?> IDisposable\nprintfn \"locked\"\nSystem.Threading.Thread.Sleep(-1)\n" assembly)
-    let start = System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT"), if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet"))
+    let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+    let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+    let start = System.Diagnostics.ProcessStartInfo(executable)
     start.ArgumentList.Add("fsi")
     start.ArgumentList.Add(script)
     start.UseShellExecute <- false
     start.RedirectStandardOutput <- true
     start.RedirectStandardError <- true
     start.Environment.["MORPH_LOCK_TEST_PATH"] <- path
-    use child = System.Diagnostics.Process.Start(start)
+    use child =
+        try System.Diagnostics.Process.Start(start)
+        with :? System.ComponentModel.Win32Exception as error -> failwithf "failed to start dotnet holder: %s" error.Message
     try
         let line = child.StandardOutput.ReadLineAsync()
         Assert.True(line.Wait(TimeSpan.FromSeconds(30.0)), "holder did not start")
@@ -103,3 +107,53 @@ let ``holder test works without dotnet root`` () =
     let stderr = child.StandardError.ReadToEndAsync()
     if not (child.WaitForExit(60000)) then child.Kill(true); failwith "nested holder test timed out"
     Assert.True(child.ExitCode = 0, stdout.Result + stderr.Result)
+
+// GH-164 AC-9: two independently started processes contend while the winner holds the lock.
+[<Fact>]
+let ``concurrent processes have exactly one lock winner`` () =
+    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    let path = Path.Combine(root, "lock")
+    let script = Path.Combine(root, "race.fsx")
+    let startGate = path + ".start"
+    let releaseGate = path + ".release"
+    File.WriteAllText(path, "existing")
+    let assembly = typeof<MeasurementHost.FormalLock.ILockProvider>.Assembly.Location.Replace("\\", "/")
+    File.WriteAllText(script, sprintf "#r @\"%s\"\nopen System\nopen System.IO\nopen System.Threading\nlet m = Reflection.Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.FormalLock\").GetMethod(\"observedAcquire\", Reflection.BindingFlags.Static ||| Reflection.BindingFlags.NonPublic)\nlet p = Environment.GetEnvironmentVariable(\"MORPH_RACE_PATH\")\nprintfn \"ready\"\nConsole.Out.Flush()\nwhile not (File.Exists(p + \".start\")) do Thread.Sleep(5)\ntry\n    use held = m.Invoke(null, [| box p |]) :?> IDisposable\n    printfn \"won\"\n    Console.Out.Flush()\n    while not (File.Exists(p + \".release\")) do Thread.Sleep(5)\nwith :? Reflection.TargetInvocationException as e when (e.InnerException :? IOException) -> printfn \"lost\"; Console.Out.Flush()\n" assembly)
+    let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+    let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+    let makeChild () =
+        let info = System.Diagnostics.ProcessStartInfo(executable)
+        info.ArgumentList.Add("fsi")
+        info.ArgumentList.Add("--exec")
+        info.ArgumentList.Add(script)
+        info.UseShellExecute <- false
+        info.RedirectStandardOutput <- true
+        info.RedirectStandardError <- true
+        info.Environment.["MORPH_RACE_PATH"] <- path
+        try System.Diagnostics.Process.Start(info)
+        with :? System.ComponentModel.Win32Exception as error -> failwithf "failed to start dotnet contender: %s" error.Message
+    let children = ResizeArray<System.Diagnostics.Process>()
+    let readLine (child: System.Diagnostics.Process) =
+        let line = child.StandardOutput.ReadLineAsync()
+        Assert.True(line.Wait(TimeSpan.FromSeconds(30.0)), "contender timed out")
+        if isNull line.Result then failwithf "contender exited: %s" (child.StandardError.ReadToEnd())
+        line.Result
+    try
+        children.Add(makeChild())
+        children.Add(makeChild())
+        for child in children do Assert.Equal("ready", readLine child)
+        File.WriteAllText(startGate, "start")
+        let results = children |> Seq.map readLine |> Seq.toArray
+        Assert.Equal(1, results |> Array.filter ((=) "won") |> Array.length)
+        Assert.Equal(1, results |> Array.filter ((=) "lost") |> Array.length)
+        File.WriteAllText(releaseGate, "release")
+        for child in children do
+            Assert.True(child.WaitForExit(30000), "contender did not exit")
+            Assert.Equal(0, child.ExitCode)
+        Assert.Equal("existing", File.ReadAllText(path))
+    finally
+        for child in children do
+            if not child.HasExited then child.Kill(true); child.WaitForExit()
+            child.Dispose()
+        Directory.Delete(root, true)
