@@ -565,3 +565,58 @@ let ``first state completion retains live transaction and fences every interrupt
             Assert.False(restored.Reserve "other")
             snapshot <- restored.Snapshot()
 
+
+// GH-164 AC-9: restart classifies each unproven transaction while retaining evidence.
+[<Fact>]
+let ``first state restart requires restore before and after final confirmation`` () =
+    for finish in [false; true] do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+        if finish then Assert.True(f.CompleteConsumption("token", "none"))
+        let original = f.Snapshot()
+        let mutable snapshot = original
+        for _ in 1..2 do
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+            let state = restored.Snapshot()
+            Assert.True(state.RestoreRequired)
+            Assert.Equal(original.Anchor, state.Anchor)
+            Assert.Equal(original.Reservation, state.Reservation)
+            Assert.True(original.UsedNonces = state.UsedNonces)
+            Assert.False(restored.CompleteConsumption("token", "none"))
+            snapshot <- state
+
+// GH-164 AC-9: service storage survives a runner crash before its failure handler runs.
+[<Fact>]
+let ``first state crash preserves each service write`` () =
+    for fault, expected in [ "crash-after-receipt-store", Receipt Applied; "crash-after-completion-store", Completed Applied ] do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+        Assert.False(f.CompleteConsumption("token", fault))
+        let original = f.Snapshot()
+        Assert.Equal(expected, original.Anchor.Operations["proof"].Stage)
+        Assert.False(original.RestoreRequired)
+        let mutable state = original
+        for _ in 1..2 do
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, state)
+            state <- restored.Snapshot()
+            Assert.True(state.RestoreRequired)
+            Assert.Equal(original.Anchor, state.Anchor)
+            Assert.Equal(original.Reservation, state.Reservation)
+            Assert.True(original.UsedNonces = state.UsedNonces)
+            Assert.False(restored.CompleteConsumption("token", "none"))
+
+// GH-164 AC-9: the runner observes exactly one successful final response confirmation.
+[<Fact>]
+let ``first state success observes exactly one final confirmation`` () =
+    let property = typeof<MeasurementHost.FirstState.Fixture>.GetProperty("FinalConfirmationCount", System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(property)
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+    Assert.True(f.CompleteConsumption("token", "none"))
+    Assert.Equal(1, property.GetValue(f) :?> int)
+    Assert.False(f.CompleteConsumption("token", "none"))
+    Assert.Equal(1, property.GetValue(f) :?> int)
+
