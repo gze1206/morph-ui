@@ -1676,6 +1676,12 @@ let ``approved recovery appends a resolution without replacing the original`` ()
     Assert.False(withoutReleaseProof.CanRun())
     let withoutDurability = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), { saved with GuardDeletionDurable = false }, evidence)
     Assert.False(withoutDurability.CanRun())
+    let staleObserver = { evidence with ObserverHead = String.replicate 64 "e" }
+    let changedObserver = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), saved, staleObserver)
+    Assert.False(changedObserver.CanRun())
+    let staleGeneration = { evidence with ServiceGeneration = 2L }
+    let changedGeneration = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), saved, staleGeneration)
+    Assert.False(changedGeneration.CanRun())
     let oldBarrier = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot()), { saved with Barrier = [genesis; active] }, evidence)
     Assert.False(oldBarrier.CanRun())
     Assert.True(anchor.Prepare(request "after-recovery"))
