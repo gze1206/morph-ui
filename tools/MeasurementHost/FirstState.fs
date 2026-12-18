@@ -21,8 +21,9 @@ type State = Virgin | Initializing of string
 type Reservation = { Token: string; Host: string; Install: string }
 type Snapshot = {
     Anchor: MeasurementHost.AnchorContract.Snapshot; State: State; Reservation: Reservation option
-    UsedNonces: Set<string>; History: int
+    UsedNonces: Set<string>; History: int; RestoreRequired: bool
 }
+type Fault = NoFault | BeforeCommit | AfterCommit
 
 let private signature (p: Proof) =
     let fields = [ p.Id; p.Host; p.Install; string p.Scopes.Count ] @ Set.toList p.Scopes @ [ string p.History; p.Issued.ToString("O"); p.Expires.ToString("O"); p.Nonce; p.InspectionHash; p.Issuer ]
@@ -34,45 +35,52 @@ let internal sign (p: Proof) = { p with Signature = signature p }
 
 type internal Fixture(host: string, install: string, scopes: Set<string>, history: int, ?saved: Snapshot) =
     let gate = obj()
-    let anchor = saved |> Option.map (fun s -> TestDouble.Restore s.Anchor) |> Option.defaultWith (fun () -> TestDouble(0))
-    let mutable state = saved |> Option.map _.State |> Option.defaultValue Virgin
-    let mutable reservation = saved |> Option.bind _.Reservation
-    let mutable nonces = saved |> Option.map _.UsedNonces |> Option.defaultValue Set.empty
-    let mutable version = saved |> Option.map _.History |> Option.defaultValue history
+    let mutable persisted = saved |> Option.defaultWith (fun () ->
+        { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
+          UsedNonces = Set.empty; History = history; RestoreRequired = false })
+    // A reservation cannot be adopted after a process restart or lost response.
     let mutable liveReservation = false
-    member _.Snapshot() = lock gate (fun () -> { Anchor = anchor.Snapshot(); State = state; Reservation = reservation; UsedNonces = nonces; History = version })
-    member _.Reserve(token: string) = lock gate (fun () ->
-        if String.IsNullOrWhiteSpace token || reservation.IsSome || anchor.Unresolved || state <> Virgin then false
+    member _.Snapshot() = lock gate (fun () -> persisted)
+    member _.ReserveWithFault(token: string, fault: Fault) = lock gate (fun () ->
+        if String.IsNullOrWhiteSpace token || persisted.Reservation.IsSome || persisted.Anchor.Operations.Count <> 0 || persisted.State <> Virgin || persisted.RestoreRequired then false
+        elif fault = BeforeCommit then false
         else
-            reservation <- Some { Token = token; Host = host; Install = install }
-            liveReservation <- true
-            true)
-    member _.ChangeHistory(value: int) = lock gate (fun () -> version <- value)
-    member _.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) = lock gate (fun () ->
+            persisted <- { persisted with Reservation = Some { Token = token; Host = host; Install = install } }
+            liveReservation <- fault = NoFault
+            fault = NoFault)
+    member this.Reserve(token: string) = this.ReserveWithFault(token, NoFault)
+    member _.ChangeHistory(value: int) = lock gate (fun () -> persisted <- { persisted with History = value })
+    member _.ConsumeWithFault(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string, fault: Fault) = lock gate (fun () ->
         let nonempty x = not (String.IsNullOrWhiteSpace x)
-        let valid =
+        let validRequest =
             nonempty proof.Id && nonempty proof.Host && nonempty proof.Install && nonempty proof.Nonce && nonempty proof.InspectionHash &&
             proof.Host = host && proof.Install = install && proof.Scopes = scopes && not (Set.isEmpty scopes) && Set.forall nonempty scopes &&
-            proof.History = version && proof.Issuer = "fixture-installer" && proof.Signature = signature proof &&
+            proof.Issuer = "fixture-installer" && proof.Signature = signature proof &&
             proof.Issued <= now && now < proof.Expires && proof.Expires > proof.Issued &&
-            proof.Expires - proof.Issued <= TimeSpan.FromMinutes(15.0) && not (nonces.Contains proof.Nonce) &&
-            inspection.ClockTrusted && inspection.NotRevoked && inspection.CompleteHistory && inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss &&
-            inspection.AccessHeld && inspection.GuardHeld && inspection.NormalLockAbsent && inspection.RegistryAbsent &&
-            inspection.CurrentHash = proof.InspectionHash && state = Virgin && liveReservation &&
-            reservation = Some { Token = token; Host = host; Install = install } && not anchor.Unresolved
-        if not valid then false
+            proof.Expires - proof.Issued <= TimeSpan.FromMinutes(15.0) && not (persisted.UsedNonces.Contains proof.Nonce) &&
+            persisted.State = Virgin && liveReservation && not persisted.RestoreRequired &&
+            persisted.Reservation = Some { Token = token; Host = host; Install = install } && persisted.Anchor.Operations.IsEmpty
+        let validInspection =
+            proof.History = persisted.History && inspection.ClockTrusted && inspection.NotRevoked && inspection.CompleteHistory &&
+            inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld && inspection.GuardHeld &&
+            inspection.NormalLockAbsent && inspection.RegistryAbsent && inspection.CurrentHash = proof.InspectionHash
+        if not validRequest then false
+        elif not validInspection then
+            persisted <- { persisted with RestoreRequired = true }
+            liveReservation <- false
+            false
+        elif fault = BeforeCommit then
+            liveReservation <- false
+            false
         else
+            // Prepare and decide on a detached snapshot; publish all fields as one fixture transaction.
+            let candidate = TestDouble.Restore(persisted.Anchor)
             let request = { Id = proof.Id; Hash = signature proof; Expected = 0; Next = 1 }
-            if not (anchor.Prepare request) then false
+            if not (candidate.Prepare request) || candidate.Decide request <> Some Applied then false
             else
-                match anchor.Decide request with
-                | Some Applied ->
-                    nonces <- nonces.Add proof.Nonce
-                    state <- Initializing token
-                    // The real protocol requires additional receipt and observer evidence.
-                    // Until a later fixture unit models them, this is an unresolved transition.
-                    true
-                | _ -> false)
-
-
-
+                persisted <- { persisted with Anchor = candidate.Snapshot(); UsedNonces = persisted.UsedNonces.Add proof.Nonce; State = Initializing token }
+                if fault = AfterCommit then liveReservation <- false
+                // Receipt and observer completion remain unresolved in this unit.
+                fault = NoFault)
+    member this.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) =
+        this.ConsumeWithFault(proof, inspection, now, token, NoFault)
