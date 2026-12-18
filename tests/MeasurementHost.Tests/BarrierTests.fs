@@ -163,3 +163,11 @@ let ``parent death with a surviving child leaves the fake barrier unresolved`` (
         if not parent.HasExited then parent.Kill(true); parent.WaitForExit()
         survivor |> Option.iter (fun child -> if not child.HasExited then child.Kill(true); child.WaitForExit(); child.Dispose())
         Directory.Delete(root, true)
+
+// GH-164 AC-9: a forged genesis must not be accepted merely because the tail is re-anchored.
+[<Fact>]
+let ``rewritten initial record is rejected despite a matching tail`` () =
+    let forgedGenesis = { genesis with Event = Genesis("other-host", "install") }
+    let started = append forgedGenesis (active "token-a")
+    let resolved = append started (Resolved("token-a", IsolationEnded))
+    Assert.Equal(None, inspect (anchor resolved) [forgedGenesis; started; resolved])
