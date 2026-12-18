@@ -6,6 +6,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
+| `tests/MeasurementHost.Tests/LockTests.fs` | .NET 테스트 | 실험용 OS 잠금 경쟁과 보유자 종료 및 미검증 정책 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 잠금 신뢰 검증 전 실험 |
 | `tests/MeasurementHost.Tests/PlatformExperiments.fs` | .NET 테스트 | 플랫폼 API 관찰, 게시 실패 및 프로세스 종료 시험의 임시 파일 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 게시 전 플랫폼 실험 |
 | `runtimes/threejs/benchmark-browser.js` | 브라우저 페이지; 관련 Node 테스트 | UI 측정 객체 또는 비교 결과 | `runtimes/threejs/benchmark-browser.mjs` | 유지: 브라우저 계측 코드 |
 | `runtimes/threejs/benchmark-browser.mjs` | Node 호스트 | 래퍼 측정 JSON 파일 | `tools/run-phase2-benchmark.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
