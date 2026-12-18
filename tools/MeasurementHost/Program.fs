@@ -14,6 +14,62 @@ open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern bool private MoveFileExW(string source, string destination, uint32 flags)
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle private CreateFileW(string name, uint32 access, uint32 share, nativeint security, uint32 disposition, uint32 flags, nativeint templateHandle)
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private FlushFileBuffers(SafeFileHandle handle)
+[<DllImport("libc", EntryPoint = "renameat2", SetLastError = true)>]
+extern int private publishRenameAt2(int olddir, string source, int newdir, string destination, uint32 flags)
+[<DllImport("libc", EntryPoint = "open", SetLastError = true)>]
+extern int private publishOpen(string path, int flags)
+[<DllImport("libc", EntryPoint = "fsync", SetLastError = true)>]
+extern int private publishFsync(int fd)
+[<DllImport("libc", EntryPoint = "close", SetLastError = true)>]
+extern int private publishClose(int fd)
+
+// Test-only primitive: no policy is authorized to invoke it for formal runs.
+let internal publishObserved (root: string) (name: string) (bytes: byte array) (checkpoint: string -> unit) =
+    if String.IsNullOrEmpty(name) || name = "." || name = ".." || Path.GetFileName(name) <> name then invalidArg "name" "invalid name"
+    if not (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) then raise (NotSupportedException("platform unavailable"))
+    let tmp = Path.Combine(root, ".publish-" + Guid.NewGuid().ToString("N") + ".tmp")
+    let dest = Path.Combine(root, name)
+    checkpoint "before-create"
+    use stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+    checkpoint "after-create"
+    checkpoint "before-write"
+    stream.Write(bytes, 0, bytes.Length)
+    checkpoint "after-write"
+    checkpoint "before-file-flush"
+    stream.Flush(true)
+    checkpoint "after-file-flush"
+    stream.Dispose()
+    checkpoint "before-publish"
+    if OperatingSystem.IsWindows() then
+        if not (MoveFileExW(tmp, dest, 0u)) then raise (IOException("no-replace publish failed"))
+    else
+        if publishRenameAt2(-100, tmp, -100, dest, 1u) <> 0 then raise (IOException("no-replace publish failed"))
+    checkpoint "after-publish"
+    checkpoint "before-directory-flush"
+    if OperatingSystem.IsWindows() then
+        use h = CreateFileW(root, 0x40000000u, 7u, 0n, 3u, 0x02000000u, 0n)
+        if h.IsInvalid || not (FlushFileBuffers(h)) then raise (IOException("directory flush failed"))
+    else
+        let fd = publishOpen(root, 0x10000)
+        if fd < 0 then raise (IOException("directory open failed"))
+        try
+            if publishFsync(fd) <> 0 then raise (IOException("directory flush failed"))
+        finally publishClose(fd) |> ignore
+    checkpoint "after-directory-flush"
+
+
+type AtomicPublish private () =
+    // No host/filesystem/ACL policy has yet been verified for formal execution.
+    static member Publish(_root: string, _name: string, _bytes: byte array) : unit =
+        raise (NotSupportedException("verified publication policy unavailable"))
+
+
 let quote (s: string) =
     let b = StringBuilder("\"")
     let mutable i = 0

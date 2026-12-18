@@ -129,7 +129,7 @@ let ``unverified filesystem refuses publication without side effects`` () =
     Directory.CreateDirectory(root) |> ignore
     try
         let host = System.Reflection.Assembly.Load("MeasurementHost")
-        let publisher = host.GetType("MeasurementHost.AtomicPublish")
+        let publisher = host.GetType("MeasurementHost.Program+AtomicPublish")
         Assert.NotNull(publisher)
         let methodInfo = publisher.GetMethod("Publish")
         Assert.NotNull(methodInfo)
@@ -138,3 +138,110 @@ let ``unverified filesystem refuses publication without side effects`` () =
         Assert.Empty(Directory.GetFileSystemEntries(root))
     finally Directory.Delete(root, true)
 
+
+let invokeObserved (root: string) (name: string) (bytes: byte array) (checkpoint: string -> unit) =
+    let host = System.Reflection.Assembly.Load("MeasurementHost")
+    let publisher = host.GetType("MeasurementHost.Program")
+    let methodInfo = publisher.GetMethod("publishObserved", System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(methodInfo)
+    methodInfo.Invoke(null, [| box root; box name; box bytes; box checkpoint |]) |> ignore
+
+// GH-164 AC-9: no replacement and failed publication preserves the conflicting bytes and temporary file.
+[<Fact>]
+let ``publication preserves conflicting destination`` () =
+    withDirectory (fun root ->
+        let dest = Path.Combine(root, "result")
+        File.WriteAllText(dest, "old")
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> invokeObserved root "result" [| 1uy |] (fun _ -> ())))
+        Assert.IsType<IOException>(error.InnerException) |> ignore
+        Assert.Equal("old", File.ReadAllText(dest))
+        Assert.Single(Directory.GetFiles(root, ".publish-*.tmp")) |> ignore)
+
+// GH-164 AC-9: failures at each checkpoint preserve the observable artifacts for recovery.
+[<Theory>]
+[<InlineData("before-create", false, false)>]
+[<InlineData("after-create", true, false)>]
+[<InlineData("before-write", true, false)>]
+[<InlineData("after-write", true, false)>]
+[<InlineData("before-file-flush", true, false)>]
+[<InlineData("after-file-flush", true, false)>]
+[<InlineData("before-publish", true, false)>]
+[<InlineData("after-publish", false, true)>]
+[<InlineData("before-directory-flush", false, true)>]
+[<InlineData("after-directory-flush", false, true)>]
+let ``publication failure preserves artifacts`` phase expectTemp expectDest =
+    withDirectory (fun root ->
+        let stop point = if point = phase then failwith "injected"
+        Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> invokeObserved root "result" [| 1uy |] stop)) |> ignore
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
+
+// GH-164 AC-9: both platform primitives flush after publishing in the observed environment.
+[<Fact>]
+let ``publication completes after directory flush`` () =
+    withDirectory (fun root ->
+        let seen = ResizeArray<string>()
+        invokeObserved root "result" [| 1uy; 2uy |] seen.Add
+        Assert.Equal<byte>([| 1uy; 2uy |], File.ReadAllBytes(Path.Combine(root, "result")))
+        Assert.Equal("after-directory-flush", seen[seen.Count - 1]))
+
+// GH-164 AC-9: terminate the publisher process at each boundary and inspect its files.
+[<Theory>]
+[<InlineData("before-create", false, false)>]
+[<InlineData("after-create", true, false)>]
+[<InlineData("before-write", true, false)>]
+[<InlineData("after-write", true, false)>]
+[<InlineData("before-file-flush", true, false)>]
+[<InlineData("after-file-flush", true, false)>]
+[<InlineData("before-publish", true, false)>]
+[<InlineData("after-publish", false, true)>]
+[<InlineData("before-directory-flush", false, true)>]
+[<InlineData("after-directory-flush", false, true)>]
+let ``publisher process termination preserves artifacts`` phase expectTemp expectDest =
+    withDirectory (fun root ->
+        let assembly = typeof<DirectoryFlushExperiment>.Assembly.GetReferencedAssemblies() |> Array.find (fun a -> a.Name = "MeasurementHost") |> System.Reflection.Assembly.Load
+        let script = Path.Combine(root, "crash.fsx")
+        let source = String.concat "\n" [
+            sprintf "#r %A" (assembly.Location.Replace("\\", "/"))
+            "open System"
+            "open System.Reflection"
+            "let t = Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.Program\")"
+            "let m = t.GetMethod(\"publishObserved\", BindingFlags.Static ||| BindingFlags.NonPublic)"
+            sprintf "let checkpoint (point: string) = if point = %A then System.Diagnostics.Process.GetCurrentProcess().Kill()" phase
+            sprintf "m.Invoke(null, [| box %A; box \"result\"; box [| 1uy |]; box checkpoint |]) |> ignore" (root.Replace("\\", "/"))
+        ]
+        File.WriteAllText(script, source)
+        let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+        let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+        let info = System.Diagnostics.ProcessStartInfo(executable)
+        info.UseShellExecute <- false
+        info.RedirectStandardError <- true
+        info.RedirectStandardOutput <- true
+        info.ArgumentList.Add("fsi")
+        info.ArgumentList.Add("--exec")
+        info.ArgumentList.Add(script)
+        use child = System.Diagnostics.Process.Start(info)
+        if not (child.WaitForExit(30000)) then
+            child.Kill(true)
+            failwith "publisher process timed out"
+        let output = child.StandardError.ReadToEnd() + child.StandardOutput.ReadToEnd()
+        Assert.True(child.ExitCode <> 0 && String.IsNullOrEmpty(output), output)
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
+
+// GH-164 AC-9: concurrent callers cannot overwrite the winner.
+[<Fact>]
+let ``publication concurrent callers preserve one winner`` () =
+    withDirectory (fun root ->
+        use gate = new System.Threading.Barrier(2)
+        let publish byteValue = Task.Run(fun () ->
+            try
+                invokeObserved root "result" [| byteValue |] (fun phase -> if phase = "before-publish" then gate.SignalAndWait() |> ignore)
+                true
+            with :? System.Reflection.TargetInvocationException -> false)
+        let first = publish 1uy
+        let second = publish 2uy
+        Task.WaitAll([| first :> Task; second :> Task |])
+        Assert.NotEqual(first.Result, second.Result)
+        Assert.Contains(File.ReadAllBytes(Path.Combine(root, "result"))[0], [| 1uy; 2uy |])
+        Assert.Single(Directory.GetFiles(root, ".publish-*.tmp")) |> ignore)
