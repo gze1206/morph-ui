@@ -1686,6 +1686,28 @@ let ``approved recovery appends a resolution without replacing the original`` ()
     Assert.False(oldBarrier.CanRun())
     Assert.True(anchor.Prepare(request "after-recovery"))
 
+// GH-164 AC-9: a reconstructed anchor must not accept a CAS before its recovery proof is verified.
+[<Fact>]
+let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let savedAnchor = anchor.Snapshot()
+    let savedRecovery = service.Snapshot()
+    for corrupted in [ { savedRecovery with Records = [] }; { savedRecovery with ReleaseProofs = [] }; { savedRecovery with Barrier = [genesis; active] } ] do
+        let reconstructed = TestDouble.Restore(savedAnchor)
+        Assert.False(reconstructed.Prepare(request "before-validation"))
+        let verifier = MeasurementHost.Recovery.Fixture.Restore(reconstructed, corrupted, evidence)
+        Assert.False(verifier.CanRun())
+        Assert.False(reconstructed.Prepare(request "after-rejected-validation"))
+    let explicitFalse = TestDouble.Restore(savedAnchor, startBlocked = false)
+    Assert.False(explicitFalse.Prepare(request "explicit-false"))
+    let reconstructed = TestDouble.Restore(savedAnchor)
+    let verifier = MeasurementHost.Recovery.Fixture.Restore(reconstructed, savedRecovery, evidence)
+    Assert.True(verifier.CanRun())
+    Assert.True(reconstructed.Prepare(request "after-validation"))
+
 // GH-164 AC-9: missing release evidence cannot release the fence.
 [<Fact>]
 let ``recovery requires complete independent release evidence`` () =
