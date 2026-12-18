@@ -1388,3 +1388,37 @@ let ``registry runners on one active authority cannot overlook published evidenc
         Assert.False(second.Register(root "q" "s" "/b" "b" ["root"], "none"))
         Assert.Equal(first.Snapshot(), second.Snapshot())
         Assert.Single(second.Snapshot().Records) |> ignore)
+
+// GH-164 AC-9: successful registration must not invalidate initialization confirmation.
+[<Fact>]
+let ``active anchor can be reacquired after completed registry updates`` () =
+    withInitial (fun service _ chain ->
+        Assert.True(chain.PublishRegistry false)
+        Assert.True(chain.PublishBarrier false)
+        Assert.True(service.ActiveAnchor().IsNone)
+        Assert.True(chain.Activate "none")
+        let first = MeasurementHost.RootRegistry.Fixture(activeAnchor = service.ActiveAnchor().Value)
+        Assert.True(first.Register(rootA, "none"))
+        let again = service.ActiveAnchor()
+        Assert.True(again.IsSome)
+        let second = MeasurementHost.RootRegistry.Fixture(activeAnchor = again.Value)
+        Assert.True(second.Register(root "p2" "r2" "/b" "b" ["root"], "none"))
+        Assert.Equal(2L, service.Snapshot().Anchor.Baselines.Value.RegistrySequence))
+
+// GH-164 AC-9: each independent guard rejects an invalid payload even when its request hash matches.
+[<Fact>]
+let ``registry CAS rejects independently rehashed invalid payloads`` () =
+    let initial = MeasurementHost.RootRegistry.Fixture().Snapshot().Anchor
+    let b = initial.Baselines.Value
+    let good : RegistryUpdate = { Host = b.Host; Install = b.Install; PreviousSequence = 0L; PreviousHash = b.RegistryHash; Sequence = 1L; Hash = String.replicate 64 "b" }
+    let cases = [ "host", {good with Host = "other"}; "install", {good with Install = "other"};
+                  "previous-sequence", {good with PreviousSequence = 1L; Sequence = 2L};
+                  "previous-hash", {good with PreviousHash = String.replicate 64 "c"};
+                  "sequence", {good with Sequence = 2L}; "hash", {good with Hash = "bad"} ]
+    for name, update in cases do
+        let s = TestDouble.Restore(initial)
+        let r = { Id = name; Hash = registryRequestHash update; Expected = 2; Next = 3 }
+        Assert.True(s.PrepareRegistry r)
+        Assert.True(s.DecideRegistry(r, update).IsNone, name)
+        Assert.Equal(Some b, s.Snapshot().Baselines)
+        Assert.Equal(2, s.Current)
