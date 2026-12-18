@@ -14,6 +14,10 @@ let private receiptSignature id response issuer = sign "fixture-runner-key" (spr
 let private evidenceSignature id receipt issuer = sign "fixture-observer-key" (sprintf "%A" (id, receipt, issuer))
 let private recoverySignature id request fence issuer = sign "fixture-approver-key" (sprintf "%A" (id, request, fence, issuer))
 
+let internal baselineRequestHash (b: Baselines) =
+    let fields = [ b.Host; b.Install; b.Token; string b.RegistrySequence; b.RegistryHash; string b.BarrierSequence; b.BarrierHash ]
+    fields |> List.map (fun x -> string (Encoding.UTF8.GetByteCount x) + ":" + x) |> String.concat "" |> hash
+
 type internal FixtureIssuer() =
     member _.SignReceipt(receipt: Receipt) =
         { receipt with Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer }
@@ -38,11 +42,13 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     let mutable current = saved |> Option.map _.Current |> Option.defaultValue initial
     let mutable operations = saved |> Option.map _.Operations |> Option.defaultValue Map.empty
     let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
+    let mutable baselines = saved |> Option.bind _.Baselines
+    let mutable initialRequests = saved |> Option.map _.InitialRequests |> Option.defaultValue Set.empty
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
     let mutable confirmationCount = 0
     let mutable storageSink: (Snapshot -> unit) = ignore
-    let publishStorage () = storageSink { Current = current; Operations = operations; RecoveryFence = recoveryFence }
+    let publishStorage () = storageSink { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests }
     let mutable runnerUncertain: Set<string> = Set.empty
     let mutable decisionDelivered: Set<string> = Set.empty
     let mutable receiptSent: Set<string> = Set.empty
@@ -53,7 +59,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
     member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
     member _.ConfirmationCount = lock gate (fun () -> confirmationCount)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
-    member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence })
+    member _.Snapshot() = lock gate (fun () -> { Current = current; Operations = operations; RecoveryFence = recoveryFence; Baselines = baselines; InitialRequests = initialRequests })
     member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty)
     member _.Unresolved = lock gate unresolved
     member _.RunnerUncertain(id) = lock gate (fun () -> runnerUncertain.Contains id)
@@ -65,13 +71,35 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
             operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
             live <- live.Add r.Id
             true)
+    member _.PrepareInitial(r: Request) = lock gate (fun () ->
+        if not (valid r) || recoveryFence.IsSome || operations.ContainsKey r.Id || unresolved () then false
+        else
+            operations <- operations.Add(r.Id, { Request = r; Stage = Prepared; Sealed = false; Receipt = None; Evidence = None })
+            initialRequests <- initialRequests.Add r.Id
+            live <- live.Add r.Id
+            true)
     member _.Decide(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id ->
+        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && not (initialRequests.Contains r.Id) ->
             let decision = if current = r.Expected && r.Expected <> Int32.MaxValue && r.Next = r.Expected + 1 then Applied else NotApplied
             if decision = Applied then current <- r.Next
             operations <- operations.Add(r.Id, { op with Stage = Decided decision; Sealed = decision = NotApplied })
             Some decision
+        | _ -> None)
+    // The baseline payload and decision are committed under the same fixture lock.
+
+    member _.DecideInitial(r: Request, value: Baselines) = lock gate (fun () ->
+        match operations.TryFind r.Id with
+        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id
+                       && initialRequests.Contains r.Id && recoveryFence.IsNone && baselines.IsNone && current = r.Expected
+                       && r.Expected = 1 && r.Next = 2 && value.RegistrySequence = 0L && value.BarrierSequence = 0L
+                       && not (String.IsNullOrWhiteSpace value.Host || String.IsNullOrWhiteSpace value.Install || String.IsNullOrWhiteSpace value.Token)
+                       && ([value.RegistryHash; value.BarrierHash] |> List.forall (fun h -> not (isNull h) && h.Length = 64 && (h |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))))
+                       && r.Hash = baselineRequestHash value ->
+            current <- r.Next
+            baselines <- Some value
+            operations <- operations.Add(r.Id, { op with Stage = Decided Applied })
+            Some Applied
         | _ -> None)
     // Reservation-only fencing shares the same fixture service boundary as CAS.
     member _.FenceReservation(r: Request, authorization: RecoveryAuthorization) = lock gate (fun () ->
