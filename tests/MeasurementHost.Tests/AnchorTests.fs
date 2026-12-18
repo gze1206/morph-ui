@@ -326,6 +326,11 @@ let private goodInspection : MeasurementHost.FirstState.Inspection =
       GuardHeld = true; NormalLockAbsent = true; RegistryAbsent = true; ClockTrusted = true; NotRevoked = true; CurrentHash = "inspection" }
 let private firstFixture () = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7)
 
+// GH-164 AC-9: initialization is an explicit fail-closed fixture entry point.
+[<Fact>]
+let ``automatic initialization fixture is available`` () =
+    Assert.NotNull(typeof<TestDouble>.Assembly.GetType("MeasurementHost.AutoInit+Fixture"))
+
 // GH-164 AC-9: absent evidence and altered identity or inspection must not consume virgin state.
 [<Fact>]
 let ``proof validation fails closed`` () =
