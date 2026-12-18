@@ -48,3 +48,40 @@ type internal Fixture(service: FirstState.Fixture, handoff: Bootstrap.Handoff, h
             service.Activate(token, heads, fault) && service.Snapshot().Anchor.Baselines = Some heads
         | _ -> false)
     member _.Crash() = stop () |> ignore
+
+// This coordinator only composes the in-memory fixtures; it does not enable formal runs.
+type internal ChainFixture = Fixture
+module AutoInit =
+    type internal Fixture(service: MeasurementHost.FirstState.Fixture, handoff: MeasurementHost.Bootstrap.Handoff) =
+        member _.Run(proof: MeasurementHost.FirstState.Proof, inspection: MeasurementHost.FirstState.Inspection,
+                     now: DateTimeOffset, token: string, fault: string) =
+            let fail () = service.RequireRestore(); handoff.Crash(); false
+            let state = service.Snapshot()
+            let pristine = state.State = MeasurementHost.FirstState.Virgin && state.Reservation.IsNone &&
+                           state.Anchor.Current = 0 && state.Anchor.Baselines.IsNone && state.Anchor.Operations.IsEmpty &&
+                           state.Anchor.RecoveryFence.IsNone && state.UsedNonces.IsEmpty && not state.RestoreRequired &&
+                           state.InitialRegistry.IsNone && state.InitialBarrier.IsNone
+            let faults = set ["none"; "reservation"; "guard"; "consume"; "confirmation"; "lock"; "registry"; "barrier"; "activation"; "readback"]
+            if not (faults.Contains fault) || not (handoff.Owns service) then false
+            elif not pristine then service.RequireRestoreIfUnreserved(); false
+            elif not (handoff.BeginWithFault(token, if fault = "reservation" then "after-reservation" elif fault = "guard" then "after-create" else "none")) then
+                if handoff.Reserved token then fail ()
+                else service.RequireRestoreIfUnreserved(); false
+            elif not (service.ConsumeWithFault(proof, inspection, now, token, if fault = "consume" then MeasurementHost.FirstState.AfterCommit else MeasurementHost.FirstState.NoFault)) then fail ()
+            elif not (service.CompleteConsumption(token, if fault = "confirmation" then "crash-after-receipt-store" else "none")) then fail ()
+            elif not (handoff.AcquireNormalWithFault(token, (fault = "lock"))) then fail ()
+            else
+                let chain = ChainFixture(service, handoff, proof.Host, proof.Install, token)
+                if not (chain.PublishRegistry((fault = "registry"))) then fail ()
+                elif not (chain.PublishBarrier((fault = "barrier"))) then fail ()
+                elif not (chain.Activate(if fault = "activation" then "after-decision" else "none")) || fault = "readback" then fail ()
+                else
+                    let s = service.Snapshot()
+                    let local = chain.Snapshot()
+                    match s.State, s.Anchor.Baselines, local.Registry, local.Barrier with
+                    | MeasurementHost.FirstState.Active t, Some b, Some r, Some c when
+                        t = token && b.Host = proof.Host && b.Install = proof.Install && b.Token = token &&
+                        b.RegistrySequence = 0L && b.BarrierSequence = 0L &&
+                        b.RegistryHash = recordHash r && b.BarrierHash = recordHash c &&
+                        not s.RestoreRequired && s.Anchor.RecoveryFence.IsNone && handoff.BothHeld -> true
+                    | _ -> fail ()

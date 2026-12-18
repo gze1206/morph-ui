@@ -329,7 +329,81 @@ let private firstFixture () = MeasurementHost.FirstState.Fixture("host", "instal
 // GH-164 AC-9: initialization is an explicit fail-closed fixture entry point.
 [<Fact>]
 let ``automatic initialization fixture is available`` () =
-    Assert.NotNull(typeof<TestDouble>.Assembly.GetType("MeasurementHost.AutoInit+Fixture"))
+    Assert.NotNull(typeof<TestDouble>.Assembly.GetType("MeasurementHost.InitialChain+AutoInit+Fixture"))
+
+let private withAuto action =
+    let dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    System.IO.Directory.CreateDirectory dir |> ignore
+    try
+        let service = firstFixture ()
+        use handoff = new MeasurementHost.Bootstrap.Handoff(service, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        action dir service handoff
+    finally System.IO.Directory.Delete(dir, true)
+
+// GH-164 AC-9: only a complete first-state proof can activate exactly once.
+[<Fact>]
+let ``automatic initialization activates once and refuses ambiguity`` () =
+    withAuto (fun _ service handoff ->
+        let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        Assert.True(init.Run(goodProof (), goodInspection, now, "token", "none"))
+        let state = service.Snapshot()
+        Assert.Equal(MeasurementHost.FirstState.Active "token", state.State)
+        Assert.Equal(MeasurementHost.CleanupBarrier.recordHash state.InitialRegistry.Value, state.Anchor.Baselines.Value.RegistryHash)
+        Assert.Equal(MeasurementHost.CleanupBarrier.recordHash state.InitialBarrier.Value, state.Anchor.Baselines.Value.BarrierHash)
+        Assert.False(init.Run(goodProof (), goodInspection, now, "token", "none")))
+    for inspection in [{ goodInspection with NoLoss = false }; { goodInspection with RegistryAbsent = false }; { goodInspection with CompleteHistory = false }; { goodInspection with AccessHeld = false }] do
+        withAuto (fun _ service handoff ->
+            let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+            Assert.False(init.Run(goodProof (), inspection, now, "token", "none"))
+            Assert.True(service.Snapshot().RestoreRequired))
+    withAuto (fun _ service handoff ->
+        let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        Assert.False(init.Run({ goodProof () with Signature = "forged" }, goodInspection, now, "token", "none"))
+        Assert.True(service.Snapshot().RestoreRequired))
+    withAuto (fun _ service handoff ->
+        let genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, "host", "install") }
+        service.InjectInitial(Some genesis, None)
+        let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        Assert.False(init.Run(goodProof (), goodInspection, now, "token", "none"))
+        Assert.Equal(Some genesis, service.Snapshot().InitialRegistry)
+        Assert.True(service.Snapshot().Reservation.IsNone)
+        Assert.True(service.Snapshot().RestoreRequired))
+    withAuto (fun dir service handoff ->
+        let path = System.IO.Path.Combine(dir, "guard")
+        System.IO.File.WriteAllText(path, "unexpected")
+        let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        Assert.False(init.Run(goodProof (), goodInspection, now, "token", "none"))
+        System.IO.File.Delete path
+        Assert.True(service.Snapshot().RestoreRequired)
+        Assert.False(init.Run(goodProof (), goodInspection, now, "retry", "none")))
+
+// GH-164 AC-9: interruption leaves no reusable virgin state.
+[<Fact>]
+let ``automatic initialization fences every interrupted step`` () =
+    for fault in ["reservation"; "guard"; "consume"; "confirmation"; "lock"; "registry"; "barrier"; "activation"; "readback"] do
+        withAuto (fun _ service handoff ->
+            let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+            Assert.False(init.Run(goodProof (), goodInspection, now, "token", fault))
+            Assert.True(service.Snapshot().RestoreRequired)
+            Assert.False(init.Run(goodProof (), goodInspection, now, "retry", "none")))
+
+// GH-164 AC-9: a shared service serializes first runs and survives deletion of local files.
+[<Fact>]
+let ``automatic initialization serializes contenders and rejects total local deletion`` () =
+    withAuto (fun dir service handoff ->
+        let a = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        let other = service.Attach()
+        use rival2 = new MeasurementHost.Bootstrap.Handoff(other, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        let c = MeasurementHost.InitialChain.AutoInit.Fixture(other, rival2)
+        let results = [| System.Threading.Tasks.Task.Run(fun () -> a.Run(goodProof (), goodInspection, now, "a", "none")); System.Threading.Tasks.Task.Run(fun () -> c.Run(goodProof (), goodInspection, now, "c", "none")) |]
+        System.Threading.Tasks.Task.WaitAll(results |> Array.map (fun x -> x :> System.Threading.Tasks.Task))
+        Assert.Equal(1, results |> Array.filter (fun t -> t.Result) |> Array.length)
+        handoff.Crash(); rival2.Crash()
+        for path in System.IO.Directory.GetFiles dir do System.IO.File.Delete path
+        service.InjectInitial(None, None)
+        let fresh = service.Attach()
+        use retry2 = new MeasurementHost.Bootstrap.Handoff(fresh, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(fresh, retry2).Run(goodProof (), goodInspection, now, "new", "none")))
 
 // GH-164 AC-9: absent evidence and altered identity or inspection must not consume virgin state.
 [<Fact>]
