@@ -1712,6 +1712,20 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
     Assert.True(verifier.CanRun())
     Assert.True(reconstructed.Prepare(request "after-validation"))
 
+// GH-164 AC-9: a verification proof cannot be reused after any recovered operation changes.
+[<Fact>]
+let ``recovery verification proof binds long recovered operation sets`` () =
+    let operations = set [ for i in 0..199 -> sprintf "id-%03d" i ]
+    let initial = { TestDouble(0).Snapshot() with RecoveryHead = String.replicate 64 "a"; RecoveryReleaseHash = String.replicate 64 "b"; RecoveredOperations = operations }
+    let changed = { initial with RecoveredOperations = operations.Remove("id-199").Add("id-zzz") }
+    let payload = sprintf "%A" (initial.Current, initial.Baselines, initial.RecoveryHead, initial.RecoveryReleaseHash, initial.RecoveredOperations, initial.RecoveryIds, initial.RecoveryFenceGeneration, initial.ServiceGeneration)
+    use hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
+    let proof = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(payload)) |> Convert.ToHexString
+    let reconstructed = TestDouble.Restore(changed)
+    Assert.False(reconstructed.MarkRecoveryVerified(changed.RecoveryHead, proof))
+    Assert.False(reconstructed.EnableVerifiedRecoveryIfStandalone())
+    Assert.False(reconstructed.Prepare(request "stale-proof"))
+
 // GH-164 AC-9: missing release evidence cannot release the fence.
 [<Fact>]
 let ``recovery requires complete independent release evidence`` () =
