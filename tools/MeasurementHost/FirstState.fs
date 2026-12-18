@@ -37,10 +37,12 @@ module FirstState =
     let internal sign (p: Proof) = { p with Signature = signature p }
 
     // A shared service object represents one authority across runner restarts.
-    type internal Service(initial: Snapshot) =
+    type internal Service(initial: Snapshot, abandoned: bool) =
         let gate = obj()
         let mutable state = initial
         member val InitialOwner: obj option = None with get, set
+        member val ReservationOwner: obj option = None with get, set
+        member val ReservationAbandoned = abandoned with get, set
         member _.Gate = gate
         member _.State with get() = state and set value = state <- value
         member val BeforeConsume: unit -> unit = ignore with get, set
@@ -51,8 +53,9 @@ module FirstState =
             { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
               UsedNonces = Set.empty; History = history; RestoreRequired = false; InitialRegistry = None; InitialBarrier = None })
         let initial = if saved.IsSome && not initial.Anchor.Operations.IsEmpty then { initial with RestoreRequired = true } else initial
-        let shared = service |> Option.defaultWith (fun () -> Service(initial))
+        let shared = service |> Option.defaultWith (fun () -> Service(initial, saved.IsSome && initial.Reservation.IsSome))
         let gate = shared.Gate
+        let owner = obj ()
         // A reservation cannot be adopted after a process restart or lost response.
         let mutable liveReservation = false
         // This handle is intentionally process-local: restored snapshots cannot resume a CAS.
@@ -76,6 +79,7 @@ module FirstState =
                 false
             else
                 shared.State <- { shared.State with Reservation = Some { Token = token; Host = host; Install = install }; RestoreRequired = fault <> NoFault }
+                shared.ReservationOwner <- Some owner
                 liveReservation <- fault = NoFault
                 fault = NoFault)
         member this.Reserve(token: string) = this.ReserveWithFault(token, NoFault)
@@ -198,6 +202,31 @@ module FirstState =
         member _.RequireRestore() = lock gate (fun () ->
             shared.State <- { shared.State with RestoreRequired = true }
             liveReservation <- false)
+        member _.RequireRestoreIfUnreserved() = lock gate (fun () ->
+            if shared.State.State = Virgin && shared.State.Reservation.IsNone then
+                shared.State <- { shared.State with RestoreRequired = true })
+        // The observer is a test double; real process-death evidence is not implemented.
+        member _.ObserveOwnerStopped() = lock gate (fun () ->
+            if shared.ReservationOwner |> Option.exists (fun x -> obj.ReferenceEquals(x, owner)) then
+                shared.ReservationAbandoned <- true
+                shared.State <- { shared.State with RestoreRequired = true }
+                liveReservation <- false)
+        member _.RequireRestoreIfAbandoned() = lock gate (fun () ->
+            if shared.ReservationAbandoned && shared.State.Reservation.IsSome then
+                shared.State <- { shared.State with RestoreRequired = true })
+        member _.RequireRestoreIfActiveLoss(localMissing: unit -> bool) = lock gate (fun () ->
+            match shared.State.State with
+            | Active token ->
+                let valid =
+                    match shared.State.Anchor.Baselines, shared.State.InitialRegistry, shared.State.InitialBarrier with
+                    | Some b, Some r, Some c ->
+                        let genesis kind : MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, host, install) }
+                        b.Host = host && b.Install = install && b.Token = token && r = genesis MeasurementHost.CleanupBarrier.Registry && c = genesis MeasurementHost.CleanupBarrier.Barrier &&
+                        (b.RegistrySequence <> 0L || b.RegistryHash = MeasurementHost.CleanupBarrier.recordHash r) &&
+                        (b.BarrierSequence <> 0L || b.BarrierHash = MeasurementHost.CleanupBarrier.recordHash c)
+                    | _ -> false
+                if localMissing () || not valid then shared.State <- { shared.State with RestoreRequired = true }
+            | _ -> ())
 
         // The live active service retains confirmed operations; a restored snapshot does not.
         member _.ActiveAnchor() = lock gate (fun () ->
@@ -288,6 +317,8 @@ module Bootstrap =
                         else true
                     with _ -> failed <- true; false)
         member this.Begin(value: string) = this.BeginWithFault(value, "none")
+        member _.Reserved(value: string) = lock gate (fun () -> token = Some value)
+        member _.LocalFilesPresent = System.IO.File.Exists guardPath && System.IO.File.Exists lockPath
         member _.AcquireNormalWithFault(value: string, fault: bool) = lock gate (fun () ->
             let state = service.Snapshot()
             let liveGuard = guard |> Option.exists (fun g -> not g.SafeFileHandle.IsClosed)
@@ -314,6 +345,7 @@ module Bootstrap =
                 result)
         member _.Crash() = lock gate (fun () ->
             failed <- true
+            if token.IsSome then service.ObserveOwnerStopped()
             normal |> Option.iter (fun x -> x.Dispose())
             guard |> Option.iter (fun x -> x.Dispose())
             normal <- None

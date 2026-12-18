@@ -10,6 +10,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tools/MeasurementHost/FirstState.fs`의 `RootRegistry` 대역 | .NET 테스트 | 출력 루트 레코드 사슬과 앵커 머리 CAS | `tests/MeasurementHost.Tests/AnchorTests.fs`; `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 주입된 경로와 식별자만 검사하며 실제 등록은 비활성 |
 | `tools/MeasurementHost/InitialChain.fs` | .NET 테스트 | 초기 등록부·장벽 레코드와 두 기준 해시의 대역 CAS | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs`; `tools/verify.mjs` | 유지: 메모리 대역이며 실제 서비스와 정식 실행은 비활성 |
 | `tests/MeasurementHost.Tests/AnchorTests.fs` | .NET 테스트 | 관찰자·서비스 CAS와 초기 사슬 대역의 장애 및 재시작 미해결 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 실제 신뢰 앵커와 별도 대역 시험 |
+| `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | Windows 수동 시험 | `FirstState.fs`, `InitialChain.fs`와 테스트 프로젝트의 임시 복사본을 변이해 거부 단언 확인 | 운영자 수동 실행 | 유지: 자동 검증과 별도 변이 시험 |
 | `tools/MeasurementHost/AnchorContract.fs`, `AnchorProtocol.fs`, `FirstState.fs` | MeasurementHost 어셈블리; .NET 테스트 | 앵커 계약과 최초 상태 증명·CAS 완료 확인 및 공유 복원 펜스 메모리 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs` | 유지: 실제 서비스와 정식 실행은 비활성 |
 | `tests/MeasurementHost.Tests/BarrierTests.fs` | .NET 테스트 | 가짜 앵커와 불변 정리 장벽의 구조 및 장애 경계 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 실행 전 정리 장벽 대역 검증 |
 | `tests/MeasurementHost.Tests/LockTests.fs` | .NET 테스트 | 실험용 OS 잠금 경쟁과 보유자 종료 및 미검증 정책 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 정식 잠금 신뢰 검증 전 실험 |
@@ -157,3 +158,5 @@ runner 해시 시험은 실제 JS runner를 실행하되 브라우저를 대역�
 
 
 루트 등록의 메모리 시험 대역은 준비된 기준값을 사용해 레코드 사슬과 앵커 머리 CAS를 검증한다. 실제 출력 루트 확인과 자동 초기화는 이 대역에 연결하지 않는다.
+
+자동 초기화 시험 대역은 최초 상태 검사와 잠금 인계, 초기 사슬 게시 및 기준값 확인을 순서대로 연결한다. 검사 결과는 주입된 증거이며 실제 저장 범위의 완전성이나 내구성을 입증하지 않는다. 부분 상태와 중단은 자동 복구하지 않는다.
