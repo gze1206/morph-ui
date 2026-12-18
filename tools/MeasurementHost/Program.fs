@@ -14,6 +14,105 @@ open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern bool private MoveFileExW(string source, string destination, uint32 flags)
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle private CreateFileW(string name, uint32 access, uint32 share, nativeint security, uint32 disposition, uint32 flags, nativeint templateHandle)
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private FlushFileBuffers(SafeFileHandle handle)
+[<DllImport("libc", EntryPoint = "renameat2", SetLastError = true)>]
+extern int private publishRenameAt2(int olddir, string source, int newdir, string destination, uint32 flags)
+[<DllImport("libc", EntryPoint = "open", SetLastError = true)>]
+extern int private publishOpen(string path, int flags)
+[<DllImport("libc", EntryPoint = "fsync", SetLastError = true)>]
+extern int private publishFsync(int fd)
+[<DllImport("libc", EntryPoint = "close", SetLastError = true)>]
+extern int private publishClose(int fd)
+
+// Test-only primitive: no policy is authorized to invoke it for formal runs.
+let private publishObservedUnsafe (root: string) (name: string) (bytes: byte array) (checkpoint: string -> unit) (inject: string -> unit) (native: string -> int option) =
+    if String.IsNullOrEmpty(name) || name = "." || name = ".." || Path.GetFileName(name) <> name then invalidArg "name" "invalid name"
+    if not (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) then raise (NotSupportedException("platform unavailable"))
+    let operation op action =
+        try
+            inject op
+            action ()
+        with
+        | :? IOException | :? UnauthorizedAccessException | :? System.Security.SecurityException ->
+            raise (IOException("publication failed"))
+    let nativeResult name call =
+        match native name with
+        | Some -1 -> -1
+        | Some _ -> invalidArg "native" "invalid injected result"
+        | None -> call ()
+    let tmp = Path.Combine(root, ".publish-" + Guid.NewGuid().ToString("N") + ".tmp")
+    let dest = Path.Combine(root, name)
+    checkpoint "before-create"
+    use stream = operation "create" (fun () -> new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+    checkpoint "after-create"
+    checkpoint "before-write"
+    operation "write" (fun () -> stream.Write(bytes, 0, bytes.Length))
+    checkpoint "after-write"
+    checkpoint "before-file-flush"
+    operation "file-flush" (fun () -> stream.Flush(true))
+    checkpoint "after-file-flush"
+    operation "file-close" stream.Dispose
+    checkpoint "before-publish"
+    operation "publish" (fun () ->
+        let result = nativeResult "publish" (fun () ->
+            if OperatingSystem.IsWindows() then
+                if MoveFileExW(tmp, dest, 0u) then 0 else -1
+            else publishRenameAt2(-100, tmp, -100, dest, 1u))
+        if result <> 0 then raise (IOException()))
+    checkpoint "after-publish"
+    checkpoint "before-directory-flush"
+    if OperatingSystem.IsWindows() then
+        use h = operation "directory-open" (fun () ->
+            let handle =
+                match native "directory-open" with
+                | Some -1 -> new SafeFileHandle(-1n, false)
+                | Some _ -> invalidArg "native" "invalid injected result"
+                | None -> CreateFileW(root, 0x40000000u, 7u, 0n, 3u, 0x02000000u, 0n)
+            if handle.IsInvalid then
+                handle.Dispose()
+                raise (IOException())
+            handle)
+        operation "directory-flush" (fun () ->
+            let result = nativeResult "directory-flush" (fun () -> if FlushFileBuffers(h) then 0 else -1)
+            if result <> 0 then raise (IOException()))
+    else
+        let fd = operation "directory-open" (fun () ->
+            let value = nativeResult "directory-open" (fun () -> publishOpen(root, 0x10000))
+            if value < 0 then raise (IOException())
+            value)
+        try
+            operation "directory-flush" (fun () ->
+                let result = nativeResult "directory-flush" (fun () -> publishFsync(fd))
+                if result <> 0 then raise (IOException()))
+        finally publishClose(fd) |> ignore
+    checkpoint "after-directory-flush"
+
+let internal publishObservedWith root name bytes checkpoint inject =
+    try publishObservedUnsafe root name bytes checkpoint inject (fun _ -> None)
+    with
+    | :? IOException | :? UnauthorizedAccessException | :? System.Security.SecurityException ->
+        raise (IOException("publication failed"))
+
+let internal publishObservedNative root name bytes checkpoint native =
+    try publishObservedUnsafe root name bytes checkpoint ignore native
+    with
+    | :? IOException | :? UnauthorizedAccessException | :? System.Security.SecurityException ->
+        raise (IOException("publication failed"))
+
+let internal publishObserved root name bytes checkpoint =
+    publishObservedWith root name bytes checkpoint ignore
+
+type AtomicPublish private () =
+    // No host/filesystem/ACL policy has yet been verified for formal execution.
+    static member Publish(_root: string, _name: string, _bytes: byte array) : unit =
+        raise (NotSupportedException("verified publication policy unavailable"))
+
+
 let quote (s: string) =
     let b = StringBuilder("\"")
     let mutable i = 0

@@ -122,3 +122,200 @@ let ``missing file failure hides its temporary path`` () =
         withDirectory (fun root -> File.ReadAllText(Path.Combine(root, "missing")) |> ignore)))
     Assert.Equal("platform experiment file operation failed", error.Message)
     Assert.Null(error.InnerException)
+// GH-164 AC-9: an unverified filesystem must be refused before creating any artifact.
+[<Fact>]
+let ``unverified filesystem refuses publication without side effects`` () =
+    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        let host = System.Reflection.Assembly.Load("MeasurementHost")
+        let publisher = host.GetType("MeasurementHost.Program+AtomicPublish")
+        Assert.NotNull(publisher)
+        let methodInfo = publisher.GetMethod("Publish")
+        Assert.NotNull(methodInfo)
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> methodInfo.Invoke(null, [| box root; box "result.json"; box [| 1uy |] |]) |> ignore))
+        Assert.IsType<NotSupportedException>(error.InnerException) |> ignore
+        Assert.Empty(Directory.GetFileSystemEntries(root))
+    finally Directory.Delete(root, true)
+
+
+let invokeObserved (root: string) (name: string) (bytes: byte array) (checkpoint: string -> unit) =
+    let host = System.Reflection.Assembly.Load("MeasurementHost")
+    let publisher = host.GetType("MeasurementHost.Program")
+    let methodInfo = publisher.GetMethod("publishObserved", System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.NonPublic)
+    Assert.NotNull(methodInfo)
+    methodInfo.Invoke(null, [| box root; box name; box bytes; box checkpoint |]) |> ignore
+
+// GH-164 AC-9: no replacement and failed publication preserves the conflicting bytes and temporary file.
+[<Fact>]
+let ``publication preserves conflicting destination`` () =
+    withDirectory (fun root ->
+        let dest = Path.Combine(root, "result")
+        File.WriteAllText(dest, "old")
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> invokeObserved root "result" [| 1uy |] (fun _ -> ())))
+        Assert.IsType<IOException>(error.InnerException) |> ignore
+        Assert.Equal("old", File.ReadAllText(dest))
+        Assert.Single(Directory.GetFiles(root, ".publish-*.tmp")) |> ignore)
+
+exception CheckpointInjected of string
+
+// GH-164 AC-9: failures at each checkpoint preserve the observable artifacts for recovery.
+[<Theory>]
+[<InlineData("before-create", false, false)>]
+[<InlineData("after-create", true, false)>]
+[<InlineData("before-write", true, false)>]
+[<InlineData("after-write", true, false)>]
+[<InlineData("before-file-flush", true, false)>]
+[<InlineData("after-file-flush", true, false)>]
+[<InlineData("before-publish", true, false)>]
+[<InlineData("after-publish", false, true)>]
+[<InlineData("before-directory-flush", false, true)>]
+[<InlineData("after-directory-flush", false, true)>]
+let ``publication failure preserves artifacts`` phase expectTemp expectDest =
+    withDirectory (fun root ->
+        let reached = ResizeArray<string>()
+        let stop point =
+            reached.Add(point)
+            if point = phase then raise (CheckpointInjected point)
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> invokeObserved root "result" [| 1uy |] stop))
+        match error.InnerException with
+        | CheckpointInjected point -> Assert.Equal(phase, point)
+        | other -> failwithf "unexpected exception type: %s" (other.GetType().FullName)
+        Assert.Equal(phase, reached[reached.Count - 1])
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
+
+// GH-164 AC-9: both platform primitives flush after publishing in the observed environment.
+[<Fact>]
+let ``publication completes after directory flush`` () =
+    withDirectory (fun root ->
+        let seen = ResizeArray<string>()
+        invokeObserved root "result" [| 1uy; 2uy |] seen.Add
+        Assert.Equal<byte>([| 1uy; 2uy |], File.ReadAllBytes(Path.Combine(root, "result")))
+        Assert.Equal("after-directory-flush", seen[seen.Count - 1]))
+
+// GH-164 AC-9: terminate the publisher process at each boundary and inspect its files.
+[<Theory>]
+[<InlineData("before-create", false, false)>]
+[<InlineData("after-create", true, false)>]
+[<InlineData("before-write", true, false)>]
+[<InlineData("after-write", true, false)>]
+[<InlineData("before-file-flush", true, false)>]
+[<InlineData("after-file-flush", true, false)>]
+[<InlineData("before-publish", true, false)>]
+[<InlineData("after-publish", false, true)>]
+[<InlineData("before-directory-flush", false, true)>]
+[<InlineData("after-directory-flush", false, true)>]
+let ``publisher process termination preserves artifacts`` phase expectTemp expectDest =
+    withDirectory (fun root ->
+        let assembly = typeof<DirectoryFlushExperiment>.Assembly.GetReferencedAssemblies() |> Array.find (fun a -> a.Name = "MeasurementHost") |> System.Reflection.Assembly.Load
+        let script = Path.Combine(root, "crash.fsx")
+        let source = String.concat "\n" [
+            sprintf "#r %A" (assembly.Location.Replace("\\", "/"))
+            "open System"
+            "open System.Reflection"
+            "let t = Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.Program\")"
+            "let m = t.GetMethod(\"publishObserved\", BindingFlags.Static ||| BindingFlags.NonPublic)"
+            sprintf "let checkpoint (point: string) = if point = %A then (Console.WriteLine(point); Console.Out.Flush(); System.Diagnostics.Process.GetCurrentProcess().Kill())" phase
+            sprintf "m.Invoke(null, [| box %A; box \"result\"; box [| 1uy |]; box checkpoint |]) |> ignore" (root.Replace("\\", "/"))
+        ]
+        File.WriteAllText(script, source)
+        let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+        let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+        let info = System.Diagnostics.ProcessStartInfo(executable)
+        info.UseShellExecute <- false
+        info.RedirectStandardError <- true
+        info.RedirectStandardOutput <- true
+        info.ArgumentList.Add("fsi")
+        info.ArgumentList.Add("--exec")
+        info.ArgumentList.Add(script)
+        use child = System.Diagnostics.Process.Start(info)
+        if not (child.WaitForExit(30000)) then
+            child.Kill(true)
+            failwith "publisher process timed out"
+        let output = child.StandardError.ReadToEnd() + child.StandardOutput.ReadToEnd()
+        Assert.True(child.ExitCode <> 0, output)
+        Assert.Equal(phase, output.Trim())
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
+
+// GH-164 AC-9: concurrent callers cannot overwrite the winner.
+[<Fact>]
+let ``publication concurrent callers preserve one winner`` () =
+    withDirectory (fun root ->
+        use gate = new System.Threading.Barrier(2)
+        let publish byteValue = Task.Run(fun () ->
+            try
+                invokeObserved root "result" [| byteValue |] (fun phase -> if phase = "before-publish" then if not (gate.SignalAndWait(TimeSpan.FromSeconds(10.0))) then failwith "publication rendezvous timed out")
+                true
+            with :? System.Reflection.TargetInvocationException as error ->
+                match error.InnerException with
+                | :? IOException as failure when failure.Message = "publication failed" -> false
+                | _ -> raise error)
+        let first = publish 1uy
+        let second = publish 2uy
+        Assert.True(Task.WaitAll([| first :> Task; second :> Task |], TimeSpan.FromSeconds(15.0)), "publication tasks timed out")
+        Assert.NotEqual(first.Result, second.Result)
+        Assert.Contains(File.ReadAllBytes(Path.Combine(root, "result"))[0], [| 1uy; 2uy |])
+        Assert.Single(Directory.GetFiles(root, ".publish-*.tmp")) |> ignore)
+
+// GH-164 AC-9: publication errors never disclose filesystem paths or nested exceptions.
+[<Fact>]
+let ``publication sanitizes an actual missing directory error`` () =
+    let root = Path.Combine(Path.GetTempPath(), "private-" + Guid.NewGuid().ToString("N"))
+    let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () -> invokeObserved root "result" [| 1uy |] (fun _ -> ())))
+    let inner = Assert.IsAssignableFrom<IOException>(error.InnerException)
+    Assert.Equal("publication failed", inner.Message)
+    Assert.Null(inner.InnerException)
+
+// GH-164 AC-9: each API failure is sanitized and leaves the published state intact.
+[<Theory>]
+[<InlineData("create", false, false)>]
+[<InlineData("write", true, false)>]
+[<InlineData("file-flush", true, false)>]
+[<InlineData("file-close", true, false)>]
+[<InlineData("publish", true, false)>]
+[<InlineData("directory-open", false, true)>]
+[<InlineData("directory-flush", false, true)>]
+let ``publication API failure preserves artifacts`` operation expectTemp expectDest =
+    withDirectory (fun root ->
+        let publisher = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.Program")
+        let methodInfo = publisher.GetMethod("publishObservedWith", System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.NonPublic)
+        Assert.NotNull(methodInfo)
+        let reached = ResizeArray<string>()
+        let inject (name: string) =
+            reached.Add(name)
+            if name = operation then raise (IOException("private path", IOException("private inner")))
+        let checkpoint (_: string) = ()
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () ->
+            methodInfo.Invoke(null, [| box root; box "result"; box [| 1uy |]; box checkpoint; box inject |]) |> ignore))
+        let inner = Assert.IsType<IOException>(error.InnerException)
+        Assert.Equal("publication failed", inner.Message)
+        Assert.Null(inner.InnerException)
+        Assert.Equal(operation, reached[reached.Count - 1])
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
+
+// GH-164 AC-9: native failure return values take the error branch without throwing in the substitute.
+[<Theory>]
+[<InlineData("publish", true, false)>]
+[<InlineData("directory-open", false, true)>]
+[<InlineData("directory-flush", false, true)>]
+let ``native failure return preserves publication artifacts`` operation expectTemp expectDest =
+    withDirectory (fun root ->
+        let publisher = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.Program")
+        let methodInfo = publisher.GetMethod("publishObservedNative", System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.NonPublic)
+        Assert.NotNull(methodInfo)
+        let reached = ResizeArray<string>()
+        let native (name: string) =
+            reached.Add(name)
+            if name = operation then Some -1 else None
+        let checkpoint (_: string) = ()
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () ->
+            methodInfo.Invoke(null, [| box root; box "result"; box [| 1uy |]; box checkpoint; box native |]) |> ignore))
+        let inner = Assert.IsType<IOException>(error.InnerException)
+        Assert.Equal("publication failed", inner.Message)
+        Assert.Null(inner.InnerException)
+        Assert.Contains(operation, reached)
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
