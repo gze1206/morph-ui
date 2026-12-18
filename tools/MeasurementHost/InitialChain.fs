@@ -28,9 +28,11 @@ type internal Fixture(service: FirstState.Fixture, handoff: Bootstrap.Handoff, h
         false
     let guarded action =
         if not live || stopped || not (validId host && validId install && validId token) then false
-        elif not (handoff.Owns service) || not (service.MatchesIdentity(host, install)) then stop ()
-        elif not (handoff.WhileBothHeld(token, fun () -> service.CanPublish token && action ())) then stop ()
-        else true
+        elif not (handoff.Owns service) then stop ()
+        elif handoff.WhileBothHeld(token, fun () ->
+            if service.MatchesIdentity(host, install) && service.CanPublish token && action () then true
+            else stop ()) then true
+        else stop ()
     member _.Snapshot() = current ()
     member _.PublishRegistry(fault: bool) = guarded (fun () ->
         service.PublishInitial(owner, true, genesis Registry) && not fault)
