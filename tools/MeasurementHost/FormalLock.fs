@@ -18,7 +18,7 @@ type RefusingLockProvider() =
 extern int private flock(int fd, int operation)
 
 /// Experimental primitive only: caller must not interpret success as a trusted host policy.
-let observedAcquire (path: string) : IDisposable =
+let internal observedAcquire (path: string) : IDisposable =
     if not (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) then
         raise (NotSupportedException("lock platform is unverified"))
     try
@@ -35,7 +35,7 @@ let observedAcquire (path: string) : IDisposable =
         raise (IOException("lock unavailable"))
 
 /// Experimental provider for isolated tests, not a verified host policy.
-type ObservedLockProvider() =
+type internal ObservedLockProvider() =
     interface ILockProvider with
         member _.Acquire(path) = observedAcquire path
 

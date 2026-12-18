@@ -45,7 +45,7 @@ let ``observed lock is released when holder is killed`` () =
     let script = Path.Combine(root, "holder.fsx")
     File.WriteAllText(path, "existing")
     let assembly = typeof<MeasurementHost.FormalLock.ILockProvider>.Assembly.Location.Replace("\\", "/")
-    File.WriteAllText(script, sprintf "#r @\"%s\"\nopen System\nuse held = MeasurementHost.FormalLock.observedAcquire (Environment.GetEnvironmentVariable(\"MORPH_LOCK_TEST_PATH\"))\nprintfn \"locked\"\nSystem.Threading.Thread.Sleep(-1)\n" assembly)
+    File.WriteAllText(script, sprintf "#r @\"%s\"\nopen System\nlet methodInfo = Reflection.Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.FormalLock\").GetMethod(\"observedAcquire\", Reflection.BindingFlags.Static ||| Reflection.BindingFlags.NonPublic)\nuse held = methodInfo.Invoke(null, [| box (Environment.GetEnvironmentVariable(\"MORPH_LOCK_TEST_PATH\")) |]) :?> IDisposable\nprintfn \"locked\"\nSystem.Threading.Thread.Sleep(-1)\n" assembly)
     let start = System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT"), if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet"))
     start.ArgumentList.Add("fsi")
     start.ArgumentList.Add(script)
