@@ -477,6 +477,7 @@ let ``reservation faults preserve absence or an unadoptable reservation`` () =
         Assert.Equal((fault = MeasurementHost.FirstState.AfterCommit), s.Reservation.IsSome)
         for _ in 1..2 do
             let r = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, s)
+            Assert.False(r.Reserve "other")
             Assert.False(r.Consume(goodProof (), goodInspection, now, "token"))
             Assert.Equal(s, r.Snapshot())
             s <- r.Snapshot()
@@ -508,3 +509,4 @@ let ``malformed request does not poison inspection`` () =
     Assert.False(f.Consume({ goodProof () with Signature = "forged" }, { goodInspection with AccessHeld = false }, now, "token"))
     Assert.False(f.Snapshot().RestoreRequired)
     Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+
