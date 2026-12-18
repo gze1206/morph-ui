@@ -85,7 +85,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
             true)
     member _.Decide(r: Request) = lock gate (fun () ->
         match operations.TryFind r.Id with
-        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && not (initialRequests.Contains r.Id) && not (registryRequests.Contains r.Id) ->
+        | Some op when op.Request = r && op.Stage = Prepared && not op.Sealed && live.Contains r.Id && recoveryFence.IsNone && not (initialRequests.Contains r.Id) && not (registryRequests.Contains r.Id) ->
             let decision = if current = r.Expected && r.Expected <> Int32.MaxValue && r.Next = r.Expected + 1 then Applied else NotApplied
             if decision = Applied then current <- r.Next
             operations <- operations.Add(r.Id, { op with Stage = Decided decision; Sealed = decision = NotApplied })
