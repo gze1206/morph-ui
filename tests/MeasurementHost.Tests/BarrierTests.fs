@@ -119,5 +119,5 @@ let ``fake publication preserves crash boundary evidence`` () =
 let ``malformed unicode fields are rejected`` () =
     let bad = String([| char 0xD800 |])
     let malformed = append genesis (active bad)
-    let fakeAnchor = Some { Sequence = malformed.Sequence; Hash = String('0', 64); Pending = false }
+    let fakeAnchor = anchor malformed
     Assert.Equal(None, inspect fakeAnchor [genesis; malformed])
