@@ -100,3 +100,11 @@ let ``linux renameat2 no replace publishes absent destination`` () =
         Assert.Equal(0, result)
         Assert.False(File.Exists(source))
         Assert.Equal("source", File.ReadAllText(destination)))
+
+// GH-164 AC-9: file-operation failures do not publish private temporary paths.
+[<Fact>]
+let ``file operation failures hide the temporary path`` () =
+    let error = Assert.Throws<IOException>(Action(fun () ->
+        withDirectory (fun _ -> raise (IOException("C:\\Users\\example\\private\\fixture")))))
+    Assert.Equal("platform experiment file operation failed", error.Message)
+    Assert.Null(error.InnerException)
