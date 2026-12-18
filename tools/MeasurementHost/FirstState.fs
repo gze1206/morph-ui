@@ -24,6 +24,7 @@ module FirstState =
     type Snapshot = {
         Anchor: MeasurementHost.AnchorContract.Snapshot; State: State; Reservation: Reservation option
         UsedNonces: Set<string>; History: int; RestoreRequired: bool
+        InitialRegistry: MeasurementHost.CleanupBarrier.Record option; InitialBarrier: MeasurementHost.CleanupBarrier.Record option
     }
     type Fault = NoFault | ConfirmedNotApplied | BeforeCommit | AfterPrepare | AfterDecision | AfterCommit
 
@@ -39,6 +40,7 @@ module FirstState =
     type internal Service(initial: Snapshot) =
         let gate = obj()
         let mutable state = initial
+        member val InitialOwner: obj option = None with get, set
         member _.Gate = gate
         member _.State with get() = state and set value = state <- value
         member val BeforeConsume: unit -> unit = ignore with get, set
@@ -47,7 +49,7 @@ module FirstState =
     type internal Fixture(host: string, install: string, scopes: Set<string>, history: int, ?saved: Snapshot, ?service: Service) =
         let initial = saved |> Option.defaultWith (fun () ->
             { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
-              UsedNonces = Set.empty; History = history; RestoreRequired = false })
+              UsedNonces = Set.empty; History = history; RestoreRequired = false; InitialRegistry = None; InitialBarrier = None })
         let initial = if saved.IsSome && not initial.Anchor.Operations.IsEmpty then { initial with RestoreRequired = true } else initial
         let shared = service |> Option.defaultWith (fun () -> Service(initial))
         let gate = shared.Gate
@@ -171,6 +173,22 @@ module FirstState =
                     true
             | _ -> false)
 
+        // Shared publication state belongs to the fixture service, not a runner instance.
+        member _.PublishInitial(owner: obj, registry: bool, record: MeasurementHost.CleanupBarrier.Record) = lock gate (fun () ->
+            let owns = shared.InitialOwner |> Option.exists (fun existing -> obj.ReferenceEquals(existing, owner))
+            if registry && shared.InitialOwner.IsNone && shared.State.InitialRegistry.IsNone && shared.State.InitialBarrier.IsNone then
+                shared.InitialOwner <- Some owner
+                shared.State <- { shared.State with InitialRegistry = Some record }
+                true
+            elif not registry && owns && shared.State.InitialRegistry.IsSome && shared.State.InitialBarrier.IsNone then
+                shared.State <- { shared.State with InitialBarrier = Some record }
+                true
+            else false)
+        member _.OwnsInitial(owner: obj) = lock gate (fun () ->
+            shared.InitialOwner |> Option.exists (fun existing -> obj.ReferenceEquals(existing, owner)))
+        // Test-only corruption hook models a changed original without authorizing repair.
+        member _.InjectInitial(registry, barrier) = lock gate (fun () ->
+            shared.State <- { shared.State with InitialRegistry = registry; InitialBarrier = barrier })
         member _.CanPublish(token: string) = lock gate (fun () ->
             liveReservation && inFlight.IsNone && not shared.State.RestoreRequired && shared.State.Anchor.RecoveryFence.IsNone
             && shared.State.State = Initializing token && shared.State.Reservation = Some { Token = token; Host = host; Install = install }

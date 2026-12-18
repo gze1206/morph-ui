@@ -1144,3 +1144,82 @@ let ``initial genesis values match independent serialization vectors`` () =
         Assert.Equal("79c7135a896a4b1f8fb411157342233a910e1c393ed5e03a1632e25483efa7e1", heads.RegistryHash)
         // Python hashlib over 000000000000000000000004686f737407696e7374616c6c.
         Assert.Equal("fa588e233bf35bb889793008e40f9c4269d112ba782068b7804f4a21da136978", heads.BarrierHash))
+
+// GH-164 AC-9: concurrent publishers share a single no-replace decision.
+[<Fact>]
+let ``initial registry publication has one winner across concurrent instances`` () =
+    withInitial (fun service handoff first ->
+        let second = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+        use start = new System.Threading.Barrier(2)
+        let run (chain: MeasurementHost.InitialChain.Fixture) =
+            System.Threading.Tasks.Task.Factory.StartNew((fun () -> start.SignalAndWait() |> ignore; chain.PublishRegistry false), System.Threading.Tasks.TaskCreationOptions.LongRunning)
+        let a, b = run first, run second
+        System.Threading.Tasks.Task.WaitAll([|a :> System.Threading.Tasks.Task; b :> System.Threading.Tasks.Task|])
+        Assert.Equal(1, [a.Result; b.Result] |> List.filter id |> List.length)
+        Assert.Equal(first.Snapshot().Registry, second.Snapshot().Registry)
+        Assert.True(service.Snapshot().RestoreRequired))
+
+// GH-164 AC-9: corrupted or replayed genesis records cannot authorize either baseline.
+[<Fact>]
+let ``initial activation refuses tampered and replayed genesis records`` () =
+    for change in 0..7 do
+        withInitial (fun service _ chain ->
+            Assert.True(chain.PublishRegistry false)
+            Assert.True(chain.PublishBarrier false)
+            let original = chain.Snapshot()
+            let registry, barrier = original.Registry.Value, original.Barrier.Value
+            let corruptedRegistry, corruptedBarrier =
+                match change with
+                | 0 -> Some {registry with Sequence = 1L}, Some barrier
+                | 1 -> Some {registry with PreviousHash = "previous"}, Some barrier
+                | 2 -> Some {registry with Event = MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, "other", "install")}, Some barrier
+                | 3 -> Some {registry with Event = MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, "host", "other")}, Some barrier
+                | 4 -> Some barrier, Some registry
+                | 5 -> Some registry, Some {barrier with Sequence = 1L}
+                | 6 -> Some registry, Some {barrier with PreviousHash = "previous"}
+                | _ -> None, Some barrier
+            service.InjectInitial(corruptedRegistry, corruptedBarrier)
+            Assert.False(chain.Activate "none")
+            Assert.Equal(corruptedRegistry, chain.Snapshot().Registry)
+            Assert.Equal(corruptedBarrier, chain.Snapshot().Barrier)
+            Assert.True(service.Snapshot().RestoreRequired)
+            Assert.True(service.Snapshot().Anchor.Baselines.IsNone))
+
+// GH-164 AC-9: service snapshots retain a partial chain across reconstruction twice.
+[<Fact>]
+let ``initial partial chain remains shared evidence after two service restarts`` () =
+    withInitial (fun service _ chain ->
+        Assert.False(chain.PublishRegistry true)
+        let original = service.Snapshot()
+        Assert.True(original.InitialRegistry.IsSome)
+        let mutable saved = original
+        for _ in 1..2 do
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, saved)
+            Assert.Equal(original.InitialRegistry, restored.Snapshot().InitialRegistry)
+            Assert.True(restored.Snapshot().InitialBarrier.IsNone)
+            Assert.False(restored.Reserve "new")
+            saved <- restored.Snapshot())
+
+// GH-164 AC-9: another publisher cannot continue a chain whose first record it did not create.
+[<Fact>]
+let ``initial publisher cannot adopt a competing registry`` () =
+    withInitial (fun service handoff first ->
+        Assert.True(first.PublishRegistry false)
+        let rival = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+        Assert.False(rival.PublishBarrier false)
+        Assert.True(first.Snapshot().Barrier.IsNone)
+        Assert.True(service.Snapshot().RestoreRequired))
+
+// GH-164 AC-9: an observer cannot replay another publisher's completed local records.
+[<Fact>]
+let ``initial publisher cannot replay another publisher's completed records`` () =
+    withInitial (fun service handoff first ->
+        Assert.True(first.PublishRegistry false)
+        Assert.True(first.PublishBarrier false)
+        let originals = first.Snapshot()
+        let rival = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+        Assert.False(rival.Activate "none")
+        Assert.Equal(originals.Registry, rival.Snapshot().Registry)
+        Assert.Equal(originals.Barrier, rival.Snapshot().Barrier)
+        Assert.True(service.Snapshot().RestoreRequired)
+        Assert.True(service.Snapshot().Anchor.Baselines.IsNone))

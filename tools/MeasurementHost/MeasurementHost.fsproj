@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
-  <ItemGroup><Compile Include="AssemblyInfo.fs" /><Compile Include="PlatformProbe.fs" /><Compile Include="AnchorContract.fs" /><Compile Include="FormalLock.fs" /><Compile Include="AnchorProtocol.fs" /><Compile Include="FirstState.fs" /><Compile Include="CleanupBarrier.fs" /><Compile Include="InitialChain.fs" /><Compile Include="FormalRunner.fs" /><Compile Include="FormalEvidence.fs" /><Compile Include="Program.fs" /></ItemGroup>
+  <ItemGroup><Compile Include="AssemblyInfo.fs" /><Compile Include="PlatformProbe.fs" /><Compile Include="AnchorContract.fs" /><Compile Include="FormalLock.fs" /><Compile Include="AnchorProtocol.fs" /><Compile Include="CleanupBarrier.fs" /><Compile Include="FirstState.fs" /><Compile Include="InitialChain.fs" /><Compile Include="FormalRunner.fs" /><Compile Include="FormalEvidence.fs" /><Compile Include="Program.fs" /></ItemGroup>
 </Project>
 
