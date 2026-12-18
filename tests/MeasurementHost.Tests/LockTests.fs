@@ -61,8 +61,14 @@ let ``observed lock is released when holder is killed`` () =
         Assert.Throws<IOException>(fun () -> MeasurementHost.FormalLock.observedAcquire path |> ignore) |> ignore
         child.Kill(true)
         Assert.True(child.WaitForExit(30000))
-        use held = MeasurementHost.FormalLock.observedAcquire path
-        held.Dispose()
+        let mutable reacquired: IDisposable option = None
+        let released = System.Threading.SpinWait.SpinUntil((fun () ->
+            try
+                reacquired <- Some (MeasurementHost.FormalLock.observedAcquire path)
+                true
+            with :? IOException -> false), TimeSpan.FromSeconds(10.0))
+        Assert.True(released, "holder lock was not released")
+        reacquired |> Option.iter (fun held -> held.Dispose())
         Assert.Equal("existing", File.ReadAllText(path))
     finally
         if not child.HasExited then child.Kill(true); child.WaitForExit()
