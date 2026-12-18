@@ -1234,3 +1234,9 @@ let ``initial contender fences before releasing handoff`` () =
         handoff.BeforeHandoffReturn <- fun () -> observed <- service.Snapshot().RestoreRequired
         Assert.False(rival.PublishRegistry false)
         Assert.True(observed))
+
+// GH-164 AC-9: a registration fixture must be present before roots can be protected.
+[<Fact>]
+let ``registry implementation exists`` () =
+    let registry = typeof<MeasurementHost.AnchorContract.Request>.Assembly.GetType("MeasurementHost.RootRegistry+Fixture")
+    Assert.NotNull(registry)
