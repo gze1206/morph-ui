@@ -395,6 +395,42 @@ let ``automatic initialization fences every interrupted step`` () =
             Assert.True(service.Snapshot().RestoreRequired)
             Assert.False(init.Run(goodProof (), goodInspection, now, "retry", "none")))
 
+// GH-164 AC-9: reconstruct the authority after the owner disappears without running fail().
+[<Fact>]
+let ``automatic initialization restores after abandoned reservation at every boundary`` () =
+    for stage in [0..7] do
+        withAuto (fun dir service handoff ->
+            if stage = 0 then Assert.False(handoff.BeginWithFault("token", "after-reservation"))
+            else Assert.True(handoff.Begin "token")
+            if stage >= 2 then Assert.True(service.Consume(goodProof (), goodInspection, now, "token"))
+            if stage >= 3 then Assert.True(service.CompleteConsumption("token", "none"))
+            if stage >= 4 then Assert.True(handoff.AcquireNormal "token")
+            let chain = MeasurementHost.InitialChain.Fixture(service, handoff, "host", "install", "token")
+            if stage >= 5 then Assert.True(chain.PublishRegistry false)
+            if stage >= 6 then Assert.True(chain.PublishBarrier false)
+            if stage >= 7 then Assert.True(chain.Activate "none")
+            let before = service.Snapshot()
+            Assert.False(before.RestoreRequired)
+            handoff.Crash()
+            let attached = service.Attach()
+            use retry = new MeasurementHost.Bootstrap.Handoff(attached, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+            Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(attached, retry).Run(goodProof (), goodInspection, now, "retry", "none"))
+            Assert.True(service.Snapshot().RestoreRequired, sprintf "stage %d shared authority" stage)
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, before)
+            use retrySaved = new MeasurementHost.Bootstrap.Handoff(restored, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+            Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(restored, retrySaved).Run(goodProof (), goodInspection, now, "retry", "none"))
+            Assert.True(restored.Snapshot().RestoreRequired, sprintf "stage %d restored authority" stage))
+
+[<Fact>]
+let ``live initialization contender cannot poison reservation`` () =
+    withAuto (fun dir service handoff ->
+        Assert.True(handoff.Begin "token")
+        let rival = service.Attach()
+        use other = new MeasurementHost.Bootstrap.Handoff(rival, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(rival, other).Run(goodProof (), goodInspection, now, "rival", "none"))
+        Assert.False(service.Snapshot().RestoreRequired)
+        Assert.True(service.Consume(goodProof (), goodInspection, now, "token")))
+
 // GH-164 AC-9: a shared service serializes first runs and survives deletion of local files.
 [<Fact>]
 let ``automatic initialization serializes contenders and rejects total local deletion`` () =
