@@ -14,7 +14,7 @@ type Proof = {
 }
 type Inspection = {
     CompleteHistory: bool; CompleteScopes: bool; NoPriorInstall: bool; NoLoss: bool
-    AccessHeld: bool; GuardHeld: bool; NormalLockAbsent: bool; RegistryAbsent: bool
+    AccessHeld: bool; GuardHeld: bool; NormalLockAbsent: bool; RegistryAbsent: bool; ClockTrusted: bool; NotRevoked: bool
     CurrentHash: string
 }
 type State = Virgin | Initializing of string
@@ -51,12 +51,12 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
     member _.Consume(proof: Proof, inspection: Inspection, now: DateTimeOffset, token: string) = lock gate (fun () ->
         let nonempty x = not (String.IsNullOrWhiteSpace x)
         let valid =
-            nonempty proof.Id && nonempty proof.Nonce && nonempty proof.InspectionHash &&
-            proof.Host = host && proof.Install = install && proof.Scopes = scopes && not (Set.isEmpty scopes) &&
+            nonempty proof.Id && nonempty proof.Host && nonempty proof.Install && nonempty proof.Nonce && nonempty proof.InspectionHash &&
+            proof.Host = host && proof.Install = install && proof.Scopes = scopes && not (Set.isEmpty scopes) && Set.forall nonempty scopes &&
             proof.History = version && proof.Issuer = "fixture-installer" && proof.Signature = signature proof &&
             proof.Issued <= now && now < proof.Expires && proof.Expires > proof.Issued &&
             proof.Expires - proof.Issued <= TimeSpan.FromMinutes(15.0) && not (nonces.Contains proof.Nonce) &&
-            inspection.CompleteHistory && inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss &&
+            inspection.ClockTrusted && inspection.NotRevoked && inspection.CompleteHistory && inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss &&
             inspection.AccessHeld && inspection.GuardHeld && inspection.NormalLockAbsent && inspection.RegistryAbsent &&
             inspection.CurrentHash = proof.InspectionHash && state = Virgin && liveReservation &&
             reservation = Some { Token = token; Host = host; Install = install } && not anchor.Unresolved
@@ -73,5 +73,6 @@ type internal Fixture(host: string, install: string, scopes: Set<string>, histor
                     // Until a later fixture unit models them, this is an unresolved transition.
                     true
                 | _ -> false)
+
 
 

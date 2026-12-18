@@ -323,7 +323,7 @@ let private goodProof () : MeasurementHost.FirstState.Proof =
                                      Issuer = "fixture-installer"; Signature = "" }
 let private goodInspection : MeasurementHost.FirstState.Inspection =
     { CompleteHistory = true; CompleteScopes = true; NoPriorInstall = true; NoLoss = true; AccessHeld = true
-      GuardHeld = true; NormalLockAbsent = true; RegistryAbsent = true; CurrentHash = "inspection" }
+      GuardHeld = true; NormalLockAbsent = true; RegistryAbsent = true; ClockTrusted = true; NotRevoked = true; CurrentHash = "inspection" }
 let private firstFixture () = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7)
 
 // GH-164 AC-9: absent evidence and altered identity or inspection must not consume virgin state.
@@ -340,6 +340,8 @@ let ``proof validation fails closed`` () =
         MeasurementHost.FirstState.sign { p with Issuer = "other" }, inspect, now
         p, inspect, p.Expires
         p, inspect, now.AddSeconds(-1.)
+        p, { inspect with ClockTrusted = false }, now
+        p, { inspect with NotRevoked = false }, now
         p, { inspect with CompleteHistory = false }, now
         p, { inspect with CompleteScopes = false }, now
         p, { inspect with NoPriorInstall = false }, now
@@ -390,5 +392,6 @@ let ``reservation and uncertain CAS survive restarts`` () =
             Assert.False(restored.Consume(goodProof (), goodInspection, now, "token"))
             Assert.Equal(snapshot, restored.Snapshot())
             snapshot <- restored.Snapshot()
+
 
 
