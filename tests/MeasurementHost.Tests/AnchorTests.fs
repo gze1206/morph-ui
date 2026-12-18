@@ -1,0 +1,311 @@
+module MeasurementHost.AnchorTests
+
+open System
+open Xunit
+open MeasurementHost.AnchorProtocol
+open MeasurementHost.AnchorContract
+
+let private issuer = FixtureIssuer()
+let request id = { Id = id; Hash = "request-hash"; Expected = 0; Next = 1 }
+let private prepare service r = Assert.True((service: TestDouble).Prepare r); Assert.Equal(Some Applied, service.Decide r); Assert.True(service.DeliverDecision r)
+let private ack (service: TestDouble) r =
+    let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
+    Assert.True(service.Acknowledge(r, receipt, true))
+    receipt
+let private complete (service: TestDouble) r receipt = Assert.True(service.Complete(r, issuer.IssueEvidence receipt, true))
+let private verifyRestarts (service: TestDouble) r expected =
+    let mutable snapshot = service.Snapshot()
+    for _ in 1..2 do
+        let restored = TestDouble.Restore(snapshot)
+        Assert.True(restored.Unresolved)
+        Assert.Equal(expected, restored.Find(r.Id).Value.Stage)
+        Assert.False(restored.Prepare(request "new"))
+        Assert.Equal(None, restored.Decide r)
+        snapshot <- restored.Snapshot()
+
+// GH-164 AC-9: each invalid advance and boundary must leave the anchor unchanged.
+[<Fact>]
+let ``CAS rejects nonmonotonic and overflowing advances`` () =
+    for initial, next in [ 0, 0; 0, -1; 0, 100; Int32.MaxValue, Int32.MinValue; Int32.MinValue, Int32.MinValue ] do
+        let service = TestDouble(initial)
+        let r = { (request (string next)) with Expected = initial; Next = next }
+        Assert.True(service.Prepare r)
+        Assert.Equal(Some NotApplied, service.Decide r)
+        Assert.Equal(initial, service.Current)
+    let service = TestDouble(Int32.MaxValue - 1)
+    let r = { (request "upper") with Expected = Int32.MaxValue - 1; Next = Int32.MaxValue }
+    prepare service r
+
+// GH-164 AC-9: signed fixture receipts bind request, response and authorized issuer.
+[<Fact>]
+let ``receipt rejects forgery cross operation issuer and replay`` () =
+    let service = TestDouble(0)
+    let r = request "one"
+    prepare service r
+    let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
+    for bad in [ { receipt with Signature = "forged" }; issuer.SignReceipt { receipt with OperationId = "other" }; issuer.SignReceipt { receipt with ResponseHash = "other" }; issuer.SignReceipt { receipt with Issuer = "other" }; issuer.IssueReceipt(request "other") ] do
+        Assert.False(service.Acknowledge(r, bad, true))
+    Assert.True(service.Acknowledge(r, receipt, true))
+    Assert.False(service.Acknowledge(r, receipt, true))
+
+// GH-164 AC-9: completion requires bound independent fixture evidence and cannot replay.
+[<Fact>]
+let ``observer evidence rejects forgery cross operation issuer and replay`` () =
+    let service = TestDouble(0)
+    let r = request "one"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    for bad in [ { evidence with Signature = "forged" }; issuer.SignEvidence { evidence with OperationId = "other" }; issuer.SignEvidence { evidence with ReceiptHash = "other" }; issuer.SignEvidence { evidence with Issuer = "other" }; issuer.IssueEvidence(issuer.IssueReceipt(request "other")) ] do
+        Assert.False(service.Complete(r, bad, true))
+    Assert.True(service.Complete(r, evidence, true))
+    Assert.False(service.Complete(r, evidence, true))
+    Assert.True(service.ConfirmFinalResponse r)
+    Assert.False(service.ConfirmFinalResponse r)
+    verifyRestarts service r (Completed Applied)
+
+// GH-164 AC-9: persisted snapshots model distinct crash and lost-response boundaries.
+[<Fact>]
+let ``each uncertain boundary survives reconstruction twice`` () =
+    for boundary in 0..5 do
+        let service = TestDouble(0)
+        let r = request (string boundary)
+        Assert.True(service.Prepare r)
+        if boundary >= 1 then Assert.Equal(Some Applied, service.Decide r)
+        if boundary >= 2 then
+            Assert.True(service.DeliverDecision r)
+            Assert.True(service.SendReceipt r)
+            let receipt = issuer.IssueReceipt r
+            if boundary = 2 then Assert.False(service.Acknowledge(r, receipt, false))
+            else
+                Assert.True(service.Acknowledge(r, receipt, true))
+                if boundary >= 4 then complete service r receipt
+                if boundary = 5 then Assert.True(service.ConfirmFinalResponse r)
+        let expected = match boundary with 0 -> Prepared | 1 | 2 -> Decided Applied | 3 -> Receipt Applied | _ -> Completed Applied
+        verifyRestarts service r expected
+
+// GH-164 AC-9: failed receipt storage cannot be retried in the same process.
+[<Fact>]
+let ``uncertain receipt storage cannot be retried`` () =
+    let service = TestDouble(0)
+    let r = request "uncertain"
+    prepare service r
+    let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
+    Assert.False(service.Acknowledge(r, receipt, false))
+    Assert.False(service.Acknowledge(r, receipt, true))
+    Assert.True(service.RunnerUncertain(r.Id))
+    Assert.Equal(None, service.Find(r.Id).Value.Receipt)
+    verifyRestarts service r (Decided Applied)
+
+// GH-164 AC-9: sealing requires a separate recovery fence and bound approval.
+[<Fact>]
+let ``sealing requires fenced recovery authorization`` () =
+    let first = TestDouble(0)
+    let r = request "seal"
+    Assert.True(first.Prepare r)
+    let auth = issuer.IssueRecoveryAuthorization(r, "recovery-fence")
+    Assert.False(first.SealNotApplied(r, auth))
+    let service = TestDouble.Restore(first.Snapshot())
+    Assert.False(service.SealNotApplied(r, auth))
+    Assert.False(service.BeginRecovery(r, { auth with Signature = "forged" }))
+    Assert.True(service.BeginRecovery(r, auth))
+    for bad in [ { auth with Signature = "forged" }; issuer.SignRecovery { auth with OperationId = "other" }; issuer.SignRecovery { auth with RequestHash = "other" }; issuer.SignRecovery { auth with Fence = "other" }; issuer.SignRecovery { auth with Issuer = "other" } ] do
+        Assert.False(service.SealNotApplied(r, bad))
+    Assert.Equal(Prepared, service.Find(r.Id).Value.Stage)
+    Assert.True(service.SealNotApplied(r, auth))
+    Assert.False(service.SealNotApplied(r, auth))
+    Assert.Equal(None, service.Decide r)
+    Assert.Equal(0, service.Current)
+    verifyRestarts service r (Decided NotApplied)
+
+// GH-164 AC-9: independent preparations are serialized.
+[<Fact>]
+let ``competing operations cannot both prepare`` () =
+    let service = TestDouble(0)
+    let tasks = [| for i in 1..16 -> System.Threading.Tasks.Task.Run(fun () -> service.Prepare(request (string i))) |]
+    System.Threading.Tasks.Task.WaitAll(tasks |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
+    Assert.Equal(1, tasks |> Array.filter (fun t -> t.Result) |> Array.length)
+
+// GH-164 AC-9: production anchor is unavailable regardless of fixture evidence.
+[<Fact>]
+let ``real anchor refuses the protocol`` () =
+    let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
+    let fixture = TestDouble(0)
+    let r = request "real"
+    let receipt = issuer.IssueReceipt r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.Throws<NotSupportedException>(fun () -> store.Prepare r |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Decide r |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Acknowledge(r, receipt, true) |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Complete(r, evidence, true) |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.ConfirmFinalResponse r |> ignore) |> ignore
+
+// GH-164 AC-9: decision delivery and receipt transmission have separate observed states.
+[<Fact>]
+let ``lost decision response and lost receipt transmission preserve distinct boundaries`` () =
+    let decisionLost = TestDouble(0)
+    let a = request "decision-lost"
+    Assert.True(decisionLost.Prepare a)
+    Assert.Equal(Some Applied, decisionLost.Decide a)
+    Assert.False(decisionLost.RunnerDecisionDelivered(a.Id))
+    Assert.False(decisionLost.RunnerReceiptSent(a.Id))
+    Assert.False(decisionLost.SendReceipt a)
+    verifyRestarts decisionLost a (Decided Applied)
+    let receiptLost = TestDouble(0)
+    let b = request "receipt-lost"
+    prepare receiptLost b
+    Assert.True(receiptLost.RunnerDecisionDelivered(b.Id))
+    Assert.False(receiptLost.RunnerReceiptSent(b.Id))
+    Assert.False(receiptLost.Acknowledge(b, issuer.IssueReceipt b, true))
+    verifyRestarts receiptLost b (Decided Applied)
+// GH-164 AC-9: uncertain completion storage blocks replay across reconstruction.
+[<Fact>]
+let ``uncertain completion storage cannot be retried`` () =
+    let service = TestDouble(0)
+    let r = request "completion-uncertain"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.False(service.Complete(r, evidence, false))
+    Assert.False(service.Complete(r, evidence, true))
+    Assert.True(service.RunnerUncertain(r.Id))
+    Assert.Equal(None, service.Find(r.Id).Value.Evidence)
+    verifyRestarts service r (Receipt Applied)
+
+// GH-164 AC-9: the final response before and after receipt leaves identical external records.
+[<Fact>]
+let ``final response receipt does not distinguish restarted snapshots`` () =
+    let service = TestDouble(0)
+    let r = request "final-response"
+    prepare service r
+    let receipt = ack service r
+    complete service r receipt
+    let before = service.Snapshot()
+    Assert.True(service.ConfirmFinalResponse r)
+    let after = service.Snapshot()
+    Assert.Equal(before, after)
+    verifyRestarts (TestDouble.Restore(before)) r (Completed Applied)
+    verifyRestarts (TestDouble.Restore(after)) r (Completed Applied)
+
+// GH-164 AC-9: completed records retain the evidence used to authorize completion.
+[<Fact>]
+let ``completed snapshot retains observer evidence`` () =
+    let service = TestDouble(0)
+    let r = request "persisted-evidence"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.True(service.Complete(r, evidence, true))
+    let restored = TestDouble.Restore(service.Snapshot())
+    let property = typeof<Operation>.GetProperty("Evidence")
+    Assert.NotNull(property)
+    Assert.Equal(box (Some evidence), property.GetValue(restored.Find(r.Id).Value))
+
+// GH-164 AC-9: receipt write may succeed while its response is lost.
+[<Fact>]
+let ``receipt response loss preserves write and blocks progress`` () =
+    let service = TestDouble(0)
+    let r = request "receipt-response-lost"
+    prepare service r
+    let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
+    Assert.False(service.AcknowledgeLostResponse(r, receipt))
+    let op = service.Find(r.Id).Value
+    Assert.True(service.RunnerUncertain(r.Id))
+    Assert.Equal(Receipt Applied, op.Stage)
+    Assert.Equal(Some receipt, op.Receipt)
+    Assert.False(service.Acknowledge(r, receipt, true))
+    Assert.False(service.Complete(r, issuer.IssueEvidence receipt, true))
+    let mutable snapshot = service.Snapshot()
+    for _ in 1..2 do
+        let restored = TestDouble.Restore(snapshot)
+        Assert.True(restored.Unresolved)
+        Assert.Equal(Some receipt, restored.Find(r.Id).Value.Receipt)
+        Assert.False(restored.Prepare(request "new"))
+        Assert.False(restored.Complete(r, issuer.IssueEvidence receipt, true))
+        snapshot <- restored.Snapshot()
+
+// GH-164 AC-9: completed write and its evidence survive a lost response and both restarts.
+[<Fact>]
+let ``completed response loss preserves evidence and blocks progress`` () =
+    let service = TestDouble(0)
+    let r = request "completion-response-lost"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.False(service.CompleteLostResponse(r, evidence))
+    let op = service.Find(r.Id).Value
+    Assert.True(service.RunnerUncertain(r.Id))
+    Assert.Equal(Completed Applied, op.Stage)
+    Assert.Equal(Some evidence, op.Evidence)
+    Assert.False(service.ConfirmFinalResponse r)
+    Assert.False(service.Complete(r, evidence, true))
+    let mutable snapshot = service.Snapshot()
+    for _ in 1..2 do
+        let restored = TestDouble.Restore(snapshot)
+        Assert.True(restored.Unresolved)
+        Assert.Equal(Some evidence, restored.Find(r.Id).Value.Evidence)
+        Assert.False(restored.Prepare(request "new"))
+        Assert.False(restored.ConfirmFinalResponse r)
+        snapshot <- restored.Snapshot()
+
+
+
+// GH-164 AC-9: callers of the anchor contract can drive both delivery boundaries.
+[<Fact>]
+let ``interface exposes the delivery boundaries`` () =
+    let fixture = TestDouble(0)
+    let store = fixture :> MeasurementHost.FormalLock.IAnchorStore
+    let r = request "interface"
+    Assert.True(store.Prepare r)
+    Assert.Equal(Some Applied, store.Decide r)
+    Assert.True(store.DeliverDecision r)
+    Assert.True(store.SendReceipt r)
+    let receipt = issuer.IssueReceipt r
+    Assert.True(store.Acknowledge(r, receipt, true))
+    Assert.True(store.Complete(r, issuer.IssueEvidence receipt, true))
+    Assert.True(store.ConfirmFinalResponse r)
+    let refusing = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
+    Assert.Throws<NotSupportedException>(fun () -> refusing.DeliverDecision r |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> refusing.SendReceipt r |> ignore) |> ignore
+
+// GH-164 AC-9: service records cannot reveal whether the receipt response arrived.
+[<Fact>]
+let ``receipt response loss leaves the same external snapshot`` () =
+    let r = request "same-receipt"
+    let receipt = issuer.IssueReceipt r
+    let received, lost = TestDouble(0), TestDouble(0)
+    for service in [received; lost] do
+        prepare service r
+        Assert.True(service.SendReceipt r)
+    Assert.True(received.Acknowledge(r, receipt, true))
+    Assert.False(lost.AcknowledgeLostResponse(r, receipt))
+    Assert.Equal(received.Snapshot(), lost.Snapshot())
+    Assert.False(lost.Complete(r, issuer.IssueEvidence receipt, true))
+    verifyRestarts received r (Receipt Applied)
+    verifyRestarts lost r (Receipt Applied)
+    Assert.True(received.Complete(r, issuer.IssueEvidence receipt, true))
+
+// GH-164 AC-9: service records cannot reveal whether completion response arrived.
+[<Fact>]
+let ``completion response loss leaves the same external snapshot`` () =
+    let r = request "same-completion"
+    let received, lost = TestDouble(0), TestDouble(0)
+    prepare received r
+    prepare lost r
+    let receipt = ack received r
+    Assert.Equal(receipt, ack lost r)
+    let evidence = issuer.IssueEvidence receipt
+    Assert.True(received.Complete(r, evidence, true))
+    Assert.False(lost.CompleteLostResponse(r, evidence))
+    Assert.Equal(received.Snapshot(), lost.Snapshot())
+    Assert.False(lost.ConfirmFinalResponse r)
+    verifyRestarts received r (Completed Applied)
+    verifyRestarts lost r (Completed Applied)
+    Assert.True(received.ConfirmFinalResponse r)
+
+
+
