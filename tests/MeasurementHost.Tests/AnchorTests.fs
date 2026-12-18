@@ -431,6 +431,37 @@ let ``live initialization contender cannot poison reservation`` () =
         Assert.False(service.Snapshot().RestoreRequired)
         Assert.True(service.Consume(goodProof (), goodInspection, now, "token")))
 
+// GH-164 AC-9: a stopped owner must fence the already active anchor immediately.
+[<Fact>]
+let ``owner abort immediately fences active anchor`` () =
+    withAuto (fun _ service handoff ->
+        let init = MeasurementHost.InitialChain.AutoInit.Fixture(service, handoff)
+        Assert.True(init.Run(goodProof (), goodInspection, now, "token", "none"))
+        Assert.True(service.ActiveAnchor().IsSome)
+        handoff.Crash()
+        Assert.True(service.ActiveAnchor().IsNone)
+        Assert.True(service.Snapshot().RestoreRequired))
+
+// GH-164 AC-9: a losing handoff cannot stop the winner sharing its service handle.
+[<Fact>]
+let ``loser cleanup with shared service preserves winner`` () =
+    withAuto (fun dir service winner ->
+        Assert.True(winner.Begin "winner")
+        use loser = new MeasurementHost.Bootstrap.Handoff(service, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        Assert.False(loser.Begin "loser")
+        loser.Crash()
+        let observer = service.Attach()
+        use retry = new MeasurementHost.Bootstrap.Handoff(observer, System.IO.Path.Combine(dir, "guard"), System.IO.Path.Combine(dir, "lock"))
+        Assert.False(MeasurementHost.InitialChain.AutoInit.Fixture(observer, retry).Run(goodProof (), goodInspection, now, "retry", "none"))
+        Assert.False(service.Snapshot().RestoreRequired)
+        Assert.True(service.Consume(goodProof (), goodInspection, now, "winner"))
+        Assert.True(service.CompleteConsumption("winner", "none"))
+        Assert.True(winner.AcquireNormal "winner")
+        let chain = MeasurementHost.InitialChain.Fixture(service, winner, "host", "install", "winner")
+        Assert.True(chain.PublishRegistry false)
+        Assert.True(chain.PublishBarrier false)
+        Assert.True(chain.Activate "none"))
+
 // GH-164 AC-9: a shared service serializes first runs and survives deletion of local files.
 [<Fact>]
 let ``automatic initialization serializes contenders and rejects total local deletion`` () =
