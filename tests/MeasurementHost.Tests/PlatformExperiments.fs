@@ -28,9 +28,15 @@ type LinuxFactAttribute() as this =
     do if not (OperatingSystem.IsLinux()) then this.Skip <- "renameat2 experiment requires Linux"
 
 let withDirectory f =
-    let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
-    Directory.CreateDirectory(root) |> ignore
-    try f root finally Directory.Delete(root, true)
+    try
+        let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root) |> ignore
+        try f root finally Directory.Delete(root, true)
+    with
+    | :? IOException
+    | :? UnauthorizedAccessException
+    | :? System.Security.SecurityException ->
+        raise (IOException("platform experiment file operation failed"))
 
 // GH-164 AC-9: no-replace publication preserves an existing destination.
 [<WindowsFact>]
@@ -47,9 +53,9 @@ let ``no replace preserves both files on conflict`` () =
         Assert.Equal("source", File.ReadAllText(source))
         Assert.Equal("destination", File.ReadAllText(destination)))
 
-// GH-164 AC-9: concurrent no-replace publications have one winner.
+// GH-164 AC-9: two scheduled calls have one winner; overlapping execution is not guaranteed.
 [<WindowsFact>]
-let ``windows competing moves preserve one winner`` () =
+let ``windows two moves preserve one winner`` () =
     withDirectory (fun root ->
         let destination = Path.Combine(root, "destination")
         let sources = [| for i in 1..2 -> Path.Combine(root, string i) |]
@@ -106,5 +112,13 @@ let ``linux renameat2 no replace publishes absent destination`` () =
 let ``file operation failures hide the temporary path`` () =
     let error = Assert.Throws<IOException>(Action(fun () ->
         withDirectory (fun _ -> raise (IOException("C:\\Users\\example\\private\\fixture")))))
+    Assert.Equal("platform experiment file operation failed", error.Message)
+    Assert.Null(error.InnerException)
+
+// GH-164 AC-9: a real missing-file failure is sanitized before reaching the test runner.
+[<Fact>]
+let ``missing file failure hides its temporary path`` () =
+    let error = Assert.Throws<IOException>(Action(fun () ->
+        withDirectory (fun root -> File.ReadAllText(Path.Combine(root, "missing")) |> ignore)))
     Assert.Equal("platform experiment file operation failed", error.Message)
     Assert.Null(error.InnerException)
