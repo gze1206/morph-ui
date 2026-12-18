@@ -44,6 +44,8 @@ type IAnchorStore =
     abstract Read: unit -> unit
     abstract Prepare: MeasurementHost.AnchorContract.Request -> bool
     abstract Decide: MeasurementHost.AnchorContract.Request -> MeasurementHost.AnchorContract.Decision option
+    abstract DeliverDecision: MeasurementHost.AnchorContract.Request -> bool
+    abstract SendReceipt: MeasurementHost.AnchorContract.Request -> bool
     abstract Acknowledge: MeasurementHost.AnchorContract.Request * MeasurementHost.AnchorContract.Receipt * bool -> bool
     abstract Complete: MeasurementHost.AnchorContract.Request * MeasurementHost.AnchorContract.Evidence * bool -> bool
     abstract ConfirmFinalResponse: MeasurementHost.AnchorContract.Request -> bool
@@ -53,9 +55,12 @@ type RefusingAnchorStore() =
         member _.Read() = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Prepare(_) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Decide(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.DeliverDecision(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.SendReceipt(_) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Acknowledge(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Complete(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.ConfirmFinalResponse(_) = raise (NotSupportedException("anchor storage is unavailable"))
+
 
 
 

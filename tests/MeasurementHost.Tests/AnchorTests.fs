@@ -255,3 +255,21 @@ let ``completed response loss preserves evidence and blocks progress`` () =
         snapshot <- restored.Snapshot()
 
 
+
+// GH-164 AC-9: callers of the anchor contract can drive both delivery boundaries.
+[<Fact>]
+let ``interface exposes the delivery boundaries`` () =
+    let fixture = TestDouble(0)
+    let store = fixture :> MeasurementHost.FormalLock.IAnchorStore
+    let r = request "interface"
+    Assert.True(store.Prepare r)
+    Assert.Equal(Some Applied, store.Decide r)
+    Assert.True(store.DeliverDecision r)
+    Assert.True(store.SendReceipt r)
+    let receipt = issuer.IssueReceipt r
+    Assert.True(store.Acknowledge(r, receipt, true))
+    Assert.True(store.Complete(r, issuer.IssueEvidence receipt, true))
+    Assert.True(store.ConfirmFinalResponse r)
+    let refusing = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
+    Assert.Throws<NotSupportedException>(fun () -> refusing.DeliverDecision r |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> refusing.SendReceipt r |> ignore) |> ignore

@@ -126,7 +126,10 @@ type internal TestDouble(initial: int, ?saved: Snapshot) =
         member _.Read() = raise (NotSupportedException("fixture cannot provide a trusted anchor"))
         member this.Prepare(r) = this.Prepare(r)
         member this.Decide(r) = this.Decide(r)
+        member this.DeliverDecision(r) = this.DeliverDecision(r)
+        member this.SendReceipt(r) = this.SendReceipt(r)
         member this.Acknowledge(r, receipt, stored) = this.Acknowledge(r, receipt, stored)
         member this.Complete(r, evidence, stored) = this.Complete(r, evidence, stored)
         member this.ConfirmFinalResponse(r) = this.ConfirmFinalResponse(r)
+
 
