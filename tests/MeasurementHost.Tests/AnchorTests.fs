@@ -315,3 +315,80 @@ let ``completion response loss leaves the same external snapshot`` () =
 let ``first state proof contract is available`` () =
     let assembly = typeof<TestDouble>.Assembly
     Assert.NotNull(assembly.GetType("MeasurementHost.FirstState+Fixture"))
+
+let private now = DateTimeOffset.Parse("2026-01-01T00:00:00Z")
+let private goodProof () : MeasurementHost.FirstState.Proof =
+    MeasurementHost.FirstState.sign { Id = "proof"; Host = "host"; Install = "install"; Scopes = Set.ofList ["disk"];
+                                     History = 7; Issued = now; Expires = now.AddMinutes 15.; Nonce = "nonce"; InspectionHash = "inspection";
+                                     Issuer = "fixture-installer"; Signature = "" }
+let private goodInspection : MeasurementHost.FirstState.Inspection =
+    { CompleteHistory = true; CompleteScopes = true; NoPriorInstall = true; NoLoss = true; AccessHeld = true
+      GuardHeld = true; NormalLockAbsent = true; RegistryAbsent = true; CurrentHash = "inspection" }
+let private firstFixture () = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7)
+
+// GH-164 AC-9: absent evidence and altered identity or inspection must not consume virgin state.
+[<Fact>]
+let ``proof validation fails closed`` () =
+    let p = goodProof ()
+    let inspect = goodInspection
+    let cases = [
+        { p with Signature = "forged" }, inspect, now
+        MeasurementHost.FirstState.sign { p with Host = "other" }, inspect, now
+        MeasurementHost.FirstState.sign { p with Install = "other" }, inspect, now
+        MeasurementHost.FirstState.sign { p with Scopes = Set.empty }, inspect, now
+        MeasurementHost.FirstState.sign { p with History = 6 }, inspect, now
+        MeasurementHost.FirstState.sign { p with Issuer = "other" }, inspect, now
+        p, inspect, p.Expires
+        p, inspect, now.AddSeconds(-1.)
+        p, { inspect with CompleteHistory = false }, now
+        p, { inspect with CompleteScopes = false }, now
+        p, { inspect with NoPriorInstall = false }, now
+        p, { inspect with NoLoss = false }, now
+        p, { inspect with AccessHeld = false }, now
+        p, { inspect with GuardHeld = false }, now
+        p, { inspect with NormalLockAbsent = false }, now
+        p, { inspect with RegistryAbsent = false }, now
+        p, { inspect with CurrentHash = "changed" }, now ]
+    for proof, inspection, time in cases do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        Assert.False(f.Consume(proof, inspection, time, "token"))
+        let s = f.Snapshot()
+        Assert.Equal(MeasurementHost.FirstState.Virgin, s.State)
+        Assert.Empty(s.UsedNonces)
+        Assert.Empty(s.Anchor.Operations)
+
+// GH-164 AC-9: history is checked atomically with one-use nonce and CAS decision.
+[<Fact>]
+let ``history change and competing consumption cannot advance twice`` () =
+    let changed = firstFixture ()
+    Assert.True(changed.Reserve "token")
+    changed.ChangeHistory 8
+    Assert.False(changed.Consume(goodProof (), goodInspection, now, "token"))
+    Assert.Empty(changed.Snapshot().UsedNonces)
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    let tasks = [| for _ in 1..16 -> System.Threading.Tasks.Task.Run(fun () -> f.Consume(goodProof (), goodInspection, now, "token")) |]
+    System.Threading.Tasks.Task.WaitAll(tasks |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
+    Assert.Equal(1, tasks |> Array.filter (fun t -> t.Result) |> Array.length)
+    let s = f.Snapshot()
+    Assert.Equal(MeasurementHost.FirstState.Initializing "token", s.State)
+    Assert.Contains("nonce", s.UsedNonces)
+    Assert.Equal(1, s.Anchor.Current)
+
+// GH-164 AC-9: a reservation or unresolved CAS survives two restarts and is never adopted.
+[<Fact>]
+let ``reservation and uncertain CAS survive restarts`` () =
+    for consume in [false; true] do
+        let f = firstFixture ()
+        Assert.True(f.Reserve "token")
+        if consume then Assert.True(f.Consume(goodProof (), goodInspection, now, "token"))
+        let mutable snapshot = f.Snapshot()
+        for _ in 1..2 do
+            let restored = MeasurementHost.FirstState.Fixture("host", "install", Set.ofList ["disk"], 7, snapshot)
+            Assert.False(restored.Reserve "other")
+            Assert.False(restored.Consume(goodProof (), goodInspection, now, "token"))
+            Assert.Equal(snapshot, restored.Snapshot())
+            snapshot <- restored.Snapshot()
+
+
