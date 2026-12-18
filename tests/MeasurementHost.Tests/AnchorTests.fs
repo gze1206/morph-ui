@@ -7,9 +7,10 @@ open MeasurementHost.AnchorContract
 
 let private issuer = FixtureIssuer()
 let request id = { Id = id; Hash = "request-hash"; Expected = 0; Next = 1 }
-let private prepare service r = Assert.True((service: TestDouble).Prepare r); Assert.Equal(Some Applied, service.Decide r)
+let private prepare service r = Assert.True((service: TestDouble).Prepare r); Assert.Equal(Some Applied, service.Decide r); Assert.True(service.DeliverDecision r)
 let private ack (service: TestDouble) r =
     let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
     Assert.True(service.Acknowledge(r, receipt, true))
     receipt
 let private complete (service: TestDouble) r receipt = Assert.True(service.Complete(r, issuer.IssueEvidence receipt, true))
@@ -43,6 +44,7 @@ let ``receipt rejects forgery cross operation issuer and replay`` () =
     let r = request "one"
     prepare service r
     let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
     for bad in [ { receipt with Signature = "forged" }; issuer.SignReceipt { receipt with OperationId = "other" }; issuer.SignReceipt { receipt with ResponseHash = "other" }; issuer.SignReceipt { receipt with Issuer = "other" }; issuer.IssueReceipt(request "other") ] do
         Assert.False(service.Acknowledge(r, bad, true))
     Assert.True(service.Acknowledge(r, receipt, true))
@@ -73,6 +75,8 @@ let ``each uncertain boundary survives reconstruction twice`` () =
         Assert.True(service.Prepare r)
         if boundary >= 1 then Assert.Equal(Some Applied, service.Decide r)
         if boundary >= 2 then
+            Assert.True(service.DeliverDecision r)
+            Assert.True(service.SendReceipt r)
             let receipt = issuer.IssueReceipt r
             if boundary = 2 then Assert.False(service.Acknowledge(r, receipt, false))
             else
@@ -89,9 +93,11 @@ let ``uncertain receipt storage cannot be retried`` () =
     let r = request "uncertain"
     prepare service r
     let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
     Assert.False(service.Acknowledge(r, receipt, false))
     Assert.False(service.Acknowledge(r, receipt, true))
     Assert.True(service.Find(r.Id).Value.Uncertain)
+    Assert.Equal(None, service.Find(r.Id).Value.Receipt)
     verifyRestarts service r (Decided Applied)
 
 // GH-164 AC-9: sealing requires a separate recovery fence and bound approval.
@@ -137,20 +143,26 @@ let ``real anchor refuses the protocol`` () =
     Assert.Throws<NotSupportedException>(fun () -> store.Complete(r, evidence, true) |> ignore) |> ignore
     Assert.Throws<NotSupportedException>(fun () -> store.ConfirmFinalResponse r |> ignore) |> ignore
 
-
-
-// GH-164 AC-9: lost decision and lost receipt transmission are distinct boundaries.
+// GH-164 AC-9: decision delivery and receipt transmission have separate observed states.
 [<Fact>]
-let ``lost decision response and lost receipt transmission preserve decision`` () =
-    for loseBeforeReceipt in [ true; false ] do
-        let service = TestDouble(0)
-        let r = request (string loseBeforeReceipt)
-        prepare service r
-        if not loseBeforeReceipt then
-            let receipt = issuer.IssueReceipt r
-            Assert.Equal(r.Id, receipt.OperationId)
-        verifyRestarts service r (Decided Applied)
-
+let ``lost decision response and lost receipt transmission preserve distinct boundaries`` () =
+    let decisionLost = TestDouble(0)
+    let a = request "decision-lost"
+    Assert.True(decisionLost.Prepare a)
+    Assert.Equal(Some Applied, decisionLost.Decide a)
+    let decisionRecord = decisionLost.Find(a.Id).Value
+    Assert.False(decisionRecord.DecisionDelivered)
+    Assert.False(decisionRecord.ReceiptSent)
+    Assert.False(decisionLost.SendReceipt a)
+    verifyRestarts decisionLost a (Decided Applied)
+    let receiptLost = TestDouble(0)
+    let b = request "receipt-lost"
+    prepare receiptLost b
+    let receiptRecord = receiptLost.Find(b.Id).Value
+    Assert.True(receiptRecord.DecisionDelivered)
+    Assert.False(receiptRecord.ReceiptSent)
+    Assert.False(receiptLost.Acknowledge(b, issuer.IssueReceipt b, true))
+    verifyRestarts receiptLost b (Decided Applied)
 // GH-164 AC-9: uncertain completion storage blocks replay across reconstruction.
 [<Fact>]
 let ``uncertain completion storage cannot be retried`` () =
@@ -162,10 +174,8 @@ let ``uncertain completion storage cannot be retried`` () =
     Assert.False(service.Complete(r, evidence, false))
     Assert.False(service.Complete(r, evidence, true))
     Assert.True(service.Find(r.Id).Value.Uncertain)
+    Assert.Equal(None, service.Find(r.Id).Value.Evidence)
     verifyRestarts service r (Receipt Applied)
-
-
-
 
 // GH-164 AC-9: the final response before and after receipt leaves identical external records.
 [<Fact>]
@@ -196,8 +206,52 @@ let ``completed snapshot retains observer evidence`` () =
     Assert.NotNull(property)
     Assert.Equal(box (Some evidence), property.GetValue(restored.Find(r.Id).Value))
 
-// GH-164 AC-9: response loss after storage preserves the write but refuses progress.
+// GH-164 AC-9: receipt write may succeed while its response is lost.
 [<Fact>]
-let ``persisted write followed by response loss is injectable`` () =
-    Assert.NotNull(typeof<TestDouble>.GetMethod("AcknowledgeLostResponse"))
-    Assert.NotNull(typeof<TestDouble>.GetMethod("CompleteLostResponse"))
+let ``receipt response loss preserves write and blocks progress`` () =
+    let service = TestDouble(0)
+    let r = request "receipt-response-lost"
+    prepare service r
+    let receipt = issuer.IssueReceipt r
+    Assert.True(service.SendReceipt r)
+    Assert.False(service.AcknowledgeLostResponse(r, receipt))
+    let op = service.Find(r.Id).Value
+    Assert.True(op.Uncertain)
+    Assert.Equal(Receipt Applied, op.Stage)
+    Assert.Equal(Some receipt, op.Receipt)
+    Assert.False(service.Acknowledge(r, receipt, true))
+    Assert.False(service.Complete(r, issuer.IssueEvidence receipt, true))
+    let mutable snapshot = service.Snapshot()
+    for _ in 1..2 do
+        let restored = TestDouble.Restore(snapshot)
+        Assert.True(restored.Unresolved)
+        Assert.Equal(Some receipt, restored.Find(r.Id).Value.Receipt)
+        Assert.False(restored.Prepare(request "new"))
+        Assert.False(restored.Complete(r, issuer.IssueEvidence receipt, true))
+        snapshot <- restored.Snapshot()
+
+// GH-164 AC-9: completed write and its evidence survive a lost response and both restarts.
+[<Fact>]
+let ``completed response loss preserves evidence and blocks progress`` () =
+    let service = TestDouble(0)
+    let r = request "completion-response-lost"
+    prepare service r
+    let receipt = ack service r
+    let evidence = issuer.IssueEvidence receipt
+    Assert.False(service.CompleteLostResponse(r, evidence))
+    let op = service.Find(r.Id).Value
+    Assert.True(op.Uncertain)
+    Assert.Equal(Completed Applied, op.Stage)
+    Assert.Equal(Some evidence, op.Evidence)
+    Assert.False(service.ConfirmFinalResponse r)
+    Assert.False(service.Complete(r, evidence, true))
+    let mutable snapshot = service.Snapshot()
+    for _ in 1..2 do
+        let restored = TestDouble.Restore(snapshot)
+        Assert.True(restored.Unresolved)
+        Assert.Equal(Some evidence, restored.Find(r.Id).Value.Evidence)
+        Assert.False(restored.Prepare(request "new"))
+        Assert.False(restored.ConfirmFinalResponse r)
+        snapshot <- restored.Snapshot()
+
+
