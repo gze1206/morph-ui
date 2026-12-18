@@ -395,3 +395,11 @@ let ``reservation and uncertain CAS survive restarts`` () =
 
 
 
+
+// GH-164 AC-9: compromised inspection cannot be repaired by a second request.
+[<Fact>]
+let ``inspection uncertainty requires offline restore`` () =
+    let f = firstFixture ()
+    Assert.True(f.Reserve "token")
+    Assert.False(f.Consume(goodProof (), { goodInspection with AccessHeld = false }, now, "token"))
+    Assert.False(f.Consume(goodProof (), goodInspection, now, "token"))
