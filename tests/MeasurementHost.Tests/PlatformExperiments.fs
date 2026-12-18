@@ -295,3 +295,27 @@ let ``publication API failure preserves artifacts`` operation expectTemp expectD
         Assert.Equal(operation, reached[reached.Count - 1])
         Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
         Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
+
+// GH-164 AC-9: native failure return values take the error branch without throwing in the substitute.
+[<Theory>]
+[<InlineData("publish", true, false)>]
+[<InlineData("directory-open", false, true)>]
+[<InlineData("directory-flush", false, true)>]
+let ``native failure return preserves publication artifacts`` operation expectTemp expectDest =
+    withDirectory (fun root ->
+        let publisher = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.Program")
+        let methodInfo = publisher.GetMethod("publishObservedNative", System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.NonPublic)
+        Assert.NotNull(methodInfo)
+        let reached = ResizeArray<string>()
+        let native (name: string) =
+            reached.Add(name)
+            if name = operation then Some -1 else None
+        let checkpoint (_: string) = ()
+        let error = Assert.Throws<System.Reflection.TargetInvocationException>(Action(fun () ->
+            methodInfo.Invoke(null, [| box root; box "result"; box [| 1uy |]; box checkpoint; box native |]) |> ignore))
+        let inner = Assert.IsType<IOException>(error.InnerException)
+        Assert.Equal("publication failed", inner.Message)
+        Assert.Null(inner.InnerException)
+        Assert.Contains(operation, reached)
+        Assert.Equal(expectTemp, Directory.GetFiles(root, ".publish-*.tmp").Length = 1)
+        Assert.Equal(expectDest, File.Exists(Path.Combine(root, "result"))))
