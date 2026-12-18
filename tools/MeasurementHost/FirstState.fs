@@ -600,9 +600,8 @@ module Recovery =
         let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
         SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(previous); payload; Encoding.UTF8.GetBytes(signature)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let private verificationSignature (s: AnchorContract.Snapshot) =
-        let value = sprintf "%A" (s.Current, s.Baselines, s.RecoveryHead, s.RecoveryReleaseHash, s.RecoveredOperations, s.RecoveryIds, s.RecoveryFenceGeneration, s.ServiceGeneration)
         use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
-        hmac.ComputeHash(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
+        hmac.ComputeHash(AnchorContract.verificationBytes s) |> Convert.ToHexString
     let internal recordHash record = SHA256.HashData(recordBytes record) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let private attestationSignature issuer (value: Attestation) =
         mac ("snapshot-" + issuer) (JsonSerializer.SerializeToUtf8Bytes({ value with Signature = "" }, jsonOptions))

@@ -1718,9 +1718,8 @@ let ``recovery verification proof binds long recovered operation sets`` () =
     let operations = set [ for i in 0..199 -> sprintf "id-%03d" i ]
     let initial = { TestDouble(0).Snapshot() with RecoveryHead = String.replicate 64 "a"; RecoveryReleaseHash = String.replicate 64 "b"; RecoveredOperations = operations }
     let changed = { initial with RecoveredOperations = operations.Remove("id-199").Add("id-zzz") }
-    let payload = sprintf "%A" (initial.Current, initial.Baselines, initial.RecoveryHead, initial.RecoveryReleaseHash, initial.RecoveredOperations, initial.RecoveryIds, initial.RecoveryFenceGeneration, initial.ServiceGeneration)
     use hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
-    let proof = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(payload)) |> Convert.ToHexString
+    let proof = hmac.ComputeHash(MeasurementHost.AnchorContract.verificationBytes initial) |> Convert.ToHexString
     let reconstructed = TestDouble.Restore(changed)
     Assert.False(reconstructed.MarkRecoveryVerified(changed.RecoveryHead, proof))
     Assert.False(reconstructed.EnableVerifiedRecoveryIfStandalone())
