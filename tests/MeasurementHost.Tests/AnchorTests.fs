@@ -620,3 +620,9 @@ let ``first state success observes exactly one final confirmation`` () =
     Assert.False(f.CompleteConsumption("token", "none"))
     Assert.Equal(1, property.GetValue(f) :?> int)
 
+
+// GH-164 AC-9: bootstrap handoff fixture is required.
+[<Fact>]
+let ``bootstrap handoff fixture is available`` () =
+    let fixture = System.Reflection.Assembly.Load("MeasurementHost").GetType("MeasurementHost.Bootstrap+Handoff")
+    Assert.NotNull(fixture)
