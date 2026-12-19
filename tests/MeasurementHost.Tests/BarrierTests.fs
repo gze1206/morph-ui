@@ -316,10 +316,24 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
             sprintf "#r %A" (probe.Assembly.Location.Replace("\\", "/"))
             "let t = System.Reflection.Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.PlatformProbe\")"
             sprintf "t.GetMethod(\"RunJobParent\").Invoke(null, [| box %A; box %b |]) |> ignore" jobName killOnClose ])
-        let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
-        let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, "dotnet.exe")
+        // `dotnet fsi` runs the script in a child of the muxer; killing the muxer would not kill the probe parent.
+        // The probe parent therefore runs fsi.dll directly and reports its own process id.
+        let runtimeDirectory = Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()
+        let dotnetRoot = Path.GetFullPath(Path.Combine(runtimeDirectory, "..", "..", ".."))
+        let executable = Path.Combine(dotnetRoot, "dotnet.exe")
+        let versionInfo = Diagnostics.ProcessStartInfo(executable)
+        versionInfo.ArgumentList.Add("--version")
+        versionInfo.UseShellExecute <- false
+        versionInfo.RedirectStandardOutput <- true
+        let sdkVersion =
+            use versionProcess = Diagnostics.Process.Start(versionInfo)
+            let text = versionProcess.StandardOutput.ReadToEnd().Trim()
+            Assert.True(versionProcess.WaitForExit(30000), "SDK version query timed out")
+            text
+        let fsi = Path.Combine(dotnetRoot, "sdk", sdkVersion, "FSharp", "fsi.dll")
+        Assert.True(File.Exists(fsi), "fsi.dll of the selected SDK is missing")
         let info = Diagnostics.ProcessStartInfo(executable)
-        for argument in [ "fsi"; "--exec"; script ] do info.ArgumentList.Add(argument)
+        for argument in [ "exec"; fsi; "--exec"; script ] do info.ArgumentList.Add(argument)
         info.UseShellExecute <- false
         info.RedirectStandardOutput <- true
         info.RedirectStandardError <- true
@@ -345,6 +359,7 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
                 line.Result.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 |> Array.choose (fun part -> match part.Split('=', 2) with [| key; value |] -> Some (key, value) | _ -> None)
                 |> Map.ofArray
+            Assert.Equal(string parent.Id, fields["parent"])
             for pid in fields["jobPids"].Split(',') do observed.Add((Int32.Parse pid, openProcess (Int32.Parse pid)))
             control <- Some (openProcess (Int32.Parse fields["control"]))
             if observerHandle then
