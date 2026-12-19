@@ -66,7 +66,7 @@ let private slice = 20
 let private isPath (s: string) = not (String.IsNullOrEmpty s) && not (s.Contains '\000') && Path.IsPathFullyQualified s
 let private isWord (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && not (s.Contains '\000')
 
-let private validRequest (r: Request) (order: string list) (lookup: string -> string) =
+let internal validRequest (r: Request) (order: string list) (lookup: string -> string) =
     not (obj.ReferenceEquals(lookup, null)) &&
     isPath r.Node && isPath r.Collector && isPath r.Browser && isPath r.Playwright && isPath r.WorkingDirectory &&
     isWord r.Workload && r.Warmup >= 0 && r.TimeoutMs >= 1 && r.TimeoutMs <= 120000 &&
@@ -137,27 +137,37 @@ let private runGroup (boundary: IIsolationBoundary) spec group timeoutMs drainMs
             outcome group "runner-error" "unverified" None
 
 // Mirrors the evidence rule: a Windows Job needs confirmed or not-started cleanup; a process tree also treats a failed exit as unconfirmed.
-let private unconfirmed method (o: Outcome) =
+let internal unconfirmed method (o: Outcome) =
     o.Status = "not-run" || o.TreeCleanup = "unverified" ||
     (match method with
      // Same as the unverified check for today's cleanup values; kept from FormalEvidence in case the vocabulary grows.
      | WindowsJob -> not (List.contains o.TreeCleanup ["confirmed"; "not-started"])
      | ProcessTree -> o.Status = "exit-failed")
 
-let internal collectWith (drainMs: int) (boundary: IIsolationBoundary) (lookup: string -> string) (request: Request) (order: string list) : Result<Outcome list, Error> =
+// beforeLaunch runs before each group's launch; false records the group and every later group as not run.
+// afterGroup runs only for a group whose cleanup is confirmed; false records every later group as not run.
+let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (lookup: string -> string) (request: Request) (order: string list)
+                          (beforeLaunch: string -> bool) (afterGroup: Outcome -> bool) : Result<Outcome list, Error> =
     if not (validRequest request order lookup) then Error InvalidInput
     else
-        let method = boundary.Method
-        let specs = order |> List.map (fun group -> group, specFor request group lookup)
+    // Reading the isolation method or the environment can fail; that happens before any launch and is invalid input.
+    match (try Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with
+    | None -> Error InvalidInput
+    | Some(method, specs) ->
         let mutable halted = false
         // A group whose cleanup is not confirmed stops the attempt: later groups are recorded as not run.
         specs
         |> List.map (fun (group, spec) ->
             if halted then outcome group "not-run" "not-started" None
+            elif not (beforeLaunch group) then
+                halted <- true
+                outcome group "not-run" "not-started" None
             else
                 let result = runGroup boundary spec group request.TimeoutMs drainMs
-                if unconfirmed method result then halted <- true
+                if unconfirmed method result || not (afterGroup result) then halted <- true
                 result)
         |> Ok
+
+let internal collectWith drainMs boundary lookup request order = collectGated drainMs boundary lookup request order (fun _ -> true) (fun _ -> true)
 
 let collect boundary lookup request order = collectWith 5000 boundary lookup request order
