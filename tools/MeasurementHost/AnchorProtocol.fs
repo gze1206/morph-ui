@@ -88,7 +88,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ())) then false
         else verifiedRecovery <- true; requiresPriorHistoryValidation <- false; true)
     member _.InvalidateRecoveryVerification() = lock gate (fun () ->
-        verifiedRecovery <- false; localBlocked <- true; restoreRequired <- true; publishStorage ())
+        verifiedRecovery <- false; requiresPriorHistoryValidation <- hasHistory (); localBlocked <- true; restoreRequired <- true; publishStorage ())
     member _.EnableVerifiedRecovery() = lock gate (fun () ->
         if not verifiedRecovery || restoreRequired || recoveryFence.IsSome || unresolved () then false
         else localBlocked <- false; true)

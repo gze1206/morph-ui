@@ -47,6 +47,8 @@ try {
         @{ Name = 'restore-required'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '|| restoreRequired || recoveryFence.IsSome'; New = '|| recoveryFence.IsSome' }) },
         @{ Name = 'reconstructed-anchor'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'let mutable localBlocked = requiresHandoff || requiresPriorHistoryValidation'; New = 'let mutable localBlocked = requiresHandoff' }) },
         @{ Name = 'release-history-guard'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '(if not requiresPriorHistoryValidation then localBlocked <- false)'; New = 'localBlocked <- false' }) },
+        @{ Name = 'restart-reblock'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if hasHistory () then (requiresPriorHistoryValidation <- true; localBlocked <- true)'; New = '()' }) },
+        @{ Name = 'invalidate-history-validation'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'requiresPriorHistoryValidation <- hasHistory (); localBlocked <- true'; New = 'localBlocked <- true' }) },
         @{ Name = 'unchanged-recovery-head'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = ' || nextRecovery = previousRecovery'; New = '' }) },
         @{ Name = 'anchor-validation-boundary'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ())) then false'; New = 'if false then false' }) },
         @{ Name = 'verified-standalone-enable'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if not requiresHandoff then localBlocked <- false'; New = '()' }) },
