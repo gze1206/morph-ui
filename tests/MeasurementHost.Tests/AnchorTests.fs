@@ -1752,6 +1752,26 @@ let ``recovery rejects unchanged head after validating prior history`` () =
     let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
     Assert.False(reconstructed.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, saved.RecoveryHead))
 
+// GH-164 AC-9: a fresh release record cannot unblock an anchor whose prior history was not validated.
+[<Fact>]
+let ``reconstructed recovery stays blocked after releasing a fresh record`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let saved = anchor.Snapshot()
+    let reconstructed = TestDouble.Restore(saved)
+    let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
+    let fresh = { approval with RecoveryId = "probe-next"; FenceId = "probe-next"; PreviousRecoveryHash = saved.RecoveryHead } |> MeasurementHost.Recovery.sign
+    let freshHead = MeasurementHost.Recovery.recordHash fresh
+    Assert.True(reconstructed.BeginOfflineRecovery("probe-next"))
+    Assert.True(reconstructed.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, freshHead))
+    Assert.True(reconstructed.CompleteOfflineRecovery("probe-next", freshHead))
+    Assert.True(reconstructed.ReleaseOfflineRecovery("probe-next", "fixture-operator", MeasurementHost.Recovery.recordBytes fresh, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature fresh releaseEvidence))
+    let next = request "after-fresh-release"
+    Assert.False(reconstructed.Prepare(next))
+    Assert.Equal(None, reconstructed.Decide(next))
+
 [<Fact>]
 let ``reconstructed anchor rejects caller generated verification without recovery history`` () =
     let anchor, service = recoveryFixture ()
