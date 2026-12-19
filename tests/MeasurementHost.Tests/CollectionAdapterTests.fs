@@ -37,21 +37,23 @@ type private ScriptStream(data: byte array, finish: unit -> unit) =
 
 type private Script = {
     Launch: string; Stdout: byte array; Stderr: byte array; Exit: int
-    Hang: bool; Linger: bool; Cleanup: ScopeCleanup; TerminateFails: bool }
+    Hang: bool; Linger: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool }
 
 // Fake child: a hanging child exits only when its scope is terminated; a lingering pipe never closes.
 type private FakeChild(script: Script, hold: ManualResetEventSlim) =
     let terminated = new ManualResetEventSlim(false)
     let finish () =
         if script.Hang then terminated.Wait() |> ignore
-        if script.Linger then hold.Wait() |> ignore
+        if script.Linger then hold.Wait(10000) |> ignore
     let stdout = new ScriptStream(script.Stdout, finish)
     let stderr = new ScriptStream(script.Stderr, finish)
     member val Terminations = 0 with get, set
     interface IChild with
         member _.Stdout = stdout :> Stream
         member _.Stderr = stderr :> Stream
-        member _.WaitForExit milliseconds = if script.Hang then terminated.Wait(milliseconds) else true
+        member _.WaitForExit milliseconds =
+            if script.WaitFails then failwith "wait failed"
+            if script.Hang then terminated.Wait(milliseconds) else true
         member _.ExitCode = script.Exit
         member this.TerminateScope() =
             this.Terminations <- this.Terminations + 1
@@ -87,7 +89,7 @@ let private request = {
     Node = rooted "node"; Collector = rooted "collector.mjs"; Browser = rooted "browser"; Playwright = rooted "index.mjs"
     Workload = "wrappers"; Warmup = 3; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 2000 }
 let private output group = utf8 ("{\"group\":\"" + group + "\"}\n")
-let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Cleanup = Confirmed; TerminateFails = false }
+let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false }
 let private scripted (overrides: (string * Script) list) = groups |> List.map (fun g -> g, ok g) |> Map.ofList |> fun m -> List.fold (fun (m: Map<_, _>) (g, s) -> m.Add(g, s)) m overrides
 let private environment = dict ["PATH", "/bin"; "TEMP", "/tmp-dir"; "SECRET_TOKEN", "hidden"; "NODE_OPTIONS", "--require evil.js"; "LANG", "C.UTF-8"]
 let private lookup (key: string) = match environment.TryGetValue key with | true, v -> v | _ -> null
@@ -162,12 +164,14 @@ let ``collection adapter does not start the next group after unconfirmed cleanup
         { ok "pass-on" with TerminateFails = true }, "ok"
         { ok "pass-on" with Linger = true }, "ok"
         { ok "pass-on" with Launch = "lost" }, "isolation-failed"
-        { ok "pass-on" with Launch = "throw" }, "isolation-failed" ]
+        { ok "pass-on" with Launch = "throw" }, "isolation-failed"
+        { ok "pass-on" with WaitFails = true }, "runner-error" ]
     for script, status in cases do
         let boundary, outcomes = run WindowsJob ["pass-on", script]
         Assert.Equal<(string * string * string) list>(["pass-on", status, "unverified"; "manual-optimized", "not-run", "not-started"; "pass-off", "not-run", "not-started"], summary outcomes)
         Assert.True(outcomes |> List.forall (fun o -> o.Stdout.IsNone))
         Assert.Equal(1, boundary.Specs.Count)
+        Assert.True(boundary.Children |> Seq.forall (fun (_, c) -> c.Terminations >= 1))
 
 // GH-164 AC-9: a failed exit halts a process-tree attempt but not a Windows Job attempt with confirmed cleanup.
 [<Fact>]
@@ -205,7 +209,8 @@ let ``collection adapter validates every input before the first launch`` () =
         { request with TimeoutMs = 0 }, groups
         { request with TimeoutMs = 120001 }, groups
         request, ["pass-on"; "pass-on"; "pass-off"]
-        request, ["pass-on"; "pass-off"] ]
+        request, ["pass-on"; "pass-off"]
+        request, ["pass-on"; "manual\000optimized"; "pass-off"] ]
     for candidate, order in invalid do
         let boundary = FakeBoundary(WindowsJob, scripted [])
         Assert.Equal(Error InvalidInput, collectWith 300 boundary lookup candidate order)
