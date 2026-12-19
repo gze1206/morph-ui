@@ -38,8 +38,10 @@ type IChild =
     // (active Job process count, empty process group); absence of the child's PID never confirms cleanup.
     abstract TerminateScope: unit -> ScopeCleanup
     // Closes the runner's handle to the isolation scope. The adapter calls it exactly once for every started child, after
-    // TerminateScope and the pipe drain, on every path. Under RunnerOnlyKillOnClose closing the only handle ends any process
-    // left in the Job; that is not cleanup confirmation. A release that throws leaves cleanup unverified.
+    // TerminateScope and the pipe drain, on every path. Under RunnerOnlyKillOnClose, closing the last handle is expected to
+    // end any process left in the Job. That was observed only on one Windows host, with the holder ended by TerminateProcess
+    // or an observer closing its handle; other exits and real workloads are not measured. Releasing never confirms
+    // cleanup, and a release that throws leaves cleanup unverified.
     abstract ReleaseScope: unit -> unit
 
 type NotStartedReason = SpawnError | IsolationUnsupported
@@ -174,14 +176,15 @@ let internal unconfirmed method (o: Outcome) =
 
 // beforeLaunch runs before each group's launch; false records the group and every later group as not run.
 // afterGroup runs only for a group whose cleanup is confirmed; false records every later group as not run.
-let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (lookup: string -> string) (request: Request) (order: string list)
+// method is the boundary's isolation method as the caller read it once; the adapter does not read it again.
+let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (method: Method) (lookup: string -> string) (request: Request) (order: string list)
                           (beforeLaunch: string -> bool) (afterGroup: Outcome -> bool) : Result<Outcome list, Error> =
     if not (validRequest request order lookup) then Error InvalidInput
     else
-    // Reading the isolation method or the environment can fail; that happens before any launch and is invalid input.
-    match (try Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with
+    // Reading the environment can fail; that happens before any launch and is invalid input.
+    match (try Some(order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with
     | None -> Error InvalidInput
-    | Some(method, specs) ->
+    | Some specs ->
         let mutable halted = false
         // A group whose cleanup is not confirmed stops the attempt: later groups are recorded as not run.
         specs
@@ -196,6 +199,10 @@ let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (lookup:
                 result)
         |> Ok
 
-let internal collectWith drainMs boundary lookup request order = collectGated drainMs boundary lookup request order (fun _ -> true) (fun _ -> true)
+// Reading the isolation method can fail; that happens before any launch and is invalid input.
+let internal collectWith drainMs (boundary: IIsolationBoundary) lookup request order =
+    match (try Some boundary.Method with _ -> None) with
+    | None -> Error InvalidInput
+    | Some method -> collectGated drainMs boundary method lookup request order (fun _ -> true) (fun _ -> true)
 
 let collect boundary lookup request order = collectWith 5000 boundary lookup request order

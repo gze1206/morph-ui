@@ -11,6 +11,8 @@ open MeasurementHost.FormalAttempt
 // Runner wiring for a formal run (platform unit 5, second part), in memory only. One attempt is joined to the automatic
 // stop record (run.stopped.json, gh164-formal-stop-v1) and to operator abort (gh164-formal-stop-v2), and recovery is
 // decided when automatic stops and operator aborts coexist. The defaults refuse, so no formal run can start.
+// An attempt starts only with a StartPermit, which only mayStart creates from a Recovered, which only recover creates,
+// and only when no run.stopped.json exists for the run.
 // Not wired: collector output parsing, the privacy check, fixed input rechecks, samples, evidence, completion records,
 // the global lock, the registry and run.json, and terminating a running child when an abort arrives.
 
@@ -38,9 +40,11 @@ type private RefusingOperatorStops() =
 let defaultStopStore () : IStopStore = RefusingStopStore()
 let defaultOperatorStops () : IOperatorStops = RefusingOperatorStops()
 
-// Reads operator abort state from an OperatorAbort snapshot source, with the same blocking rule as
-// OperatorAbort.Fixture.CanStartChild: a stop intent, a published record for the run, or any record that is unreadable
-// or filed under another run counts as aborted. A failing read is reported by throwing, which the runner treats as aborted.
+// Reads operator abort state from an OperatorAbort snapshot source. It applies the abort conditions of
+// OperatorAbort.Fixture.CanStartChild: a stop intent, a published record for the run, or any record that is unreadable or
+// filed under another run counts as aborted. Unlike CanStartChild it checks damaged records on every read, and it does not
+// check the recovery fence; the barrier ledger's Inspect must refuse while a fence or an unresolved record exists.
+// A failing read is reported by throwing, which the runner treats as aborted.
 let operatorStops (snapshot: unit -> OperatorAbort.Snapshot) : IOperatorStops =
     { new IOperatorStops with
         member _.Aborted runId =
@@ -143,6 +147,11 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
                          (boundary: IIsolationBoundary) (lookup: string -> string) (clock: unit -> DateTimeOffset)
                          (newToken: unit -> string) (permit: StartPermit) (request: AttemptRequest) : AttemptResult =
     let aborted () = operator.Aborted request.RunId
+    // Only a permit from mayStart for this run and attempt number starts an attempt, and only once.
+    if isNull permit || not (permit.Take(request.RunId, request.Attempt)) then NotPermitted
+    // run.stopped.json ends the run permanently, even after operator recovery resolved its barrier records.
+    elif (try stops.Recorded request.RunId with _ -> true) then StopRecorded
+    else
     match runGuarded drainMs ledger store boundary lookup clock newToken aborted request with
     | Error refusal -> Refused refusal
     | Ok run ->

@@ -158,7 +158,7 @@ try {
         @{ Name = 'attempt-publish-exception'; File = 'FormalAttempt.fs'; Old = 'try action () with _ -> Uncertain'; New = 'try action () with _ -> Durable' },
         @{ Name = 'attempt-resolution-kind'; File = 'FormalAttempt.fs'; Old = 'then Resolution.NotStarted else IsolationEnded'; New = 'then IsolationEnded else IsolationEnded' },
         @{ Name = 'attempt-active-series'; File = 'FormalAttempt.fs'; Old = 'Series = request.Cache'; New = 'Series = request.RunId' },
-        @{ Name = 'attempt-isolation-method'; File = 'FormalAttempt.fs'; Old = 'try Some(methodName boundary.Method)'; New = 'try Some("windows-job")' },
+        @{ Name = 'attempt-isolation-method'; File = 'FormalAttempt.fs'; Old = 'method |> Option.map methodName'; New = 'method |> Option.map (fun _ -> "windows-job")' },
         @{ Name = 'attempt-permutation'; File = 'FormalAttempt.fs'; Old = 'permutation request.Groups request.Attempt'; New = 'permutation request.Groups 0' },
         @{ Name = 'attempt-identity'; File = 'FormalAttempt.fs'; Old = 'isHash r.PlanId && isRun r.RunId'; New = 'isRun r.RunId' },
         @{ Name = 'attempt-run-id-limit'; File = 'FormalAttempt.fs'; Old = 'strict.GetByteCount s <= 128'; New = 'strict.GetByteCount s <= 129' },
@@ -175,10 +175,10 @@ try {
         # Without the guard an unreadable isolation method reaches the Job handle check and is refused with the wrong reason.
         @{ Name = 'attempt-isolation-precheck'; File = 'FormalAttempt.fs'; Old = 'isolation.IsNone || '; New = '' },
         # Without the catch the late environment failure escapes as an exception instead of a result.
-        @{ Name = 'adapter-preparation-catch'; File = 'CollectionAdapter.fs'; Old = 'match (try Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with'; New = 'match Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with'; Evidence = 'environment changed' },
+        @{ Name = 'adapter-preparation-catch'; File = 'CollectionAdapter.fs'; Old = 'match (try Some(order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with'; New = 'match Some(order |> List.map (fun group -> group, specFor request group lookup)) with'; Evidence = 'environment changed' },
         @{ Name = 'attempt-preparation-stop'; File = 'FormalAttempt.fs'; Old = 'Stop = Some PreparationFailed }'; New = 'Stop = None }' },
         @{ Name = 'attempt-job-handle-gate'; File = 'FormalAttempt.fs'; Old = '| Some _ when not handleContract -> Error JobHandleUnsupported'; New = '| Some _ when false -> Error JobHandleUnsupported' },
-        @{ Name = 'attempt-job-handle-method'; File = 'FormalAttempt.fs'; Old = 'boundary.Method <> WindowsJob || boundary.JobHandle'; New = 'false || boundary.JobHandle' },
+        @{ Name = 'attempt-job-handle-method'; File = 'FormalAttempt.fs'; Old = '| Some ProcessTree -> true'; New = '| Some ProcessTree -> false' },
         @{ Name = 'attempt-job-handle-exception'; File = 'FormalAttempt.fs'; Old = 'boundary.JobHandle = RunnerOnlyKillOnClose with _ -> false'; New = 'boundary.JobHandle = RunnerOnlyKillOnClose with _ -> true' },
         @{ Name = 'attempt-abort-before-start'; File = 'FormalAttempt.fs'; Old = '| Some _ when isAborted () -> Error RunAborted'; New = '| Some _ when false -> Error RunAborted' },
         @{ Name = 'attempt-abort-before-launch'; File = 'FormalAttempt.fs'; Old = 'if isAborted () then'; New = 'if false then' },
@@ -232,8 +232,20 @@ try {
         @{ Name = 'run-recover-unfinished'; File = 'FormalRun.fs'; Old = '(automatic.IsSome || operatorAbort)'; New = 'automatic.IsSome' },
         @{ Name = 'run-recover-ended'; File = 'FormalRun.fs'; Old = 'if reason.IsSome || operatorAbort then'; New = 'if reason.IsSome then' },
         @{ Name = 'run-recover-evidence-stop'; File = 'FormalRun.fs'; Old = 'automatic |> Option.orElse (evidence |> List.tryPick (fun e -> e.Stop))'; New = 'automatic' },
-        @{ Name = 'run-may-start-open'; File = 'FormalRun.fs'; Old = 'ending = Open && '; New = '' },
-        @{ Name = 'run-recover-allowance'; File = 'FormalRunner.fs'; Old = 'ended && not complete && i = ordered.Length - 1'; New = 'stopped.IsSome && not complete && i = ordered.Length - 1' }
+        @{ Name = 'run-may-start-open'; File = 'FormalRun.fs'; Old = 'recovered.Ending = Open && '; New = '' },
+        @{ Name = 'run-recover-allowance'; File = 'FormalRunner.fs'; Old = 'ended && not complete && i = ordered.Length - 1'; New = 'stopped.IsSome && not complete && i = ordered.Length - 1' },
+        @{ Name = 'run-permit-gate'; File = 'FormalRun.fs'; Old = 'if isNull permit || not (permit.Take(request.RunId, request.Attempt)) then NotPermitted'; New = 'if false then NotPermitted' },
+        # Without the null check a missing permit escapes as an exception instead of NotPermitted.
+        @{ Name = 'run-permit-null'; File = 'FormalRun.fs'; Old = 'if isNull permit || '; New = 'if '; Evidence = 'NullReferenceException' },
+        @{ Name = 'run-permit-once'; File = 'FormalRun.fs'; Old = 'used <- true'; New = '()' },
+        @{ Name = 'run-permit-run'; File = 'FormalRun.fs'; Old = 'requestRun <> runId || '; New = '' },
+        @{ Name = 'run-permit-attempt'; File = 'FormalRun.fs'; Old = ' || requestAttempt <> attempt'; New = '' },
+        @{ Name = 'run-permit-next'; File = 'FormalRun.fs'; Old = 'Recovered(runId, evidence, ending, attempts.Length)'; New = 'Recovered(runId, evidence, ending, 0)' },
+        @{ Name = 'run-stop-recorded'; File = 'FormalRun.fs'; Old = 'elif (try stops.Recorded request.RunId with _ -> true) then StopRecorded'; New = 'elif false then StopRecorded' },
+        @{ Name = 'run-stop-recorded-exception'; File = 'FormalRun.fs'; Old = 'with _ -> true) then StopRecorded'; New = 'with _ -> false) then StopRecorded' },
+        @{ Name = 'run-default-stop-recorded'; File = 'FormalRun.fs'; Old = 'member _.Recorded _ = true'; New = 'member _.Recorded _ = false' },
+        # Reading the isolation method again after the children ran lets a failing getter escape before the stop record.
+        @{ Name = 'attempt-method-once'; File = 'FormalAttempt.fs'; Old = 'unconfirmed method.Value o'; New = 'unconfirmed boundary.Method o'; Evidence = 'method changed' }
     )
     foreach ($mutation in $runMutations) {
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or ($OnlyRunMutation -and $OnlyRunMutation -ne 'all' -and $mutation.Name -ne $OnlyRunMutation)) { continue }
@@ -243,8 +255,10 @@ try {
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalRunTests' --nologo 2>&1 | Out-String
-            # A result of the wrong shape is reported by the tests' unexpected-result assertion.
-            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.\w+\(\) Failure|unexpected result: ') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
+            # A result of the wrong shape is reported by the tests' unexpected-result assertion; a mutation that can only
+            # fail by an exception names it.
+            $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
     }

@@ -89,10 +89,16 @@ let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttempt
                         (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
     let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
     // The isolation method and the environment are read before anything is published, so a failure is a refusal.
-    let isolation = try Some(methodName boundary.Method) with _ -> None
+    // The isolation method is read once and that value is used for the handle check, the adapter and the cleanup rule.
+    let method = try Some boundary.Method with _ -> None
+    let isolation = method |> Option.map methodName
     let environmentReadable = try (allowedEnvironment |> List.iter (lookup >> ignore); true) with _ -> false
     // A Windows Job boundary must hold the Job handle as the recorded default: runner only, KILL_ON_JOB_CLOSE.
-    let handleContract = try boundary.Method <> WindowsJob || boundary.JobHandle = RunnerOnlyKillOnClose with _ -> false
+    let handleContract =
+        match method with
+        | Some WindowsJob -> (try boundary.JobHandle = RunnerOnlyKillOnClose with _ -> false)
+        | Some ProcessTree -> true
+        | None -> false
     let isAborted () = try aborted () with _ -> true
     match order with
     | None -> Error InvalidRequest
@@ -129,14 +135,14 @@ let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttempt
                     let resolution = if outcome.TreeCleanup = "not-started" then Resolution.NotStarted else IsolationEnded
                     if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) = Durable then true
                     else stop <- Some(ResolvedUnpublished outcome.Group); false
-                match collectGated drainMs boundary lookup request.Collection order beforeLaunch afterGroup with
+                match collectGated drainMs boundary method.Value lookup request.Collection order beforeLaunch afterGroup with
                 // Only a failure while preparing the children reaches here, after the marker and before any launch.
                 | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None }); Stop = Some PreparationFailed }
                 | Ok outcomes ->
                     let stop =
                         match stop with
                         | Some _ -> stop
-                        | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed boundary.Method o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
+                        | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed method.Value o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
                     Ok { Outcomes = outcomes; Stop = stop }
         | _ -> Error BarrierUnresolved
 
