@@ -254,14 +254,23 @@ let ``parent death with a surviving child leaves the fake barrier unresolved`` (
             finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a Job fixture whose assignment, control separation or descendant is unconfirmed is not an observation.
+// An outer Job around the parent or the control would mix its own lifetime into the observation, so it is refused too.
 [<Fact>]
 let ``job fixture validation rejects an unconfirmed fixture`` () =
     let probe = Assembly.Load("MeasurementHost").GetType("MeasurementHost.PlatformProbe")
     let validate = probe.GetMethod("ValidateJobFixture")
     Assert.True(not (isNull validate), "Job fixture validation is missing")
-    validate.Invoke(null, [| box true; box false; box true |]) |> ignore
-    for childInJob, controlInJob, descendantInJob in [ false, false, true; true, true, true; true, false, false ] do
-        let error = Assert.Throws<TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box childInJob; box controlInJob; box descendantInJob |]) |> ignore))
+    let invoke (parentInAnyJob: bool) (childInJob: bool) (controlInJob: bool) (controlInAnyJob: bool) (descendantInJob: bool) =
+        validate.Invoke(null, [| box parentInAnyJob; box childInJob; box controlInJob; box controlInAnyJob; box descendantInJob |]) |> ignore
+    invoke false true false false true
+    // Each row violates exactly one condition.
+    for parentInAnyJob, childInJob, controlInJob, controlInAnyJob, descendantInJob in
+        [ true, true, false, false, true
+          false, false, false, false, true
+          false, true, true, false, true
+          false, true, false, true, true
+          false, true, false, false, false ] do
+        let error = Assert.Throws<TargetInvocationException>(Action(fun () -> invoke parentInAnyJob childInJob controlInJob controlInAnyJob descendantInJob))
         Assert.IsType<InvalidOperationException>(error.InnerException) |> ignore
 
 module private JobObserver =
