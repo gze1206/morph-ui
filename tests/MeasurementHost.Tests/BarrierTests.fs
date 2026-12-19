@@ -347,8 +347,11 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
         info.RedirectStandardOutput <- true
         info.RedirectStandardError <- true
         let store = FakeStore(genesis)
+        // PING images that existed before the run are not attributed to this experiment.
+        let pingBefore = Diagnostics.Process.GetProcessesByName("PING") |> Array.map (fun p -> using p (fun p -> p.Id)) |> Set.ofArray
         let mutable parentProcess: Diagnostics.Process option = None
-        Assert.True(attemptStart store "plan-a" "token-a" NoCrash (fun () -> parentProcess <- Some (Diagnostics.Process.Start(info))))
+        let started = attemptStart store "plan-a" "token-a" NoCrash (fun () -> parentProcess <- Some (Diagnostics.Process.Start(info)))
+        Assert.True(parentProcess.IsSome, "parent was not started")
         use parent = Option.get parentProcess
         let stderr = parent.StandardError.ReadToEndAsync()
         let observed = ResizeArray<string * Microsoft.Win32.SafeHandles.SafeProcessHandle>()
@@ -359,6 +362,7 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
             if handle.IsInvalid then raise (ComponentModel.Win32Exception(Runtime.InteropServices.Marshal.GetLastPInvokeError()))
             handle
         try
+            Assert.True(started, "barrier did not accept the first start")
             let line = parent.StandardOutput.ReadLineAsync()
             Assert.True(line.Wait(TimeSpan.FromSeconds(60.0)), "parent did not report its Job fixture")
             if isNull line.Result then
@@ -379,6 +383,11 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
                 if handle.IsInvalid then raise (ComponentModel.Win32Exception(Runtime.InteropServices.Marshal.GetLastPInvokeError()))
                 job <- Some handle
             output.WriteLine("scenario killOnClose={0} observerHandle={1} parentInJob={2} controlInAnyJob={3} jobProcesses={4}", killOnClose, observerHandle, fields["ambientInJob"], fields["controlInAnyJob"], String.Join(",", observed |> Seq.map fst))
+            // Every observed process must still be running when the parent is killed; otherwise an
+            // exit seen afterwards could have happened before the parent died.
+            for name, handle in observed do
+                Assert.True(JobObserver.WaitForSingleObject(handle, 0u) = 0x102u, sprintf "job %s ended before the parent was killed" name)
+            Assert.True(JobObserver.WaitForSingleObject(Option.get control, 0u) = 0x102u, "control ended before the parent was killed")
             parent.Kill(false)
             Assert.True(parent.WaitForExit(30000), "parent did not exit after TerminateProcess")
             let clock = Diagnostics.Stopwatch.StartNew()
@@ -418,6 +427,15 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
                     job |> Option.iter (fun handle -> JobObserver.TerminateJobObject(handle, 1u) |> ignore; handle.Dispose())
                     let stopped = [ for _, handle in observed -> JobObserver.stop handle ] @ (control |> Option.map JobObserver.stop |> Option.toList)
                     Assert.True(List.forall id stopped, "observed process cleanup timed out")
+                    // Unobserved job members are not cleaned up above; a new PING left behind is a leak.
+                    let leftover () =
+                        Diagnostics.Process.GetProcessesByName("PING")
+                        |> Array.map (fun p -> using p (fun p -> p.Id))
+                        |> Array.filter (fun pid -> not (pingBefore.Contains pid))
+                    let deadline = Diagnostics.Stopwatch.StartNew()
+                    while leftover().Length > 0 && deadline.ElapsedMilliseconds < 5000L do Threading.Thread.Sleep(100)
+                    Assert.True(leftover().Length = 0, "a PING process started during the experiment is still running")
+                    output.WriteLine("leftover check: no new PING process remains")
                 finally
                     for _, handle in observed do handle.Dispose()
                     control |> Option.iter (fun handle -> handle.Dispose())

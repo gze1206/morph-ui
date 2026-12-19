@@ -165,11 +165,13 @@ type PlatformProbe =
         use recreated = Native.CreateFileW(path, 0x40000000u, 0u, 0n, 1u, 0u, 0n)
         [| requested; true; absent && not recreated.IsInvalid |]
 
-    /// Refuses a Job fixture unless the child was assigned at creation, the control is outside
-    /// the job and the child's descendant was observed in the job.
-    static member ValidateJobFixture(childInJob: bool, controlInJob: bool, descendantInJob: bool) =
+    /// Refuses a Job fixture unless the parent is in no job, the child was assigned at creation,
+    /// the control is in no job and the child's descendant was observed in the job.
+    static member ValidateJobFixture(parentInAnyJob: bool, childInJob: bool, controlInJob: bool, controlInAnyJob: bool, descendantInJob: bool) =
+        if parentInAnyJob then raise (InvalidOperationException("parent process is inside an outer job"))
         if not childInJob then raise (InvalidOperationException("job child was not assigned at creation"))
         if controlInJob then raise (InvalidOperationException("control process is inside the job"))
+        if controlInAnyJob then raise (InvalidOperationException("control process is inside an outer job"))
         if not descendantInJob then raise (InvalidOperationException("job descendant was not observed"))
 
     /// Runs in a disposable parent process: creates a named job, a child assigned at creation that
@@ -214,7 +216,7 @@ type PlatformProbe =
             while not (hasDescendant entries) && deadline.ElapsedMilliseconds < 10000L do
                 Thread.Sleep(50)
                 entries <- snapshot ()
-            PlatformProbe.ValidateJobFixture(childInJob, controlInJob, hasDescendant entries)
+            PlatformProbe.ValidateJobFixture(parentInJob, childInJob, controlInJob, controlInAnyJob, hasDescendant entries)
             let pids = entries |> Array.map (fun (pid, name) -> sprintf "%d:%s" pid name)
             Console.Out.WriteLine(sprintf "ready parent=%d ambientInJob=%b controlInAnyJob=%b jobPids=%s control=%d" Environment.ProcessId parentInJob controlInAnyJob (String.Join(",", pids)) controlId)
             Console.Out.Flush()
@@ -223,6 +225,8 @@ type PlatformProbe =
             if control <> 0n then JobNative.TerminateProcess(control, 1u) |> ignore
             reraise ()
         Thread.Sleep(Timeout.Infinite)
+        // Keeps the job handle reachable while the parent waits; finalizing it would close the job early.
+        GC.KeepAlive(job)
 
     static member RaceExclusiveCreate(path: string) =
         use gate = new Barrier(2)

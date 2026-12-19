@@ -185,8 +185,10 @@ try {
         } finally { [IO.File]::WriteAllText($path, $original) }
     }
     $probeMutations = @(
+        @{ Name = 'job-parent-outer'; Old = 'if parentInAnyJob then raise'; New = 'if false then raise' },
         @{ Name = 'job-child-assignment'; Old = 'if not childInJob then raise'; New = 'if false then raise' },
         @{ Name = 'job-control-separation'; Old = 'if controlInJob then raise'; New = 'if false then raise' },
+        @{ Name = 'job-control-outer'; Old = 'if controlInAnyJob then raise'; New = 'if false then raise' },
         @{ Name = 'job-descendant'; Old = 'if not descendantInJob then raise'; New = 'if false then raise' }
     )
     foreach ($mutation in $probeMutations) {
