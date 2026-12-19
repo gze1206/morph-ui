@@ -63,7 +63,9 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     let mutable live: Set<string> = Set.empty
     let mutable confirmed: Set<string> = Set.empty
     let requiresHandoff = defaultArg startBlocked false
-    let mutable localBlocked = requiresHandoff || (saved.IsSome && (recoveryHead <> "" || recoveryReleaseHash <> "" || not recoveryIds.IsEmpty || not recoveredOperations.IsEmpty || fenceGeneration > 0L || recoveryApplied || recoveryCompleted || recoverySuspended))
+    let hasHistory () = recoveryHead <> "" || recoveryReleaseHash <> "" || not recoveryIds.IsEmpty || not recoveredOperations.IsEmpty || fenceGeneration > 0L || recoveryApplied || recoveryCompleted || recoverySuspended
+    let mutable requiresPriorHistoryValidation = saved.IsSome && hasHistory ()
+    let mutable localBlocked = requiresHandoff || requiresPriorHistoryValidation
     let mutable verifiedRecovery = false
     let mutable confirmationCount = 0
     let mutable storageSink: (Snapshot -> unit) = ignore
@@ -82,11 +84,9 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     member _.ConfirmationCount = lock gate (fun () -> confirmationCount)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
     member _.Snapshot() = lock gate snapshot
-    // Legacy caller-supplied proofs never confer authority.
-    member _.MarkRecoveryVerified(_head: string, _proof: string) = false
     member _.VerifyRecovery(saved: RecoveryValidation.Snapshot, observation: RecoveryValidation.Evidence) = lock gate (fun () ->
         if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ())) then false
-        else verifiedRecovery <- true; true)
+        else verifiedRecovery <- true; requiresPriorHistoryValidation <- false; true)
     member _.InvalidateRecoveryVerification() = lock gate (fun () ->
         verifiedRecovery <- false; localBlocked <- true; restoreRequired <- true; publishStorage ())
     member _.EnableVerifiedRecovery() = lock gate (fun () ->
@@ -114,7 +114,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
                         next.BarrierSequence >= b.BarrierSequence && (next.BarrierSequence <> b.BarrierSequence || next.BarrierHash = b.BarrierHash)
             | None -> next.RegistrySequence = 0L && next.BarrierSequence = 0L && not (String.IsNullOrWhiteSpace next.Host || String.IsNullOrWhiteSpace next.Install || String.IsNullOrWhiteSpace next.Token)
         if recoveryFence <> Some id || recoveryApplied || recoverySuspended || baselines <> expected || current = Int32.MaxValue || ids <> pending || not decided || not monotonic ||
-           recoveryIds.Contains id || previousRecovery <> recoveryHead || String.IsNullOrWhiteSpace nextRecovery then false
+           recoveryIds.Contains id || previousRecovery <> recoveryHead || nextRecovery = previousRecovery || String.IsNullOrWhiteSpace nextRecovery then false
         else
             current <- current + 1
             baselines <- Some next
@@ -141,9 +141,9 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
             else
                 let proposed = { snapshot () with RecoveryFence = None; RestoreRequired = false; RecoveryApplied = false; RecoveryCompleted = false; RecoverySuspended = false; RecoveryReleaseHash = releaseHash }
                 if not (recoveryReleaseSink proposed) then false
-                else recoveryFence <- None; restoreRequired <- false; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; recoveryReleaseHash <- releaseHash; localBlocked <- false; publishStorage (); true
+                else recoveryFence <- None; restoreRequired <- false; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; recoveryReleaseHash <- releaseHash; (if not requiresPriorHistoryValidation then localBlocked <- false); publishStorage (); true
         with :? ArgumentException | :? JsonException | :? InvalidOperationException | :? FormatException | :? System.Collections.Generic.KeyNotFoundException -> false)
-    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty; verifiedRecovery <- false; if recoveryHead <> "" then localBlocked <- true)
+    member _.Restart() = lock gate (fun () -> live <- Set.empty; confirmed <- Set.empty; runnerUncertain <- Set.empty; decisionDelivered <- Set.empty; receiptSent <- Set.empty; verifiedRecovery <- false; if hasHistory () then (requiresPriorHistoryValidation <- true; localBlocked <- true))
     member _.Unresolved = lock gate unresolved
     member _.RunnerUncertain(id) = lock gate (fun () -> runnerUncertain.Contains id)
     member _.RunnerDecisionDelivered(id) = lock gate (fun () -> decisionDelivered.Contains id)

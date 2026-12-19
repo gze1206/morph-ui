@@ -1703,7 +1703,6 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
     let onlyGeneration = TestDouble.Restore({ savedAnchor with RecoveryHead = ""; RecoveryReleaseHash = ""; RecoveryIds = Set.empty; RecoveredOperations = Set.empty })
     Assert.False(onlyGeneration.Prepare(request "recovery-generation-only"))
     let untrusted = TestDouble.Restore(savedAnchor)
-    Assert.False(untrusted.MarkRecoveryVerified(savedAnchor.RecoveryHead, "forged"))
     Assert.False(untrusted.EnableVerifiedRecoveryIfStandalone())
     Assert.False(untrusted.Prepare(request "forged-verification"))
     for corrupted in [ { savedRecovery with Records = [] }; { savedRecovery with ReleaseProofs = [] }; { savedRecovery with Barrier = [genesis; active] } ] do
@@ -1719,7 +1718,7 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
     Assert.True(verifier.CanRun())
     Assert.True(reconstructed.Prepare(request "after-validation"))
 
-// GH-164 AC-9: a caller with the fixture key cannot bypass recovery validation.
+// GH-164 AC-9: replaying an earlier release record keeps a reconstructed anchor blocked.
 [<Fact>]
 let ``reconstructed recovery cannot replay a prior release to admit CAS`` () =
     let anchor, service = recoveryFixture ()
@@ -1772,37 +1771,38 @@ let ``reconstructed recovery stays blocked after releasing a fresh record`` () =
     Assert.False(reconstructed.Prepare(next))
     Assert.Equal(None, reconstructed.Decide(next))
 
+// GH-164 AC-9: recovery input without history or release proofs cannot verify a reconstructed anchor.
 [<Fact>]
-let ``reconstructed anchor rejects caller generated verification without recovery history`` () =
+let ``reconstructed anchor rejects verification without recovery history`` () =
     let anchor, service = recoveryFixture ()
     Assert.True(service.Fence("recovery"))
     Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
     let saved = anchor.Snapshot()
-    let reconstructed = TestDouble.Restore(saved)
-    use hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
-    let proof = hmac.ComputeHash(MeasurementHost.AnchorContract.verificationBytes saved) |> Convert.ToHexString
-    reconstructed.MarkRecoveryVerified(saved.RecoveryHead, proof) |> ignore
-    reconstructed.EnableVerifiedRecoveryIfStandalone() |> ignore
-    Assert.False(reconstructed.Prepare(request "bypass-history"))
     let recovery = service.Snapshot()
     for corrupted in [ { recovery with Records = [] }; { recovery with ReleaseProofs = [] } ] do
         let candidate = TestDouble.Restore(saved)
         Assert.False(candidate.VerifyRecovery(corrupted, evidence))
         Assert.False(candidate.EnableVerifiedRecoveryIfStandalone())
         Assert.False(candidate.Prepare(request "invalid-recovery-input"))
-// GH-164 AC-9: a verification proof cannot be reused after any recovered operation changes.
+
+// GH-164 AC-9: the recovered operation set must match the validated history.
 [<Fact>]
-let ``recovery verification proof binds long recovered operation sets`` () =
+let ``recovery verification rejects a changed recovered operation set`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let original = anchor.Snapshot()
+    let valid = TestDouble.Restore(original)
+    Assert.True(valid.VerifyRecovery(service.Snapshot(), evidence))
+    Assert.True(valid.EnableVerifiedRecoveryIfStandalone())
+    Assert.True(valid.Prepare(request "valid-history"))
     let operations = set [ for i in 0..199 -> sprintf "id-%03d" i ]
-    let initial = { TestDouble(0).Snapshot() with RecoveryHead = String.replicate 64 "a"; RecoveryReleaseHash = String.replicate 64 "b"; RecoveredOperations = operations }
-    let changed = { initial with RecoveredOperations = operations.Remove("id-199").Add("id-zzz") }
-    use hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
-    let proof = hmac.ComputeHash(MeasurementHost.AnchorContract.verificationBytes initial) |> Convert.ToHexString
-    let reconstructed = TestDouble.Restore(changed)
-    Assert.False(reconstructed.MarkRecoveryVerified(changed.RecoveryHead, proof))
+    let reconstructed = TestDouble.Restore({ original with RecoveredOperations = operations })
+    Assert.False(reconstructed.VerifyRecovery(service.Snapshot(), evidence))
     Assert.False(reconstructed.EnableVerifiedRecoveryIfStandalone())
-    Assert.False(reconstructed.Prepare(request "stale-proof"))
+    Assert.False(reconstructed.Prepare(request "stale-history"))
 
 // GH-164 AC-9: missing release evidence cannot release the fence.
 [<Fact>]

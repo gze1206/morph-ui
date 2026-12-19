@@ -45,10 +45,10 @@ try {
         @{ Name = 'release-chain'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'Encoding.UTF8.GetBytes(recoveryReleaseHash); payload'; New = 'Encoding.UTF8.GetBytes(""); payload' }) },
         @{ Name = 'observer-revalidation'; Edits = @(@{ File = 'CleanupBarrier.fs'; Old = '&& releaseValid && observerValid'; New = '&& releaseValid' }) },
         @{ Name = 'restore-required'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '|| restoreRequired || recoveryFence.IsSome'; New = '|| recoveryFence.IsSome' }) },
-        @{ Name = 'reconstructed-anchor'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'let mutable localBlocked = requiresHandoff || (saved.IsSome && (recoveryHead <> "" || recoveryReleaseHash <> "" || not recoveryIds.IsEmpty || not recoveredOperations.IsEmpty || fenceGeneration > 0L || recoveryApplied || recoveryCompleted || recoverySuspended))'; New = 'let mutable localBlocked = requiresHandoff' }) },
-
+        @{ Name = 'reconstructed-anchor'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'let mutable localBlocked = requiresHandoff || requiresPriorHistoryValidation'; New = 'let mutable localBlocked = requiresHandoff' }) },
+        @{ Name = 'release-history-guard'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = '(if not requiresPriorHistoryValidation then localBlocked <- false)'; New = 'localBlocked <- false' }) },
+        @{ Name = 'unchanged-recovery-head'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = ' || nextRecovery = previousRecovery'; New = '' }) },
         @{ Name = 'anchor-validation-boundary'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ())) then false'; New = 'if false then false' }) },
-
         @{ Name = 'verified-standalone-enable'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if not requiresHandoff then localBlocked <- false'; New = '()' }) },
         @{ Name = 'crash-stop'; Edits = @(@{ File = 'FirstState.fs'; Old = 'not shared.Stopped && steps.Contains fault'; New = 'steps.Contains fault' }, @{ File = 'FirstState.fs'; Old = '&& not state.RecoverySuspended &&'; New = '&&' }, @{ File = 'AnchorProtocol.fs'; Old = 'let mutable recoverySuspended = saved |> Option.map (fun s -> s.RecoverySuspended || s.RecoveryFence.IsSome) |> Option.defaultValue false'; New = 'let mutable recoverySuspended = false' }, @{ File = 'AnchorProtocol.fs'; Old = 'else recoverySuspended <- true; publishStorage (); true)'; New = 'else publishStorage (); true)' }) },
         @{ Name = 'lock-scope'; Edits = @(@{ File = 'FirstState.fs'; Old = '(if evidence.NormalLockPresent then evidence.NormalLockHeld else not evidence.NormalLockHeld && (record.Scope = "host-create-lock" || record.Scope = "host-bootstrap"))'; New = 'true' }) },
