@@ -25,6 +25,8 @@ type private OperatorFlag() =
     interface IOperatorStops with
         member this.Aborted _ = this.Aborted
 
+// A result of the wrong shape fails as an assertion, so mutation runs see assertion evidence.
+let private unexpected (value: obj) = Assert.True(false, sprintf "unexpected result: %A" value)
 let private abortRecordRunId = MeasurementHost.OperatorAbortTests.abortRecord.RunId
 let private stoppedAt = DateTimeOffset(2026, 12, 20, 1, 2, 3, 456, TimeSpan.Zero)
 let private run (stops: IStopStore) (operator: IOperatorStops) ledger store boundary candidate =
@@ -41,7 +43,7 @@ let ``formal run publishes the automatic stop record after unconfirmed cleanup``
     | Stopped(attempt, reason) ->
         Assert.Equal(StopReason.CleanupUnconfirmed, reason)
         Assert.Equal(Some(Stop.CleanupUnconfirmed "pass-on"), attempt.Stop)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
     Assert.Equal<string list>([ "marker:cold:1"; "active:pass-on"; "launch:pass-on"; "stop" ], log.List)
     Assert.Equal(stopText "cleanup-unconfirmed", Encoding.UTF8.GetString stops.Published[0])
     // The barrier stays unresolved, so the stop does not release the host for the next attempt.
@@ -59,7 +61,7 @@ let ``formal run holds the run when the stop record is not durable`` () =
         let log, ledger, store, boundary = setup WindowsJob Map.empty (Map.ofList [ "pass-on", "unverified" ])
         match run (MemoryStops(log, result)) (OperatorFlag()) ledger store boundary request with
         | StopUnpublished(_, reason) -> Assert.Equal(StopReason.CleanupUnconfirmed, reason)
-        | other -> failwithf "unexpected result for %s: %A" result other
+        | other -> unexpected other
     // A clock that fails while the record is prepared is an unpublished stop as well.
     let log, ledger, store, boundary = setup WindowsJob Map.empty (Map.ofList [ "pass-on", "unverified" ])
     let stops = MemoryStops(log, "durable")
@@ -68,7 +70,7 @@ let ``formal run holds the run when the stop record is not durable`` () =
     let clock () = reads <- reads + 1; (if reads > 1 then failingClock () else stoppedAt)
     match attemptWith 5000 ledger store stops (OperatorFlag()) boundary lookup clock (counter ()) request with
     | StopUnpublished _ -> Assert.Empty(stops.Published)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
 
 // GH-164 AC-9: only a v1 stop reason publishes run.stopped.json; runner faults and finished attempts publish none.
 [<Fact>]
@@ -77,19 +79,19 @@ let ``formal run publishes no stop record without a v1 stop reason`` () =
     let stops = MemoryStops(log, "durable")
     match run stops (OperatorFlag()) ledger store boundary request with
     | Finished attempt -> Assert.Equal(None, attempt.Stop)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
     Assert.Empty(stops.Published)
     // Calls: 1 active pass-on, 2 resolved pass-on.
     let log, ledger, store, boundary = setup WindowsJob (Map.ofList [ 2, "failed" ]) Map.empty
     let stops = MemoryStops(log, "durable")
     match run stops (OperatorFlag()) ledger store boundary request with
     | Held attempt -> Assert.Equal(Some(ResolvedUnpublished "pass-on"), attempt.Stop)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
     Assert.Empty(stops.Published)
     let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
     match run (MemoryStops(log, "durable")) (OperatorFlag()) ledger (MemoryStore(log, "failed")) boundary request with
     | Refused MarkerUnpublished -> ()
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
     Assert.Equal<string list>([ "marker:cold:1" ], log.List)
 
 // GH-164 AC-9: an operator abort during the attempt ends it before the next launch and adds no v1 stop record.
@@ -101,14 +103,14 @@ let ``formal run stops launching after an operator abort and publishes no automa
     let stops = MemoryStops(log, "durable")
     match run stops operator ledger store boundary request with
     | Aborted attempt -> Assert.Equal(Some(OperatorAborted "pass-off"), attempt.Stop)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
     Assert.Equal<string list>([ "launch:pass-on" ], launches log)
     Assert.Empty(stops.Published)
     // An aborted run is refused before the marker.
     let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
     match run (MemoryStops(log, "durable")) operator ledger store boundary request with
     | Refused RunAborted -> Assert.Empty(log.Entries)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
 
 // GH-164 AC-9: the operator abort record service is what the runner reads: a stop intent or a record refuses the run.
 [<Fact>]
@@ -124,7 +126,7 @@ let ``formal run reads operator abort from the abort record service`` () =
         let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
         match run (MemoryStops(log, "durable")) stops ledger store boundary candidate with
         | Refused RunAborted -> Assert.Empty(log.Entries)
-        | other -> failwithf "unexpected result for %s: %A" fault other
+        | other -> unexpected other
     // A published record alone, without the stop intent, still aborts the run.
     let _, _, service = MeasurementHost.OperatorAbortTests.fixture ()
     service.Abort("fixture-operator", MeasurementHost.OperatorAbortTests.abortRecord, MeasurementHost.OperatorAbortTests.abortEvidence, false, MeasurementHost.AnchorTests.recoveryNow, "none") |> ignore
@@ -140,7 +142,7 @@ let ``formal run reads operator abort from the abort record service`` () =
     let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
     match run (MemoryStops(log, "durable")) failing ledger store boundary request with
     | Refused RunAborted -> Assert.Empty(log.Entries)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
 
 let private finished stop = { Marker = true; Samples = true; Evidence = Some { Validity = Valid; Stop = stop; Consistent = true } }
 let private markerOnly = { Marker = true; Samples = false; Evidence = None }
@@ -200,7 +202,7 @@ let ``default formal run wiring refuses to start`` () =
     let ledger = MemoryLedger(log, Map.empty)
     match FormalRun.attempt ledger (MemoryStore(log, "durable")) (defaultStopStore ()) (defaultOperatorStops ()) (Boundary(log, WindowsJob, Map.empty)) lookup request with
     | Refused RunAborted -> Assert.Empty(log.Entries)
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other
     match FormalRun.attempt (defaultLedger ()) (defaultStore ()) (defaultStopStore ()) (defaultOperatorStops ()) (defaultBoundary ()) lookup request with
     | Refused _ -> ()
-    | other -> failwithf "unexpected result: %A" other
+    | other -> unexpected other

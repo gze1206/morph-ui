@@ -355,7 +355,7 @@ let ``formal attempt refuses a Windows Job boundary without the runner-only hand
     // The Job handle contract is not read for a process tree.
     let log, ledger, store, boundary = setup ProcessTree Map.empty Map.empty
     boundary.JobHandle <- UnspecifiedJobHandle
-    Assert.Equal(None, (attempt ledger store boundary request |> ran).Stop)
+    Assert.Equal(Ok None, attempt ledger store boundary request |> Result.map _.Stop)
     Assert.Equal(3, (launches log).Length)
 
 let private guarded (aborted: unit -> bool) ledger store boundary candidate =
