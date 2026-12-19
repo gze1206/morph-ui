@@ -259,9 +259,9 @@ let ``job fixture validation rejects an unconfirmed fixture`` () =
     let probe = Assembly.Load("MeasurementHost").GetType("MeasurementHost.PlatformProbe")
     let validate = probe.GetMethod("ValidateJobFixture")
     Assert.True(not (isNull validate), "Job fixture validation is missing")
-    validate.Invoke(null, [| box true; box false; box 2 |]) |> ignore
-    for childInJob, controlInJob, processes in [ false, false, 2; true, true, 2; true, false, 1 ] do
-        let error = Assert.Throws<TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box childInJob; box controlInJob; box processes |]) |> ignore))
+    validate.Invoke(null, [| box true; box false; box true |]) |> ignore
+    for childInJob, controlInJob, descendantInJob in [ false, false, true; true, true, true; true, false, false ] do
+        let error = Assert.Throws<TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box childInJob; box controlInJob; box descendantInJob |]) |> ignore))
         Assert.IsType<InvalidOperationException>(error.InnerException) |> ignore
 
 module private JobObserver =
