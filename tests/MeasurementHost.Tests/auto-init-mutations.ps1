@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('morph-auto-init-' + [Guid]::NewGuid().ToString('N'))
@@ -21,7 +21,7 @@ try {
         @{ File = 'FirstState.fs'; Old = 'if token.IsSome then service.ObserveOwnerStopped()'; New = 'service.ObserveOwnerStopped()'; Filter = 'loser cleanup with shared service preserves winner'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $mutations) {
-        if ($OnlyRecoveryMutation) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         $modified = $original.Replace($mutation.Old, $mutation.New)
@@ -57,7 +57,7 @@ try {
         @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) }
     )
     foreach ($mutation in $recoveryMutations) {
-        if ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation) { continue }
+        if ($OnlyAbortMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
         $originals = @{}
         try {
             foreach ($edit in $mutation.Edits) {
@@ -73,6 +73,38 @@ try {
         } finally {
             foreach ($path in $originals.Keys) { [IO.File]::WriteAllText($path, $originals[$path]) }
         }
+    }
+    $abortMutations = @(
+        @{ Name = 'abort-operator'; Old = 'operatorId = "fixture-operator" && identity'; New = 'identity' },
+        @{ Name = 'abort-host-identity'; Old = 'b.Host = record.HostId && b.Install = record.InstallId'; New = 'true' },
+        @{ Name = 'abort-signature'; Old = 'record.Signature = approvalSignature record &&'; New = '' },
+        @{ Name = 'abort-expiry'; Old = 'record.RequestedUtc <= now && now < record.ApprovalExpiryUtc'; New = 'true' },
+        @{ Name = 'abort-schema-version'; Old = 'r.Schema = schema && '; New = '' },
+        @{ Name = 'abort-approval-reference'; Old = 'isCode r.ApprovalReference && '; New = '' },
+        @{ Name = 'abort-evidence-hash'; Old = 'Ok r when r.EvidenceSha256 = hex (SHA256.HashData evidence) -> Ok r'; New = 'Ok r -> Ok r' },
+        @{ Name = 'abort-canonical-bytes'; Old = 'if valid r && payload r = bytes then'; New = 'if valid r then' },
+        @{ Name = 'abort-no-replace'; Old = 'if published.ContainsKey record.RunId then false'; New = 'if false then false' },
+        @{ Name = 'abort-stop-before-publish'; Old = 'stopped <- stopped.Add record.RunId'; New = '()' },
+        @{ Name = 'abort-corrupt-restore'; Old = 'corrupt || stopped.Contains runId'; New = 'stopped.Contains runId' },
+        @{ Name = 'abort-barrier-gate'; Old = 'not blocked && recovery.CanRun()'; New = 'not blocked' },
+        @{ Name = 'abort-publish-lock'; Old = 'else lock gate (fun () ->'; New = 'else (fun f -> f ()) (fun () ->' },
+        @{ Name = 'abort-published-block'; Old = ' || published.ContainsKey runId)'; New = ')' },
+        @{ Name = 'abort-approver'; Old = 'record.ApproverId = "fixture-approver" && '; New = '' },
+        @{ Name = 'abort-run-id'; Old = 'isRun r.RunId'; New = 'isText r.RunId' },
+        @{ Name = 'abort-request-before-expiry'; Old = 'r.RequestedUtc < r.ApprovalExpiryUtc && '; New = '' },
+        @{ Name = 'abort-size-limit'; Old = ' || bytes.Length > limit'; New = '' }
+    )
+    foreach ($mutation in $abortMutations) {
+        if ($OnlyRecoveryMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
+        $path = Join-Path $source 'OperatorAbort.fs'
+        $original = [IO.File]::ReadAllText($path)
+        if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+        try {
+            [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~OperatorAbortTests' --nologo 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
+            Write-Host "Mutation rejected: $($mutation.Name)"
+        } finally { [IO.File]::WriteAllText($path, $original) }
     }
 } finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
