@@ -58,7 +58,12 @@ let ``operator abort parser refuses unknown version, missing approval, bad hash 
         "duplicate field", canonical.Replace("\"signature\"", "\"reason\":\"operator-abort\",\"signature\"")
         "whitespace", canonical.Replace(",\"reason\"", ", \"reason\"")
         "no newline", canonical.TrimEnd('\n')
-        "offset time", canonical.Replace(".000Z\",\"approvalExpiryUtc\"", ".000+00:00\",\"approvalExpiryUtc\"") ]
+        "offset time", canonical.Replace(".000Z\",\"approvalExpiryUtc\"", ".000+00:00\",\"approvalExpiryUtc\"")
+        "run without prefix", canonical.Replace("\"runId\":\"formal-run\"", "\"runId\":\"run\"")
+        "run with backslash", canonical.Replace("\"runId\":\"formal-run\"", "\"runId\":\"formal-a\\\\b\"")
+        "run with slash", canonical.Replace("\"runId\":\"formal-run\"", "\"runId\":\"formal-a/b\"")
+        "expiry before request", canonical.Replace("\"approvalExpiryUtc\":\"2026-12-19T00:05:00.000Z\"", "\"approvalExpiryUtc\":\"2026-12-18T23:59:00.000Z\"")
+        "expiry at request", canonical.Replace("\"approvalExpiryUtc\":\"2026-12-19T00:05:00.000Z\"", "\"approvalExpiryUtc\":\"2026-12-19T00:00:00.000Z\"") ]
     for name, value in variants do
         Assert.NotEqual<string>(canonical, value)
         Assert.Equal((name, true), (name, Result.isError (read (utf8 value) abortEvidence)))
@@ -67,6 +72,20 @@ let ``operator abort parser refuses unknown version, missing approval, bad hash 
     Assert.Equal(Error InvalidInput, read (bytesOf abortRecord) (utf8 "other-evidence"))
     Assert.Equal(Error InvalidInput, read null abortEvidence)
     Assert.Equal(Error InvalidInput, read (bytesOf abortRecord) null)
+    Assert.Equal(Error InvalidInput, serialize { abortRecord with RunId = "run" })
+    Assert.Equal(Error InvalidInput, serialize { abortRecord with ApprovalExpiryUtc = abortRecord.RequestedUtc })
+
+// GH-164 AC-9: input above the 64 KiB record limit is refused before it is decoded.
+[<Fact>]
+let ``operator abort parser refuses oversized input before decoding it`` () =
+    let oversized = Array.create (32 * 1024 * 1024) (byte 'a')
+    oversized[oversized.Length - 1] <- 10uy
+    Assert.Equal(Error InvalidInput, parse oversized)
+    let before = GC.GetAllocatedBytesForCurrentThread()
+    let result = parse oversized
+    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+    Assert.Equal(Error InvalidInput, result)
+    Assert.InRange(allocated, 0L, 1024L * 1024L)
 
 let private v1Plan: FormalEvidence.Plan = { PlanId = String.replicate 64 "a"; RunId = "formal-run"; Cache = "cold"; Attempt = 0; Groups = ["a"; "b"; "c"]; Metrics = ["m"]; Fixed = false }
 let private v1Samples =
@@ -95,11 +114,13 @@ let ``operator abort requires the privileged operator context`` () =
     let selfApproved = sign { unsigned with ApproverId = "fixture-operator" }
     let otherHost = sign { unsigned with HostId = "other-host" }
     let unprivileged = sign { unsigned with OperatorId = "runner" }
+    let otherApprover = sign { unsigned with ApproverId = "someone-else" }
     let attempts = [
         "runner", abortRecord, abortEvidence, recoveryNow
         "runner", unprivileged, abortEvidence, recoveryNow
         "fixture-approver", abortRecord, abortEvidence, recoveryNow
         "fixture-operator", selfApproved, abortEvidence, recoveryNow
+        "fixture-operator", otherApprover, abortEvidence, recoveryNow
         "fixture-operator", { abortRecord with Signature = String.replicate 64 "0" }, abortEvidence, recoveryNow
         "fixture-operator", abortRecord, abortEvidence, abortRecord.ApprovalExpiryUtc
         "fixture-operator", abortRecord, abortEvidence, recoveryNow.AddSeconds -1.
@@ -131,6 +152,30 @@ let ``operator abort publishes once without replacing the record`` () =
     Assert.True(service.Abort("fixture-operator", other, abortEvidence, false, recoveryNow, "none"))
     Assert.Equal(2, service.Snapshot().Published.Count)
     assertBytes(bytesOf abortRecord, service.Snapshot().Published["formal-run"])
+
+// GH-164 AC-9: concurrent aborts of one run serialize; exactly one publishes and the record is never replaced.
+[<Fact>]
+let ``operator abort publication lock admits exactly one concurrent record`` () =
+    let _, _, service = fixture ()
+    let first = sign { unsigned with ApprovalReference = "approval-a" }
+    let second = sign { unsigned with ApprovalReference = "approval-b" }
+    use paused = new Threading.ManualResetEventSlim(false)
+    use release = new Threading.ManualResetEventSlim(false)
+    let calls = ref 0
+    service.BeforePublish <- fun () ->
+        if Threading.Interlocked.Increment(&calls.contents) = 1 then
+            paused.Set()
+            release.Wait(TimeSpan.FromSeconds 10.) |> ignore
+    let abort record = Threading.Tasks.Task.Run(Func<bool>(fun () -> service.Abort("fixture-operator", record, abortEvidence, false, recoveryNow, "none")))
+    let a = abort first
+    Assert.True(paused.Wait(TimeSpan.FromSeconds 10.))
+    let b = abort second
+    let secondFinishedWhilePaused = b.Wait(TimeSpan.FromMilliseconds 300.)
+    release.Set()
+    Assert.True(Threading.Tasks.Task.WaitAll([| a :> Threading.Tasks.Task; b :> Threading.Tasks.Task |], TimeSpan.FromSeconds 10.))
+    Assert.False(secondFinishedWhilePaused)
+    Assert.Equal((true, false), (a.Result, b.Result))
+    assertBytes(bytesOf first, service.Snapshot().Published["formal-run"])
 
 // GH-164 AC-9: failed or uncertain abort publication still stops the run, including after restart.
 [<Fact>]
@@ -195,7 +240,30 @@ let ``operator abort keeps the restore fence and survives recovery`` () =
     Assert.True(restored.CanStartChild "formal-other")
     let stoppedOnly = reconnect { savedAbort with Published = Map.empty }
     Assert.False(stoppedOnly.CanStartChild "formal-run")
+    let publishedOnly = reconnect { savedAbort with Stopped = Set.empty }
+    Assert.False(publishedOnly.CanStartChild "formal-run")
+    Assert.True(publishedOnly.CanStartChild "formal-other")
     let corrupted = reconnect { savedAbort with Published = savedAbort.Published.Add("formal-x", utf8 "{}\n") }
     Assert.False(corrupted.CanStartChild "formal-other")
     let misfiled = reconnect { Published = Map.ofList ["formal-other", bytesOf abortRecord]; Stopped = Set.empty }
     Assert.False(misfiled.CanStartChild "formal-third")
+
+// GH-164 AC-9: abort after the barrier is resolved keeps the resolved chain and blocks only the aborted run.
+// Another run is admitted because the barrier holds no active record; child start records are not modeled here.
+[<Fact>]
+let ``operator abort after barrier resolution keeps the chain and blocks only that run`` () =
+    let anchor, recovery, service = fixture ()
+    Assert.True(recovery.Fence("recovery"))
+    Assert.True(recovery.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    Assert.True(service.CanStartChild "formal-run")
+    let anchorBefore = anchor.Snapshot()
+    let barrierBefore = recovery.Snapshot().Barrier
+    Assert.Equal(3, barrierBefore.Length)
+    Assert.True(service.Abort("fixture-operator", abortRecord, abortEvidence, true, recoveryNow, "none"))
+    Assert.Equal(anchorBefore, anchor.Snapshot())
+    Assert.Equal<MeasurementHost.CleanupBarrier.Record list>(barrierBefore, recovery.Snapshot().Barrier)
+    Assert.False(service.CanStartChild "formal-run")
+    Assert.True(service.CanStartChild "formal-other")
+    Assert.False(service.Abort("fixture-operator", abortRecord, abortEvidence, true, recoveryNow, "none"))
+    Assert.Equal<MeasurementHost.CleanupBarrier.Record list>(barrierBefore, recovery.Snapshot().Barrier)

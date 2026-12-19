@@ -86,7 +86,13 @@ try {
         @{ Name = 'abort-no-replace'; Old = 'if published.ContainsKey record.RunId then false'; New = 'if false then false' },
         @{ Name = 'abort-stop-before-publish'; Old = 'stopped <- stopped.Add record.RunId'; New = '()' },
         @{ Name = 'abort-corrupt-restore'; Old = 'corrupt || stopped.Contains runId'; New = 'stopped.Contains runId' },
-        @{ Name = 'abort-barrier-gate'; Old = 'not blocked && recovery.CanRun()'; New = 'not blocked' }
+        @{ Name = 'abort-barrier-gate'; Old = 'not blocked && recovery.CanRun()'; New = 'not blocked' },
+        @{ Name = 'abort-publish-lock'; Old = 'else lock gate (fun () ->'; New = 'else (fun f -> f ()) (fun () ->' },
+        @{ Name = 'abort-published-block'; Old = ' || published.ContainsKey runId)'; New = ')' },
+        @{ Name = 'abort-approver'; Old = 'record.ApproverId = "fixture-approver" && '; New = '' },
+        @{ Name = 'abort-run-id'; Old = 'isRun r.RunId'; New = 'isText r.RunId' },
+        @{ Name = 'abort-request-before-expiry'; Old = 'r.RequestedUtc < r.ApprovalExpiryUtc && '; New = '' },
+        @{ Name = 'abort-size-limit'; Old = ' || bytes.Length > limit'; New = '' }
     )
     foreach ($mutation in $abortMutations) {
         if ($OnlyRecoveryMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }

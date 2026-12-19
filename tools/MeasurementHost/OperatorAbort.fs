@@ -109,8 +109,11 @@ type internal Fixture private (anchor: MeasurementHost.AnchorProtocol.TestDouble
     new(anchor, recovery) = Fixture(anchor, recovery, None)
     static member Restore(anchor, recovery, saved: Snapshot) = Fixture(anchor, recovery, Some saved)
     member _.Snapshot() = lock gate (fun () -> copy { Published = published; Stopped = stopped })
-    // childExited is the runner's own observation (for example PID absence); it never resolves the barrier.
-    member _.Abort(operatorId: string, record: Record, evidence: byte array, childExited: bool, now: DateTimeOffset, fault: string) =
+    // Test hook between the existence check and publication, inside the publication lock.
+    member val BeforePublish: unit -> unit = ignore with get, set
+    // childExited is the runner's own observation (for example PID absence). It is deliberately unused:
+    // only a resolved barrier record may end a child, and this double does not model child start records.
+    member this.Abort(operatorId: string, record: Record, evidence: byte array, childExited: bool, now: DateTimeOffset, fault: string) =
         ignore childExited
         let state = anchor.Snapshot()
         let identity = state.Baselines |> Option.exists (fun b -> not (obj.ReferenceEquals(record, null)) && b.Host = record.HostId && b.Install = record.InstallId)
@@ -126,6 +129,7 @@ type internal Fixture private (anchor: MeasurementHost.AnchorProtocol.TestDouble
             if published.ContainsKey record.RunId then false
             elif fault = "before-publish" then false
             else
+                this.BeforePublish ()
                 published <- published.Add(record.RunId, payload record)
                 fault <> "publish-lost")
     // A run may start a child only if it was never aborted and the shared recovery gate verifies a resolved barrier.
