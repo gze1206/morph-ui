@@ -157,7 +157,7 @@ let ``formal attempt validates every input before publishing`` () =
         { request with RunId = "formal-a\\b" }
         { request with RunId = "formal-x " }
         { request with RunId = "formal-x\000" }
-        { request with RunId = "formal-\ud800" }
+        { request with RunId = "formal-" + string (char 0xD800) }
         { request with RunId = "formal-" + String('x', 122) }
         { request with Cache = "hot" }
         { request with Attempt = -1 }
@@ -166,7 +166,7 @@ let ``formal attempt validates every input before publishing`` () =
         { request with Groups = ["pass-on"; "pass-off"] }
         // Group names go into the active record, so they must meet the barrier field rules.
         { request with Groups = ["pass-on"; String('g', 257); "pass-off"] }
-        { request with Groups = ["pass-on"; "manual\ud800"; "pass-off"] }
+        { request with Groups = ["pass-on"; "manual" + string (char 0xD800); "pass-off"] }
         { request with Collection = { collection with Node = "node" } }
         { request with Collection = { collection with TimeoutMs = 0 } } ]
     for candidate in invalid do
