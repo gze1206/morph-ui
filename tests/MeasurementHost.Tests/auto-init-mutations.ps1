@@ -150,7 +150,7 @@ try {
         @{ Name = 'attempt-publish-exception'; File = 'FormalAttempt.fs'; Old = 'try action () with _ -> Uncertain'; New = 'try action () with _ -> Durable' },
         @{ Name = 'attempt-resolution-kind'; File = 'FormalAttempt.fs'; Old = 'then Resolution.NotStarted else IsolationEnded'; New = 'then IsolationEnded else IsolationEnded' },
         @{ Name = 'attempt-active-series'; File = 'FormalAttempt.fs'; Old = 'Series = request.Cache'; New = 'Series = request.RunId' },
-        @{ Name = 'attempt-isolation-method'; File = 'FormalAttempt.fs'; Old = 'let isolation = methodName boundary.Method'; New = 'let isolation = "windows-job"' },
+        @{ Name = 'attempt-isolation-method'; File = 'FormalAttempt.fs'; Old = 'try Some(methodName boundary.Method)'; New = 'try Some("windows-job")' },
         @{ Name = 'attempt-permutation'; File = 'FormalAttempt.fs'; Old = 'permutation request.Groups request.Attempt'; New = 'permutation request.Groups 0' },
         @{ Name = 'attempt-identity'; File = 'FormalAttempt.fs'; Old = 'isHash r.PlanId && isRun r.RunId'; New = 'isRun r.RunId' },
         @{ Name = 'attempt-run-id-limit'; File = 'FormalAttempt.fs'; Old = 'strict.GetByteCount s <= 128'; New = 'strict.GetByteCount s <= 129' },
