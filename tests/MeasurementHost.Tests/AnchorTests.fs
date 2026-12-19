@@ -1716,6 +1716,20 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
     Assert.True(verifier.CanRun())
     Assert.True(reconstructed.Prepare(request "after-validation"))
 
+// GH-164 AC-9: a caller with the fixture key cannot bypass recovery validation.
+[<Fact>]
+let ``reconstructed anchor rejects caller generated verification without recovery history`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let saved = anchor.Snapshot()
+    let reconstructed = TestDouble.Restore(saved)
+    use hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
+    let proof = hmac.ComputeHash(MeasurementHost.AnchorContract.verificationBytes saved) |> Convert.ToHexString
+    reconstructed.MarkRecoveryVerified(saved.RecoveryHead, proof) |> ignore
+    reconstructed.EnableVerifiedRecoveryIfStandalone() |> ignore
+    Assert.False(reconstructed.Prepare(request "bypass-history"))
 // GH-164 AC-9: a verification proof cannot be reused after any recovered operation changes.
 [<Fact>]
 let ``recovery verification proof binds long recovered operation sets`` () =
