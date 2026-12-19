@@ -1771,6 +1771,48 @@ let ``reconstructed recovery stays blocked after releasing a fresh record`` () =
     Assert.False(reconstructed.Prepare(next))
     Assert.Equal(None, reconstructed.Decide(next))
 
+let private releaseFreshRecovery (target: TestDouble) (saved: MeasurementHost.AnchorContract.Snapshot) =
+    let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
+    let fresh = { approval with RecoveryId = "probe-next"; FenceId = "probe-next"; PreviousRecoveryHash = saved.RecoveryHead } |> MeasurementHost.Recovery.sign
+    let freshHead = MeasurementHost.Recovery.recordHash fresh
+    Assert.True(target.BeginOfflineRecovery("probe-next"))
+    Assert.True(target.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, freshHead))
+    Assert.True(target.CompleteOfflineRecovery("probe-next", freshHead))
+    Assert.True(target.ReleaseOfflineRecovery("probe-next", "fixture-operator", MeasurementHost.Recovery.recordBytes fresh, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature fresh releaseEvidence))
+
+// GH-164 AC-9: restarting an anchor with recovery history requires validating that history again.
+[<Fact>]
+let ``restarted recovery anchor stays blocked after releasing a fresh record`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    Assert.True(anchor.Prepare(request "before-restart"))
+    Assert.True(anchor.Decide(request "before-restart").IsSome)
+    anchor.Restart()
+    Assert.False(anchor.Prepare(request "after-restart"))
+    releaseFreshRecovery anchor (anchor.Snapshot())
+    let next = request "after-restart-release"
+    Assert.False(anchor.Prepare(next))
+    Assert.Equal(None, anchor.Decide(next))
+
+// GH-164 AC-9: invalidating a verified anchor requires validating its history again.
+[<Fact>]
+let ``invalidated recovery anchor stays blocked after releasing a fresh record`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let saved = anchor.Snapshot()
+    let reconstructed = TestDouble.Restore(saved)
+    Assert.True(reconstructed.VerifyRecovery(service.Snapshot(), evidence))
+    reconstructed.InvalidateRecoveryVerification()
+    Assert.False(reconstructed.Prepare(request "after-invalidate"))
+    releaseFreshRecovery reconstructed saved
+    let next = request "after-invalidate-release"
+    Assert.False(reconstructed.Prepare(next))
+    Assert.Equal(None, reconstructed.Decide(next))
+
 // GH-164 AC-9: recovery input without history or release proofs cannot verify a reconstructed anchor.
 [<Fact>]
 let ``reconstructed anchor rejects verification without recovery history`` () =
