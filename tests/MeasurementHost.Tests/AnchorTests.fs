@@ -1721,6 +1721,38 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
 
 // GH-164 AC-9: a caller with the fixture key cannot bypass recovery validation.
 [<Fact>]
+let ``reconstructed recovery cannot replay a prior release to admit CAS`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let saved = anchor.Snapshot()
+    let reconstructed = TestDouble.Restore(saved)
+    let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
+    Assert.False(reconstructed.Prepare(request "before-replay"))
+    reconstructed.BeginOfflineRecovery("probe-next") |> ignore
+    reconstructed.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, saved.RecoveryHead) |> ignore
+    reconstructed.CompleteOfflineRecovery("probe-next", saved.RecoveryHead) |> ignore
+    reconstructed.ReleaseOfflineRecovery("probe-next", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence) |> ignore
+    let next = request "after-replay"
+    Assert.False(reconstructed.Prepare(next))
+    Assert.Equal(None, reconstructed.Decide(next))
+
+[<Fact>]
+let ``recovery rejects unchanged head after validating prior history`` () =
+    let anchor, service = recoveryFixture ()
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    let saved = anchor.Snapshot()
+    let reconstructed = TestDouble.Restore(saved)
+    Assert.True(reconstructed.VerifyRecovery(service.Snapshot(), evidence))
+    Assert.True(reconstructed.EnableVerifiedRecoveryIfStandalone())
+    Assert.True(reconstructed.BeginOfflineRecovery("probe-next"))
+    let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
+    Assert.False(reconstructed.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, saved.RecoveryHead))
+
+[<Fact>]
 let ``reconstructed anchor rejects caller generated verification without recovery history`` () =
     let anchor, service = recoveryFixture ()
     Assert.True(service.Fence("recovery"))
