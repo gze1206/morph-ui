@@ -11,8 +11,9 @@ open MeasurementHost.FormalAttempt
 // Runner wiring for a formal run (platform unit 5, second part), in memory only. One attempt is joined to the automatic
 // stop record (run.stopped.json, gh164-formal-stop-v1) and to operator abort (gh164-formal-stop-v2), and recovery is
 // decided when automatic stops and operator aborts coexist. The defaults refuse, so no formal run can start.
-// An attempt starts only with a StartPermit, which only mayStart creates from a Recovered, which only recover creates,
-// and only when no run.stopped.json exists for the run.
+// An attempt starts only with a StartPermit for its plan, run, cache and number, which only mayStart creates from a
+// Recovered, which only recover creates, and only when no run.stopped.json exists for the run. recover takes its inputs
+// from the caller; attempt rechecks only the stop record and operator abort, not completion or the series decision.
 // Not wired: collector output parsing, the privacy check, fixed input rechecks, samples, evidence, completion records,
 // the global lock, the registry and run.json, and terminating a running child when an abort arrives.
 
@@ -79,7 +80,9 @@ type Ending =
     // and whether an operator abort exists. Both may be present; neither allows a resume.
     | Ended of automatic: StopReason option * operatorAbort: bool
 
-// A recovery result. Only recover creates one, so callers cannot claim an open run they did not check.
+// A recovery result for one series (plan, run and cache) of a run. Only recover creates one, but recover reads no store:
+// the attempts, stop records, completion and abort are whatever the caller passes, and nothing checks them against the
+// store. A Recovered only shows that the caller went through recover.
 [<Sealed>]
 type Recovered internal (planId: string, runId: string, cache: string, evidence: Evidence list, ending: Ending, next: int) =
     member _.PlanId = planId
@@ -90,7 +93,10 @@ type Recovered internal (planId: string, runId: string, cache: string, evidence:
     // The attempt number that would start next: the attempts are numbered 0..n-1 without gaps.
     member _.NextAttempt = next
 
-// Permission to start exactly one attempt of one run. Only mayStart creates one, and attempt consumes it.
+// Permission to start one attempt of one series: the plan, run, cache and attempt number must all match the request.
+// Only mayStart creates one. attempt consumes it before any other check, so a refused attempt also uses it up. "Once" is
+// per permit object: calling mayStart twice on the same Recovered gives two permits for the same attempt. Here only the
+// no-replace marker publication stops the second; the global lock is not wired yet.
 [<Sealed; AllowNullLiteral>]
 type StartPermit internal (planId: string, runId: string, cache: string, attempt: int) =
     let gate = obj ()
@@ -101,7 +107,7 @@ type StartPermit internal (planId: string, runId: string, cache: string, attempt
     member _.Attempt = attempt
     member internal _.Take(request: AttemptRequest) =
         lock gate (fun () ->
-            if used || request.RunId <> runId || request.Attempt <> attempt then false
+            if used || request.PlanId <> planId || request.RunId <> runId || request.Cache <> cache || request.Attempt <> attempt then false
             else
                 used <- true
                 true)
@@ -142,7 +148,8 @@ type AttemptResult =
     | StopUnpublished of AttemptRun * StopReason
     // An operator abort was observed before a launch; the operator's v2 record stands and no v1 record is added.
     | Aborted of AttemptRun
-    // The permit is missing, already used, or for another run or attempt. Nothing was published.
+    // The permit is missing, already used (also by a refused attempt), or for another plan, run, series or attempt.
+    // Nothing was published.
     | NotPermitted
     // run.stopped.json exists or cannot be ruled out. Nothing was published.
     | StopRecorded
@@ -151,7 +158,7 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
                          (boundary: IIsolationBoundary) (lookup: string -> string) (clock: unit -> DateTimeOffset)
                          (newToken: unit -> string) (permit: StartPermit) (request: AttemptRequest) : AttemptResult =
     let aborted () = operator.Aborted request.RunId
-    // Only a permit from mayStart for this run and attempt number starts an attempt, and only once.
+    // Only a permit from mayStart for this plan, run, series and attempt number starts an attempt, and only once.
     if isNull permit || not (permit.Take request) then NotPermitted
     // run.stopped.json ends the run permanently, even after operator recovery resolved its barrier records.
     elif (try stops.Recorded request.RunId with _ -> true) then StopRecorded
