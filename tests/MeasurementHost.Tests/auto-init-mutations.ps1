@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('morph-auto-init-' + [Guid]::NewGuid().ToString('N'))
@@ -21,7 +21,7 @@ try {
         @{ File = 'FirstState.fs'; Old = 'if token.IsSome then service.ObserveOwnerStopped()'; New = 'service.ObserveOwnerStopped()'; Filter = 'loser cleanup with shared service preserves winner'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $mutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         $modified = $original.Replace($mutation.Old, $mutation.New)
@@ -57,7 +57,7 @@ try {
         @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) }
     )
     foreach ($mutation in $recoveryMutations) {
-        if ($OnlyAbortMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
+        if ($OnlyAbortMutation -or $OnlyAdapterMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
         $originals = @{}
         try {
             foreach ($edit in $mutation.Edits) {
@@ -95,13 +95,47 @@ try {
         @{ Name = 'abort-size-limit'; Old = ' || bytes.Length > limit'; New = '' }
     )
     foreach ($mutation in $abortMutations) {
-        if ($OnlyRecoveryMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAdapterMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
         $path = Join-Path $source 'OperatorAbort.fs'
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~OperatorAbortTests' --nologo 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
+            Write-Host "Mutation rejected: $($mutation.Name)"
+        } finally { [IO.File]::WriteAllText($path, $original) }
+    }
+    $adapterMutations = @(
+        @{ Name = 'adapter-environment-allowlist'; Old = 'allowedEnvironment |> List.choose'; New = '(allowedEnvironment @ ["NODE_OPTIONS"; "SECRET_TOKEN"]) |> List.choose' },
+        @{ Name = 'adapter-stdin-marker'; Old = 'r.Playwright; "-"; group'; New = 'r.Playwright; group' },
+        @{ Name = 'adapter-timeout'; Old = 'if remaining <= 0 then forced <- Some "timeout"'; New = 'if remaining <= 0 then exited <- true' },
+        @{ Name = 'adapter-running-output-limit'; Old = 'if over stdout || over stderr then forced <- Some "output-limit"'; New = 'if false then forced <- Some "output-limit"' },
+        @{ Name = 'adapter-exited-output-limit'; Old = '| None when over stdout || over stderr -> "output-limit"'; New = '| None when false -> "output-limit"' },
+        @{ Name = 'adapter-stream-limit'; Old = 'elif buffer.Length + int64 count > int64 streamLimit then'; New = 'elif false then' },
+        @{ Name = 'adapter-terminate-after-exit'; Old = 'let scope = try child.TerminateScope() with _ -> Unverified'; New = 'let scope = if forced.IsSome then (try child.TerminateScope() with _ -> Unverified) else Confirmed' },
+        @{ Name = 'adapter-terminate-failure'; Old = 'try child.TerminateScope() with _ -> Unverified'; New = 'try child.TerminateScope() with _ -> Confirmed' },
+        @{ Name = 'adapter-drain'; Old = 'let confirmed = scope = Confirmed && drained'; New = 'let confirmed = scope = Confirmed' },
+        @{ Name = 'adapter-stdout-gate'; Old = 'if status = "ok" && confirmed then stdout.Result'; New = 'if status = "ok" then stdout.Result' },
+        @{ Name = 'adapter-halt'; Old = 'if unconfirmed method result then halted <- true'; New = '()' },
+        @{ Name = 'adapter-process-tree-exit'; Old = '| ProcessTree -> o.Status = "exit-failed")'; New = '| ProcessTree -> false)' },
+        @{ Name = 'adapter-launch-exception'; Old = 'try boundary.Launch spec with _ -> IsolationLost'; New = 'try boundary.Launch spec with _ -> NotStarted SpawnError' },
+        @{ Name = 'adapter-runner-error-cleanup'; Old = 'outcome group "runner-error" "unverified" None'; New = 'outcome group "runner-error" "not-started" None' },
+        @{ Name = 'adapter-validate-first'; Old = 'if not (validRequest request order lookup) then Error InvalidInput'; New = 'if false then Error InvalidInput' },
+        @{ Name = 'adapter-absolute-path'; Old = '&& Path.IsPathFullyQualified s'; New = '&& true' },
+        @{ Name = 'adapter-timeout-range'; Old = ' && r.TimeoutMs <= 120000'; New = '' },
+        @{ Name = 'adapter-poll-interval'; Old = 'exited <- child.WaitForExit(min remaining slice)'; New = 'exited <- child.WaitForExit(remaining)' },
+        @{ Name = 'adapter-concurrent-read'; Old = 'let stdout, stderr = read child.Stdout, read child.Stderr'; New = 'let stdout, stderr = (let o = read child.Stdout in o, task { let! _ = o in return! read child.Stderr })' },
+        @{ Name = 'adapter-group-nul'; Old = ' && List.forall (fun g -> not (String.IsNullOrEmpty g) && not (g.Contains ''\000'')) order'; New = '' }
+    )
+    foreach ($mutation in $adapterMutations) {
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or ($OnlyAdapterMutation -and $OnlyAdapterMutation -ne 'all' -and $mutation.Name -ne $OnlyAdapterMutation)) { continue }
+        $path = Join-Path $source 'CollectionAdapter.fs'
+        $original = [IO.File]::ReadAllText($path)
+        if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+        try {
+            [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~CollectionAdapterTests' --nologo 2>&1 | Out-String
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
