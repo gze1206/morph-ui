@@ -83,18 +83,25 @@ let markerBytes (r: AttemptRequest) (started: DateTimeOffset) =
 // An exception from a publisher leaves the result unknown.
 let private publish (action: unit -> Publication) = try action () with _ -> Uncertain
 
-let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
-                     (clock: unit -> DateTimeOffset) (newToken: unit -> string) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
+// aborted reports an operator abort for the run. It is read before anything is published and before each group's
+// active record; an abort state that cannot be read counts as an abort. A running child is not interrupted.
+let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
+                        (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
     let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
     // The isolation method and the environment are read before anything is published, so a failure is a refusal.
     let isolation = try Some(methodName boundary.Method) with _ -> None
     let environmentReadable = try (allowedEnvironment |> List.iter (lookup >> ignore); true) with _ -> false
+    // A Windows Job boundary must hold the Job handle as the recorded default: runner only, KILL_ON_JOB_CLOSE.
+    let handleContract = try boundary.Method <> WindowsJob || boundary.JobHandle = RunnerOnlyKillOnClose with _ -> false
+    let isAborted () = try aborted () with _ -> true
     match order with
     | None -> Error InvalidRequest
     | Some order when not (validRequest request.Collection order lookup) -> Error InvalidRequest
     // Group names are written into active records, so they must meet the barrier field rules.
     | Some order when not (List.forall isText order) -> Error InvalidRequest
     | Some _ when isolation.IsNone || not environmentReadable -> Error InvalidRequest
+    | Some _ when not handleContract -> Error JobHandleUnsupported
+    | Some _ when isAborted () -> Error RunAborted
     | Some order ->
         // One fresh token per group, fixed before anything is published. Tokens are only checked within the attempt;
         // a token reused from an earlier attempt makes the barrier chain unverifiable, so the default uses a new GUID.
@@ -109,6 +116,10 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
                 let isolation = isolation.Value
                 let mutable stop = None
                 let beforeLaunch group =
+                    if isAborted () then
+                        stop <- Some(OperatorAborted group)
+                        false
+                    else
                     let active = { Token = token[group]; PlanId = request.PlanId; RunId = request.RunId; Series = request.Cache
                                    Attempt = request.Attempt; Group = group; Isolation = isolation }
                     if publish (fun () -> ledger.Publish(Active active)) = Durable then true
@@ -129,9 +140,8 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
                     Ok { Outcomes = outcomes; Stop = stop }
         | _ -> Error BarrierUnresolved
 
-let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
-                        (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
-    raise (NotImplementedException())
+let internal runWith drainMs ledger store boundary lookup clock newToken request =
+    runGuarded drainMs ledger store boundary lookup clock newToken (fun () -> false) request
 
 let run ledger store boundary lookup request =
     runWith 5000 ledger store boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) request

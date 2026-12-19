@@ -1,6 +1,9 @@
 module MeasurementHost.FormalRun
 
 open System
+open System.Globalization
+open System.IO
+open System.Text.Json
 open FormalRunner
 open MeasurementHost.CollectionAdapter
 open MeasurementHost.FormalAttempt
@@ -19,12 +22,48 @@ type IStopStore =
 type IOperatorStops =
     abstract Aborted: runId: string -> bool
 
-let defaultStopStore () : IStopStore = raise (NotImplementedException())
-let defaultOperatorStops () : IOperatorStops = raise (NotImplementedException())
-let operatorStops (snapshot: unit -> OperatorAbort.Snapshot) : IOperatorStops = raise (NotImplementedException())
+// No real stop store or operator abort source is wired: publication experiments and the abort command must be approved first.
+type private RefusingStopStore() =
+    interface IStopStore with
+        member _.PublishStop _ = Failed
 
-let reasonCode (reason: StopReason) : string = raise (NotImplementedException())
-let stopBytes (planId: string) (runId: string) (reason: StopReason) (stopped: DateTimeOffset) : byte array = raise (NotImplementedException())
+// Without a verified abort source the runner cannot rule out an abort, so every run counts as aborted.
+type private RefusingOperatorStops() =
+    interface IOperatorStops with
+        member _.Aborted _ = true
+
+let defaultStopStore () : IStopStore = RefusingStopStore()
+let defaultOperatorStops () : IOperatorStops = RefusingOperatorStops()
+
+// Reads operator abort state from an OperatorAbort snapshot source, with the same blocking rule as
+// OperatorAbort.Fixture.CanStartChild: a stop intent, a published record for the run, or any record that is unreadable
+// or filed under another run counts as aborted. A failing read is reported by throwing, which the runner treats as aborted.
+let operatorStops (snapshot: unit -> OperatorAbort.Snapshot) : IOperatorStops =
+    { new IOperatorStops with
+        member _.Aborted runId =
+            let state = snapshot ()
+            let corrupt = state.Published |> Map.exists (fun key bytes -> match OperatorAbort.parse bytes with Ok r -> r.RunId <> key | Error _ -> true)
+            corrupt || state.Stopped.Contains runId || state.Published.ContainsKey runId }
+
+let reasonCode = function
+    | StopReason.CleanupUnconfirmed -> "cleanup-unconfirmed"
+    | FixedInputChanged -> "fixed-input-changed"
+    | PrivateEvidence -> "private-evidence"
+
+// run.stopped.json bytes in the runner proposal's key order, UTF-8 without BOM, with a final LF. The time is written in UTC.
+let stopBytes (planId: string) (runId: string) (reason: StopReason) (stopped: DateTimeOffset) =
+    use buffer = new MemoryStream()
+    do
+        use writer = new Utf8JsonWriter(buffer)
+        writer.WriteStartObject()
+        writer.WriteString("schema", "gh164-formal-stop-v1")
+        writer.WriteString("planId", planId)
+        writer.WriteString("runId", runId)
+        writer.WriteString("reason", reasonCode reason)
+        writer.WriteString("stoppedUtc", stopped.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture))
+        writer.WriteEndObject()
+    buffer.WriteByte 10uy
+    buffer.ToArray()
 
 type AttemptResult =
     // Nothing was published, or (RunAborted) the run is aborted; no child was started.
@@ -43,7 +82,19 @@ type AttemptResult =
 let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (stops: IStopStore) (operator: IOperatorStops)
                          (boundary: IIsolationBoundary) (lookup: string -> string) (clock: unit -> DateTimeOffset)
                          (newToken: unit -> string) (request: AttemptRequest) : AttemptResult =
-    raise (NotImplementedException())
+    let aborted () = operator.Aborted request.RunId
+    match runGuarded drainMs ledger store boundary lookup clock newToken aborted request with
+    | Error refusal -> Refused refusal
+    | Ok run ->
+        match run.Stop with
+        | None -> Finished run
+        | Some(OperatorAborted _) -> Aborted run
+        | Some(Stop.CleanupUnconfirmed _) ->
+            let reason = StopReason.CleanupUnconfirmed
+            // The adapter has already halted the later groups. The stop record comes first; nothing is published after it.
+            let published = try stops.PublishStop(stopBytes request.PlanId request.RunId reason (clock ())) with _ -> Uncertain
+            if published = Durable then Stopped(run, reason) else StopUnpublished(run, reason)
+        | Some _ -> Held run
 
 let attempt ledger store stops operator boundary lookup request =
     attemptWith 5000 ledger store stops operator boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) request
@@ -57,6 +108,19 @@ type Ending =
 
 let recover (attempts: (int * Attempt) list) (automatic: StopReason option) (operatorAbort: bool) complete completionMatches hasUnknown
     : Result<Evidence list * Ending, Error> =
-    raise (NotImplementedException())
+    // A completion record and an operator abort cannot both stand, like completion and an automatic stop.
+    if complete && operatorAbort then Error EvidenceConflict
+    else
+        // An operator abort allows the same unfinished last attempt as an automatic stop. Finished v1 evidence stops are
+        // compared with the automatic record only, because v1 evidence cannot express operator-abort.
+        match recoverAllowing (automatic.IsSome || operatorAbort) attempts automatic complete completionMatches hasUnknown with
+        | Error e -> Error e
+        | Ok evidence ->
+            let reason = automatic |> Option.orElse (evidence |> List.tryPick (fun e -> e.Stop))
+            if reason.IsSome || operatorAbort then Ok(evidence, Ended(reason, operatorAbort))
+            elif complete then Ok(evidence, Completed)
+            else Ok(evidence, Open)
 
-let mayStart (target: int) (maximum: int) (limit: int) (evidence: Evidence list, ending: Ending) : bool = raise (NotImplementedException())
+// A new attempt may start only for an open run whose series decision is StartNext.
+let mayStart (target: int) (maximum: int) (limit: int) (evidence: Evidence list, ending: Ending) =
+    ending = Open && decide target maximum limit evidence None = Ok StartNext

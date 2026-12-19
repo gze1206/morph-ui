@@ -115,41 +115,54 @@ let private read (stream: Stream) = task {
 let private outcome group status cleanup stdout = { Group = group; Status = status; TreeCleanup = cleanup; Stdout = stdout }
 
 let private runChild (child: IChild) group timeoutMs (drainMs: int) =
-    let stdout, stderr = read child.Stdout, read child.Stderr
-    let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
-    let clock = Diagnostics.Stopwatch.StartNew()
+    let mutable streams = None
     let mutable forced = None
-    let mutable exited = false
-    // The first observed of output limit and time limit decides a forced stop.
-    while forced.IsNone && not exited do
-        if over stdout || over stderr then forced <- Some "output-limit"
-        else
-            let remaining = timeoutMs - int clock.ElapsedMilliseconds
-            if remaining <= 0 then forced <- Some "timeout"
-            else exited <- child.WaitForExit(min remaining slice)
+    let mutable exitCode = None
+    // Monitoring failures (stream access, waiting, the exit code) end in the same scope termination and release below.
+    let monitor () =
+        let stdout, stderr = read child.Stdout, read child.Stderr
+        streams <- Some(stdout, stderr)
+        let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
+        let clock = Diagnostics.Stopwatch.StartNew()
+        let mutable exited = false
+        // The first observed of output limit and time limit decides a forced stop.
+        while forced.IsNone && not exited do
+            if over stdout || over stderr then forced <- Some "output-limit"
+            else
+                let remaining = timeoutMs - int clock.ElapsedMilliseconds
+                if remaining <= 0 then forced <- Some "timeout"
+                else exited <- child.WaitForExit(min remaining slice)
+        if forced.IsNone then exitCode <- Some child.ExitCode
+        true
+    let monitored = try monitor () with _ -> false
     // Every started child has its whole isolation scope terminated and confirmed, including after a normal exit.
     let scope = try child.TerminateScope() with _ -> Unverified
-    let drained = try Threading.Tasks.Task.WaitAll([| stdout :> Threading.Tasks.Task; stderr |], drainMs) with _ -> false
-    let status =
-        match forced with
-        | Some status -> status
-        | None when over stdout || over stderr -> "output-limit"
-        | None -> if child.ExitCode = 0 then "ok" else "exit-failed"
-    let confirmed = scope = Confirmed && drained
-    let cleanup = if confirmed then "confirmed" else "unverified"
-    // Collector stdout is handed on only for an ok child with confirmed cleanup; stderr is never handed on.
-    outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None)
+    let drained =
+        match streams with
+        | Some(stdout, stderr) -> (try Threading.Tasks.Task.WaitAll([| stdout :> Threading.Tasks.Task; stderr |], drainMs) with _ -> false)
+        | None -> false
+    // The runner's scope handle is released once, after the scope was terminated. Releasing never confirms cleanup.
+    let released = try child.ReleaseScope(); true with _ -> false
+    let confirmed = scope = Confirmed && drained && released
+    match streams with
+    | Some(stdout, stderr) when monitored ->
+        let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
+        let status =
+            match forced with
+            | Some status -> status
+            | None when over stdout || over stderr -> "output-limit"
+            | None -> if exitCode = Some 0 then "ok" else "exit-failed"
+        let cleanup = if confirmed then "confirmed" else "unverified"
+        // Collector stdout is handed on only for an ok child with confirmed cleanup; stderr is never handed on.
+        outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None)
+    | _ -> outcome group "runner-error" "unverified" None
 
 let private runGroup (boundary: IIsolationBoundary) spec group timeoutMs drainMs =
     match (try boundary.Launch spec with _ -> IsolationLost) with
     | NotStarted SpawnError -> outcome group "spawn-error" "not-started" None
     | NotStarted IsolationUnsupported -> outcome group "isolation-unsupported" "not-started" None
     | IsolationLost -> outcome group "isolation-failed" "unverified" None
-    | Started child ->
-        try runChild child group timeoutMs drainMs
-        with _ ->
-            (try child.TerminateScope() |> ignore with _ -> ())
-            outcome group "runner-error" "unverified" None
+    | Started child -> runChild child group timeoutMs drainMs
 
 // Mirrors the evidence rule: a Windows Job needs confirmed or not-started cleanup; a process tree also treats a failed exit as unconfirmed.
 let internal unconfirmed method (o: Outcome) =
