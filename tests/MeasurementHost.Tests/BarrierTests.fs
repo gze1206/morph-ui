@@ -342,7 +342,7 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
         Assert.True(attemptStart store "plan-a" "token-a" NoCrash (fun () -> parentProcess <- Some (Diagnostics.Process.Start(info))))
         use parent = Option.get parentProcess
         let stderr = parent.StandardError.ReadToEndAsync()
-        let observed = ResizeArray<int * Microsoft.Win32.SafeHandles.SafeProcessHandle>()
+        let observed = ResizeArray<string * Microsoft.Win32.SafeHandles.SafeProcessHandle>()
         let mutable control: Microsoft.Win32.SafeHandles.SafeProcessHandle option = None
         let mutable job: Microsoft.Win32.SafeHandles.SafeFileHandle option = None
         let openProcess pid =
@@ -360,21 +360,24 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
                 |> Array.choose (fun part -> match part.Split('=', 2) with [| key; value |] -> Some (key, value) | _ -> None)
                 |> Map.ofArray
             Assert.Equal(string parent.Id, fields["parent"])
-            for pid in fields["jobPids"].Split(',') do observed.Add((Int32.Parse pid, openProcess (Int32.Parse pid)))
+            for entry in fields["jobPids"].Split(',') do
+                match entry.Split(':', 2) with
+                | [| pid; name |] -> observed.Add((name, openProcess (Int32.Parse pid)))
+                | _ -> failwithf "malformed job process entry: %s" entry
             control <- Some (openProcess (Int32.Parse fields["control"]))
             if observerHandle then
                 let handle = JobObserver.OpenJobObjectW(0x0000000Cu, false, jobName)
                 if handle.IsInvalid then raise (ComponentModel.Win32Exception(Runtime.InteropServices.Marshal.GetLastPInvokeError()))
                 job <- Some handle
-            output.WriteLine("scenario killOnClose={0} observerHandle={1} parentInJob={2} controlInAnyJob={3} jobProcesses={4}", killOnClose, observerHandle, fields["ambientInJob"], fields["controlInAnyJob"], observed.Count)
+            output.WriteLine("scenario killOnClose={0} observerHandle={1} parentInJob={2} controlInAnyJob={3} jobProcesses={4}", killOnClose, observerHandle, fields["ambientInJob"], fields["controlInAnyJob"], String.Join(",", observed |> Seq.map fst))
             parent.Kill(false)
             Assert.True(parent.WaitForExit(30000), "parent did not exit after TerminateProcess")
             let clock = Diagnostics.Stopwatch.StartNew()
             let windowMs = 5000L
-            for index, (_, handle) in Seq.indexed observed do
+            for name, handle in observed do
                 match JobObserver.exitWithin handle clock windowMs with
-                | Some ms -> output.WriteLine("after parent exit: job process {0} exited at {1} ms", index, ms)
-                | None -> output.WriteLine("after parent exit: job process {0} alive at {1} ms", index, windowMs)
+                | Some ms -> output.WriteLine("after parent exit: job {0} exited at {1} ms", name, ms)
+                | None -> output.WriteLine("after parent exit: job {0} alive at {1} ms", name, windowMs)
             match JobObserver.exitWithin (Option.get control) clock windowMs with
             | Some ms -> output.WriteLine("after parent exit: control exited at {0} ms", ms)
             | None -> output.WriteLine("after parent exit: control alive at {0} ms", windowMs)
@@ -389,10 +392,10 @@ type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelpe
                 handle.Dispose()
                 job <- None
                 let closed = Diagnostics.Stopwatch.StartNew()
-                for index, (_, process) in Seq.indexed observed do
+                for name, process in observed do
                     match JobObserver.exitWithin process closed windowMs with
-                    | Some ms -> output.WriteLine("after observer handle close: job process {0} exited at {1} ms", index, ms)
-                    | None -> output.WriteLine("after observer handle close: job process {0} alive at {1} ms", index, windowMs)
+                    | Some ms -> output.WriteLine("after observer handle close: job {0} exited at {1} ms", name, ms)
+                    | None -> output.WriteLine("after observer handle close: job {0} alive at {1} ms", name, windowMs)
                 match JobObserver.exitWithin (Option.get control) closed windowMs with
                 | Some ms -> output.WriteLine("after observer handle close: control exited at {0} ms", ms)
                 | None -> output.WriteLine("after observer handle close: control alive at {0} ms", windowMs)

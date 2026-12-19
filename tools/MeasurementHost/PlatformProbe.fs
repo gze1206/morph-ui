@@ -166,11 +166,11 @@ type PlatformProbe =
         [| requested; true; absent && not recreated.IsInvalid |]
 
     /// Refuses a Job fixture unless the child was assigned at creation, the control is outside
-    /// the job and a descendant of the child was observed in the job.
-    static member ValidateJobFixture(childInJob: bool, controlInJob: bool, jobProcesses: int) =
+    /// the job and the child's descendant was observed in the job.
+    static member ValidateJobFixture(childInJob: bool, controlInJob: bool, descendantInJob: bool) =
         if not childInJob then raise (InvalidOperationException("job child was not assigned at creation"))
         if controlInJob then raise (InvalidOperationException("control process is inside the job"))
-        if jobProcesses < 2 then raise (InvalidOperationException("job descendant was not observed"))
+        if not descendantInJob then raise (InvalidOperationException("job descendant was not observed"))
 
     /// Runs in a disposable parent process: creates a named job, a child assigned at creation that
     /// starts a descendant, and a control outside the job; reports them and then waits to be killed.
@@ -203,11 +203,19 @@ type PlatformProbe =
             if not (JobNative.IsProcessInJob(control, job.DangerousGetHandle(), &controlInJob)) then JobNative.fail ()
             if not (JobNative.IsProcessInJob(control, 0n, &controlInAnyJob)) then JobNative.fail ()
             let deadline = Diagnostics.Stopwatch.StartNew()
-            let mutable pids = JobNative.jobProcessIds job
-            while pids.Length < 2 && deadline.ElapsedMilliseconds < 10000L do
+            // A console child can bring conhost into the job, so the descendant is matched by image name.
+            let snapshot () =
+                JobNative.jobProcessIds job
+                |> Array.map (fun pid ->
+                    let name = try (using (Diagnostics.Process.GetProcessById(pid)) (fun p -> p.ProcessName)) with :? ArgumentException | :? InvalidOperationException -> "exited"
+                    pid, name)
+            let hasDescendant (entries: (int * string) array) = entries |> Array.exists (fun (_, name) -> String.Equals(name, "PING", StringComparison.OrdinalIgnoreCase))
+            let mutable entries = snapshot ()
+            while not (hasDescendant entries) && deadline.ElapsedMilliseconds < 10000L do
                 Thread.Sleep(50)
-                pids <- JobNative.jobProcessIds job
-            PlatformProbe.ValidateJobFixture(childInJob, controlInJob, pids.Length)
+                entries <- snapshot ()
+            PlatformProbe.ValidateJobFixture(childInJob, controlInJob, hasDescendant entries)
+            let pids = entries |> Array.map (fun (pid, name) -> sprintf "%d:%s" pid name)
             Console.Out.WriteLine(sprintf "ready parent=%d ambientInJob=%b controlInAnyJob=%b jobPids=%s control=%d" Environment.ProcessId parentInJob controlInAnyJob (String.Join(",", pids)) controlId)
             Console.Out.Flush()
         with _ ->
