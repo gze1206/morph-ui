@@ -150,8 +150,10 @@ let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (lookup:
                           (beforeLaunch: string -> bool) (afterGroup: Outcome -> bool) : Result<Outcome list, Error> =
     if not (validRequest request order lookup) then Error InvalidInput
     else
-        let method = boundary.Method
-        let specs = order |> List.map (fun group -> group, specFor request group lookup)
+    // Reading the isolation method or the environment can fail; that happens before any launch and is invalid input.
+    match (try Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with
+    | None -> Error InvalidInput
+    | Some(method, specs) ->
         let mutable halted = false
         // A group whose cleanup is not confirmed stops the attempt: later groups are recorded as not run.
         specs

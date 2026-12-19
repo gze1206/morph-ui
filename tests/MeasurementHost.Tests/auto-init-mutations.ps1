@@ -159,7 +159,16 @@ try {
         @{ Name = 'attempt-token-distinct'; File = 'FormalAttempt.fs'; Old = ' || (Set.ofList tokens).Count <> tokens.Length'; New = '' },
         @{ Name = 'attempt-cleanup-stop'; File = 'FormalAttempt.fs'; Old = '| None -> outcomes |> List.tryFind'; New = '| None -> [] |> List.tryFind' },
         @{ Name = 'adapter-before-launch-gate'; File = 'CollectionAdapter.fs'; Old = 'elif not (beforeLaunch group) then'; New = 'elif (beforeLaunch group |> ignore; false) then' },
-        @{ Name = 'adapter-after-group-gate'; File = 'CollectionAdapter.fs'; Old = ' || not (afterGroup result) then halted <- true'; New = ' || (afterGroup result |> ignore; false) then halted <- true' }
+        @{ Name = 'adapter-after-group-gate'; File = 'CollectionAdapter.fs'; Old = ' || not (afterGroup result) then halted <- true'; New = ' || (afterGroup result |> ignore; false) then halted <- true' },
+        @{ Name = 'attempt-run-id-backslash'; File = 'FormalAttempt.fs'; Old = 'not (s.Contains ''/'' || s.Contains ''\\'')'; New = 'not (s.Contains ''/'')' },
+        @{ Name = 'attempt-run-id-text'; File = 'FormalAttempt.fs'; Old = 'isText s && s.StartsWith("formal-"'; New = 's.StartsWith("formal-"' },
+        @{ Name = 'attempt-group-fields'; File = 'FormalAttempt.fs'; Old = '| Some order when not (List.forall isText order) -> Error InvalidRequest'; New = '| Some order when false -> Error InvalidRequest' },
+        @{ Name = 'attempt-environment-precheck'; File = 'FormalAttempt.fs'; Old = ' || not environmentReadable'; New = '' },
+        # Without the guard the run reaches the marker and then fails on the missing isolation method.
+        @{ Name = 'attempt-isolation-precheck'; File = 'FormalAttempt.fs'; Old = 'isolation.IsNone || '; New = ''; Evidence = 'NullReferenceException' },
+        # Without the catch the late environment failure escapes as an exception instead of a result.
+        @{ Name = 'adapter-preparation-catch'; File = 'CollectionAdapter.fs'; Old = 'match (try Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with'; New = 'match Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with'; Evidence = 'environment changed' },
+        @{ Name = 'attempt-preparation-stop'; File = 'FormalAttempt.fs'; Old = 'Stop = Some PreparationFailed }'; New = 'Stop = None }' }
     )
     foreach ($mutation in $attemptMutations) {
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or ($OnlyAttemptMutation -and $OnlyAttemptMutation -ne 'all' -and $mutation.Name -ne $OnlyAttemptMutation)) { continue }
@@ -169,7 +178,9 @@ try {
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalAttemptTests' --nologo 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
+            # An assertion failure is the default evidence; a mutation that can only fail by an exception names it.
+            $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure' }
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
     }

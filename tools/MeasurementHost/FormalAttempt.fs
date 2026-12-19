@@ -17,7 +17,7 @@ open MeasurementHost.CollectionAdapter
 
 // Durable: published without replacement, flushed, and for the barrier the anchor advance was confirmed.
 // Failed: certainly not published. Uncertain: unknown; it must be treated as possibly published.
-// After an Uncertain barrier publication a ledger must not report the barrier as resolved.
+// After an Uncertain barrier publication, or a Publish that throws, a ledger must not report the barrier as resolved.
 type Publication = Durable | Failed | Uncertain
 
 type IBarrierLedger =
@@ -81,11 +81,18 @@ let private publish (action: unit -> Publication) = try action () with _ -> Unce
 let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
                      (clock: unit -> DateTimeOffset) (newToken: unit -> string) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
     let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
+    // The isolation method and the environment are read before anything is published, so a failure is a refusal.
+    let isolation = try Some(methodName boundary.Method) with _ -> None
+    let environmentReadable = try (allowedEnvironment |> List.iter (lookup >> ignore); true) with _ -> false
     match order with
     | None -> Error InvalidRequest
     | Some order when not (validRequest request.Collection order lookup) -> Error InvalidRequest
+    // Group names are written into active records, so they must meet the barrier field rules.
+    | Some order when not (List.forall isText order) -> Error InvalidRequest
+    | Some _ when isolation.IsNone || not environmentReadable -> Error InvalidRequest
     | Some order ->
-        // One fresh token per group, fixed before anything is published.
+        // One fresh token per group, fixed before anything is published. Tokens are only checked within the attempt;
+        // a token reused from an earlier attempt makes the barrier chain unverifiable, so the default uses a new GUID.
         let tokens = try order |> List.map (fun _ -> newToken ()) with _ -> []
         if tokens.Length <> order.Length || not (List.forall isText tokens) || (Set.ofList tokens).Count <> tokens.Length then Error InvalidRequest
         else
@@ -94,7 +101,7 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
             if publish (fun () -> store.PublishMarker(request.Cache, request.Attempt, markerBytes request (clock ()))) <> Durable then Error MarkerUnpublished
             else
                 let token = Map.ofList (List.zip order tokens)
-                let isolation = methodName boundary.Method
+                let isolation = isolation.Value
                 let mutable stop = None
                 let beforeLaunch group =
                     let active = { Token = token[group]; PlanId = request.PlanId; RunId = request.RunId; Series = request.Cache
@@ -107,7 +114,8 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
                     if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) = Durable then true
                     else stop <- Some(ResolvedUnpublished outcome.Group); false
                 match collectGated drainMs boundary lookup request.Collection order beforeLaunch afterGroup with
-                | Error _ -> Error InvalidRequest
+                // Only a failure while preparing the children reaches here, after the marker and before any launch.
+                | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None }); Stop = Some PreparationFailed }
                 | Ok outcomes ->
                     let stop =
                         match stop with
