@@ -1,15 +1,29 @@
 module MeasurementHost.FormalAttempt
 
 open System
+open System.Globalization
+open System.IO
+open System.Text
+open System.Text.Json
+open FormalRunner
 open MeasurementHost.CleanupBarrier
 open MeasurementHost.CollectionAdapter
 
-// Runner coordination for one formal attempt (platform unit 5, first part). Placeholder for the red step.
+// Runner coordination for one formal attempt (platform unit 5, first part). The host cleanup barrier, the attempt start
+// marker and the collection adapter are joined in the approved order:
+// barrier resolved -> start marker durable -> per group: active durable -> launch -> confirmed cleanup -> resolved durable.
+// Only in-memory doubles implement the ledger and the store. The defaults refuse, so no formal attempt can start.
+// Collector output parsing, the privacy check, samples, evidence and stop records are not wired here.
 
+// Durable: published without replacement, flushed, and for the barrier the anchor advance was confirmed.
+// Failed: certainly not published. Uncertain: unknown; it must be treated as possibly published.
+// After an Uncertain barrier publication a ledger must not report the barrier as resolved.
 type Publication = Durable | Failed | Uncertain
 
 type IBarrierLedger =
+    // Verifies the whole host barrier chain against its anchor (CleanupBarrier.inspect). None when it cannot be verified.
     abstract Inspect: unit -> Inspection option
+    // Publishes one Active or Resolved record and advances the barrier anchor.
     abstract Publish: Event -> Publication
 
 type IAttemptStore =
@@ -20,10 +34,87 @@ type Refusal = InvalidRequest | BarrierUnresolved | MarkerUnpublished
 type Stop = ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string
 type AttemptRun = { Outcomes: Outcome list; Stop: Stop option }
 
-let defaultLedger () : IBarrierLedger = raise (NotImplementedException())
-let defaultStore () : IAttemptStore = raise (NotImplementedException())
-let markerBytes (_: AttemptRequest) (_: DateTimeOffset) : byte array = raise (NotImplementedException())
-let internal runWith (_: int) (_: IBarrierLedger) (_: IAttemptStore) (_: IIsolationBoundary) (_: string -> string) (_: unit -> DateTimeOffset) (_: unit -> string) (_: AttemptRequest) : Result<AttemptRun, Refusal> =
-    raise (NotImplementedException())
-let run (_: IBarrierLedger) (_: IAttemptStore) (_: IIsolationBoundary) (_: string -> string) (_: AttemptRequest) : Result<AttemptRun, Refusal> =
-    raise (NotImplementedException())
+// No real barrier service or attempt store is wired: the anchor, publication and host experiments must pass first.
+type private RefusingLedger() =
+    interface IBarrierLedger with
+        member _.Inspect() = None
+        member _.Publish _ = Failed
+
+type private RefusingStore() =
+    interface IAttemptStore with
+        member _.PublishMarker(_, _, _) = Failed
+
+let defaultLedger () : IBarrierLedger = RefusingLedger()
+let defaultStore () : IAttemptStore = RefusingStore()
+
+let private strict = UTF8Encoding(false, true)
+let private isText (s: string) =
+    not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256 && not (s.Contains '\000') &&
+    (try strict.GetByteCount s |> ignore; true with :? EncoderFallbackException -> false)
+let private isHash (s: string) = not (isNull s) && s.Length = 64 && Seq.forall (fun c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f') s
+let private isRun (s: string) =
+    isText s && s.StartsWith("formal-", StringComparison.Ordinal) && strict.GetByteCount s <= 128 && not (s.Contains '/' || s.Contains '\\')
+
+let private validIdentity (r: AttemptRequest) =
+    not (obj.ReferenceEquals(r, null)) && isHash r.PlanId && isRun r.RunId && (r.Cache = "cold" || r.Cache = "warm") &&
+    r.Attempt >= 0 && r.Attempt <= 9999
+
+// Start marker bytes in contract key order, UTF-8 without BOM, with a final LF. The time is written in UTC.
+let markerBytes (r: AttemptRequest) (started: DateTimeOffset) =
+    use buffer = new MemoryStream()
+    do
+        use writer = new Utf8JsonWriter(buffer)
+        writer.WriteStartObject()
+        writer.WriteString("schema", "gh164-formal-attempt-start-v1")
+        writer.WriteString("planId", r.PlanId)
+        writer.WriteString("runId", r.RunId)
+        writer.WriteString("cache", r.Cache)
+        writer.WriteNumber("attempt", r.Attempt)
+        writer.WriteString("startedUtc", started.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture))
+        writer.WriteEndObject()
+    buffer.WriteByte 10uy
+    buffer.ToArray()
+
+// An exception from a publisher leaves the result unknown.
+let private publish (action: unit -> Publication) = try action () with _ -> Uncertain
+
+let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
+                     (clock: unit -> DateTimeOffset) (newToken: unit -> string) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
+    let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
+    match order with
+    | None -> Error InvalidRequest
+    | Some order when not (validRequest request.Collection order lookup) -> Error InvalidRequest
+    | Some order ->
+        // One fresh token per group, fixed before anything is published.
+        let tokens = try order |> List.map (fun _ -> newToken ()) with _ -> []
+        if tokens.Length <> order.Length || not (List.forall isText tokens) || (Set.ofList tokens).Count <> tokens.Length then Error InvalidRequest
+        else
+        match (try ledger.Inspect() with _ -> None) with
+        | Some StructurallyResolved ->
+            if publish (fun () -> store.PublishMarker(request.Cache, request.Attempt, markerBytes request (clock ()))) <> Durable then Error MarkerUnpublished
+            else
+                let token = Map.ofList (List.zip order tokens)
+                let isolation = methodName boundary.Method
+                let mutable stop = None
+                let beforeLaunch group =
+                    let active = { Token = token[group]; PlanId = request.PlanId; RunId = request.RunId; Series = request.Cache
+                                   Attempt = request.Attempt; Group = group; Isolation = isolation }
+                    if publish (fun () -> ledger.Publish(Active active)) = Durable then true
+                    else stop <- Some(ActiveUnpublished group); false
+                // Called by the adapter only after confirmed cleanup, so the active record may be resolved.
+                let afterGroup (outcome: Outcome) =
+                    let resolution = if outcome.TreeCleanup = "not-started" then Resolution.NotStarted else IsolationEnded
+                    if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) = Durable then true
+                    else stop <- Some(ResolvedUnpublished outcome.Group); false
+                match collectGated drainMs boundary lookup request.Collection order beforeLaunch afterGroup with
+                | Error _ -> Error InvalidRequest
+                | Ok outcomes ->
+                    let stop =
+                        match stop with
+                        | Some _ -> stop
+                        | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed boundary.Method o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
+                    Ok { Outcomes = outcomes; Stop = stop }
+        | _ -> Error BarrierUnresolved
+
+let run ledger store boundary lookup request =
+    runWith 5000 ledger store boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) request
