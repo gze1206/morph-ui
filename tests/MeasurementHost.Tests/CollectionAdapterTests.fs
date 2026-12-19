@@ -11,7 +11,7 @@ open FormalRunner
 open MeasurementHost.CollectionAdapter
 
 // Scripted stream: returns its bytes, then blocks in `finish` before reporting end of stream.
-type private ScriptStream(data: byte array, finish: unit -> unit) =
+type private ScriptStream(data: byte array, slow: bool, finish: unit -> unit) =
     inherit Stream()
     let mutable position = 0
     override _.CanRead = true
@@ -32,12 +32,15 @@ type private ScriptStream(data: byte array, finish: unit -> unit) =
         else
             finish ()
             0
+    // Buffered bytes are returned synchronously; only the end-of-stream wait runs on the thread pool.
     override this.ReadAsync(buffer: byte array, offset: int, count: int, _: CancellationToken) =
-        Task.Run(fun () -> this.Read(buffer, offset, count))
+        if position < data.Length && slow then Task.Delay(20).ContinueWith(fun (_: Task) -> this.Read(buffer, offset, count))
+        elif position < data.Length then Task.FromResult(this.Read(buffer, offset, count))
+        else Task.Run(fun () -> this.Read(buffer, offset, count))
 
 type private Script = {
     Launch: string; Stdout: byte array; Stderr: byte array; Exit: int
-    Hang: bool; Linger: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool }
+    Hang: bool; Linger: bool; Slow: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool }
 
 // Fake child: a hanging child exits only when its scope is terminated; a lingering pipe never closes.
 type private FakeChild(script: Script, hold: ManualResetEventSlim) =
@@ -45,8 +48,8 @@ type private FakeChild(script: Script, hold: ManualResetEventSlim) =
     let finish () =
         if script.Hang then terminated.Wait() |> ignore
         if script.Linger then hold.Wait(10000) |> ignore
-    let stdout = new ScriptStream(script.Stdout, finish)
-    let stderr = new ScriptStream(script.Stderr, finish)
+    let stdout = new ScriptStream(script.Stdout, script.Slow, finish)
+    let stderr = new ScriptStream(script.Stderr, script.Slow, finish)
     member val Terminations = 0 with get, set
     interface IChild with
         member _.Stdout = stdout :> Stream
@@ -89,14 +92,16 @@ let private request = {
     Node = rooted "node"; Collector = rooted "collector.mjs"; Browser = rooted "browser"; Playwright = rooted "index.mjs"
     Workload = "wrappers"; Warmup = 3; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 2000 }
 let private output group = utf8 ("{\"group\":\"" + group + "\"}\n")
-let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false }
+let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false }
 let private scripted (overrides: (string * Script) list) = groups |> List.map (fun g -> g, ok g) |> Map.ofList |> fun m -> List.fold (fun (m: Map<_, _>) (g, s) -> m.Add(g, s)) m overrides
 let private environment = dict ["PATH", "/bin"; "TEMP", "/tmp-dir"; "SECRET_TOKEN", "hidden"; "NODE_OPTIONS", "--require evil.js"; "LANG", "C.UTF-8"]
 let private lookup (key: string) = match environment.TryGetValue key with | true, v -> v | _ -> null
+// The drain budget matches production so a loaded runner does not turn a closed pipe into unverified cleanup.
+let private drainMs = 5000
 let private run method (overrides: (string * Script) list) =
     let boundary = FakeBoundary(method, scripted overrides)
     try
-        match collectWith 300 boundary lookup request groups with
+        match collectWith drainMs boundary lookup request groups with
         | Ok outcomes -> boundary, outcomes
         | Error e -> failwithf "collect failed: %A" e
     finally boundary.Release()
@@ -150,11 +155,15 @@ let ``collection adapter enforces the per-stream output limit`` () =
     // A running child that exceeds the limit is stopped for the limit, not left to the time limit.
     let watch = Stopwatch.StartNew()
     let boundary = FakeBoundary(WindowsJob, scripted ["pass-on", { ok "pass-on" with Stdout = over; Hang = true }])
-    let result = try collectWith 300 boundary lookup { request with TimeoutMs = 60000 } groups finally boundary.Release()
+    let result = try collectWith drainMs boundary lookup { request with TimeoutMs = 60000 } groups finally boundary.Release()
     match result with
     | Ok outcomes -> Assert.Equal(("pass-on", "output-limit", "confirmed"), summary outcomes |> List.head)
     | Error e -> failwithf "collect failed: %A" e
     Assert.True(watch.ElapsedMilliseconds < 30000L)
+    // Output that arrives after the child has exited is still checked against the limit once the pipes drain.
+    let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with Stdout = over; Slow = true }]
+    Assert.Equal(("pass-on", "output-limit", "confirmed"), summary outcomes |> List.head)
+    Assert.True(outcomes.Head.Stdout.IsNone)
 
 // GH-164 AC-9: any cleanup that is not confirmed stops the attempt before the next group starts.
 [<Fact>]
@@ -213,10 +222,10 @@ let ``collection adapter validates every input before the first launch`` () =
         request, ["pass-on"; "manual\000optimized"; "pass-off"] ]
     for candidate, order in invalid do
         let boundary = FakeBoundary(WindowsJob, scripted [])
-        Assert.Equal(Error InvalidInput, collectWith 300 boundary lookup candidate order)
+        Assert.Equal(Error InvalidInput, collectWith drainMs boundary lookup candidate order)
         Assert.Equal(0, boundary.Specs.Count)
     let boundary = FakeBoundary(WindowsJob, scripted [])
-    Assert.Equal(Error InvalidInput, collectWith 300 boundary (Unchecked.defaultof<string -> string>) request groups)
+    Assert.Equal(Error InvalidInput, collectWith drainMs boundary (Unchecked.defaultof<string -> string>) request groups)
     Assert.Equal(0, boundary.Specs.Count)
 
 // GH-164 AC-9: the default boundary refuses to create any child, so formal collection stays disabled.
