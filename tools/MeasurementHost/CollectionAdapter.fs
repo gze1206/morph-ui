@@ -10,22 +10,34 @@ open FormalRunner
 type Method = WindowsJob | ProcessTree
 let methodName = function WindowsJob -> "windows-job" | ProcessTree -> "process-tree"
 
+// Environment is the child's complete environment, not additions to an inherited one. A boundary must start the child
+// with exactly these variables (for example by clearing ProcessStartInfo.Environment, whose default is a copy of the
+// parent's), and a helper that starts the child must pass them on instead of letting the child inherit the helper's.
 type ChildSpec = { Executable: string; Arguments: string list; WorkingDirectory: string; Environment: (string * string) list }
 
 type ScopeCleanup = Confirmed | Unverified
 
+// A started child whose isolation scope (Windows Job, Linux session and process group) was assigned at creation,
+// before the child could run (for a Job: created suspended, assigned, then resumed).
+// Ownership: the adapter never disposes an IChild or its streams. After a drain timeout the read tasks and streams are
+// abandoned; handle lifetime and whether closing a real Job handle kills the scope (KILL_ON_JOB_CLOSE) are open for unit 5.
 type IChild =
     abstract Stdout: Stream
     abstract Stderr: Stream
     abstract WaitForExit: milliseconds: int -> bool
+    // Valid only after WaitForExit has returned true.
     abstract ExitCode: int
+    // Terminates every process in the scope. Confirmed only when a query of the scope itself shows it empty
+    // (active Job process count, empty process group); absence of the child's PID never confirms cleanup.
     abstract TerminateScope: unit -> ScopeCleanup
 
 type NotStartedReason = SpawnError | IsolationUnsupported
 
 type Launch =
     | Started of IChild
+    // Only when no process was created at all. A process created but not placed in its scope is IsolationLost.
     | NotStarted of NotStartedReason
+    // A process may exist outside any confirmed scope; the attempt stops.
     | IsolationLost
 
 type IIsolationBoundary =
@@ -128,6 +140,7 @@ let private runGroup (boundary: IIsolationBoundary) spec group timeoutMs drainMs
 let private unconfirmed method (o: Outcome) =
     o.Status = "not-run" || o.TreeCleanup = "unverified" ||
     (match method with
+     // Same as the unverified check for today's cleanup values; kept from FormalEvidence in case the vocabulary grows.
      | WindowsJob -> not (List.contains o.TreeCleanup ["confirmed"; "not-started"])
      | ProcessTree -> o.Status = "exit-failed")
 

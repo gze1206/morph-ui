@@ -124,6 +124,8 @@ try {
         @{ Name = 'adapter-validate-first'; Old = 'if not (validRequest request order lookup) then Error InvalidInput'; New = 'if false then Error InvalidInput' },
         @{ Name = 'adapter-absolute-path'; Old = '&& Path.IsPathFullyQualified s'; New = '&& true' },
         @{ Name = 'adapter-timeout-range'; Old = ' && r.TimeoutMs <= 120000'; New = '' },
+        @{ Name = 'adapter-poll-interval'; Old = 'exited <- child.WaitForExit(min remaining slice)'; New = 'exited <- child.WaitForExit(remaining)' },
+        @{ Name = 'adapter-concurrent-read'; Old = 'let stdout, stderr = read child.Stdout, read child.Stderr'; New = 'let stdout, stderr = (let o = read child.Stdout in o, task { let! _ = o in return! read child.Stderr })' },
         @{ Name = 'adapter-group-nul'; Old = ' && List.forall (fun g -> not (String.IsNullOrEmpty g) && not (g.Contains ''\000'')) order'; New = '' }
     )
     foreach ($mutation in $adapterMutations) {

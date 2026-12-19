@@ -10,10 +10,19 @@ open Xunit
 open FormalRunner
 open MeasurementHost.CollectionAdapter
 
-// Scripted stream: returns its bytes, then blocks in `finish` before reporting end of stream.
-type private ScriptStream(data: byte array, slow: bool, finish: unit -> unit) =
+// Waits for a signal with an upper bound, so a missing signal fails a test instead of hanging it. No thread is blocked.
+let private within (limit: int) (signal: Task) : Task = Task.WhenAny(signal, Task.Delay limit) :> Task
+
+// Scripted stream: returns its bytes, then completes end of stream when `finish` completes.
+// No read blocks a thread: buffered bytes complete synchronously, delays and end-of-stream waits are continuations.
+type private ScriptStream(data: byte array, slow: bool, finish: unit -> Task, ended: unit -> unit) =
     inherit Stream()
     let mutable position = 0
+    let copy (buffer: byte array) offset count =
+        let n = min count (data.Length - position)
+        Array.blit data position buffer offset n
+        position <- position + n
+        n
     override _.CanRead = true
     override _.CanSeek = false
     override _.CanWrite = false
@@ -23,52 +32,51 @@ type private ScriptStream(data: byte array, slow: bool, finish: unit -> unit) =
     override _.Seek(_, _) = raise (NotSupportedException())
     override _.SetLength _ = raise (NotSupportedException())
     override _.Write(_, _, _) = raise (NotSupportedException())
-    override _.Read(buffer: byte array, offset: int, count: int) =
-        if position < data.Length then
-            let n = min count (data.Length - position)
-            Array.blit data position buffer offset n
-            position <- position + n
-            n
-        else
-            finish ()
-            0
-    // Buffered bytes are returned synchronously; only the end-of-stream wait runs on the thread pool.
-    override this.ReadAsync(buffer: byte array, offset: int, count: int, _: CancellationToken) =
-        if position < data.Length && slow then Task.Delay(20).ContinueWith(fun (_: Task) -> this.Read(buffer, offset, count))
-        elif position < data.Length then Task.FromResult(this.Read(buffer, offset, count))
-        else Task.Run(fun () -> this.Read(buffer, offset, count))
+    override this.Read(buffer: byte array, offset: int, count: int) = this.ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult()
+    override _.ReadAsync(buffer: byte array, offset: int, count: int, _: CancellationToken) =
+        if position < data.Length && slow then Task.Delay(20).ContinueWith((fun (_: Task) -> copy buffer offset count), TaskScheduler.Default)
+        elif position < data.Length then Task.FromResult(copy buffer offset count)
+        else (finish ()).ContinueWith((fun (_: Task) -> ended (); 0), TaskScheduler.Default)
 
 type private Script = {
     Launch: string; Stdout: byte array; Stderr: byte array; Exit: int
-    Hang: bool; Linger: bool; Slow: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool }
+    Hang: bool; Linger: bool; Slow: bool; NeedsStderr: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool }
+
+let private signal () = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
 
 // Fake child: a hanging child exits only when its scope is terminated; a lingering pipe never closes.
-type private FakeChild(script: Script, hold: ManualResetEventSlim) =
-    let terminated = new ManualResetEventSlim(false)
-    let finish () =
-        if script.Hang then terminated.Wait() |> ignore
-        if script.Linger then hold.Wait(10000) |> ignore
-    let stdout = new ScriptStream(script.Stdout, script.Slow, finish)
-    let stderr = new ScriptStream(script.Stderr, script.Slow, finish)
+// A NeedsStderr child keeps stdout open and does not exit until its stderr has been read to the end,
+// like a real child blocked writing to a full stderr pipe.
+type private FakeChild(script: Script, hold: Task) =
+    let terminated = signal ()
+    let stderrDrained = signal ()
+    let finish () : Task =
+        Task.WhenAll [| if script.Hang then within 30000 terminated.Task
+                        if script.Linger then within 10000 hold |]
+    let stdoutFinish () = if script.NeedsStderr then Task.WhenAll(finish (), within 30000 stderrDrained.Task) else finish ()
+    let stdout = new ScriptStream(script.Stdout, script.Slow, stdoutFinish, ignore)
+    let stderr = new ScriptStream(script.Stderr, script.Slow, finish, fun () -> stderrDrained.TrySetResult true |> ignore)
     member val Terminations = 0 with get, set
     interface IChild with
         member _.Stdout = stdout :> Stream
         member _.Stderr = stderr :> Stream
         member _.WaitForExit milliseconds =
             if script.WaitFails then failwith "wait failed"
-            if script.Hang then terminated.Wait(milliseconds) else true
+            if script.Hang then terminated.Task.Wait(milliseconds)
+            elif script.NeedsStderr then stderrDrained.Task.Wait(milliseconds)
+            else true
         member _.ExitCode = script.Exit
         member this.TerminateScope() =
             this.Terminations <- this.Terminations + 1
-            terminated.Set()
+            terminated.TrySetResult true |> ignore
             if script.TerminateFails then failwith "scope query failed"
             script.Cleanup
 
 type private FakeBoundary(method: Method, scripts: Map<string, Script>) =
-    let hold = new ManualResetEventSlim(false)
+    let hold = signal ()
     member val Specs = ResizeArray<ChildSpec>()
     member val Children = ResizeArray<string * FakeChild>()
-    member _.Release() = hold.Set()
+    member _.Release() = hold.TrySetResult true |> ignore
     interface IIsolationBoundary with
         member _.Method = method
         member this.Launch spec =
@@ -81,7 +89,7 @@ type private FakeBoundary(method: Method, scripts: Map<string, Script>) =
             | "lost" -> IsolationLost
             | "throw" -> failwith "launch failed"
             | _ ->
-                let child = FakeChild(script, hold)
+                let child = FakeChild(script, hold.Task)
                 this.Children.Add((group, child))
                 Started child
 
@@ -92,7 +100,7 @@ let private request = {
     Node = rooted "node"; Collector = rooted "collector.mjs"; Browser = rooted "browser"; Playwright = rooted "index.mjs"
     Workload = "wrappers"; Warmup = 3; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 2000 }
 let private output group = utf8 ("{\"group\":\"" + group + "\"}\n")
-let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false }
+let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; NeedsStderr = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false }
 let private scripted (overrides: (string * Script) list) = groups |> List.map (fun g -> g, ok g) |> Map.ofList |> fun m -> List.fold (fun (m: Map<_, _>) (g, s) -> m.Add(g, s)) m overrides
 let private environment = dict ["PATH", "/bin"; "TEMP", "/tmp-dir"; "SECRET_TOKEN", "hidden"; "NODE_OPTIONS", "--require evil.js"; "LANG", "C.UTF-8"]
 let private lookup (key: string) = match environment.TryGetValue key with | true, v -> v | _ -> null
@@ -152,9 +160,10 @@ let ``collection adapter enforces the per-stream output limit`` () =
     Assert.Equal<(string * string * string) list>(["pass-on", "output-limit", "confirmed"; "manual-optimized", "output-limit", "confirmed"; "pass-off", "ok", "confirmed"], summary outcomes)
     Assert.True(outcomes[0].Stdout.IsNone && outcomes[1].Stdout.IsNone)
     Assert.True((outcomes[2].Stdout = Some exact))
-    // A running child that exceeds the limit is stopped for the limit, not left to the time limit.
+    // A running child that crosses the limit while it writes is stopped for the limit, not left to the time limit.
+    // Slow output makes the limit arrive after monitoring has started, so the poll interval is exercised.
     let watch = Stopwatch.StartNew()
-    let boundary = FakeBoundary(WindowsJob, scripted ["pass-on", { ok "pass-on" with Stdout = over; Hang = true }])
+    let boundary = FakeBoundary(WindowsJob, scripted ["pass-on", { ok "pass-on" with Stdout = over; Hang = true; Slow = true }])
     let result = try collectWith drainMs boundary lookup { request with TimeoutMs = 60000 } groups finally boundary.Release()
     match result with
     | Ok outcomes -> Assert.Equal(("pass-on", "output-limit", "confirmed"), summary outcomes |> List.head)
@@ -164,6 +173,13 @@ let ``collection adapter enforces the per-stream output limit`` () =
     let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with Stdout = over; Slow = true }]
     Assert.Equal(("pass-on", "output-limit", "confirmed"), summary outcomes |> List.head)
     Assert.True(outcomes.Head.Stdout.IsNone)
+
+// GH-164 AC-9: stdout and stderr are read at the same time, so a child blocked on a full stderr pipe is not misread as a timeout.
+[<Fact>]
+let ``collection adapter reads stdout and stderr concurrently`` () =
+    let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with NeedsStderr = true }]
+    Assert.Equal<(string * string * string) list>(groups |> List.map (fun g -> g, "ok", "confirmed"), summary outcomes)
+    Assert.True((outcomes.Head.Stdout = Some (output "pass-on")))
 
 // GH-164 AC-9: any cleanup that is not confirmed stops the attempt before the next group starts.
 [<Fact>]
