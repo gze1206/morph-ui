@@ -16,7 +16,8 @@ type private Log() =
 
 // In-memory host barrier. Records are chained with CleanupBarrier.recordHash and checked with CleanupBarrier.inspect.
 // Faults are injected by publish call number (from 1). Failed appends nothing. Uncertain appends the record and leaves
-// the anchor pending, as an anchor advance whose result is unknown would.
+// the anchor pending, as an anchor advance whose result is unknown would. Throw does the same and then throws, so a
+// publisher that fails after writing still leaves the barrier unresolved.
 type private MemoryLedger(log: Log, faults: Map<int, string>) =
     let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
     let records = ResizeArray [ genesis ]
@@ -37,7 +38,7 @@ type private MemoryLedger(log: Log, faults: Map<int, string>) =
             match faults.TryFind calls with
             | Some "failed" -> log.Add("failed " + name); Failed
             | Some "uncertain" -> append event true; log.Add("uncertain " + name); Uncertain
-            | Some "throw" -> failwith "ledger unavailable"
+            | Some "throw" -> append event true; failwith "ledger unavailable"
             | _ -> append event false; log.Add name; Durable
 
 type private MemoryStore(log: Log, result: string) =
@@ -153,12 +154,19 @@ let ``formal attempt validates every input before publishing`` () =
         { request with PlanId = String('a', 63) }
         { request with RunId = "run-1" }
         { request with RunId = "formal-a/b" }
+        { request with RunId = "formal-a\\b" }
+        { request with RunId = "formal-x " }
+        { request with RunId = "formal-x\000" }
+        { request with RunId = "formal-\ud800" }
         { request with RunId = "formal-" + String('x', 122) }
         { request with Cache = "hot" }
         { request with Attempt = -1 }
         { request with Attempt = 10000 }
         { request with Groups = ["pass-on"; "pass-on"; "pass-off"] }
         { request with Groups = ["pass-on"; "pass-off"] }
+        // Group names go into the active record, so they must meet the barrier field rules.
+        { request with Groups = ["pass-on"; String('g', 257); "pass-off"] }
+        { request with Groups = ["pass-on"; "manual\ud800"; "pass-off"] }
         { request with Collection = { collection with Node = "node" } }
         { request with Collection = { collection with TimeoutMs = 0 } } ]
     for candidate in invalid do
@@ -183,6 +191,37 @@ let ``formal attempt validates every input before publishing`` () =
         let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
         Assert.Equal(Error InvalidRequest, attemptWith tokens ledger store boundary request)
         Assert.Empty(log.Entries)
+
+// GH-164 AC-9: environment and isolation method failures are defined results, never exceptions.
+[<Fact>]
+let ``formal attempt turns environment and isolation method failures into results`` () =
+    let throwing = { new IIsolationBoundary with
+                         member _.Method = failwith "method unavailable"
+                         member _.Launch _ = failwith "unexpected launch" }
+    let log = Log()
+    let ledger = MemoryLedger(log, Map.empty)
+    Assert.Equal(Error InvalidRequest, attempt ledger (MemoryStore(log, "durable")) throwing request)
+    Assert.Empty(log.Entries)
+    let failingLookup (_: string) : string = failwith "environment unavailable"
+    let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    Assert.Equal(Error InvalidRequest, runWith 5000 ledger store boundary failingLookup (fun () -> started) (counter ()) request)
+    Assert.Empty(log.Entries)
+    // A lookup that fails only after the start marker stops the attempt with every group not run.
+    let mutable paths = 0
+    let lateLookup (key: string) =
+        if key = "PATH" then
+            paths <- paths + 1
+            if paths > 1 then failwith "environment changed"
+            "/bin"
+        else null
+    let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    match runWith 5000 ledger store boundary lateLookup (fun () -> started) (counter ()) request with
+    | Ok run ->
+        Assert.Equal(Some PreparationFailed, run.Stop)
+        Assert.Equal<(string * string * string) list>(order |> List.map (fun g -> g, "not-run", "not-started"), summary run.Outcomes)
+    | Error e -> failwithf "attempt refused: %A" e
+    Assert.Equal<string list>([ "marker:cold:1" ], log.List)
+    Assert.Equal(Some StructurallyResolved, inspected ledger)
 
 // GH-164 AC-9: no barrier record or child before the start marker is durable.
 [<Fact>]
@@ -213,6 +252,8 @@ let ``formal attempt launches no child whose active record is not durable`` () =
         Assert.Equal(Some(ActiveUnpublished "pass-on"), run.Stop)
         Assert.True(run.Outcomes |> List.forall (fun o -> o.Status = "not-run" && o.Stdout.IsNone))
         Assert.Empty(launches log)
+        Assert.Equal(None, inspected ledger)
+        Assert.Equal(Error BarrierUnresolved, attempt ledger store boundary { request with Attempt = 2 })
     // An active record whose publication is uncertain keeps the barrier closed for the next attempt.
     let log, ledger, store, boundary = setup WindowsJob (Map.ofList [ 1, "uncertain" ]) Map.empty
     attempt ledger store boundary request |> ran |> ignore
@@ -255,7 +296,7 @@ let ``formal attempt records how each active record was resolved`` () =
 // GH-164 AC-9: a resolved record that is not durable stops the attempt and leaves the barrier closed.
 [<Fact>]
 let ``formal attempt stops when a resolved record is not durable`` () =
-    for fault, state in [ "failed", Some(Incomplete(Set.ofList [ "token-1" ])); "uncertain", None; "throw", Some(Incomplete(Set.ofList [ "token-1" ])) ] do
+    for fault, state in [ "failed", Some(Incomplete(Set.ofList [ "token-1" ])); "uncertain", None; "throw", None ] do
         let log, ledger, store, boundary = setup WindowsJob (Map.ofList [ 2, fault ]) Map.empty
         let run = attempt ledger store boundary request |> ran
         Assert.Equal(Some(ResolvedUnpublished "pass-on"), run.Stop)

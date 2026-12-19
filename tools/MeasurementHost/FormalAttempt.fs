@@ -31,7 +31,7 @@ type IAttemptStore =
 
 type AttemptRequest = { PlanId: string; RunId: string; Cache: string; Attempt: int; Groups: string list; Collection: Request }
 type Refusal = InvalidRequest | BarrierUnresolved | MarkerUnpublished
-type Stop = ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string
+type Stop = ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
 type AttemptRun = { Outcomes: Outcome list; Stop: Stop option }
 
 // No real barrier service or attempt store is wired: the anchor, publication and host experiments must pass first.
