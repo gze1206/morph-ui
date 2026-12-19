@@ -40,7 +40,7 @@ type private ScriptStream(data: byte array, slow: bool, finish: unit -> Task, en
 
 type private Script = {
     Launch: string; Stdout: byte array; Stderr: byte array; Exit: int
-    Hang: bool; Linger: bool; Slow: bool; NeedsStderr: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool }
+    Hang: bool; Linger: bool; Slow: bool; NeedsStderr: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool; ExitFails: bool; ReleaseFails: bool }
 
 let private signal () = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
 
@@ -57,6 +57,8 @@ type private FakeChild(script: Script, hold: Task) =
     let stdout = new ScriptStream(script.Stdout, script.Slow, stdoutFinish, ignore)
     let stderr = new ScriptStream(script.Stderr, script.Slow, finish, fun () -> stderrDrained.TrySetResult true |> ignore)
     member val Terminations = 0 with get, set
+    // Scope calls in order: "terminate" and "release".
+    member val Calls: string list = [] with get, set
     interface IChild with
         member _.Stdout = stdout :> Stream
         member _.Stderr = stderr :> Stream
@@ -65,12 +67,16 @@ type private FakeChild(script: Script, hold: Task) =
             if script.Hang then terminated.Task.Wait(milliseconds)
             elif script.NeedsStderr then stderrDrained.Task.Wait(milliseconds)
             else true
-        member _.ExitCode = script.Exit
+        member _.ExitCode = if script.ExitFails then failwith "exit code unavailable" else script.Exit
         member this.TerminateScope() =
             this.Terminations <- this.Terminations + 1
+            this.Calls <- this.Calls @ ["terminate"]
             terminated.TrySetResult true |> ignore
             if script.TerminateFails then failwith "scope query failed"
             script.Cleanup
+        member this.ReleaseScope() =
+            this.Calls <- this.Calls @ ["release"]
+            if script.ReleaseFails then failwith "handle close failed"
 
 type private FakeBoundary(method: Method, scripts: Map<string, Script>) =
     let hold = signal ()
@@ -79,6 +85,7 @@ type private FakeBoundary(method: Method, scripts: Map<string, Script>) =
     member _.Release() = hold.TrySetResult true |> ignore
     interface IIsolationBoundary with
         member _.Method = method
+        member _.JobHandle = RunnerOnlyKillOnClose
         member this.Launch spec =
             this.Specs.Add spec
             let group = List.item 4 spec.Arguments
@@ -100,7 +107,7 @@ let private request = {
     Node = rooted "node"; Collector = rooted "collector.mjs"; Browser = rooted "browser"; Playwright = rooted "index.mjs"
     Workload = "wrappers"; Warmup = 3; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 2000 }
 let private output group = utf8 ("{\"group\":\"" + group + "\"}\n")
-let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; NeedsStderr = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false }
+let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; NeedsStderr = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false; ExitFails = false; ReleaseFails = false }
 let private scripted (overrides: (string * Script) list) = groups |> List.map (fun g -> g, ok g) |> Map.ofList |> fun m -> List.fold (fun (m: Map<_, _>) (g, s) -> m.Add(g, s)) m overrides
 let private environment = dict ["PATH", "/bin"; "TEMP", "/tmp-dir"; "SECRET_TOKEN", "hidden"; "NODE_OPTIONS", "--require evil.js"; "LANG", "C.UTF-8"]
 let private lookup (key: string) = match environment.TryGetValue key with | true, v -> v | _ -> null
@@ -197,6 +204,41 @@ let ``collection adapter does not start the next group after unconfirmed cleanup
         Assert.True(outcomes |> List.forall (fun o -> o.Stdout.IsNone))
         Assert.Equal(1, boundary.Specs.Count)
         Assert.True(boundary.Children |> Seq.forall (fun (_, c) -> c.Terminations >= 1))
+
+// GH-164 AC-9: the runner owns the scope handle. Every started child's handle is released once, after its scope was terminated.
+[<Fact>]
+let ``collection adapter releases each started scope handle once after terminating it`` () =
+    let boundary, _ = run WindowsJob []
+    Assert.Equal(3, boundary.Children.Count)
+    for _, child in boundary.Children do Assert.Equal<string list>(["terminate"; "release"], child.Calls)
+    // The handle is released after a timeout, after unconfirmed cleanup and after a monitoring failure as well.
+    let cases = [
+        { ok "pass-on" with Hang = true }
+        { ok "pass-on" with Cleanup = Unverified }
+        { ok "pass-on" with TerminateFails = true }
+        { ok "pass-on" with WaitFails = true }
+        { ok "pass-on" with ExitFails = true } ]
+    for script in cases do
+        let boundary, _ = run WindowsJob ["pass-on", script]
+        let _, child = boundary.Children[0]
+        Assert.Equal<string list>(["terminate"; "release"], child.Calls)
+    // A child that was never created has no handle to release.
+    let boundary, outcomes = run ProcessTree ["pass-on", { ok "pass-on" with Launch = "spawn-error" }]
+    Assert.Equal(("pass-on", "spawn-error", "not-started"), summary outcomes |> List.head)
+    Assert.Equal<string list>(["manual-optimized"; "pass-off"], boundary.Children |> Seq.map fst |> Seq.toList)
+
+// GH-164 AC-9: releasing the handle never confirms cleanup, and a failed release leaves cleanup unverified.
+[<Fact>]
+let ``collection adapter treats a failed scope handle release as unverified cleanup`` () =
+    let boundary, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with ReleaseFails = true }]
+    Assert.Equal<(string * string * string) list>(["pass-on", "ok", "unverified"; "manual-optimized", "not-run", "not-started"; "pass-off", "not-run", "not-started"], summary outcomes)
+    Assert.True(outcomes |> List.forall (fun o -> o.Stdout.IsNone))
+    Assert.Equal(1, boundary.Specs.Count)
+    // A failed exit code read is a monitoring failure: the scope is still terminated and released, and cleanup is unverified.
+    let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with ExitFails = true }]
+    Assert.Equal(("pass-on", "runner-error", "unverified"), summary outcomes |> List.head)
+    // The default boundary promises no Job handle contract.
+    Assert.Equal(UnspecifiedJobHandle, (defaultBoundary ()).JobHandle)
 
 // GH-164 AC-9: a failed exit halts a process-tree attempt but not a Windows Job attempt with confirmed cleanup.
 [<Fact>]

@@ -30,8 +30,13 @@ type IAttemptStore =
     abstract PublishMarker: cache: string * attempt: int * bytes: byte array -> Publication
 
 type AttemptRequest = { PlanId: string; RunId: string; Cache: string; Attempt: int; Groups: string list; Collection: Request }
-type Refusal = InvalidRequest | BarrierUnresolved | MarkerUnpublished
-type Stop = ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
+// JobHandleUnsupported: a WindowsJob boundary does not promise the runner-only KILL_ON_JOB_CLOSE handle contract.
+// RunAborted: an operator abort exists for the run (or could not be ruled out) before anything was published.
+type Refusal = InvalidRequest | JobHandleUnsupported | RunAborted | BarrierUnresolved | MarkerUnpublished
+type Stop =
+    | ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
+    // An operator abort was observed before this group's active record; this group and the rest were not launched.
+    | OperatorAborted of group: string
 type AttemptRun = { Outcomes: Outcome list; Stop: Stop option }
 
 // No real barrier service or attempt store is wired: the anchor, publication and host experiments must pass first.
@@ -123,6 +128,10 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
                         | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed boundary.Method o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
                     Ok { Outcomes = outcomes; Stop = stop }
         | _ -> Error BarrierUnresolved
+
+let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
+                        (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
+    raise (NotImplementedException())
 
 let run ledger store boundary lookup request =
     runWith 5000 ledger store boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) request

@@ -72,14 +72,15 @@ let newRunInterval hasGlobalLock minutes now (runs: Run list) =
             | _ -> Ok ()
 
 // The caller supplies independently checked identity, hashes, and completion-list equality.
-let recover (attempts: (int * Attempt) list) (stopped: StopReason option) complete completionMatches hasUnknown =
+// ended: a permanent stop exists (an automatic v1 stop or an operator abort), so the last attempt may be unfinished.
+let internal recoverAllowing (ended: bool) (attempts: (int * Attempt) list) (stopped: StopReason option) complete completionMatches hasUnknown =
     if hasUnknown || (complete && (not completionMatches || stopped.IsSome)) then Error EvidenceConflict
     else
         let ordered = attempts |> List.sortBy fst
         if ordered |> List.mapi (fun i (index, _) -> i = index) |> List.exists not then Error EvidenceConflict
         else
             let incompleteAllowed i (attempt: Attempt) =
-                stopped.IsSome && not complete && i = ordered.Length - 1 && attempt.Marker && attempt.Evidence.IsNone
+                ended && not complete && i = ordered.Length - 1 && attempt.Marker && attempt.Evidence.IsNone
             let classified = ordered |> List.mapi (fun i (_, attempt) ->
                 if incompleteAllowed i attempt then Ok Absent else classifyAttempt attempt)
             if classified |> List.mapi (fun i value -> match value with Error _ -> true | Ok Absent -> not (incompleteAllowed i (snd ordered[i])) | _ -> false) |> List.exists id then Error EvidenceConflict
@@ -89,4 +90,5 @@ let recover (attempts: (int * Attempt) list) (stopped: StopReason option) comple
                 if stops.Length > 1 || (stopped.IsSome && stops |> List.exists ((<>) stopped.Value)) || (complete && not stops.IsEmpty) then Error EvidenceConflict
                 else Ok evidence
 
-
+let recover attempts (stopped: StopReason option) complete completionMatches hasUnknown =
+    recoverAllowing stopped.IsSome attempts stopped complete completionMatches hasUnknown

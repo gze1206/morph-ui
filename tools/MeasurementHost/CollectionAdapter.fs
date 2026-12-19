@@ -17,10 +17,17 @@ type ChildSpec = { Executable: string; Arguments: string list; WorkingDirectory:
 
 type ScopeCleanup = Confirmed | Unverified
 
+// Windows Job handle lifetime. RunnerOnlyKillOnClose is the recorded default (option 1 in
+// docs/gh-164-platform-experiment-results.md): the runner process is the only holder of the Job handle, the handle is not
+// inheritable and is never duplicated into another process, and the Job has JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+// On one Windows host, killing the only holder ended the Job's processes; another holder delayed that until it closed.
+// Ending a Job this way never confirms cleanup: the barrier's active record stays until operator recovery.
+type JobHandle = RunnerOnlyKillOnClose | UnspecifiedJobHandle
+
 // A started child whose isolation scope (Windows Job, Linux session and process group) was assigned at creation,
 // before the child could run (for a Job: created suspended, assigned, then resumed).
-// Ownership: the adapter never disposes an IChild or its streams. After a drain timeout the read tasks and streams are
-// abandoned; handle lifetime and whether closing a real Job handle kills the scope (KILL_ON_JOB_CLOSE) are open for unit 5.
+// Ownership: the runner owns the scope handle and the adapter releases it through ReleaseScope. The adapter never
+// disposes the streams; after a drain timeout the read tasks and streams are abandoned.
 type IChild =
     abstract Stdout: Stream
     abstract Stderr: Stream
@@ -30,6 +37,10 @@ type IChild =
     // Terminates every process in the scope. Confirmed only when a query of the scope itself shows it empty
     // (active Job process count, empty process group); absence of the child's PID never confirms cleanup.
     abstract TerminateScope: unit -> ScopeCleanup
+    // Closes the runner's handle to the isolation scope. The adapter calls it exactly once for every started child, after
+    // TerminateScope and the pipe drain, on every path. Under RunnerOnlyKillOnClose closing the only handle ends any process
+    // left in the Job; that is not cleanup confirmation. A release that throws leaves cleanup unverified.
+    abstract ReleaseScope: unit -> unit
 
 type NotStartedReason = SpawnError | IsolationUnsupported
 
@@ -42,6 +53,8 @@ type Launch =
 
 type IIsolationBoundary =
     abstract Method: Method
+    // The Job handle contract of a WindowsJob boundary. Not read for ProcessTree, whose parent-death behaviour is not measured.
+    abstract JobHandle: JobHandle
     abstract Launch: ChildSpec -> Launch
 
 type Request = {
@@ -57,6 +70,8 @@ let streamLimit = 1048576
 type private RefusingBoundary(method: Method) =
     interface IIsolationBoundary with
         member _.Method = method
+        // The refusing boundary creates no Job and promises no handle contract.
+        member _.JobHandle = UnspecifiedJobHandle
         member _.Launch _ = NotStarted IsolationUnsupported
 
 let defaultBoundary () : IIsolationBoundary = RefusingBoundary(if OperatingSystem.IsWindows() then WindowsJob else ProcessTree)
