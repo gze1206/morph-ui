@@ -449,43 +449,17 @@ module RootRegistry =
     open MeasurementHost.AnchorContract
     open MeasurementHost.AnchorProtocol
     open MeasurementHost.CleanupBarrier
+    open MeasurementHost.RootRegistryValidation
 
-    type Root = { Plan: string; Run: string; Path: string; Volume: string; FileId: string; Ancestors: string list; Created: int64; Empty: bool; Verified: bool }
-    type Record = { Sequence: int64; PreviousHash: string; Root: Root }
+    type Root = RootRegistryValidation.Root
+    type Record = RootRegistryValidation.Record
     type Snapshot = { Records: Record list; Anchor: MeasurementHost.AnchorContract.Snapshot; Stopped: bool }
-    let private genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, "host", "install") }
-    let private genesisHash = recordHash genesis
-    let private digest (r: Record) =
-        use stream = new MemoryStream()
-        use w = new BinaryWriter(stream, UTF8Encoding(false, true), true)
-        w.Write(r.Sequence); w.Write(r.PreviousHash)
-        w.Write(r.Root.Plan); w.Write(r.Root.Run); w.Write(r.Root.Path); w.Write(r.Root.Volume); w.Write(r.Root.FileId)
-        w.Write(r.Root.Ancestors.Length)
-        for id in r.Root.Ancestors do w.Write(id)
-        w.Write(r.Root.Created); w.Write(r.Root.Empty); w.Write(r.Root.Verified); w.Flush()
-        SHA256.HashData(stream.ToArray()) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-    let private textValid (s: string) =
-        not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256 &&
-        (try UTF8Encoding(false, true).GetByteCount s |> ignore; true with :? EncoderFallbackException -> false)
-    let private rootValid (r: Root) =
-        not (obj.ReferenceEquals(r, null)) && [r.Plan; r.Run; r.Path; r.Volume; r.FileId] |> List.forall textValid &&
-        r.Path.StartsWith("/", StringComparison.Ordinal) && not (r.Path.EndsWith("/", StringComparison.Ordinal)) &&
-        not (r.Path.Contains("//")) && (r.Path.Split('/') |> Array.skip 1 |> Array.forall (fun x -> x <> "." && x <> "..")) &&
-        not (obj.ReferenceEquals(r.Ancestors, null)) && (r.Ancestors |> List.forall textValid) &&
-        (r.Ancestors |> Set.ofList |> Set.count) = r.Ancestors.Length && not (List.contains r.FileId r.Ancestors) && r.Created >= 0L && r.Empty && r.Verified
-    let private overlaps a b =
-        (a.Plan = b.Plan && a.Run = b.Run) || a.Path = b.Path ||
-        (a.Volume = b.Volume && (a.FileId = b.FileId || List.contains a.FileId b.Ancestors || List.contains b.FileId a.Ancestors)) ||
-        a.Path.StartsWith(b.Path + "/", StringComparison.Ordinal) || b.Path.StartsWith(a.Path + "/", StringComparison.Ordinal)
-    let internal validRecords (baseline: Baselines) (records: Record list) =
-        let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, baseline.Host, baseline.Install) }
-        let mutable previous = recordHash genesis
-        let mutable seen = []
-        let mutable valid = true
-        for i, record in records |> List.indexed do
-            if obj.ReferenceEquals(record, null) || record.Sequence <> int64 i + 1L || record.PreviousHash <> previous || not (rootValid record.Root) || List.exists (overlaps record.Root) seen then valid <- false
-            else previous <- digest record; seen <- record.Root :: seen
-        valid && baseline.RegistrySequence = int64 records.Length && baseline.RegistryHash = previous
+    let private genesis = RootRegistryValidation.genesis
+    let private genesisHash = RootRegistryValidation.genesisHash
+    let private digest = RootRegistryValidation.digest
+    let private rootValid = RootRegistryValidation.rootValid
+    let private overlaps = RootRegistryValidation.overlaps
+    let internal validRecords = RootRegistryValidation.validRecords
     let private baseline = { Host = "host"; Install = "install"; Token = "token"; RegistrySequence = 0L; RegistryHash = genesisHash; BarrierSequence = 0L; BarrierHash = String.replicate 64 "a" }
     let private initial () =
         let anchor = TestDouble(2).Snapshot()
@@ -561,91 +535,27 @@ module Recovery =
     open System.Text
     open System.Text.Json
     open MeasurementHost.CleanupBarrier
+    open MeasurementHost.RecoveryValidation
 
-    type AnchorView = { Revision: int; Baselines: AnchorContract.Baselines option }
-    type Attestation = {
-        Issuer: string; HostId: string; InstallId: string; OperationId: string; FenceId: string; FenceGeneration: int64
-        ServiceGeneration: int64; Anchor: AnchorView; ObserverHead: string; Issued: DateTimeOffset; Signature: string
-    }
-    type Evidence = {
-        ProcessesStopped: bool; DescendantsEnded: bool; BootstrapHeld: bool; NormalLockPresent: bool; NormalLockHeld: bool
-        AccessHeld: bool; Offline: bool; ClockTrusted: bool; NotRevoked: bool; SnapshotsSigned: bool
-        LogsContinuous: bool; DecisionsSealed: bool; FileIdentityHeld: bool; NoConflict: bool
-        EvidenceBytes: byte array list; EvidenceHashes: string list; LocalSnapshotBytes: byte array; LocalSnapshotHash: string
-        ObserverHead: string; RegistryHead: string; ServiceGeneration: int64; FenceGeneration: int64
-        ServiceSnapshot: Attestation option; ObserverSnapshot: Attestation option
-    }
-
-    type Record = {
-        SchemaVersion: int; RecoveryId: string; HostId: string; InstallId: string; OperationId: string
-        Scope: string; Reason: string; BeforeAnchor: AnchorView; AfterAnchor: AnchorView; RegistryHead: string
-        BarrierHead: string; EvidenceHashes: string list; Decision: string; ApproverId: string
-        ApprovalTime: DateTimeOffset; ApprovalExpiry: DateTimeOffset; FenceId: string
-        FenceGeneration: int64; ServiceGeneration: int64; ObserverHead: string; LocalSnapshotHash: string
-        ResolvedOperationIds: string list; PreviousRecoveryHash: string; Signature: string
-    }
-    type ReleaseEvidence = AnchorContract.ReleaseEvidence
-    type ReleaseProof = { RecoveryId: string; Evidence: ReleaseEvidence; Signature: string }
-
-    // Exact fixture bytes are deterministic camel-case JSON in declared field order, encoded as UTF-8.
-    let private jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
-    let internal recordBytes (record: Record) = JsonSerializer.SerializeToUtf8Bytes(record, jsonOptions)
-    let private mac purpose (data: byte array) =
-        use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-fixture-" + purpose))
-        hmac.ComputeHash(data) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-    let internal sign (record: Record) = { record with Signature = mac "approval" (recordBytes { record with Signature = "" }) }
-    let internal releaseSignature record (evidence: ReleaseEvidence) =
-        mac "release" (Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions)))
-    let private releaseHash (previous: string) record (evidence: ReleaseEvidence) (signature: string) =
-        let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
-        SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(previous); payload; Encoding.UTF8.GetBytes(signature)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-    let private verificationSignature (s: AnchorContract.Snapshot) =
-        use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
-        hmac.ComputeHash(AnchorContract.verificationBytes s) |> Convert.ToHexString
-    let internal recordHash record = SHA256.HashData(recordBytes record) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-    let private attestationSignature issuer (value: Attestation) =
-        mac ("snapshot-" + issuer) (JsonSerializer.SerializeToUtf8Bytes({ value with Signature = "" }, jsonOptions))
-    let private makeAttestation issuer (record: Record) =
-        let value = { Issuer = issuer; HostId = record.HostId; InstallId = record.InstallId; OperationId = record.OperationId; FenceId = record.FenceId
-                      FenceGeneration = record.FenceGeneration; ServiceGeneration = record.ServiceGeneration; Anchor = record.BeforeAnchor
-                      ObserverHead = record.ObserverHead; Issued = record.ApprovalTime.AddSeconds(-1.); Signature = "" }
-        { value with Signature = attestationSignature issuer value }
-    let internal signSnapshots record evidence =
-        { evidence with ServiceSnapshot = Some (makeAttestation "fixture-service" record); ObserverSnapshot = Some (makeAttestation "fixture-observer" record) }
-    let private validAttestation issuer (record: Record) now value =
-        match value with
-        | Some a when not (obj.ReferenceEquals(a, null)) ->
-            a.Issuer = issuer && a.HostId = record.HostId && a.InstallId = record.InstallId && a.OperationId = record.OperationId && a.FenceId = record.FenceId &&
-            a.FenceGeneration = record.FenceGeneration && a.ServiceGeneration = record.ServiceGeneration && a.Anchor = record.BeforeAnchor &&
-            a.ObserverHead = record.ObserverHead && a.Issued <= record.ApprovalTime && a.Issued <= now &&
-            a.Signature = attestationSignature issuer a
-        | _ -> false
-    let private validHash (s: string) =
-        not (isNull s) && s.Length = 64 && Seq.forall (fun c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f') s
-    let private validCode (s: string) =
-        not (String.IsNullOrEmpty s) && s.Length <= 128 &&
-        Seq.forall (fun c -> c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c = '-') s
-    let private digest (data: byte array) = SHA256.HashData(data) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-    let private copyEvidence (evidence: Evidence) =
-        { evidence with EvidenceBytes = evidence.EvidenceBytes |> List.map Array.copy; LocalSnapshotBytes = Array.copy evidence.LocalSnapshotBytes }
-    let private validEvidenceShape (evidence: Evidence) =
-        not (obj.ReferenceEquals(evidence, null)) && not (obj.ReferenceEquals(evidence.EvidenceHashes, null)) &&
-        not (obj.ReferenceEquals(evidence.EvidenceBytes, null)) && not (obj.ReferenceEquals(evidence.LocalSnapshotBytes, null)) &&
-        not (evidence.EvidenceBytes |> List.exists (fun bytes -> obj.ReferenceEquals(bytes, null)))
-    let private validHistory (state: AnchorContract.Snapshot) (records: Record list) =
-        let mutable previous = ""
-        let mutable seen = Set.empty
-        let mutable resolved = Set.empty
-        let mutable valid = true
-        for record in records do
-            if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(record.ResolvedOperationIds, null) then valid <- false
-            else
-                let ids = Set.ofList record.ResolvedOperationIds
-                if record.PreviousRecoveryHash <> previous || seen.Contains record.RecoveryId || record.Signature <> (sign record).Signature ||
-                   ids.Count <> record.ResolvedOperationIds.Length || not (Set.intersect ids resolved).IsEmpty then valid <- false
-                else previous <- recordHash record; seen <- seen.Add record.RecoveryId; resolved <- Set.union resolved ids
-        valid && previous = state.RecoveryHead && seen = state.RecoveryIds && resolved = state.RecoveredOperations
-    type Snapshot = { RestoreRequired: bool; Fence: string option; Registry: RootRegistry.Record list; Barrier: MeasurementHost.CleanupBarrier.Record list; Records: Record list; Intent: Record option; ReleaseEvidence: ReleaseEvidence option; ReleaseSignature: string option; ReleaseProofs: ReleaseProof list; NormalLockCreated: bool; GuardRemoved: bool; GuardDeletionDurable: bool; Completed: bool; Stopped: bool; Phase: string; BackupCandidates: string list }
+    type AnchorView = RecoveryValidation.AnchorView
+    type Attestation = RecoveryValidation.Attestation
+    type Evidence = RecoveryValidation.Evidence
+    type Record = RecoveryValidation.Record
+    type ReleaseEvidence = RecoveryValidation.ReleaseEvidence
+    type ReleaseProof = RecoveryValidation.ReleaseProof
+    type Snapshot = RecoveryValidation.Snapshot
+    let internal recordBytes = RecoveryValidation.recordBytes
+    let internal sign = RecoveryValidation.sign
+    let internal releaseSignature = RecoveryValidation.releaseSignature
+    let internal recordHash = RecoveryValidation.recordHash
+    let internal signSnapshots = RecoveryValidation.signSnapshots
+    let internal validAttestation = RecoveryValidation.validAttestation
+    let internal validHash = RecoveryValidation.validHash
+    let internal validCode = RecoveryValidation.validCode
+    let internal digest = RecoveryValidation.digest
+    let internal copyEvidence = RecoveryValidation.copyEvidence
+    let internal validEvidenceShape = RecoveryValidation.validEvidenceShape
+    let internal validHistory = RecoveryValidation.validHistory
 
     type internal Shared(anchor: AnchorProtocol.TestDouble, barrier: MeasurementHost.CleanupBarrier.Record list, observation: Evidence, saved: Snapshot option) =
         let gate = obj()
@@ -680,44 +590,8 @@ module Recovery =
             if shared.Anchor.BeginOfflineRecovery id then shared.Phase <- "fence"; true else false)
         member _.CanRun() = lock shared.Gate (fun () ->
             let state = shared.Anchor.Snapshot()
-            let chainValid =
-                match state.Baselines, shared.Barrier with
-                | Some b, first :: _ when not (obj.ReferenceEquals(first, null)) ->
-                    let a = { InitialSequence = 0L; InitialHash = MeasurementHost.CleanupBarrier.recordHash first; Sequence = b.BarrierSequence; Hash = b.BarrierHash; Pending = false }
-                    RootRegistry.validRecords b shared.Registry && first.Event = Genesis(Barrier, b.Host, b.Install) && inspect (Some a) shared.Barrier = Some StructurallyResolved
-                | _ -> false
-            let releaseValid =
-                match List.tryLast shared.Records, shared.ReleaseEvidence, shared.ReleaseSignature with
-                | Some record, Some proof, Some signature when not (obj.ReferenceEquals(record, null) || obj.ReferenceEquals(proof, null)) && not (isNull signature) ->
-                    let mutable previous = ""
-                    let mutable proofsValid = shared.Records.Length = shared.ReleaseProofs.Length
-                    if proofsValid then
-                        for record, entry in List.zip shared.Records shared.ReleaseProofs do
-                            if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(entry, null) || obj.ReferenceEquals(entry.Evidence, null) || isNull entry.Signature then proofsValid <- false
-                            else
-                                let e = entry.Evidence
-                                if entry.RecoveryId <> record.RecoveryId || entry.Signature <> releaseSignature record e ||
-                                   not (e.GuardIdentityValid && e.RemovalApproved && e.GuardRemoved && e.ParentFlushed && e.NormalLockHeld && e.AccessHeld && e.DescendantsEnded && e.CompletionReviewed) then proofsValid <- false
-                                previous <- releaseHash previous record e entry.Signature
-                    shared.Completed && shared.GuardRemoved && shared.GuardDeletionDurable && shared.Intent = Some record &&
-                    proof.GuardIdentityValid && proof.RemovalApproved && proof.GuardRemoved && proof.ParentFlushed && proof.NormalLockHeld &&
-                    proof.AccessHeld && proof.DescendantsEnded && proof.CompletionReviewed && signature = releaseSignature record proof &&
-                    proofsValid && state.RecoveryReleaseHash = previous &&
-                    (shared.ReleaseProofs |> List.tryLast |> Option.exists (fun last -> last.RecoveryId = record.RecoveryId && last.Evidence = proof && last.Signature = signature))
-                | _ -> false
-            let observerValid =
-                match List.tryLast shared.Records with
-                | Some record when not (obj.ReferenceEquals(record, null)) && validEvidenceShape shared.Observation ->
-                    let observed = shared.Observation
-                    observed.ClockTrusted && observed.NotRevoked && observed.SnapshotsSigned && observed.LogsContinuous && observed.NoConflict &&
-                    observed.ObserverHead = record.ObserverHead && observed.ServiceGeneration = record.ServiceGeneration &&
-                    observed.ServiceGeneration = state.ServiceGeneration && observed.FenceGeneration = record.FenceGeneration &&
-                    state.RecoveryFenceGeneration = record.FenceGeneration &&
-                    validAttestation "fixture-service" record record.ApprovalTime observed.ServiceSnapshot &&
-                    validAttestation "fixture-observer" record record.ApprovalTime observed.ObserverSnapshot
-                | _ -> false
-            let valid = not shared.RestoreRequired && not state.RestoreRequired && not shared.Stopped && state.RecoveryFence.IsNone && not shared.Anchor.Unresolved && chainValid && validHistory state shared.Records && releaseValid && observerValid
-            valid && shared.Anchor.MarkRecoveryVerified(state.RecoveryHead, verificationSignature state) && shared.Anchor.EnableVerifiedRecoveryIfStandalone())
+            let saved = { RestoreRequired = shared.RestoreRequired; Fence = state.RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates }
+            shared.Anchor.VerifyRecovery(saved, shared.Observation) && shared.Anchor.EnableVerifiedRecoveryIfStandalone())
         member _.Snapshot() = lock shared.Gate (fun () ->
             { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
         member _.ChangeObservation(value) = lock shared.Gate (fun () ->

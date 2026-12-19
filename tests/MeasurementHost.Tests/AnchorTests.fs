@@ -1428,6 +1428,8 @@ let ``registry implementation exists`` () =
     let registry = typeof<MeasurementHost.AnchorContract.Request>.Assembly.GetType("MeasurementHost.RootRegistry+Fixture")
     Assert.NotNull(registry)
 
+open MeasurementHost.RootRegistryValidation
+
 let private root plan run path id ancestors : MeasurementHost.RootRegistry.Root =
     { Plan = plan; Run = run; Path = path; Volume = "volume"; FileId = id; Ancestors = ancestors; Created = 1L; Empty = true; Verified = true }
 let private rootA = root "p" "r" "/a" "a" ["root"]
@@ -1614,6 +1616,7 @@ open System
 open Xunit
 open MeasurementHost.CleanupBarrier
 open MeasurementHost.Recovery
+open MeasurementHost.RecoveryValidation
 open MeasurementHost.AnchorProtocol
 
 let genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
@@ -1730,6 +1733,12 @@ let ``reconstructed anchor rejects caller generated verification without recover
     reconstructed.MarkRecoveryVerified(saved.RecoveryHead, proof) |> ignore
     reconstructed.EnableVerifiedRecoveryIfStandalone() |> ignore
     Assert.False(reconstructed.Prepare(request "bypass-history"))
+    let recovery = service.Snapshot()
+    for corrupted in [ { recovery with Records = [] }; { recovery with ReleaseProofs = [] } ] do
+        let candidate = TestDouble.Restore(saved)
+        Assert.False(candidate.VerifyRecovery(corrupted, evidence))
+        Assert.False(candidate.EnableVerifiedRecoveryIfStandalone())
+        Assert.False(candidate.Prepare(request "invalid-recovery-input"))
 // GH-164 AC-9: a verification proof cannot be reused after any recovered operation changes.
 [<Fact>]
 let ``recovery verification proof binds long recovered operation sets`` () =

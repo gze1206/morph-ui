@@ -14,9 +14,6 @@ let private receiptHash (r: Receipt) = hash (sprintf "%A" (r.OperationId, r.Resp
 let private receiptSignature id response issuer = sign "fixture-runner-key" (sprintf "%A" (id, response, issuer))
 let private evidenceSignature id receipt issuer = sign "fixture-observer-key" (sprintf "%A" (id, receipt, issuer))
 let private recoverySignature id request fence issuer = sign "fixture-approver-key" (sprintf "%A" (id, request, fence, issuer))
-let private verificationSignature (s: Snapshot) =
-    use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-verification-fixture-key"))
-    hmac.ComputeHash(verificationBytes s) |> Convert.ToHexString
 
 let internal baselineRequestHash (b: Baselines) =
     let fields = [ b.Host; b.Install; b.Token; string b.RegistrySequence; b.RegistryHash; string b.BarrierSequence; b.BarrierHash ]
@@ -85,9 +82,10 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     member _.ConfirmationCount = lock gate (fun () -> confirmationCount)
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
     member _.Snapshot() = lock gate snapshot
-    member _.MarkRecoveryVerified(head: string, proof: string) = lock gate (fun () ->
-        let expected = verificationSignature (snapshot ())
-        if head = "" || head <> recoveryHead || proof <> expected || restoreRequired || recoveryFence.IsSome || unresolved () then false
+    // Legacy caller-supplied proofs never confer authority.
+    member _.MarkRecoveryVerified(_head: string, _proof: string) = false
+    member _.VerifyRecovery(saved: RecoveryValidation.Snapshot, observation: RecoveryValidation.Evidence) = lock gate (fun () ->
+        if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ())) then false
         else verifiedRecovery <- true; true)
     member _.InvalidateRecoveryVerification() = lock gate (fun () ->
         verifiedRecovery <- false; localBlocked <- true; restoreRequired <- true; publishStorage ())
