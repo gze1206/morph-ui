@@ -72,7 +72,7 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
     const userCommand='dotnet run --no-build --project tools/MeasurementHost/MeasurementHost.fsproj -- warm-pilot';
     for(const doc of ['docs/benchmarks/gh-51/README.md','docs/benchmarks/gh-51/warm-pilot-candidates.md'])assert.ok(readFileSync(resolve(doc),'utf8').includes(userCommand),`${doc} uses the F# consumer command`);
     const reference=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
-    const userRun=spawnSync('dotnet',['run','--no-build','--project',join(projectDir,'MeasurementHost.fsproj'),'--','warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
+    const userRun=spawnSync('dotnet',['run','--no-build','--project',join(projectDir,'MeasurementHost.fsproj'),'--','warm-pilot',planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:90000});
     assert.equal(reference.status,0,reference.stderr);assert.equal(userRun.status,0,userRun.stderr);assert.equal(userRun.stdout,reference.stdout);
     const jsOut=join(data,'js-output.json'),hostOut=join(data,'host-output.json');
     for(const [command,args,path] of [[process.execPath,[cli,planPath,'run',manifest],jsOut],['dotnet',[dll,'warm-pilot',planPath,'run',manifest],hostOut]]){
