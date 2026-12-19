@@ -9,17 +9,17 @@ open FormalRunner
 open MeasurementHost.OperatorAbort
 
 let private digest (bytes: byte array) = Security.Cryptography.SHA256.HashData(bytes) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-let private abortEvidence = Encoding.UTF8.GetBytes("operator-abort-evidence")
+let abortEvidence = Encoding.UTF8.GetBytes("operator-abort-evidence")
 let private unsigned = {
     Schema = schema; Reason = reason; PlanId = String.replicate 64 "a"; RunId = "formal-run"; HostId = "host"; InstallId = "install"
     OperatorId = "fixture-operator"; ApproverId = "fixture-approver"; ApprovalReference = "approval-1"; EvidenceSha256 = digest abortEvidence
     RequestedUtc = recoveryNow; ApprovalExpiryUtc = recoveryNow.AddMinutes 5.; Signature = "" }
-let private abortRecord = sign unsigned
+let abortRecord = sign unsigned
 let private bytesOf record = match serialize record with Ok bytes -> bytes | Error e -> failwithf "serialize failed: %A" e
 let private text record = Encoding.UTF8.GetString(bytesOf record)
 let private utf8 (s: string) = Encoding.UTF8.GetBytes(s)
 let private assertBytes (expected: byte array, actual: byte array) = Assert.True((expected = actual))
-let private fixture () =
+let internal fixture () =
     let anchor = TestDouble.Restore({ TestDouble(0).Snapshot() with Baselines = Some recoveryBaseline })
     let recovery = MeasurementHost.Recovery.Fixture(anchor, [genesis; active], evidence)
     anchor, recovery, Fixture(anchor, recovery)

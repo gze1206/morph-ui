@@ -9,7 +9,7 @@ open MeasurementHost.CollectionAdapter
 open MeasurementHost.FormalAttempt
 
 // Shared event log: marker, barrier publications and launches in the order they happened.
-type private Log() =
+type Log() =
     member val Entries = ResizeArray<string>()
     member this.Add(entry: string) = this.Entries.Add entry
     member this.List = List.ofSeq this.Entries
@@ -18,7 +18,7 @@ type private Log() =
 // Faults are injected by publish call number (from 1). Failed appends nothing. Uncertain appends the record and leaves
 // the anchor pending, as an anchor advance whose result is unknown would. Throw does the same and then throws, so a
 // publisher that fails after writing still leaves the barrier unresolved.
-type private MemoryLedger(log: Log, faults: Map<int, string>) =
+type MemoryLedger(log: Log, faults: Map<int, string>) =
     let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
     let records = ResizeArray [ genesis ]
     let initial = recordHash genesis
@@ -41,7 +41,7 @@ type private MemoryLedger(log: Log, faults: Map<int, string>) =
             | Some "throw" -> append event true; failwith "ledger unavailable"
             | _ -> append event false; log.Add name; Durable
 
-type private MemoryStore(log: Log, result: string) =
+type MemoryStore(log: Log, result: string) =
     member val Markers = ResizeArray<string * int * byte array>()
     interface IAttemptStore with
         member this.PublishMarker(cache, attempt, bytes) =
@@ -50,7 +50,7 @@ type private MemoryStore(log: Log, result: string) =
             log.Add(sprintf "marker:%s:%d" cache attempt)
             match result with "failed" -> Failed | "uncertain" -> Uncertain | _ -> Durable
 
-type private Child(stdout: byte array, exit: int, cleanup: ScopeCleanup) =
+type Child(stdout: byte array, exit: int, cleanup: ScopeCleanup, released: unit -> unit) =
     let out = new MemoryStream(stdout)
     let err = new MemoryStream(Array.empty<byte>)
     interface IChild with
@@ -59,47 +59,57 @@ type private Child(stdout: byte array, exit: int, cleanup: ScopeCleanup) =
         member _.WaitForExit _ = true
         member _.ExitCode = exit
         member _.TerminateScope() = cleanup
+        member _.ReleaseScope() = released ()
 
-let private output (group: string) = Encoding.UTF8.GetBytes("{\"group\":\"" + group + "\"}\n")
+let output (group: string) = Encoding.UTF8.GetBytes("{\"group\":\"" + group + "\"}\n")
 
-type private Boundary(log: Log, method: Method, behaviour: Map<string, string>) =
+type Boundary(log: Log, method: Method, behaviour: Map<string, string>) =
+    member val JobHandle = RunnerOnlyKillOnClose with get, set
+    // Groups whose scope handle was released, in order.
+    member val Released = ResizeArray<string>()
+    // Runs after each launch, before the child is returned.
+    member val AfterLaunch: string -> unit = ignore with get, set
     interface IIsolationBoundary with
         member _.Method = method
-        member _.Launch spec =
+        member this.JobHandle = this.JobHandle
+        member this.Launch spec =
             let group = List.item 4 spec.Arguments
             log.Add("launch:" + group)
+            this.AfterLaunch group
+            let release () = this.Released.Add group
             match behaviour.TryFind group |> Option.defaultValue "ok" with
             | "spawn-error" -> NotStarted SpawnError
             | "lost" -> IsolationLost
-            | "unverified" -> Started(Child(output group, 0, Unverified))
-            | "exit-failed" -> Started(Child(output group, 3, Confirmed))
-            | _ -> Started(Child(output group, 0, Confirmed))
+            | "unverified" -> Started(Child(output group, 0, Unverified, release))
+            | "exit-failed" -> Started(Child(output group, 3, Confirmed, release))
+            | "release-fails" -> Started(Child(output group, 0, Confirmed, fun () -> release (); failwith "handle close failed"))
+            | _ -> Started(Child(output group, 0, Confirmed, release))
 
-let private plan = String('a', 64)
-let private groups = ["pass-on"; "manual-optimized"; "pass-off"]
+let plan = String('a', 64)
+let groups = ["pass-on"; "manual-optimized"; "pass-off"]
 // Attempt 1 uses the second permutation of the plan's groups.
-let private order = ["pass-on"; "pass-off"; "manual-optimized"]
-let private rooted name = Path.Combine(Path.GetTempPath(), name)
-let private collection = {
+let order = ["pass-on"; "pass-off"; "manual-optimized"]
+let rooted name = Path.Combine(Path.GetTempPath(), name)
+let collection = {
     Node = rooted "node"; Collector = rooted "collector.mjs"; Browser = rooted "browser"; Playwright = rooted "index.mjs"
     Workload = "wrappers"; Warmup = 3; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 2000 }
-let private request = { PlanId = plan; RunId = "formal-1"; Cache = "cold"; Attempt = 1; Groups = groups; Collection = collection }
-let private lookup (key: string) = if key = "PATH" then "/bin" else null
-let private started = DateTimeOffset(2026, 12, 19, 1, 2, 3, 456, TimeSpan.Zero)
-let private counter () =
+let request = { PlanId = plan; RunId = "formal-1"; Cache = "cold"; Attempt = 1; Groups = groups; Collection = collection }
+let lookup (key: string) = if key = "PATH" then "/bin" else null
+let started = DateTimeOffset(2026, 12, 19, 1, 2, 3, 456, TimeSpan.Zero)
+let counter () =
     let mutable n = 0
     fun () -> n <- n + 1; sprintf "token-%d" n
 let private attemptWith tokens (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) candidate =
     runWith 5000 ledger store boundary lookup (fun () -> started) tokens candidate
 let private attempt ledger store boundary candidate = attemptWith (counter ()) ledger store boundary candidate
-let private setup method faults behaviour =
+let setup method faults behaviour =
     let log = Log()
     log, MemoryLedger(log, faults), MemoryStore(log, "durable"), Boundary(log, method, behaviour)
-let private summary (outcomes: Outcome list) = outcomes |> List.map (fun o -> o.Group, o.Status, o.TreeCleanup)
+let summary (outcomes: Outcome list) = outcomes |> List.map (fun o -> o.Group, o.Status, o.TreeCleanup)
 let private ran = function Ok run -> run | Error e -> failwithf "attempt refused: %A" e
-let private launches (log: Log) = log.List |> List.filter (fun e -> e.StartsWith "launch:")
-let private resolutions (ledger: MemoryLedger) = ledger.Records |> List.choose (fun r -> match r.Event with Resolved(t, e) -> Some(t, e) | _ -> None)
-let private inspected (ledger: MemoryLedger) = (ledger :> IBarrierLedger).Inspect()
+let launches (log: Log) = log.List |> List.filter (fun e -> e.StartsWith "launch:")
+let resolutions (ledger: MemoryLedger) = ledger.Records |> List.choose (fun r -> match r.Event with Resolved(t, e) -> Some(t, e) | _ -> None)
+let inspected (ledger: MemoryLedger) = (ledger :> IBarrierLedger).Inspect()
 
 // GH-164 AC-9: the start marker, then each group's active record, launch and resolved record, in permutation order.
 [<Fact>]
@@ -197,6 +207,7 @@ let ``formal attempt validates every input before publishing`` () =
 let ``formal attempt turns environment and isolation method failures into results`` () =
     let throwing = { new IIsolationBoundary with
                          member _.Method = failwith "method unavailable"
+                         member _.JobHandle = failwith "handle unavailable"
                          member _.Launch _ = failwith "unexpected launch" }
     let log = Log()
     let ledger = MemoryLedger(log, Map.empty)
@@ -311,4 +322,78 @@ let ``default formal attempt wiring refuses to start`` () =
     Assert.Equal(None, (defaultLedger ()).Inspect())
     Assert.Equal(Failed, (defaultLedger ()).Publish(Resolved("token", Resolution.NotStarted)))
     Assert.Equal(Failed, (defaultStore ()).PublishMarker("cold", 0, [| 10uy |]))
-    Assert.Equal(Error BarrierUnresolved, FormalAttempt.run (defaultLedger ()) (defaultStore ()) (defaultBoundary ()) lookup request)
+    // On Windows the default boundary is a Windows Job without the handle contract, so it is refused first.
+    let expected = if OperatingSystem.IsWindows() then JobHandleUnsupported else BarrierUnresolved
+    Assert.Equal(Error expected, FormalAttempt.run (defaultLedger ()) (defaultStore ()) (defaultBoundary ()) lookup request)
+
+// GH-164 AC-9: the runner releases the scope handle of every child it started, and only of those.
+[<Fact>]
+let ``formal attempt releases the scope handle of every started child`` () =
+    let _, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    attempt ledger store boundary request |> ran |> ignore
+    Assert.Equal<string list>(order, List.ofSeq boundary.Released)
+    let _, ledger, store, boundary = setup ProcessTree Map.empty (Map.ofList [ "pass-on", "spawn-error" ])
+    attempt ledger store boundary request |> ran |> ignore
+    Assert.Equal<string list>([ "pass-off"; "manual-optimized" ], List.ofSeq boundary.Released)
+
+// GH-164 AC-9: a Windows Job boundary must hold the Job handle as the recorded default: runner only, KILL_ON_JOB_CLOSE.
+[<Fact>]
+let ``formal attempt refuses a Windows Job boundary without the runner-only handle contract`` () =
+    let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    boundary.JobHandle <- UnspecifiedJobHandle
+    Assert.Equal(Error JobHandleUnsupported, attempt ledger store boundary request)
+    Assert.Empty(log.Entries)
+    Assert.Equal(0, ledger.Calls)
+    Assert.Empty(store.Markers)
+    // A handle contract that cannot be read is refused the same way.
+    let throwing = { new IIsolationBoundary with
+                         member _.Method = WindowsJob
+                         member _.JobHandle = failwith "handle unavailable"
+                         member _.Launch _ = failwith "unexpected launch" }
+    let log = Log()
+    Assert.Equal(Error JobHandleUnsupported, attempt (MemoryLedger(log, Map.empty)) (MemoryStore(log, "durable")) throwing request)
+    Assert.Empty(log.Entries)
+    // The Job handle contract is not read for a process tree.
+    let log, ledger, store, boundary = setup ProcessTree Map.empty Map.empty
+    boundary.JobHandle <- UnspecifiedJobHandle
+    Assert.Equal(Ok None, attempt ledger store boundary request |> Result.map _.Stop)
+    Assert.Equal(3, (launches log).Length)
+
+let private guarded (aborted: unit -> bool) ledger store boundary candidate =
+    runGuarded 5000 ledger store boundary lookup (fun () -> started) (counter ()) aborted candidate
+
+// GH-164 AC-9: an aborted run, or one whose abort state cannot be read, is refused before anything is published.
+[<Fact>]
+let ``formal attempt refuses an aborted run before publishing`` () =
+    for aborted in [ (fun () -> true); (fun () -> failwith "abort state unavailable") ] do
+        let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+        Assert.Equal(Error RunAborted, guarded aborted ledger store boundary request)
+        Assert.Empty(log.Entries)
+        Assert.Equal(0, ledger.Calls)
+    let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    Assert.Equal(None, (guarded (fun () -> false) ledger store boundary request |> ran).Stop)
+    Assert.Equal(3, (launches log).Length)
+
+// GH-164 AC-9: an operator abort observed during the attempt stops it before the next group's active record and launch.
+[<Fact>]
+let ``formal attempt launches no child after an operator abort`` () =
+    let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    let mutable abort = false
+    boundary.AfterLaunch <- fun _ -> abort <- true
+    let run = guarded (fun () -> abort) ledger store boundary request |> ran
+    Assert.Equal(Some(OperatorAborted "pass-off"), run.Stop)
+    Assert.Equal<(string * string * string) list>([ "pass-on", "ok", "confirmed"; "pass-off", "not-run", "not-started"; "manual-optimized", "not-run", "not-started" ], summary run.Outcomes)
+    Assert.Equal<string list>([ "marker:cold:1"; "active:pass-on"; "launch:pass-on"; "resolved:IsolationEnded" ], log.List)
+    Assert.Equal<string list>([ "pass-on" ], List.ofSeq boundary.Released)
+    // The finished group was resolved, so the abort leaves no unresolved barrier record of its own.
+    Assert.Equal(Some StructurallyResolved, inspected ledger)
+    // An abort state that fails after the marker counts as an abort.
+    let mutable calls = 0
+    let failing () =
+        calls <- calls + 1
+        if calls > 1 then failwith "abort state unavailable" else false
+    let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
+    let run = guarded failing ledger store boundary request |> ran
+    Assert.Equal(Some(OperatorAborted "pass-on"), run.Stop)
+    Assert.Equal<string list>([ "marker:cold:1" ], log.List)
+    Assert.Equal(0, ledger.Calls)

@@ -17,10 +17,17 @@ type ChildSpec = { Executable: string; Arguments: string list; WorkingDirectory:
 
 type ScopeCleanup = Confirmed | Unverified
 
+// Windows Job handle lifetime. RunnerOnlyKillOnClose is the recorded default (option 1 in
+// docs/gh-164-platform-experiment-results.md): the runner process is the only holder of the Job handle, the handle is not
+// inheritable and is never duplicated into another process, and the Job has JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+// On one Windows host, killing the only holder ended the Job's processes; another holder delayed that until it closed.
+// Ending a Job this way never confirms cleanup: the barrier's active record stays until operator recovery.
+type JobHandle = RunnerOnlyKillOnClose | UnspecifiedJobHandle
+
 // A started child whose isolation scope (Windows Job, Linux session and process group) was assigned at creation,
 // before the child could run (for a Job: created suspended, assigned, then resumed).
-// Ownership: the adapter never disposes an IChild or its streams. After a drain timeout the read tasks and streams are
-// abandoned; handle lifetime and whether closing a real Job handle kills the scope (KILL_ON_JOB_CLOSE) are open for unit 5.
+// Ownership: the runner owns the scope handle and the adapter releases it through ReleaseScope. The adapter never
+// disposes the streams; after a drain timeout the read tasks and streams are abandoned.
 type IChild =
     abstract Stdout: Stream
     abstract Stderr: Stream
@@ -30,6 +37,12 @@ type IChild =
     // Terminates every process in the scope. Confirmed only when a query of the scope itself shows it empty
     // (active Job process count, empty process group); absence of the child's PID never confirms cleanup.
     abstract TerminateScope: unit -> ScopeCleanup
+    // Closes the runner's handle to the isolation scope. The adapter calls it exactly once for every started child, after
+    // TerminateScope and the pipe drain, on every path. Under RunnerOnlyKillOnClose, closing the last handle is expected to
+    // end any process left in the Job. That was observed only on one Windows host, with the holder ended by TerminateProcess
+    // or an observer closing its handle; other exits and real workloads are not measured. Releasing never confirms
+    // cleanup, and a release that throws leaves cleanup unverified.
+    abstract ReleaseScope: unit -> unit
 
 type NotStartedReason = SpawnError | IsolationUnsupported
 
@@ -42,6 +55,8 @@ type Launch =
 
 type IIsolationBoundary =
     abstract Method: Method
+    // The Job handle contract of a WindowsJob boundary. Not read for ProcessTree, whose parent-death behaviour is not measured.
+    abstract JobHandle: JobHandle
     abstract Launch: ChildSpec -> Launch
 
 type Request = {
@@ -57,6 +72,8 @@ let streamLimit = 1048576
 type private RefusingBoundary(method: Method) =
     interface IIsolationBoundary with
         member _.Method = method
+        // The refusing boundary creates no Job and promises no handle contract.
+        member _.JobHandle = UnspecifiedJobHandle
         member _.Launch _ = NotStarted IsolationUnsupported
 
 let defaultBoundary () : IIsolationBoundary = RefusingBoundary(if OperatingSystem.IsWindows() then WindowsJob else ProcessTree)
@@ -100,41 +117,54 @@ let private read (stream: Stream) = task {
 let private outcome group status cleanup stdout = { Group = group; Status = status; TreeCleanup = cleanup; Stdout = stdout }
 
 let private runChild (child: IChild) group timeoutMs (drainMs: int) =
-    let stdout, stderr = read child.Stdout, read child.Stderr
-    let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
-    let clock = Diagnostics.Stopwatch.StartNew()
+    let mutable streams = None
     let mutable forced = None
-    let mutable exited = false
-    // The first observed of output limit and time limit decides a forced stop.
-    while forced.IsNone && not exited do
-        if over stdout || over stderr then forced <- Some "output-limit"
-        else
-            let remaining = timeoutMs - int clock.ElapsedMilliseconds
-            if remaining <= 0 then forced <- Some "timeout"
-            else exited <- child.WaitForExit(min remaining slice)
+    let mutable exitCode = None
+    // Monitoring failures (stream access, waiting, the exit code) end in the same scope termination and release below.
+    let monitor () =
+        let stdout, stderr = read child.Stdout, read child.Stderr
+        streams <- Some(stdout, stderr)
+        let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
+        let clock = Diagnostics.Stopwatch.StartNew()
+        let mutable exited = false
+        // The first observed of output limit and time limit decides a forced stop.
+        while forced.IsNone && not exited do
+            if over stdout || over stderr then forced <- Some "output-limit"
+            else
+                let remaining = timeoutMs - int clock.ElapsedMilliseconds
+                if remaining <= 0 then forced <- Some "timeout"
+                else exited <- child.WaitForExit(min remaining slice)
+        if forced.IsNone then exitCode <- Some child.ExitCode
+        true
+    let monitored = try monitor () with _ -> false
     // Every started child has its whole isolation scope terminated and confirmed, including after a normal exit.
     let scope = try child.TerminateScope() with _ -> Unverified
-    let drained = try Threading.Tasks.Task.WaitAll([| stdout :> Threading.Tasks.Task; stderr |], drainMs) with _ -> false
-    let status =
-        match forced with
-        | Some status -> status
-        | None when over stdout || over stderr -> "output-limit"
-        | None -> if child.ExitCode = 0 then "ok" else "exit-failed"
-    let confirmed = scope = Confirmed && drained
-    let cleanup = if confirmed then "confirmed" else "unverified"
-    // Collector stdout is handed on only for an ok child with confirmed cleanup; stderr is never handed on.
-    outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None)
+    let drained =
+        match streams with
+        | Some(stdout, stderr) -> (try Threading.Tasks.Task.WaitAll([| stdout :> Threading.Tasks.Task; stderr |], drainMs) with _ -> false)
+        | None -> false
+    // The runner's scope handle is released once, after the scope was terminated. Releasing never confirms cleanup.
+    let released = try child.ReleaseScope(); true with _ -> false
+    let confirmed = scope = Confirmed && drained && released
+    match streams with
+    | Some(stdout, stderr) when monitored ->
+        let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
+        let status =
+            match forced with
+            | Some status -> status
+            | None when over stdout || over stderr -> "output-limit"
+            | None -> if exitCode = Some 0 then "ok" else "exit-failed"
+        let cleanup = if confirmed then "confirmed" else "unverified"
+        // Collector stdout is handed on only for an ok child with confirmed cleanup; stderr is never handed on.
+        outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None)
+    | _ -> outcome group "runner-error" "unverified" None
 
 let private runGroup (boundary: IIsolationBoundary) spec group timeoutMs drainMs =
     match (try boundary.Launch spec with _ -> IsolationLost) with
     | NotStarted SpawnError -> outcome group "spawn-error" "not-started" None
     | NotStarted IsolationUnsupported -> outcome group "isolation-unsupported" "not-started" None
     | IsolationLost -> outcome group "isolation-failed" "unverified" None
-    | Started child ->
-        try runChild child group timeoutMs drainMs
-        with _ ->
-            (try child.TerminateScope() |> ignore with _ -> ())
-            outcome group "runner-error" "unverified" None
+    | Started child -> runChild child group timeoutMs drainMs
 
 // Mirrors the evidence rule: a Windows Job needs confirmed or not-started cleanup; a process tree also treats a failed exit as unconfirmed.
 let internal unconfirmed method (o: Outcome) =
@@ -146,14 +176,15 @@ let internal unconfirmed method (o: Outcome) =
 
 // beforeLaunch runs before each group's launch; false records the group and every later group as not run.
 // afterGroup runs only for a group whose cleanup is confirmed; false records every later group as not run.
-let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (lookup: string -> string) (request: Request) (order: string list)
+// method is the boundary's isolation method as the caller read it once; the adapter does not read it again.
+let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (method: Method) (lookup: string -> string) (request: Request) (order: string list)
                           (beforeLaunch: string -> bool) (afterGroup: Outcome -> bool) : Result<Outcome list, Error> =
     if not (validRequest request order lookup) then Error InvalidInput
     else
-    // Reading the isolation method or the environment can fail; that happens before any launch and is invalid input.
-    match (try Some(boundary.Method, order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with
+    // Reading the environment can fail; that happens before any launch and is invalid input.
+    match (try Some(order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with
     | None -> Error InvalidInput
-    | Some(method, specs) ->
+    | Some specs ->
         let mutable halted = false
         // A group whose cleanup is not confirmed stops the attempt: later groups are recorded as not run.
         specs
@@ -168,6 +199,10 @@ let internal collectGated (drainMs: int) (boundary: IIsolationBoundary) (lookup:
                 result)
         |> Ok
 
-let internal collectWith drainMs boundary lookup request order = collectGated drainMs boundary lookup request order (fun _ -> true) (fun _ -> true)
+// Reading the isolation method can fail; that happens before any launch and is invalid input.
+let internal collectWith drainMs (boundary: IIsolationBoundary) lookup request order =
+    match (try Some boundary.Method with _ -> None) with
+    | None -> Error InvalidInput
+    | Some method -> collectGated drainMs boundary method lookup request order (fun _ -> true) (fun _ -> true)
 
 let collect boundary lookup request order = collectWith 5000 boundary lookup request order

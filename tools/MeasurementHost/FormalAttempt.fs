@@ -30,8 +30,13 @@ type IAttemptStore =
     abstract PublishMarker: cache: string * attempt: int * bytes: byte array -> Publication
 
 type AttemptRequest = { PlanId: string; RunId: string; Cache: string; Attempt: int; Groups: string list; Collection: Request }
-type Refusal = InvalidRequest | BarrierUnresolved | MarkerUnpublished
-type Stop = ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
+// JobHandleUnsupported: a WindowsJob boundary does not promise the runner-only KILL_ON_JOB_CLOSE handle contract.
+// RunAborted: an operator abort exists for the run (or could not be ruled out) before anything was published.
+type Refusal = InvalidRequest | JobHandleUnsupported | RunAborted | BarrierUnresolved | MarkerUnpublished
+type Stop =
+    | ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
+    // An operator abort was observed before this group's active record; this group and the rest were not launched.
+    | OperatorAborted of group: string
 type AttemptRun = { Outcomes: Outcome list; Stop: Stop option }
 
 // No real barrier service or attempt store is wired: the anchor, publication and host experiments must pass first.
@@ -78,18 +83,31 @@ let markerBytes (r: AttemptRequest) (started: DateTimeOffset) =
 // An exception from a publisher leaves the result unknown.
 let private publish (action: unit -> Publication) = try action () with _ -> Uncertain
 
-let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
-                     (clock: unit -> DateTimeOffset) (newToken: unit -> string) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
+// aborted reports an operator abort for the run. It is read before anything is published and before each group's
+// active record; an abort state that cannot be read counts as an abort. A running child is not interrupted.
+let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
+                        (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
     let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
     // The isolation method and the environment are read before anything is published, so a failure is a refusal.
-    let isolation = try Some(methodName boundary.Method) with _ -> None
+    // The isolation method is read once and that value is used for the handle check, the adapter and the cleanup rule.
+    let method = try Some boundary.Method with _ -> None
+    let isolation = method |> Option.map methodName
     let environmentReadable = try (allowedEnvironment |> List.iter (lookup >> ignore); true) with _ -> false
+    // A Windows Job boundary must hold the Job handle as the recorded default: runner only, KILL_ON_JOB_CLOSE.
+    let handleContract =
+        match method with
+        | Some WindowsJob -> (try boundary.JobHandle = RunnerOnlyKillOnClose with _ -> false)
+        | Some ProcessTree -> true
+        | None -> false
+    let isAborted () = try aborted () with _ -> true
     match order with
     | None -> Error InvalidRequest
     | Some order when not (validRequest request.Collection order lookup) -> Error InvalidRequest
     // Group names are written into active records, so they must meet the barrier field rules.
     | Some order when not (List.forall isText order) -> Error InvalidRequest
     | Some _ when isolation.IsNone || not environmentReadable -> Error InvalidRequest
+    | Some _ when not handleContract -> Error JobHandleUnsupported
+    | Some _ when isAborted () -> Error RunAborted
     | Some order ->
         // One fresh token per group, fixed before anything is published. Tokens are only checked within the attempt;
         // a token reused from an earlier attempt makes the barrier chain unverifiable, so the default uses a new GUID.
@@ -104,6 +122,10 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
                 let isolation = isolation.Value
                 let mutable stop = None
                 let beforeLaunch group =
+                    if isAborted () then
+                        stop <- Some(OperatorAborted group)
+                        false
+                    else
                     let active = { Token = token[group]; PlanId = request.PlanId; RunId = request.RunId; Series = request.Cache
                                    Attempt = request.Attempt; Group = group; Isolation = isolation }
                     if publish (fun () -> ledger.Publish(Active active)) = Durable then true
@@ -113,16 +135,19 @@ let internal runWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptSto
                     let resolution = if outcome.TreeCleanup = "not-started" then Resolution.NotStarted else IsolationEnded
                     if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) = Durable then true
                     else stop <- Some(ResolvedUnpublished outcome.Group); false
-                match collectGated drainMs boundary lookup request.Collection order beforeLaunch afterGroup with
+                match collectGated drainMs boundary method.Value lookup request.Collection order beforeLaunch afterGroup with
                 // Only a failure while preparing the children reaches here, after the marker and before any launch.
                 | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None }); Stop = Some PreparationFailed }
                 | Ok outcomes ->
                     let stop =
                         match stop with
                         | Some _ -> stop
-                        | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed boundary.Method o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
+                        | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed method.Value o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
                     Ok { Outcomes = outcomes; Stop = stop }
         | _ -> Error BarrierUnresolved
+
+let internal runWith drainMs ledger store boundary lookup clock newToken request =
+    runGuarded drainMs ledger store boundary lookup clock newToken (fun () -> false) request
 
 let run ledger store boundary lookup request =
     runWith 5000 ledger store boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) request
