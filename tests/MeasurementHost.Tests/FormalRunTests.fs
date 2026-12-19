@@ -40,10 +40,10 @@ let private finishedInvalid = { Marker = true; Samples = true; Evidence = Some {
 let private markerOnly = { Marker = true; Samples = false; Evidence = None }
 let private evidence stop = { Validity = Valid; Stop = stop; Consistent = true }
 let private recovered attempts automatic abort complete matches unknown =
-    recover "formal-1" attempts automatic abort complete matches unknown |> Result.map (fun r -> r.Evidence, r.Ending)
+    recover plan "formal-1" "cold" attempts automatic abort complete matches unknown |> Result.map (fun r -> r.Evidence, r.Ending)
 // A permit as the runner obtains it: recover the finished invalid attempts before this one, then ask mayStart.
 let private permitFor (candidate: AttemptRequest) =
-    match recover candidate.RunId (List.init candidate.Attempt (fun i -> i, finishedInvalid)) None false false false false with
+    match recover candidate.PlanId candidate.RunId candidate.Cache (List.init candidate.Attempt (fun i -> i, finishedInvalid)) None false false false false with
     | Ok r -> match mayStart 9 9 1 r with Some permit -> permit | None -> failwith "no permit"
     | Error e -> failwithf "recover failed: %A" e
 let private runWith (stops: IStopStore) (operator: IOperatorStops) ledger store boundary permit candidate =
@@ -198,12 +198,12 @@ let ``formal run recovery combines automatic stops and operator aborts`` () =
 [<Fact>]
 let ``formal run starts a new attempt only for an open run`` () =
     let permit attempts automatic abort complete limit target maximum =
-        match recover "formal-1" attempts automatic abort complete complete false with
+        match recover plan "formal-1" "cold" attempts automatic abort complete complete false with
         | Ok r -> mayStart target maximum limit r
         | Error e -> failwithf "recover failed: %A" e
     let one = [ 0, finishedInvalid ]
     match permit one None false false 1 2 4 with
-    | Some p -> Assert.Equal(("formal-1", 1), (p.RunId, p.Attempt))
+    | Some p -> Assert.Equal((plan, "formal-1", "cold", 1), (p.PlanId, p.RunId, p.Cache, p.Attempt))
     | None -> Assert.True(false, "an open run with StartNext must be permitted")
     Assert.Equal(None, permit one None true false 1 2 4)
     Assert.Equal(None, permit [ 0, finished (Some StopReason.CleanupUnconfirmed) ] None false false 1 2 4)
@@ -213,7 +213,7 @@ let ``formal run starts a new attempt only for an open run`` () =
     Assert.Equal(None, permit one None false false 1 1 1)
     Assert.Equal(None, permit [ 0, finished None ] None false false 1 1 4)
 
-// GH-164 AC-9: an attempt starts only with an unused permit for its own run and attempt number.
+// GH-164 AC-9: an attempt starts only with an unused permit for its own plan, run, series and attempt number.
 [<Fact>]
 let ``formal run starts an attempt only with a matching unused permit`` () =
     let fresh () = setup WindowsJob Map.empty Map.empty
@@ -222,10 +222,13 @@ let ``formal run starts an attempt only with a matching unused permit`` () =
     match runWith (MemoryStops(log, "durable")) (OperatorFlag()) ledger store boundary permit request with
     | Finished _ -> ()
     | other -> unexpected other
-    // A used permit, a missing permit, and permits for another attempt or run start nothing.
+    // A used permit, a missing permit, and permits for another attempt, run, series or plan start nothing. A cold permit
+    // must not start a warm attempt with the same number, which could leave a gap in a completed warm series.
     let other = permitFor { request with Attempt = 2 }
     let foreign = permitFor { request with RunId = "formal-2" }
-    for candidate in [ permit; null; other; foreign ] do
+    let warm = permitFor { request with Cache = "warm" }
+    let otherPlan = permitFor { request with PlanId = String('b', 64) }
+    for candidate in [ permit; null; other; foreign; warm; otherPlan ] do
         let log, ledger, store, boundary = fresh ()
         match runWith (MemoryStops(log, "durable")) (OperatorFlag()) ledger store boundary candidate request with
         | NotPermitted -> Assert.Empty(log.Entries); Assert.Equal(0, ledger.Calls)

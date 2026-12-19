@@ -81,8 +81,10 @@ type Ending =
 
 // A recovery result. Only recover creates one, so callers cannot claim an open run they did not check.
 [<Sealed>]
-type Recovered internal (runId: string, evidence: Evidence list, ending: Ending, next: int) =
+type Recovered internal (planId: string, runId: string, cache: string, evidence: Evidence list, ending: Ending, next: int) =
+    member _.PlanId = planId
     member _.RunId = runId
+    member _.Cache = cache
     member _.Evidence = evidence
     member _.Ending = ending
     // The attempt number that would start next: the attempts are numbered 0..n-1 without gaps.
@@ -90,19 +92,21 @@ type Recovered internal (runId: string, evidence: Evidence list, ending: Ending,
 
 // Permission to start exactly one attempt of one run. Only mayStart creates one, and attempt consumes it.
 [<Sealed; AllowNullLiteral>]
-type StartPermit internal (runId: string, attempt: int) =
+type StartPermit internal (planId: string, runId: string, cache: string, attempt: int) =
     let gate = obj ()
     let mutable used = false
+    member _.PlanId = planId
     member _.RunId = runId
+    member _.Cache = cache
     member _.Attempt = attempt
-    member internal _.Take(requestRun: string, requestAttempt: int) =
+    member internal _.Take(request: AttemptRequest) =
         lock gate (fun () ->
-            if used || requestRun <> runId || requestAttempt <> attempt then false
+            if used || request.RunId <> runId || request.Attempt <> attempt then false
             else
                 used <- true
                 true)
 
-let recover (runId: string) (attempts: (int * Attempt) list) (automatic: StopReason option) (operatorAbort: bool) complete completionMatches hasUnknown
+let recover (planId: string) (runId: string) (cache: string) (attempts: (int * Attempt) list) (automatic: StopReason option) (operatorAbort: bool) complete completionMatches hasUnknown
     : Result<Recovered, Error> =
     // A completion record and an operator abort cannot both stand, like completion and an automatic stop.
     if complete && operatorAbort then Error EvidenceConflict
@@ -117,12 +121,12 @@ let recover (runId: string) (attempts: (int * Attempt) list) (automatic: StopRea
                 if reason.IsSome || operatorAbort then Ended(reason, operatorAbort)
                 elif complete then Completed
                 else Open
-            Ok(Recovered(runId, evidence, ending, attempts.Length))
+            Ok(Recovered(planId, runId, cache, evidence, ending, attempts.Length))
 
 // A new attempt may start only for an open run whose series decision is StartNext.
 let mayStart (target: int) (maximum: int) (limit: int) (recovered: Recovered) : StartPermit option =
     if recovered.Ending = Open && decide target maximum limit recovered.Evidence None = Ok StartNext then
-        Some(StartPermit(recovered.RunId, recovered.NextAttempt))
+        Some(StartPermit(recovered.PlanId, recovered.RunId, recovered.Cache, recovered.NextAttempt))
     else None
 
 type AttemptResult =
@@ -148,7 +152,7 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
                          (newToken: unit -> string) (permit: StartPermit) (request: AttemptRequest) : AttemptResult =
     let aborted () = operator.Aborted request.RunId
     // Only a permit from mayStart for this run and attempt number starts an attempt, and only once.
-    if isNull permit || not (permit.Take(request.RunId, request.Attempt)) then NotPermitted
+    if isNull permit || not (permit.Take request) then NotPermitted
     // run.stopped.json ends the run permanently, even after operator recovery resolved its barrier records.
     elif (try stops.Recorded request.RunId with _ -> true) then StopRecorded
     else
