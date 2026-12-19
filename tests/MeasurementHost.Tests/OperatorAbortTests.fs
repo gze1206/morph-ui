@@ -18,7 +18,7 @@ let private abortRecord = sign unsigned
 let private bytesOf record = match serialize record with Ok bytes -> bytes | Error e -> failwithf "serialize failed: %A" e
 let private text record = Encoding.UTF8.GetString(bytesOf record)
 let private utf8 (s: string) = Encoding.UTF8.GetBytes(s)
-let private assertBytes (expected: byte array, actual: byte array) = Assert.True((expected = actual), "bytes differ")
+let private assertBytes (expected: byte array, actual: byte array) = Assert.True((expected = actual))
 let private fixture () =
     let anchor = TestDouble.Restore({ TestDouble(0).Snapshot() with Baselines = Some recoveryBaseline })
     let recovery = MeasurementHost.Recovery.Fixture(anchor, [genesis; active], evidence)
@@ -60,10 +60,10 @@ let ``operator abort parser refuses unknown version, missing approval, bad hash 
         "no newline", canonical.TrimEnd('\n')
         "offset time", canonical.Replace(".000Z\",\"approvalExpiryUtc\"", ".000+00:00\",\"approvalExpiryUtc\"") ]
     for name, value in variants do
-        Assert.True(value <> canonical, name)
-        Assert.True(Result.isError (read (utf8 value) abortEvidence), name)
+        Assert.NotEqual<string>(canonical, value)
+        Assert.Equal((name, true), (name, Result.isError (read (utf8 value) abortEvidence)))
     let bom = Array.append [| 0xefuy; 0xbbuy; 0xbfuy |] (bytesOf abortRecord)
-    Assert.True(Result.isError (read bom abortEvidence), "bom")
+    Assert.Equal(Error InvalidInput, read bom abortEvidence)
     Assert.Equal(Error InvalidInput, read (bytesOf abortRecord) (utf8 "other-evidence"))
     Assert.Equal(Error InvalidInput, read null abortEvidence)
     Assert.Equal(Error InvalidInput, read (bytesOf abortRecord) null)
@@ -94,8 +94,10 @@ let ``operator abort requires the privileged operator context`` () =
     let before = anchor.Snapshot()
     let selfApproved = sign { unsigned with ApproverId = "fixture-operator" }
     let otherHost = sign { unsigned with HostId = "other-host" }
+    let unprivileged = sign { unsigned with OperatorId = "runner" }
     let attempts = [
         "runner", abortRecord, abortEvidence, recoveryNow
+        "runner", unprivileged, abortEvidence, recoveryNow
         "fixture-approver", abortRecord, abortEvidence, recoveryNow
         "fixture-operator", selfApproved, abortEvidence, recoveryNow
         "fixture-operator", { abortRecord with Signature = String.replicate 64 "0" }, abortEvidence, recoveryNow
@@ -104,7 +106,7 @@ let ``operator abort requires the privileged operator context`` () =
         "fixture-operator", otherHost, abortEvidence, recoveryNow
         "fixture-operator", abortRecord, utf8 "replaced-evidence", recoveryNow ]
     for operatorId, record, evidenceBytes, now in attempts do
-        Assert.False(service.Abort(operatorId, record, evidenceBytes, false, now, "none"), operatorId)
+        Assert.Equal((operatorId, record.ApprovalReference, false), (operatorId, record.ApprovalReference, service.Abort(operatorId, record, evidenceBytes, false, now, "none")))
     let state = service.Snapshot()
     Assert.True(state.Published.IsEmpty)
     Assert.True(state.Stopped.IsEmpty)
