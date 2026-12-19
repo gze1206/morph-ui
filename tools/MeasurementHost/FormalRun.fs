@@ -15,6 +15,8 @@ open MeasurementHost.FormalAttempt
 // the global lock, the registry and run.json, and terminating a running child when an abort arrives.
 
 type IStopStore =
+    // True when run.stopped.json exists or may exist for the run. A store that cannot tell must report true.
+    abstract Recorded: runId: string -> bool
     // Publishes run.stopped.json without replacement.
     abstract PublishStop: bytes: byte array -> Publication
 
@@ -25,6 +27,7 @@ type IOperatorStops =
 // No real stop store or operator abort source is wired: publication experiments and the abort command must be approved first.
 type private RefusingStopStore() =
     interface IStopStore with
+        member _.Recorded _ = true
         member _.PublishStop _ = Failed
 
 // Without a verified abort source the runner cannot rule out an abort, so every run counts as aborted.
@@ -65,6 +68,59 @@ let stopBytes (planId: string) (runId: string) (reason: StopReason) (stopped: Da
     buffer.WriteByte 10uy
     buffer.ToArray()
 
+type Ending =
+    | Open
+    | Completed
+    // Permanent end: the automatic v1 reason (from run.stopped.json, or from finished evidence when the file is missing)
+    // and whether an operator abort exists. Both may be present; neither allows a resume.
+    | Ended of automatic: StopReason option * operatorAbort: bool
+
+// A recovery result. Only recover creates one, so callers cannot claim an open run they did not check.
+[<Sealed>]
+type Recovered internal (runId: string, evidence: Evidence list, ending: Ending, next: int) =
+    member _.RunId = runId
+    member _.Evidence = evidence
+    member _.Ending = ending
+    // The attempt number that would start next: the attempts are numbered 0..n-1 without gaps.
+    member _.NextAttempt = next
+
+// Permission to start exactly one attempt of one run. Only mayStart creates one, and attempt consumes it.
+[<Sealed; AllowNullLiteral>]
+type StartPermit internal (runId: string, attempt: int) =
+    let gate = obj ()
+    let mutable used = false
+    member _.RunId = runId
+    member _.Attempt = attempt
+    member internal _.Take(requestRun: string, requestAttempt: int) =
+        lock gate (fun () ->
+            if used || requestRun <> runId || requestAttempt <> attempt then false
+            else
+                used <- true
+                true)
+
+let recover (runId: string) (attempts: (int * Attempt) list) (automatic: StopReason option) (operatorAbort: bool) complete completionMatches hasUnknown
+    : Result<Recovered, Error> =
+    // A completion record and an operator abort cannot both stand, like completion and an automatic stop.
+    if complete && operatorAbort then Error EvidenceConflict
+    else
+        // An operator abort allows the same unfinished last attempt as an automatic stop. Finished v1 evidence stops are
+        // compared with the automatic record only, because v1 evidence cannot express operator-abort.
+        match recoverAllowing (automatic.IsSome || operatorAbort) attempts automatic complete completionMatches hasUnknown with
+        | Error e -> Error e
+        | Ok evidence ->
+            let reason = automatic |> Option.orElse (evidence |> List.tryPick (fun e -> e.Stop))
+            let ending =
+                if reason.IsSome || operatorAbort then Ended(reason, operatorAbort)
+                elif complete then Completed
+                else Open
+            Ok(Recovered(runId, evidence, ending, attempts.Length))
+
+// A new attempt may start only for an open run whose series decision is StartNext.
+let mayStart (target: int) (maximum: int) (limit: int) (recovered: Recovered) : StartPermit option =
+    if recovered.Ending = Open && decide target maximum limit recovered.Evidence None = Ok StartNext then
+        Some(StartPermit(recovered.RunId, recovered.NextAttempt))
+    else None
+
 type AttemptResult =
     // Nothing was published, or (RunAborted) the run is aborted; no child was started.
     | Refused of Refusal
@@ -78,10 +134,14 @@ type AttemptResult =
     | StopUnpublished of AttemptRun * StopReason
     // An operator abort was observed before a launch; the operator's v2 record stands and no v1 record is added.
     | Aborted of AttemptRun
+    // The permit is missing, already used, or for another run or attempt. Nothing was published.
+    | NotPermitted
+    // run.stopped.json exists or cannot be ruled out. Nothing was published.
+    | StopRecorded
 
 let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (stops: IStopStore) (operator: IOperatorStops)
                          (boundary: IIsolationBoundary) (lookup: string -> string) (clock: unit -> DateTimeOffset)
-                         (newToken: unit -> string) (request: AttemptRequest) : AttemptResult =
+                         (newToken: unit -> string) (permit: StartPermit) (request: AttemptRequest) : AttemptResult =
     let aborted () = operator.Aborted request.RunId
     match runGuarded drainMs ledger store boundary lookup clock newToken aborted request with
     | Error refusal -> Refused refusal
@@ -96,31 +156,5 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
             if published = Durable then Stopped(run, reason) else StopUnpublished(run, reason)
         | Some _ -> Held run
 
-let attempt ledger store stops operator boundary lookup request =
-    attemptWith 5000 ledger store stops operator boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) request
-
-type Ending =
-    | Open
-    | Completed
-    // Permanent end: the automatic v1 reason (from run.stopped.json, or from finished evidence when the file is missing)
-    // and whether an operator abort exists. Both may be present; neither allows a resume.
-    | Ended of automatic: StopReason option * operatorAbort: bool
-
-let recover (attempts: (int * Attempt) list) (automatic: StopReason option) (operatorAbort: bool) complete completionMatches hasUnknown
-    : Result<Evidence list * Ending, Error> =
-    // A completion record and an operator abort cannot both stand, like completion and an automatic stop.
-    if complete && operatorAbort then Error EvidenceConflict
-    else
-        // An operator abort allows the same unfinished last attempt as an automatic stop. Finished v1 evidence stops are
-        // compared with the automatic record only, because v1 evidence cannot express operator-abort.
-        match recoverAllowing (automatic.IsSome || operatorAbort) attempts automatic complete completionMatches hasUnknown with
-        | Error e -> Error e
-        | Ok evidence ->
-            let reason = automatic |> Option.orElse (evidence |> List.tryPick (fun e -> e.Stop))
-            if reason.IsSome || operatorAbort then Ok(evidence, Ended(reason, operatorAbort))
-            elif complete then Ok(evidence, Completed)
-            else Ok(evidence, Open)
-
-// A new attempt may start only for an open run whose series decision is StartNext.
-let mayStart (target: int) (maximum: int) (limit: int) (evidence: Evidence list, ending: Ending) =
-    ending = Open && decide target maximum limit evidence None = Ok StartNext
+let attempt ledger store stops operator boundary lookup permit request =
+    attemptWith 5000 ledger store stops operator boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) permit request

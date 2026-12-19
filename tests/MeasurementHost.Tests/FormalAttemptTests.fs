@@ -82,6 +82,7 @@ type Boundary(log: Log, method: Method, behaviour: Map<string, string>) =
             | "lost" -> IsolationLost
             | "unverified" -> Started(Child(output group, 0, Unverified, release))
             | "exit-failed" -> Started(Child(output group, 3, Confirmed, release))
+            | "release-fails" -> Started(Child(output group, 0, Confirmed, fun () -> release (); failwith "handle close failed"))
             | _ -> Started(Child(output group, 0, Confirmed, release))
 
 let plan = String('a', 64)
