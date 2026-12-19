@@ -169,7 +169,17 @@ let ``formal attempt validates every input before publishing`` () =
     // A run ID of exactly 128 UTF-8 bytes is accepted.
     let _, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
     Assert.True(Result.isOk (attempt ledger store boundary { request with RunId = "formal-" + String('x', 121) }))
-    for tokens in [ (fun () -> "same"); (fun () -> " token"); (fun () -> ""); (fun () -> null) ] do
+    // Each generator but the first returns distinct values, so only the token text check can reject them.
+    let distinct (shape: string -> string) = let next = counter () in fun () -> shape (next ())
+    let generators = [
+        (fun () -> "same")
+        distinct (fun t -> " " + t)
+        distinct (fun t -> t + "\000")
+        distinct (fun t -> t + String('x', 256))
+        distinct (fun t -> if t = "token-2" then null else t)
+        distinct (fun t -> if t = "token-2" then "" else t)
+        (fun () -> failwith "no token") ]
+    for tokens in generators do
         let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
         Assert.Equal(Error InvalidRequest, attemptWith tokens ledger store boundary request)
         Assert.Empty(log.Entries)
