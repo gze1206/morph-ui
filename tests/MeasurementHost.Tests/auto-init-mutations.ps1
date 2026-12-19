@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('morph-auto-init-' + [Guid]::NewGuid().ToString('N'))
@@ -21,7 +21,7 @@ try {
         @{ File = 'FirstState.fs'; Old = 'if token.IsSome then service.ObserveOwnerStopped()'; New = 'service.ObserveOwnerStopped()'; Filter = 'loser cleanup with shared service preserves winner'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $mutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         $modified = $original.Replace($mutation.Old, $mutation.New)
@@ -57,7 +57,7 @@ try {
         @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) }
     )
     foreach ($mutation in $recoveryMutations) {
-        if ($OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
+        if ($OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
         $originals = @{}
         try {
             foreach ($edit in $mutation.Edits) {
@@ -95,7 +95,7 @@ try {
         @{ Name = 'abort-size-limit'; Old = ' || bytes.Length > limit'; New = '' }
     )
     foreach ($mutation in $abortMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
         $path = Join-Path $source 'OperatorAbort.fs'
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -129,7 +129,7 @@ try {
         @{ Name = 'adapter-group-nul'; Old = ' && List.forall (fun g -> not (String.IsNullOrEmpty g) && not (g.Contains ''\000'')) order'; New = '' }
     )
     foreach ($mutation in $adapterMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAttemptMutation -or ($OnlyAdapterMutation -and $OnlyAdapterMutation -ne 'all' -and $mutation.Name -ne $OnlyAdapterMutation)) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or ($OnlyAdapterMutation -and $OnlyAdapterMutation -ne 'all' -and $mutation.Name -ne $OnlyAdapterMutation)) { continue }
         $path = Join-Path $source 'CollectionAdapter.fs'
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -171,7 +171,7 @@ try {
         @{ Name = 'attempt-preparation-stop'; File = 'FormalAttempt.fs'; Old = 'Stop = Some PreparationFailed }'; New = 'Stop = None }' }
     )
     foreach ($mutation in $attemptMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or ($OnlyAttemptMutation -and $OnlyAttemptMutation -ne 'all' -and $mutation.Name -ne $OnlyAttemptMutation)) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyProbeMutation -or ($OnlyAttemptMutation -and $OnlyAttemptMutation -ne 'all' -and $mutation.Name -ne $OnlyAttemptMutation)) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -181,6 +181,25 @@ try {
             # An assertion failure is the default evidence; a mutation that can only fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
+            Write-Host "Mutation rejected: $($mutation.Name)"
+        } finally { [IO.File]::WriteAllText($path, $original) }
+    }
+    $probeMutations = @(
+        @{ Name = 'job-parent-outer'; Old = 'if parentInAnyJob then raise'; New = 'if false then raise' },
+        @{ Name = 'job-child-assignment'; Old = 'if not childInJob then raise'; New = 'if false then raise' },
+        @{ Name = 'job-control-separation'; Old = 'if controlInJob then raise'; New = 'if false then raise' },
+        @{ Name = 'job-control-outer'; Old = 'if controlInAnyJob then raise'; New = 'if false then raise' },
+        @{ Name = 'job-descendant'; Old = 'if not descendantInJob then raise'; New = 'if false then raise' }
+    )
+    foreach ($mutation in $probeMutations) {
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or ($OnlyProbeMutation -and $OnlyProbeMutation -ne 'all' -and $mutation.Name -ne $OnlyProbeMutation)) { continue }
+        $path = Join-Path $source 'PlatformProbe.fs'
+        $original = [IO.File]::ReadAllText($path)
+        if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+        try {
+            [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~job fixture validation' --nologo 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.Throws\(\) Failure') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
     }
