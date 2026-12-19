@@ -253,6 +253,149 @@ let ``parent death with a surviving child leaves the fake barrier unresolved`` (
                     finally child.Dispose())
             finally Directory.Delete(root, true)
 
+// GH-164 AC-9: a Job fixture whose assignment, control separation or descendant is unconfirmed is not an observation.
+[<Fact>]
+let ``job fixture validation rejects an unconfirmed fixture`` () =
+    let probe = Assembly.Load("MeasurementHost").GetType("MeasurementHost.PlatformProbe")
+    let validate = probe.GetMethod("ValidateJobFixture")
+    Assert.True(not (isNull validate), "Job fixture validation is missing")
+    validate.Invoke(null, [| box true; box false; box 2 |]) |> ignore
+    for childInJob, controlInJob, processes in [ false, false, 2; true, true, 2; true, false, 1 ] do
+        let error = Assert.Throws<TargetInvocationException>(Action(fun () -> validate.Invoke(null, [| box childInJob; box controlInJob; box processes |]) |> ignore))
+        Assert.IsType<InvalidOperationException>(error.InnerException) |> ignore
+
+module private JobObserver =
+    open System.Runtime.InteropServices
+    open Microsoft.Win32.SafeHandles
+    [<DllImport("kernel32.dll", SetLastError = true)>]
+    extern SafeProcessHandle OpenProcess(uint32 access, bool inheritHandle, int pid)
+    [<DllImport("kernel32.dll", SetLastError = true)>]
+    extern uint32 WaitForSingleObject(SafeProcessHandle handle, uint32 milliseconds)
+    [<DllImport("kernel32.dll", SetLastError = true)>]
+    extern bool TerminateProcess(SafeProcessHandle handle, uint32 exitCode)
+    [<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+    extern SafeFileHandle OpenJobObjectW(uint32 access, bool inheritHandle, string name)
+    [<DllImport("kernel32.dll", SetLastError = true)>]
+    extern bool TerminateJobObject(SafeFileHandle job, uint32 exitCode)
+
+    /// Waits until the process exits or the deadline passes; returns the exit time in milliseconds.
+    let exitWithin (handle: SafeProcessHandle) (clock: Diagnostics.Stopwatch) (limitMs: int64) =
+        let remaining = max 0L (limitMs - clock.ElapsedMilliseconds)
+        match WaitForSingleObject(handle, uint32 remaining) with
+        | 0u -> Some clock.ElapsedMilliseconds
+        | 0x102u -> None
+        | _ -> raise (ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()))
+
+    let stop (handle: SafeProcessHandle) =
+        if WaitForSingleObject(handle, 0u) = 0x102u then TerminateProcess(handle, 1u) |> ignore
+        WaitForSingleObject(handle, 5000u) = 0u
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type WindowsJobExperimentTheoryAttribute() as this =
+    inherit TheoryAttribute()
+    do
+        if not (OperatingSystem.IsWindows()) then this.Skip <- "Windows Job experiment requires Windows"
+        elif Environment.GetEnvironmentVariable("GH164_WINDOWS_JOB_EXPERIMENT") <> "1" then
+            this.Skip <- "Windows Job experiment runs only when GH164_WINDOWS_JOB_EXPERIMENT=1"
+
+// GH-164 AC-9: record Job descendants and an out-of-Job control after the parent is killed.
+// The experiment records observations; the only asserted outcomes are fixture validity, barrier refusal and cleanup.
+type WindowsJobParentDeathExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
+    [<WindowsJobExperimentTheory>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    [<InlineData(false, false)>]
+    member _.``windows job parent death with an out of job control`` (killOnClose: bool, observerHandle: bool) =
+        let probe = Assembly.Load("MeasurementHost").GetType("MeasurementHost.PlatformProbe")
+        Assert.True(not (isNull (probe.GetMethod("RunJobParent"))), "Windows Job parent probe is missing")
+        let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root) |> ignore
+        let jobName = "Local\\gh164-job-" + Guid.NewGuid().ToString("N")
+        let script = Path.Combine(root, "parent.fsx")
+        File.WriteAllText(script, String.concat "\n" [
+            sprintf "#r %A" (probe.Assembly.Location.Replace("\\", "/"))
+            "let t = System.Reflection.Assembly.Load(\"MeasurementHost\").GetType(\"MeasurementHost.PlatformProbe\")"
+            sprintf "t.GetMethod(\"RunJobParent\").Invoke(null, [| box %A; box %b |]) |> ignore" jobName killOnClose ])
+        let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+        let executable = if String.IsNullOrEmpty(dotnetRoot) then "dotnet" else Path.Combine(dotnetRoot, "dotnet.exe")
+        let info = Diagnostics.ProcessStartInfo(executable)
+        for argument in [ "fsi"; "--exec"; script ] do info.ArgumentList.Add(argument)
+        info.UseShellExecute <- false
+        info.RedirectStandardOutput <- true
+        info.RedirectStandardError <- true
+        let store = FakeStore(genesis)
+        let mutable parentProcess: Diagnostics.Process option = None
+        Assert.True(attemptStart store "plan-a" "token-a" NoCrash (fun () -> parentProcess <- Some (Diagnostics.Process.Start(info))))
+        use parent = Option.get parentProcess
+        let stderr = parent.StandardError.ReadToEndAsync()
+        let observed = ResizeArray<int * Microsoft.Win32.SafeHandles.SafeProcessHandle>()
+        let mutable control: Microsoft.Win32.SafeHandles.SafeProcessHandle option = None
+        let mutable job: Microsoft.Win32.SafeHandles.SafeFileHandle option = None
+        let openProcess pid =
+            let handle = JobObserver.OpenProcess(0x00101001u, false, pid)
+            if handle.IsInvalid then raise (ComponentModel.Win32Exception(Runtime.InteropServices.Marshal.GetLastPInvokeError()))
+            handle
+        try
+            let line = parent.StandardOutput.ReadLineAsync()
+            Assert.True(line.Wait(TimeSpan.FromSeconds(60.0)), "parent did not report its Job fixture")
+            if isNull line.Result then
+                Assert.True(stderr.Wait(TimeSpan.FromSeconds(5.0)), "parent stderr did not close")
+                failwithf "parent failed: %s" stderr.Result
+            let fields =
+                line.Result.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                |> Array.choose (fun part -> match part.Split('=', 2) with [| key; value |] -> Some (key, value) | _ -> None)
+                |> Map.ofArray
+            for pid in fields["jobPids"].Split(',') do observed.Add((Int32.Parse pid, openProcess (Int32.Parse pid)))
+            control <- Some (openProcess (Int32.Parse fields["control"]))
+            if observerHandle then
+                let handle = JobObserver.OpenJobObjectW(0x0000000Cu, false, jobName)
+                if handle.IsInvalid then raise (ComponentModel.Win32Exception(Runtime.InteropServices.Marshal.GetLastPInvokeError()))
+                job <- Some handle
+            output.WriteLine("scenario killOnClose={0} observerHandle={1} parentInJob={2} controlInAnyJob={3} jobProcesses={4}", killOnClose, observerHandle, fields["ambientInJob"], fields["controlInAnyJob"], observed.Count)
+            parent.Kill(false)
+            Assert.True(parent.WaitForExit(30000), "parent did not exit after TerminateProcess")
+            let clock = Diagnostics.Stopwatch.StartNew()
+            let windowMs = 5000L
+            for index, (_, handle) in Seq.indexed observed do
+                match JobObserver.exitWithin handle clock windowMs with
+                | Some ms -> output.WriteLine("after parent exit: job process {0} exited at {1} ms", index, ms)
+                | None -> output.WriteLine("after parent exit: job process {0} alive at {1} ms", index, windowMs)
+            match JobObserver.exitWithin (Option.get control) clock windowMs with
+            | Some ms -> output.WriteLine("after parent exit: control exited at {0} ms", ms)
+            | None -> output.WriteLine("after parent exit: control alive at {0} ms", windowMs)
+            let mutable unexpectedStarts = 0
+            for _ in 1..2 do
+                Assert.False(attemptStart store "plan-a" "retry-a" NoCrash (fun () -> unexpectedStarts <- unexpectedStarts + 1))
+                Assert.False(attemptStart store "plan-b" "retry-b" NoCrash (fun () -> unexpectedStarts <- unexpectedStarts + 1))
+            Assert.Equal(0, unexpectedStarts)
+            output.WriteLine("barrier: 4 new starts refused while token-a stays active")
+            match job with
+            | Some handle ->
+                handle.Dispose()
+                job <- None
+                let closed = Diagnostics.Stopwatch.StartNew()
+                for index, (_, process) in Seq.indexed observed do
+                    match JobObserver.exitWithin process closed windowMs with
+                    | Some ms -> output.WriteLine("after observer handle close: job process {0} exited at {1} ms", index, ms)
+                    | None -> output.WriteLine("after observer handle close: job process {0} alive at {1} ms", index, windowMs)
+                match JobObserver.exitWithin (Option.get control) closed windowMs with
+                | Some ms -> output.WriteLine("after observer handle close: control exited at {0} ms", ms)
+                | None -> output.WriteLine("after observer handle close: control alive at {0} ms", windowMs)
+            | None -> ()
+        finally
+            try
+                if not parent.HasExited then parent.Kill(true)
+                Assert.True(parent.WaitForExit(5000), "parent cleanup timed out")
+            finally
+                try
+                    job |> Option.iter (fun handle -> JobObserver.TerminateJobObject(handle, 1u) |> ignore; handle.Dispose())
+                    let stopped = [ for _, handle in observed -> JobObserver.stop handle ] @ (control |> Option.map JobObserver.stop |> Option.toList)
+                    Assert.True(List.forall id stopped, "observed process cleanup timed out")
+                finally
+                    for _, handle in observed do handle.Dispose()
+                    control |> Option.iter (fun handle -> handle.Dispose())
+                    Directory.Delete(root, true)
+
 // GH-164 AC-9: a forged genesis must not be accepted merely because the tail is re-anchored.
 [<Fact>]
 let ``rewritten initial record is rejected despite a matching tail`` () =
