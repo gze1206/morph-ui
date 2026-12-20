@@ -143,6 +143,9 @@ let internal runChecked (drainMs: int) (ledger: IBarrierLedger) (store: IAttempt
                     if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) <> Durable then
                         stop <- Some(ResolvedUnpublished outcome.Group)
                         false
+                    elif not (try groupPublic outcome with _ -> false) then
+                        stop <- Some(PrivacyHalted outcome.Group)
+                        false
                     else true
                 match collectGated drainMs boundary method.Value lookup request.Collection order beforeLaunch afterGroup with
                 // Only a failure while preparing the children reaches here, after the marker and before any launch.

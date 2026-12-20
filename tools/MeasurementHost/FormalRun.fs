@@ -210,6 +210,7 @@ let internal finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> D
         // A record that cannot be prepared (a failing clock) is unpublished, as a failed publication is.
         match (try Some(stopRecordBytes request.PlanId request.RunId reasons (clock ())) with _ -> None) with
         | None -> StopUnpublished(run, reasons)
+        | Some bytes when (try inspectPublic publisher.Home publisher.User bytes with _ -> Hold) <> Public -> StopWithheld(run, reasons)
         | Some bytes ->
             // The stop record comes first; nothing is published after it.
             let published = try stops.PublishStop bytes with _ -> Uncertain
@@ -217,6 +218,7 @@ let internal finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> D
     let privacy = try scanStreams publisher.Home publisher.User run.Outcomes with _ -> Hold
     if privacy = Hold then Withheld(run, OutputUnchecked) else
     // A group halted by the per-group check must be found again here; otherwise the halt has no recorded cause.
+    if privacy = Public && (match run.Stop with Some(PrivacyHalted _) -> true | _ -> false) then Withheld(run, OutputUnchecked) else
     let privateFound = privacy = Private
     match run.Stop with
     | Some(Stop.CleanupUnconfirmed _) -> publishStop (stopReasons true false privateFound)
@@ -238,7 +240,7 @@ let internal finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> D
     | Ok(sampleBytes, evidenceBytes, evidence) ->
     // The files hold only allowed keys, but plan names and IDs are checked again as written.
     match [ sampleBytes; evidenceBytes ] |> List.map (fun b -> try inspectPublic publisher.Home publisher.User b with _ -> Hold) with
-    | results when List.contains Hold results -> Withheld(run, OutputUnchecked)
+    | results when List.contains Hold results -> Withheld(run, EvidenceUnbuilt)
     | results when List.contains Private results -> publishStop [ PrivateEvidence ]
     | _ ->
     let publish action = try action () with _ -> Uncertain

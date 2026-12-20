@@ -190,9 +190,11 @@ let buildAttempt (plan: Plan) (method: Method) (isolationAfter: string) (fixedAf
                     writer.WriteString("external", f.External)
                     writer.WriteEndObject()
                 writer.WriteEndObject())
+        // The validator requires the written valid and stop fields to match its own computation, so an Ok here agrees
+        // with what was written.
         match validate plan sampleBytes evidenceBytes with
-        | Ok evidence when evidence.Validity = Valid = valid -> Ok(sampleBytes, evidenceBytes, evidence)
-        | _ -> Error()
+        | Ok evidence -> Ok(sampleBytes, evidenceBytes, evidence)
+        | Error _ -> Error()
     with _ -> Error()
 
 // A raw stream the UTF-8 check would read but not as written: a NUL byte (UTF-16 text, whose ASCII range is valid UTF-8
@@ -201,7 +203,7 @@ let buildAttempt (plan: Plan) (method: Method) (isolationAfter: string) (fixedAf
 let private unreadable (bytes: byte array) =
     Array.contains 0uy bytes || (bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy)
 
-let private inspectRaw home user (bytes: byte array) = inspectPublic home user bytes
+let private inspectRaw home user (bytes: byte array) = if unreadable bytes then Hold else inspectPublic home user bytes
 
 // The privacy check of every launched child's raw stdout and stderr, before any normalization. A stream that was not read
 // completely (output limit, drain timeout, read failure), is not valid UTF-8, holds a NUL byte or starts with a BOM is
@@ -220,7 +222,8 @@ let scanStreams (home: string) (user: string) (outcomes: Outcome list) : Privacy
 // Every plan-supplied text that a start marker, an active record, the files or a stop record would carry: the plan and
 // run IDs, the series, the group names and the metric names. Each is checked as given, before JSON escaping.
 let identityPublic (home: string) (user: string) (texts: string list) =
-    true
+    texts |> List.forall (fun (text: string) ->
+        not (isNull text) && (try inspectPublic home user (Encoding.UTF8.GetBytes text) = Public with _ -> false))
 
 let reasonCode = function
     | StopReason.CleanupUnconfirmed -> "cleanup-unconfirmed"
