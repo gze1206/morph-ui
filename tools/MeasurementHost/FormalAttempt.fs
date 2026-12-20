@@ -13,7 +13,7 @@ open MeasurementHost.CollectionAdapter
 // marker and the collection adapter are joined in the approved order:
 // barrier resolved -> start marker durable -> per group: active durable -> launch -> confirmed cleanup -> resolved durable.
 // Only in-memory doubles implement the ledger and the store. The defaults refuse, so no formal attempt can start.
-// Collector output parsing, the privacy check, samples, evidence and stop records are not wired here.
+// Collector output parsing, the privacy check, samples, evidence and stop records are joined in FormalRun.
 
 // Durable: published without replacement, flushed, and for the barrier the anchor advance was confirmed.
 // Failed: certainly not published. Uncertain: unknown; it must be treated as possibly published.
@@ -37,7 +37,8 @@ type Stop =
     | ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
     // An operator abort was observed before this group's active record; this group and the rest were not launched.
     | OperatorAborted of group: string
-type AttemptRun = { Outcomes: Outcome list; Stop: Stop option }
+// Method is the isolation method read once before anything was published; the evidence records it.
+type AttemptRun = { Outcomes: Outcome list; Stop: Stop option; Method: Method }
 
 // No real barrier service or attempt store is wired: the anchor, publication and host experiments must pass first.
 type private RefusingLedger() =
@@ -137,13 +138,13 @@ let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttempt
                     else stop <- Some(ResolvedUnpublished outcome.Group); false
                 match collectGated drainMs boundary method.Value lookup request.Collection order beforeLaunch afterGroup with
                 // Only a failure while preparing the children reaches here, after the marker and before any launch.
-                | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None }); Stop = Some PreparationFailed }
+                | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None; Streams = NoStreams }); Stop = Some PreparationFailed; Method = method.Value }
                 | Ok outcomes ->
                     let stop =
                         match stop with
                         | Some _ -> stop
                         | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed method.Value o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
-                    Ok { Outcomes = outcomes; Stop = stop }
+                    Ok { Outcomes = outcomes; Stop = stop; Method = method.Value }
         | _ -> Error BarrierUnresolved
 
 let internal runWith drainMs ledger store boundary lookup clock newToken request =

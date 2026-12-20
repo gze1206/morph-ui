@@ -8,10 +8,11 @@ open MeasurementHost.CleanupBarrier
 open MeasurementHost.CollectionAdapter
 open MeasurementHost.FormalAttempt
 open MeasurementHost.FormalRun
+open MeasurementHost.FormalPublication
 open MeasurementHost.FormalAttemptTests
 
 // In-memory stop store: records each publication in the shared log and returns the scripted result.
-type private MemoryStops(log: Log, result: string) =
+type MemoryStops(log: Log, result: string) =
     member val Published = ResizeArray<byte array>()
     // A run.stopped.json that was published before this store was opened, for example before a restart.
     member val Present = false with get, set
@@ -26,10 +27,44 @@ type private MemoryStops(log: Log, result: string) =
             log.Add "stop"
             match result with "failed" -> Failed | "uncertain" -> Uncertain | _ -> Durable
 
-type private OperatorFlag() =
+type OperatorFlag() =
     member val Aborted = false with get, set
     interface IOperatorStops with
         member this.Aborted _ = this.Aborted
+
+// In-memory result store: samples and evidence publications in the shared log, with a scripted result per file.
+type MemoryResults(log: Log, samples: string, evidence: string) =
+    member val Samples = ResizeArray<byte array>()
+    member val Evidence = ResizeArray<byte array>()
+    new(log) = MemoryResults(log, "durable", "durable")
+    interface IResultStore with
+        member this.PublishSamples(cache, attempt, bytes) =
+            if samples = "throw" then failwith "result store unavailable"
+            this.Samples.Add bytes
+            log.Add(sprintf "samples:%s:%d" cache attempt)
+            match samples with "failed" -> Failed | "uncertain" -> Uncertain | _ -> Durable
+        member this.PublishEvidence(cache, attempt, bytes) =
+            if evidence = "throw" then failwith "result store unavailable"
+            this.Evidence.Add bytes
+            log.Add(sprintf "evidence:%s:%d" cache attempt)
+            match evidence with "failed" -> Failed | "uncertain" -> Uncertain | _ -> Durable
+
+// Scripted after checks. FixedAfter throws when Fails is set.
+type AfterChecks(isolation: string, fixedAfter: FormalEvidence.FixedAfter option) =
+    member val Fails = false with get, set
+    member val Calls = 0 with get, set
+    new() = AfterChecks("unchanged", None)
+    interface IAfterChecks with
+        member _.IsolationAfter() = isolation
+        member this.FixedAfter() =
+            this.Calls <- this.Calls + 1
+            if this.Fails then failwith "fixed recheck failed"
+            fixedAfter
+
+let target = { Engine = "threejs"; Workload = "wrappers"; Stage = "display"; Warmup = 3; Fixed = None }
+let publisherWith (results: IResultStore) (after: IAfterChecks) =
+    { Results = results; After = after; Target = target; Metrics = [ "frame-ms" ]; Home = "C:\\Users\\alice"; User = "alice" }
+let publisher (log: Log) = publisherWith (MemoryResults(log)) (AfterChecks())
 
 // A result of the wrong shape fails as an assertion, so mutation runs see assertion evidence.
 let private unexpected (value: obj) = Assert.True(false, sprintf "unexpected result: %A" value)
@@ -47,7 +82,7 @@ let private permitFor (candidate: AttemptRequest) =
     | Ok r -> match mayStart 9 9 1 r with Some permit -> permit | None -> failwith "no permit"
     | Error e -> failwithf "recover failed: %A" e
 let private runWith (stops: IStopStore) (operator: IOperatorStops) ledger store boundary permit candidate =
-    attemptWith 5000 ledger store stops operator boundary lookup (fun () -> stoppedAt) (counter ()) permit candidate
+    attemptWith 5000 ledger store stops operator boundary lookup (fun () -> stoppedAt) (counter ()) (publisher (Log())) permit candidate
 let private run stops operator ledger store boundary candidate = runWith stops operator ledger store boundary (permitFor candidate) candidate
 let private stopText reason =
     "{\"schema\":\"gh164-formal-stop-v1\",\"planId\":\"" + plan + "\",\"runId\":\"formal-1\",\"reason\":\"" + reason + "\",\"stoppedUtc\":\"2026-12-20T01:02:03.456Z\"}\n"
@@ -58,8 +93,8 @@ let ``formal run publishes the automatic stop record after unconfirmed cleanup``
     let log, ledger, store, boundary = setup WindowsJob Map.empty (Map.ofList [ "pass-on", "unverified" ])
     let stops = MemoryStops(log, "durable")
     match run stops (OperatorFlag()) ledger store boundary request with
-    | Stopped(attempt, reason) ->
-        Assert.Equal(StopReason.CleanupUnconfirmed, reason)
+    | Stopped(attempt, reasons) ->
+        Assert.Equal<StopReason list>([ StopReason.CleanupUnconfirmed ], reasons)
         Assert.Equal(Some(Stop.CleanupUnconfirmed "pass-on"), attempt.Stop)
     | other -> unexpected other
     Assert.Equal<string list>([ "marker:cold:1"; "active:pass-on"; "launch:pass-on"; "stop" ], log.List)
@@ -78,7 +113,7 @@ let ``formal run holds the run when the stop record is not durable`` () =
     for result in [ "failed"; "uncertain"; "throw" ] do
         let log, ledger, store, boundary = setup WindowsJob Map.empty (Map.ofList [ "pass-on", "unverified" ])
         match run (MemoryStops(log, result)) (OperatorFlag()) ledger store boundary request with
-        | StopUnpublished(_, reason) -> Assert.Equal(StopReason.CleanupUnconfirmed, reason)
+        | StopUnpublished(_, reasons) -> Assert.Equal<StopReason list>([ StopReason.CleanupUnconfirmed ], reasons)
         | other -> unexpected other
     // A clock that fails while the record is prepared is an unpublished stop as well.
     let log, ledger, store, boundary = setup WindowsJob Map.empty (Map.ofList [ "pass-on", "unverified" ])
@@ -86,7 +121,7 @@ let ``formal run holds the run when the stop record is not durable`` () =
     let failingClock () : DateTimeOffset = failwith "clock unavailable"
     let mutable reads = 0
     let clock () = reads <- reads + 1; (if reads > 1 then failingClock () else stoppedAt)
-    match attemptWith 5000 ledger store stops (OperatorFlag()) boundary lookup clock (counter ()) (permitFor request) request with
+    match attemptWith 5000 ledger store stops (OperatorFlag()) boundary lookup clock (counter ()) (publisher log) (permitFor request) request with
     | StopUnpublished _ -> Assert.Empty(stops.Published)
     | other -> unexpected other
 
@@ -96,7 +131,7 @@ let ``formal run publishes no stop record without a v1 stop reason`` () =
     let log, ledger, store, boundary = setup WindowsJob Map.empty Map.empty
     let stops = MemoryStops(log, "durable")
     match run stops (OperatorFlag()) ledger store boundary request with
-    | Finished attempt -> Assert.Equal(None, attempt.Stop)
+    | Recorded(attempt, _) -> Assert.Equal(None, attempt.Stop)
     | other -> unexpected other
     Assert.Empty(stops.Published)
     // Calls: 1 active pass-on, 2 resolved pass-on.
@@ -166,11 +201,11 @@ let ``formal run reads operator abort from the abort record service`` () =
 [<Fact>]
 let ``formal run recovery accepts an unfinished last attempt only under a stop or an abort`` () =
     let attempts = [ 0, finished None; 1, markerOnly ]
-    Assert.Equal(Ok([ evidence None ], Ended(None, true)), recovered attempts None true false false false)
-    Assert.Equal(Ok([ evidence None ], Ended(Some StopReason.CleanupUnconfirmed, false)), recovered attempts (Some StopReason.CleanupUnconfirmed) false false false false)
+    Assert.Equal(Ok([ evidence None ], Ended([], true)), recovered attempts None true false false false)
+    Assert.Equal(Ok([ evidence None ], Ended([ StopReason.CleanupUnconfirmed ], false)), recovered attempts (Some StopReason.CleanupUnconfirmed) false false false false)
     Assert.Equal(Error EvidenceConflict, recovered attempts None false false false false)
     // Marker and samples without evidence are also allowed as the last attempt after an abort.
-    Assert.Equal(Ok([], Ended(None, true)), recovered [ 0, { markerOnly with Samples = true } ] None true false false false)
+    Assert.Equal(Ok([], Ended([], true)), recovered [ 0, { markerOnly with Samples = true } ] None true false false false)
     // Only the last attempt may be unfinished.
     Assert.Equal(Error EvidenceConflict, recovered [ 0, markerOnly; 1, finished None ] None true false false false)
 
@@ -178,15 +213,15 @@ let ``formal run recovery accepts an unfinished last attempt only under a stop o
 [<Fact>]
 let ``formal run recovery combines automatic stops and operator aborts`` () =
     let attempts = [ 0, finished None; 1, finished (Some StopReason.CleanupUnconfirmed) ]
-    Assert.Equal(Ok([ evidence None; evidence (Some StopReason.CleanupUnconfirmed) ], Ended(Some StopReason.CleanupUnconfirmed, true)),
+    Assert.Equal(Ok([ evidence None; evidence (Some StopReason.CleanupUnconfirmed) ], Ended([ StopReason.CleanupUnconfirmed ], true)),
                  recovered attempts (Some StopReason.CleanupUnconfirmed) true false false false)
     // Without run.stopped.json the evidence stop still ends the run, also next to an operator abort.
-    Assert.Equal(Ok([ evidence None; evidence (Some StopReason.CleanupUnconfirmed) ], Ended(Some StopReason.CleanupUnconfirmed, true)),
+    Assert.Equal(Ok([ evidence None; evidence (Some StopReason.CleanupUnconfirmed) ], Ended([ StopReason.CleanupUnconfirmed ], true)),
                  recovered attempts None true false false false)
     // v1 evidence stops are compared with the automatic record only; an abort does not hide a mismatch.
     Assert.Equal(Error EvidenceConflict, recovered attempts (Some FixedInputChanged) true false false false)
     // An abort after finished attempts ends the run without a v1 reason.
-    Assert.Equal(Ok([ evidence None ], Ended(None, true)), recovered [ 0, finished None ] None true false false false)
+    Assert.Equal(Ok([ evidence None ], Ended([], true)), recovered [ 0, finished None ] None true false false false)
     // Completion and an operator abort cannot both stand, like completion and an automatic stop.
     Assert.Equal(Error EvidenceConflict, recovered [ 0, finished None ] None true true true false)
     Assert.Equal(Error EvidenceConflict, recovered [ 0, finished None ] (Some PrivateEvidence) false true true false)
@@ -220,7 +255,7 @@ let ``formal run starts an attempt only with a matching unused permit`` () =
     let log, ledger, store, boundary = fresh ()
     let permit = permitFor request
     match runWith (MemoryStops(log, "durable")) (OperatorFlag()) ledger store boundary permit request with
-    | Finished _ -> ()
+    | Recorded _ -> ()
     | other -> unexpected other
     // A used permit, a missing permit, and permits for another attempt, run, series or plan start nothing. A cold permit
     // must not start a warm attempt with the same number, which could leave a gap in a completed warm series.
@@ -269,7 +304,7 @@ let ``formal run reads the isolation method once`` () =
             member _.Launch spec = (inner :> IIsolationBoundary).Launch spec }
     let stops = MemoryStops(log, "durable")
     match run stops (OperatorFlag()) ledger store boundary request with
-    | Stopped(_, reason) -> Assert.Equal(StopReason.CleanupUnconfirmed, reason)
+    | Stopped(_, reasons) -> Assert.Equal<StopReason list>([ StopReason.CleanupUnconfirmed ], reasons)
     | other -> unexpected other
     Assert.Equal(1, reads)
     Assert.Equal(1, stops.Published.Count)
@@ -280,8 +315,8 @@ let ``formal run stops the run when a scope handle cannot be released`` () =
     let log, ledger, store, boundary = setup WindowsJob Map.empty (Map.ofList [ "pass-on", "release-fails" ])
     let stops = MemoryStops(log, "durable")
     match run stops (OperatorFlag()) ledger store boundary request with
-    | Stopped(attempt, reason) ->
-        Assert.Equal(StopReason.CleanupUnconfirmed, reason)
+    | Stopped(attempt, reasons) ->
+        Assert.Equal<StopReason list>([ StopReason.CleanupUnconfirmed ], reasons)
         Assert.Equal(("pass-on", "ok", "unverified"), (attempt.Outcomes.Head.Group, attempt.Outcomes.Head.Status, attempt.Outcomes.Head.TreeCleanup))
     | other -> unexpected other
     Assert.Equal(Some(Incomplete(Set.ofList [ "token-1" ])), inspected ledger)
@@ -299,6 +334,7 @@ let ``default formal run wiring refuses to start`` () =
     | Refused RunAborted -> Assert.Empty(log.Entries)
     | other -> unexpected other
     // All defaults: the default stop store cannot rule out a stop record, so the run is refused there first.
-    match FormalRun.attempt (defaultLedger ()) (defaultStore ()) (defaultStopStore ()) (defaultOperatorStops ()) (defaultBoundary ()) lookup (permitFor request) request with
+    let defaults = { Results = defaultResults (); After = defaultAfter (); Target = target; Metrics = [ "frame-ms" ]; Home = ""; User = "" }
+    match FormalRun.attempt (defaultLedger ()) (defaultStore ()) (defaultStopStore ()) (defaultOperatorStops ()) (defaultBoundary ()) lookup defaults (permitFor request) request with
     | StopRecorded -> ()
     | other -> unexpected other

@@ -1,21 +1,21 @@
 module MeasurementHost.FormalRun
 
 open System
-open System.Globalization
-open System.IO
-open System.Text.Json
 open FormalRunner
+open FormalEvidence
 open MeasurementHost.CollectionAdapter
 open MeasurementHost.FormalAttempt
+open MeasurementHost.FormalPublication
 
-// Runner wiring for a formal run (platform unit 5, second part), in memory only. One attempt is joined to the automatic
-// stop record (run.stopped.json, gh164-formal-stop-v1) and to operator abort (gh164-formal-stop-v2), and recovery is
-// decided when automatic stops and operator aborts coexist. The defaults refuse, so no formal run can start.
+// Runner wiring for a formal run (platform unit 5), in memory only. One attempt is joined to the privacy check of the
+// children's raw output, the automatic stop record (run.stopped.json: gh164-formal-stop-v1 for one reason, v3 for two),
+// operator abort (gh164-formal-stop-v2), and sample and evidence publication. Recovery is decided when automatic stops
+// and operator aborts coexist. The defaults refuse, so no formal run can start.
 // An attempt starts only with a StartPermit for its plan, run, cache and number, which only mayStart creates from a
 // Recovered, which only recover creates, and only when no run.stopped.json exists for the run. recover takes its inputs
 // from the caller; attempt rechecks only the stop record and operator abort, not completion or the series decision.
-// Not wired: collector output parsing, the privacy check, fixed input rechecks, samples, evidence, completion records,
-// the global lock, the registry and run.json, and terminating a running child when an abort arrives.
+// Not wired: real fixed input rechecks and isolation probes (IAfterChecks doubles stand in), completion records, the
+// global lock, the registry and run.json, and terminating a running child when an abort arrives.
 
 type IStopStore =
     // True when run.stopped.json exists or may exist for the run. A store that cannot tell must report true.
@@ -41,6 +41,35 @@ type private RefusingOperatorStops() =
 let defaultStopStore () : IStopStore = RefusingStopStore()
 let defaultOperatorStops () : IOperatorStops = RefusingOperatorStops()
 
+// Publishes <cache>/<attempt>.samples.json and .evidence.json without replacement.
+type IResultStore =
+    abstract PublishSamples: cache: string * attempt: int * bytes: byte array -> Publication
+    abstract PublishEvidence: cache: string * attempt: int * bytes: byte array -> Publication
+
+// Checks made after the groups ran. IsolationAfter is "unchanged", "changed" or "unverified"; any other value or an
+// exception counts as "unverified". FixedAfter is None for a plan without fixed inputs; an exception holds the attempt.
+type IAfterChecks =
+    abstract IsolationAfter: unit -> string
+    abstract FixedAfter: unit -> FixedAfter option
+
+// What the runner needs to turn an attempt into public files: the store, the after checks, the collector target, the
+// plan's metric names in order, and the home directory and user name the privacy check looks for.
+type Publisher = { Results: IResultStore; After: IAfterChecks; Target: Target; Metrics: string list; Home: string; User: string }
+
+type private RefusingResults() =
+    interface IResultStore with
+        member _.PublishSamples(_, _, _) = Failed
+        member _.PublishEvidence(_, _, _) = Failed
+
+// Without real probes nothing after the run can be confirmed: the isolation is unverified and the fixed recheck fails.
+type private RefusingAfter() =
+    interface IAfterChecks with
+        member _.IsolationAfter() = "unverified"
+        member _.FixedAfter() = raise (InvalidOperationException "no fixed input recheck is wired")
+
+let defaultResults () : IResultStore = RefusingResults()
+let defaultAfter () : IAfterChecks = RefusingAfter()
+
 // Reads operator abort state from an OperatorAbort snapshot source. It applies the abort conditions of
 // OperatorAbort.Fixture.CanStartChild: a stop intent, a published record for the run, or any record that is unreadable or
 // filed under another run counts as aborted. Unlike CanStartChild it checks damaged records on every read, and it does not
@@ -53,32 +82,18 @@ let operatorStops (snapshot: unit -> OperatorAbort.Snapshot) : IOperatorStops =
             let corrupt = state.Published |> Map.exists (fun key bytes -> match OperatorAbort.parse bytes with Ok r -> r.RunId <> key | Error _ -> true)
             corrupt || state.Stopped.Contains runId || state.Published.ContainsKey runId }
 
-let reasonCode = function
-    | StopReason.CleanupUnconfirmed -> "cleanup-unconfirmed"
-    | FixedInputChanged -> "fixed-input-changed"
-    | PrivateEvidence -> "private-evidence"
+let reasonCode = FormalPublication.reasonCode
 
-// run.stopped.json bytes in the runner proposal's key order, UTF-8 without BOM, with a final LF. The time is written in UTC.
+// run.stopped.json bytes for one reason: the unchanged gh164-formal-stop-v1 format. See stopRecordBytes for two reasons.
 let stopBytes (planId: string) (runId: string) (reason: StopReason) (stopped: DateTimeOffset) =
-    use buffer = new MemoryStream()
-    do
-        use writer = new Utf8JsonWriter(buffer)
-        writer.WriteStartObject()
-        writer.WriteString("schema", "gh164-formal-stop-v1")
-        writer.WriteString("planId", planId)
-        writer.WriteString("runId", runId)
-        writer.WriteString("reason", reasonCode reason)
-        writer.WriteString("stoppedUtc", stopped.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture))
-        writer.WriteEndObject()
-    buffer.WriteByte 10uy
-    buffer.ToArray()
+    stopRecordBytes planId runId [ reason ] stopped
 
 type Ending =
     | Open
     | Completed
-    // Permanent end: the automatic v1 reason (from run.stopped.json, or from finished evidence when the file is missing)
-    // and whether an operator abort exists. Both may be present; neither allows a resume.
-    | Ended of automatic: StopReason option * operatorAbort: bool
+    // Permanent end: the automatic reasons (from run.stopped.json, v1 or v3, or from finished evidence when the file is
+    // missing) and whether an operator abort exists. Both may be present; neither allows a resume.
+    | Ended of automatic: StopReason list * operatorAbort: bool
 
 // A recovery result for one series (plan, run and cache) of a run. Only recover creates one, but recover reads no store:
 // the attempts, stop records, completion and abort are whatever the caller passes, and nothing checks them against the
@@ -112,22 +127,27 @@ type StartPermit internal (planId: string, runId: string, cache: string, attempt
                 used <- true
                 true)
 
-let recover (planId: string) (runId: string) (cache: string) (attempts: (int * Attempt) list) (automatic: StopReason option) (operatorAbort: bool) complete completionMatches hasUnknown
+// automatic: the reasons of run.stopped.json, empty when there is none. A v3 record carries two reasons; any other list
+// that a stop record cannot carry is a conflict.
+let recoverReasons (planId: string) (runId: string) (cache: string) (attempts: (int * Attempt) list) (automatic: StopReason list) (operatorAbort: bool) complete completionMatches hasUnknown
     : Result<Recovered, Error> =
-    // A completion record and an operator abort cannot both stand, like completion and an automatic stop.
+    if automatic.Length > 1 then raise (NotImplementedException()) else
     if complete && operatorAbort then Error EvidenceConflict
     else
-        // An operator abort allows the same unfinished last attempt as an automatic stop. Finished v1 evidence stops are
-        // compared with the automatic record only, because v1 evidence cannot express operator-abort.
-        match recoverAllowing (automatic.IsSome || operatorAbort) attempts automatic complete completionMatches hasUnknown with
+        let primary = List.tryHead automatic
+        match recoverAllowing (primary.IsSome || operatorAbort) attempts primary complete completionMatches hasUnknown with
         | Error e -> Error e
         | Ok evidence ->
-            let reason = automatic |> Option.orElse (evidence |> List.tryPick (fun e -> e.Stop))
+            let reasons = if automatic.IsEmpty then evidence |> List.choose (fun e -> e.Stop) |> List.truncate 1 else automatic
             let ending =
-                if reason.IsSome || operatorAbort then Ended(reason, operatorAbort)
+                if not reasons.IsEmpty || operatorAbort then Ended(reasons, operatorAbort)
                 elif complete then Completed
                 else Open
             Ok(Recovered(planId, runId, cache, evidence, ending, attempts.Length))
+
+// recover with at most one automatic reason, as a v1 record carries.
+let recover planId runId cache attempts (automatic: StopReason option) operatorAbort complete completionMatches hasUnknown =
+    recoverReasons planId runId cache attempts (Option.toList automatic) operatorAbort complete completionMatches hasUnknown
 
 // A new attempt may start only for an open run whose series decision is StartNext.
 let mayStart (target: int) (maximum: int) (limit: int) (recovered: Recovered) : StartPermit option =
@@ -135,18 +155,34 @@ let mayStart (target: int) (maximum: int) (limit: int) (recovered: Recovered) : 
         Some(StartPermit(recovered.PlanId, recovered.RunId, recovered.Cache, recovered.NextAttempt))
     else None
 
+// Why an attempt was withheld: an open decision of the evidence contract leaves no safe record to publish.
+type Withholding =
+    // A child's raw stdout or stderr was not read completely (output limit, drain timeout) or is not valid UTF-8, so the
+    // privacy check cannot finish. Whether this is private-evidence, and its priority over output-limit, is undecided.
+    | OutputUnchecked
+    // The fixed input recheck failed, so whether fixed-input-changed applies is unknown.
+    | AfterCheckFailed
+    // The samples or evidence cannot be built under the contract: an invalid plan, or a file over 1 MiB. Recovery from an
+    // oversized file is undecided.
+    | EvidenceUnbuilt
+
 type AttemptResult =
     // Nothing was published, or (RunAborted) the run is aborted; no child was started.
     | Refused of Refusal
-    | Finished of AttemptRun
-    // A runner fault stopped the attempt (an active or resolved record not durable, a preparation failure). No v1 stop
-    // reason applies, so no stop record is published; the host barrier and the operator decide what happens next.
+    // Samples and then evidence are durable, and no automatic stop applies.
+    | Recorded of AttemptRun * Evidence
+    // A runner fault stopped the attempt (an active or resolved record not durable, a preparation failure). No automatic
+    // stop reason applies, so no stop record is published; the host barrier and the operator decide what happens next.
     | Held of AttemptRun
-    // The stop record is durable. No sample, evidence or later attempt follows.
-    | Stopped of AttemptRun * StopReason
+    // The stop record is durable: v1 for one reason, v3 for two. No sample, evidence or later attempt follows.
+    | Stopped of AttemptRun * StopReason list
     // A stop was detected but its record is not durable: progress is held for the operator, and nothing is resumed.
-    | StopUnpublished of AttemptRun * StopReason
-    // An operator abort was observed before a launch; the operator's v2 record stands and no v1 record is added.
+    | StopUnpublished of AttemptRun * StopReason list
+    // Nothing was published after the marker; the attempt stays unfinished and is not resumed automatically.
+    | Withheld of AttemptRun * Withholding
+    // Samples or evidence are not durable. The attempt stays unfinished and is not resumed automatically.
+    | ResultUnpublished of AttemptRun
+    // An operator abort was observed before a launch; the operator's v2 record stands and no automatic record is added.
     | Aborted of AttemptRun
     // The permit is missing, already used (also by a refused attempt), or for another plan, run, series or attempt.
     // Nothing was published.
@@ -154,9 +190,19 @@ type AttemptResult =
     // run.stopped.json exists or cannot be ruled out. Nothing was published.
     | StopRecorded
 
+// After the groups ran: privacy check of the raw streams, stop decision, then either the stop record alone or samples and
+// evidence. Every check ends before the first publication, and nothing is published after a stop record.
+let private finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> DateTimeOffset) (request: AttemptRequest) (run: AttemptRun) =
+    match run.Stop with
+    | Some(Stop.CleanupUnconfirmed _) ->
+        let reasons = [ StopReason.CleanupUnconfirmed ]
+        let published = try stops.PublishStop(stopRecordBytes request.PlanId request.RunId reasons (clock ())) with _ -> Uncertain
+        if published = Durable then Stopped(run, reasons) else StopUnpublished(run, reasons)
+    | _ -> raise (NotImplementedException())
+
 let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (stops: IStopStore) (operator: IOperatorStops)
                          (boundary: IIsolationBoundary) (lookup: string -> string) (clock: unit -> DateTimeOffset)
-                         (newToken: unit -> string) (permit: StartPermit) (request: AttemptRequest) : AttemptResult =
+                         (newToken: unit -> string) (publisher: Publisher) (permit: StartPermit) (request: AttemptRequest) : AttemptResult =
     let aborted () = operator.Aborted request.RunId
     // Only a permit from mayStart for this plan, run, series and attempt number starts an attempt, and only once.
     if isNull permit || not (permit.Take request) then NotPermitted
@@ -167,14 +213,10 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
     | Error refusal -> Refused refusal
     | Ok run ->
         match run.Stop with
-        | None -> Finished run
         | Some(OperatorAborted _) -> Aborted run
-        | Some(Stop.CleanupUnconfirmed _) ->
-            let reason = StopReason.CleanupUnconfirmed
-            // The adapter has already halted the later groups. The stop record comes first; nothing is published after it.
-            let published = try stops.PublishStop(stopBytes request.PlanId request.RunId reason (clock ())) with _ -> Uncertain
-            if published = Durable then Stopped(run, reason) else StopUnpublished(run, reason)
+        // The adapter has already halted the later groups after unconfirmed cleanup.
+        | None | Some(Stop.CleanupUnconfirmed _) -> finish publisher stops clock request run
         | Some _ -> Held run
 
-let attempt ledger store stops operator boundary lookup permit request =
-    attemptWith 5000 ledger store stops operator boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) permit request
+let attempt ledger store stops operator boundary lookup publisher permit request =
+    attemptWith 5000 ledger store stops operator boundary lookup (fun () -> DateTimeOffset.UtcNow) (fun () -> Guid.NewGuid().ToString("N")) publisher permit request

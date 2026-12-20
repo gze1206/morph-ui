@@ -63,7 +63,12 @@ type Request = {
     Node: string; Collector: string; Browser: string; Playwright: string
     Workload: string; Warmup: int; WorkingDirectory: string; TimeoutMs: int }
 
-type Outcome = { Group: string; Status: string; TreeCleanup: string; Stdout: byte array option }
+// A launched child's raw stdout and stderr, kept in memory only for the privacy check and never published.
+// Complete: both streams were read to the end within the limit. Unfinished: a stream exceeded the limit, was not drained
+// in time or failed to read. NoStreams: no child was started, so nothing was read.
+type Streams = NoStreams | Unfinished | Complete of stdout: byte array * stderr: byte array
+
+type Outcome = { Group: string; Status: string; TreeCleanup: string; Stdout: byte array option; Streams: Streams }
 
 let allowedEnvironment = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
 let streamLimit = 1048576
@@ -114,7 +119,7 @@ let private read (stream: Stream) = task {
         else buffer.Write(chunk, 0, count)
     return if over then None else Some(buffer.ToArray()) }
 
-let private outcome group status cleanup stdout = { Group = group; Status = status; TreeCleanup = cleanup; Stdout = stdout }
+let private outcome group status cleanup stdout = { Group = group; Status = status; TreeCleanup = cleanup; Stdout = stdout; Streams = NoStreams }
 
 let private runChild (child: IChild) group timeoutMs (drainMs: int) =
     let mutable streams = None
@@ -146,6 +151,14 @@ let private runChild (child: IChild) group timeoutMs (drainMs: int) =
     // The runner's scope handle is released once, after the scope was terminated. Releasing never confirms cleanup.
     let released = try child.ReleaseScope(); true with _ -> false
     let confirmed = scope = Confirmed && drained && released
+    let complete (t: Threading.Tasks.Task<byte array option>) = if t.IsCompletedSuccessfully then t.Result else None
+    let raw =
+        match streams with
+        | Some(stdout, stderr) ->
+            match complete stdout, complete stderr with
+            | Some out, Some err -> Complete(out, err)
+            | _ -> Unfinished
+        | None -> Unfinished
     match streams with
     | Some(stdout, stderr) when monitored ->
         let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
@@ -155,9 +168,10 @@ let private runChild (child: IChild) group timeoutMs (drainMs: int) =
             | None when over stdout || over stderr -> "output-limit"
             | None -> if exitCode = Some 0 then "ok" else "exit-failed"
         let cleanup = if confirmed then "confirmed" else "unverified"
-        // Collector stdout is handed on only for an ok child with confirmed cleanup; stderr is never handed on.
-        outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None)
-    | _ -> outcome group "runner-error" "unverified" None
+        // Collector stdout is handed on for parsing only for an ok child with confirmed cleanup. Both raw streams are handed
+        // on for the privacy check only.
+        { outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None) with Streams = NoStreams }
+    | _ -> { outcome group "runner-error" "unverified" None with Streams = NoStreams }
 
 let private runGroup (boundary: IIsolationBoundary) spec group timeoutMs drainMs =
     match (try boundary.Launch spec with _ -> IsolationLost) with
