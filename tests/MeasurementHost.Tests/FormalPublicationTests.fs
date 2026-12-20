@@ -326,7 +326,17 @@ let ``formal attempt does not start the next group after a private or unchecked 
 // GH-164 AC-9: a plan identity, group or metric name that fails the public check is refused before the start marker.
 [<Fact>]
 let ``formal attempt refuses a private identity before anything is published`` () =
-    for candidate, metrics in [ { request with RunId = "formal-alice" }, [ "frame-ms" ]; request, [ "alice-ms" ]; request, [ "frame-ms"; "C:/Users/alice" ] ] do
+    // base64 of a private path split by one space: the raw text passes, the JSON string as written does not.
+    let encoded = Convert.ToBase64String(utf8 "C:\\Users\\alice\\x")
+    let spaced = encoded.Substring(0, 8) + " " + encoded.Substring 8
+    Assert.Equal(Public, inspectPublic "C:\\Users\\alice" "alice" (utf8 spaced))
+    Assert.False(identityPublic "C:\\Users\\alice" "alice" [ spaced ])
+    Assert.True(identityPublic "C:\\Users\\alice" "alice" [ "pass-on"; "frame-ms"; "formal-1" ])
+    let withGroup group = { request with Groups = [ "pass-on"; "manual-optimized"; group ] }
+    let cases =
+        [ { request with RunId = "formal-alice" }, [ "frame-ms" ]; request, [ "alice-ms" ]; request, [ "frame-ms"; "C:/Users/alice" ]
+          withGroup "alice-group", [ "frame-ms" ]; withGroup spaced, [ "frame-ms" ]; request, [ "frame-ms"; spaced ] ]
+    for candidate, metrics in cases do
         let log = Log()
         let stops = MemoryStops(log, "durable")
         let results = MemoryResults(log, "durable", "durable")
