@@ -220,10 +220,15 @@ let scanStreams (home: string) (user: string) (outcomes: Outcome list) : Privacy
     else Public
 
 // Every plan-supplied text that a start marker, an active record, the files or a stop record would carry: the plan and
-// run IDs, the series, the group names and the metric names. Each is checked as given, before JSON escaping.
+// run IDs, the series, the group names and the metric names. Each is checked in both written forms: the raw UTF-8 bytes
+// (the barrier ledger writes strings as length-prefixed UTF-8) and a JSON string value written by Utf8JsonWriter with the
+// default options (the marker, the files and the stop record). Some checks look only at quoted JSON strings, so a text
+// can pass raw and fail as written.
 let identityPublic (home: string) (user: string) (texts: string list) =
+    let check bytes = try inspectPublic home user bytes = Public with _ -> false
     texts |> List.forall (fun (text: string) ->
-        not (isNull text) && (try inspectPublic home user (Encoding.UTF8.GetBytes text) = Public with _ -> false))
+        not (isNull text) && check (Encoding.UTF8.GetBytes text)
+        && check (json (fun writer -> writer.WriteStartArray(); writer.WriteStringValue text; writer.WriteEndArray())))
 
 let reasonCode = function
     | StopReason.CleanupUnconfirmed -> "cleanup-unconfirmed"

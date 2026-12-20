@@ -332,6 +332,12 @@ let ``formal attempt refuses a private identity before anything is published`` (
     Assert.Equal(Public, inspectPublic "C:\\Users\\alice" "alice" (utf8 spaced))
     Assert.False(identityPublic "C:\\Users\\alice" "alice" [ spaced ])
     Assert.True(identityPublic "C:\\Users\\alice" "alice" [ "pass-on"; "frame-ms"; "formal-1" ])
+    // The other way round: a backslash path with a non-ASCII user is found raw, but not once written as JSON (escaped
+    // backslashes next to \u escapes), so both forms are checked.
+    let koreanHome, koreanUser = "C:\\Users\\\uC568\uB9AC\uC2A4\uD0B4", "\uC568\uB9AC\uC2A4\uD0B4"
+    let koreanPath = koreanHome + "\\x"
+    Assert.Equal(Private, inspectPublic koreanHome koreanUser (utf8 koreanPath))
+    Assert.False(identityPublic koreanHome koreanUser [ koreanPath ])
     let withGroup group = { request with Groups = [ "pass-on"; "manual-optimized"; group ] }
     let cases =
         [ { request with RunId = "formal-alice" }, [ "frame-ms" ]; request, [ "alice-ms" ]; request, [ "frame-ms"; "C:/Users/alice" ]

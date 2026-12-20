@@ -257,6 +257,7 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
     // run.stopped.json ends the run permanently, even after operator recovery resolved its barrier records.
     elif (try stops.Recorded request.RunId with _ -> true) then StopRecorded
     // A private identity would be written into the start marker first, so it is refused before anything is published.
+    // The barrier tokens are not checked: the public attempt uses GUIDs, and only the internal attemptWith injects them.
     elif not (try identityPublic publisher.Home publisher.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ publisher.Metrics) with _ -> false) then
         PrivateIdentity
     else
