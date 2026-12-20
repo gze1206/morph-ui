@@ -12,11 +12,17 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # 증거 스위트가 verify.mjs 제한(480초)에 걸려도 작업 취소보다 스위트 FAIL이 먼저 나도록 Windows 제한을 15분보다 길게 둔다.
+    timeout-minutes: ${{ matrix.timeout-minutes }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-24.04]
+        include:
+          - os: windows-2025
+            timeout-minutes: 20
+          - os: ubuntu-24.04
+            timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
