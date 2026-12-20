@@ -118,6 +118,8 @@ let ``privacy check covers both raw streams and holds unchecked output`` () =
     Assert.Equal(Hold, scan [ child (Complete([| 0xffuy |], utf8 "")) ])
     // A hold is not overridden by a private finding elsewhere: the unchecked stream may hold more.
     Assert.Equal(Hold, scan [ child (Complete(utf8 "C:\\Users\\alice\\x", utf8 "")); child Unfinished ])
+    // FormalEvidence.inspectPublication follows the same decision: a private path next to unconfirmed cleanup is private.
+    Assert.Equal(Private, inspectPublication "C:\\Users\\alice" "alice" false true (utf8 "C:\\Users\\alice\\x") [||] [||] [||])
 
 let private v1 reason = "{\"schema\":\"gh164-formal-stop-v1\",\"planId\":\"" + hashA + "\",\"runId\":\"formal-1\",\"reason\":\"" + reason + "\",\"stoppedUtc\":\"2026-12-20T01:02:03.456Z\"}\n"
 let private v3 (reasons: string list) =

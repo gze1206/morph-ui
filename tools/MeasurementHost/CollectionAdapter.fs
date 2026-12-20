@@ -63,7 +63,8 @@ type Request = {
     Node: string; Collector: string; Browser: string; Playwright: string
     Workload: string; Warmup: int; WorkingDirectory: string; TimeoutMs: int }
 
-// A launched child's raw stdout and stderr, kept in memory only for the privacy check and never published.
+// A launched child's raw stdout and stderr, kept in memory only for the privacy check and never published. They may hold
+// private paths: callers must not log, print or serialize an Outcome or an AttemptRun that carries them.
 // Complete: both streams were read to the end within the limit. Unfinished: a stream exceeded the limit, was not drained
 // in time or failed to read. NoStreams: no child was started, so nothing was read.
 type Streams = NoStreams | Unfinished | Complete of stdout: byte array * stderr: byte array
@@ -170,8 +171,8 @@ let private runChild (child: IChild) group timeoutMs (drainMs: int) =
         let cleanup = if confirmed then "confirmed" else "unverified"
         // Collector stdout is handed on for parsing only for an ok child with confirmed cleanup. Both raw streams are handed
         // on for the privacy check only.
-        { outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None) with Streams = NoStreams }
-    | _ -> { outcome group "runner-error" "unverified" None with Streams = NoStreams }
+        { outcome group status cleanup (if status = "ok" && confirmed then stdout.Result else None) with Streams = raw }
+    | _ -> { outcome group "runner-error" "unverified" None with Streams = raw }
 
 let private runGroup (boundary: IIsolationBoundary) spec group timeoutMs drainMs =
     match (try boundary.Launch spec with _ -> IsolationLost) with

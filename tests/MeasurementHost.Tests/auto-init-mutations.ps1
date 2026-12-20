@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('morph-auto-init-' + [Guid]::NewGuid().ToString('N'))
@@ -21,7 +21,7 @@ try {
         @{ File = 'FirstState.fs'; Old = 'if token.IsSome then service.ObserveOwnerStopped()'; New = 'service.ObserveOwnerStopped()'; Filter = 'loser cleanup with shared service preserves winner'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $mutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or $OnlyPublicationMutation) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         $modified = $original.Replace($mutation.Old, $mutation.New)
@@ -57,7 +57,7 @@ try {
         @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) }
     )
     foreach ($mutation in $recoveryMutations) {
-        if ($OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
+        if ($OnlyPublicationMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }
         $originals = @{}
         try {
             foreach ($edit in $mutation.Edits) {
@@ -95,7 +95,7 @@ try {
         @{ Name = 'abort-size-limit'; Old = ' || bytes.Length > limit'; New = '' }
     )
     foreach ($mutation in $abortMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
+        if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyAbortMutation -and $OnlyAbortMutation -ne 'all' -and $mutation.Name -ne $OnlyAbortMutation)) { continue }
         $path = Join-Path $source 'OperatorAbort.fs'
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -135,7 +135,7 @@ try {
         @{ Name = 'adapter-monitor-catch'; Old = 'let monitored = try monitor () with _ -> false'; New = 'let monitored = monitor ()'; Evidence = 'wait failed' }
     )
     foreach ($mutation in $adapterMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyAdapterMutation -and $OnlyAdapterMutation -ne 'all' -and $mutation.Name -ne $OnlyAdapterMutation)) { continue }
+        if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyAdapterMutation -and $OnlyAdapterMutation -ne 'all' -and $mutation.Name -ne $OnlyAdapterMutation)) { continue }
         $path = Join-Path $source 'CollectionAdapter.fs'
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -176,7 +176,7 @@ try {
         @{ Name = 'attempt-isolation-precheck'; File = 'FormalAttempt.fs'; Old = 'isolation.IsNone || '; New = '' },
         # Without the catch the late environment failure escapes as an exception instead of a result.
         @{ Name = 'adapter-preparation-catch'; File = 'CollectionAdapter.fs'; Old = 'match (try Some(order |> List.map (fun group -> group, specFor request group lookup)) with _ -> None) with'; New = 'match Some(order |> List.map (fun group -> group, specFor request group lookup)) with'; Evidence = 'environment changed' },
-        @{ Name = 'attempt-preparation-stop'; File = 'FormalAttempt.fs'; Old = 'Stop = Some PreparationFailed }'; New = 'Stop = None }' },
+        @{ Name = 'attempt-preparation-stop'; File = 'FormalAttempt.fs'; Old = 'Stop = Some PreparationFailed;'; New = 'Stop = None;' },
         @{ Name = 'attempt-job-handle-gate'; File = 'FormalAttempt.fs'; Old = '| Some _ when not handleContract -> Error JobHandleUnsupported'; New = '| Some _ when false -> Error JobHandleUnsupported' },
         @{ Name = 'attempt-job-handle-method'; File = 'FormalAttempt.fs'; Old = '| Some ProcessTree -> true'; New = '| Some ProcessTree -> false' },
         @{ Name = 'attempt-job-handle-exception'; File = 'FormalAttempt.fs'; Old = 'boundary.JobHandle = RunnerOnlyKillOnClose with _ -> false'; New = 'boundary.JobHandle = RunnerOnlyKillOnClose with _ -> true' },
@@ -185,7 +185,7 @@ try {
         @{ Name = 'attempt-abort-exception'; File = 'FormalAttempt.fs'; Old = 'try aborted () with _ -> true'; New = 'try aborted () with _ -> false' }
     )
     foreach ($mutation in $attemptMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyAttemptMutation -and $OnlyAttemptMutation -ne 'all' -and $mutation.Name -ne $OnlyAttemptMutation)) { continue }
+        if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyAttemptMutation -and $OnlyAttemptMutation -ne 'all' -and $mutation.Name -ne $OnlyAttemptMutation)) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -206,7 +206,7 @@ try {
         @{ Name = 'job-descendant'; Old = 'if not descendantInJob then raise'; New = 'if false then raise' }
     )
     foreach ($mutation in $probeMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyRunMutation -or ($OnlyProbeMutation -and $OnlyProbeMutation -ne 'all' -and $mutation.Name -ne $OnlyProbeMutation)) { continue }
+        if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyRunMutation -or ($OnlyProbeMutation -and $OnlyProbeMutation -ne 'all' -and $mutation.Name -ne $OnlyProbeMutation)) { continue }
         $path = Join-Path $source 'PlatformProbe.fs'
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -220,18 +220,18 @@ try {
     $runMutations = @(
         @{ Name = 'run-stop-durable'; File = 'FormalRun.fs'; Old = 'if published = Durable then Stopped'; New = 'if published <> Failed then Stopped' },
         @{ Name = 'run-stop-exception'; File = 'FormalRun.fs'; Old = '(clock ())) with _ -> Uncertain'; New = '(clock ())) with _ -> Durable' },
-        @{ Name = 'run-stop-utc'; File = 'FormalRun.fs'; Old = 'stopped.UtcDateTime.ToString'; New = 'stopped.DateTime.ToString' },
+        @{ Name = 'run-stop-utc'; File = 'FormalPublication.fs'; Old = 't.UtcDateTime.ToString'; New = 't.DateTime.ToString' },
         @{ Name = 'run-abort-result'; File = 'FormalRun.fs'; Old = '| Some(OperatorAborted _) -> Aborted run'; New = '| Some(OperatorAborted _) -> Held run' },
-        @{ Name = 'run-fault-no-stop'; File = 'FormalRun.fs'; Old = '| Some _ -> Held run'; New = '| Some _ -> Stopped(run, StopReason.CleanupUnconfirmed)' },
+        @{ Name = 'run-fault-no-stop'; File = 'FormalRun.fs'; Old = '| Some _ -> Held run'; New = '| Some _ -> Stopped(run, [ StopReason.CleanupUnconfirmed ])' },
         @{ Name = 'run-operator-intent'; File = 'FormalRun.fs'; Old = 'corrupt || state.Stopped.Contains runId || '; New = 'corrupt || ' },
         @{ Name = 'run-operator-published'; File = 'FormalRun.fs'; Old = ' || state.Published.ContainsKey runId }'; New = ' }' },
         @{ Name = 'run-operator-corrupt'; File = 'FormalRun.fs'; Old = 'corrupt || state.Stopped'; New = 'state.Stopped' },
         @{ Name = 'run-default-operator'; File = 'FormalRun.fs'; Old = 'member _.Aborted _ = true'; New = 'member _.Aborted _ = false' },
         @{ Name = 'run-default-stop-store'; File = 'FormalRun.fs'; Old = 'member _.PublishStop _ = Failed'; New = 'member _.PublishStop _ = Durable' },
         @{ Name = 'run-recover-complete-abort'; File = 'FormalRun.fs'; Old = 'if complete && operatorAbort then Error EvidenceConflict'; New = 'if false then Error EvidenceConflict' },
-        @{ Name = 'run-recover-unfinished'; File = 'FormalRun.fs'; Old = '(automatic.IsSome || operatorAbort)'; New = 'automatic.IsSome' },
-        @{ Name = 'run-recover-ended'; File = 'FormalRun.fs'; Old = 'if reason.IsSome || operatorAbort then'; New = 'if reason.IsSome then' },
-        @{ Name = 'run-recover-evidence-stop'; File = 'FormalRun.fs'; Old = 'automatic |> Option.orElse (evidence |> List.tryPick (fun e -> e.Stop))'; New = 'automatic' },
+        @{ Name = 'run-recover-unfinished'; File = 'FormalRun.fs'; Old = '(primary.IsSome || operatorAbort)'; New = 'primary.IsSome' },
+        @{ Name = 'run-recover-ended'; File = 'FormalRun.fs'; Old = 'if not reasons.IsEmpty || operatorAbort then'; New = 'if not reasons.IsEmpty then' },
+        @{ Name = 'run-recover-evidence-stop'; File = 'FormalRun.fs'; Old = 'let reasons = if automatic.IsEmpty then evidence |> List.choose (fun e -> e.Stop) |> List.truncate 1 else automatic'; New = 'let reasons = automatic' },
         @{ Name = 'run-may-start-open'; File = 'FormalRun.fs'; Old = 'recovered.Ending = Open && '; New = '' },
         @{ Name = 'run-recover-allowance'; File = 'FormalRunner.fs'; Old = 'ended && not complete && i = ordered.Length - 1'; New = 'stopped.IsSome && not complete && i = ordered.Length - 1' },
         @{ Name = 'run-permit-gate'; File = 'FormalRun.fs'; Old = 'if isNull permit || not (permit.Take request) then NotPermitted'; New = 'if false then NotPermitted' },
@@ -251,7 +251,7 @@ try {
         @{ Name = 'attempt-method-once'; File = 'FormalAttempt.fs'; Old = 'unconfirmed method.Value o'; New = 'unconfirmed boundary.Method o'; Evidence = 'method changed' }
     )
     foreach ($mutation in $runMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or ($OnlyRunMutation -and $OnlyRunMutation -ne 'all' -and $mutation.Name -ne $OnlyRunMutation)) { continue }
+        if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or ($OnlyRunMutation -and $OnlyRunMutation -ne 'all' -and $mutation.Name -ne $OnlyRunMutation)) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -260,6 +260,55 @@ try {
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalRunTests' --nologo 2>&1 | Out-String
             # A result of the wrong shape is reported by the tests' unexpected-result assertion; a mutation that can only
             # fail by an exception names it.
+            $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
+            Write-Host "Mutation rejected: $($mutation.Name)"
+        } finally { [IO.File]::WriteAllText($path, $original) }
+    }
+    # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
+    # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
+    $publicationMutations = @(
+        @{ Name = 'pub-target-group'; File = 'FormalPublication.fs'; Old = 'textIs group (member'' "group" data) &&'; New = 'true &&' },
+        @{ Name = 'pub-target-metrics'; File = 'FormalPublication.fs'; Old = '(match values with Some v -> v.ValueKind = JsonValueKind.Object | None -> false)'; New = 'values.IsSome' },
+        @{ Name = 'pub-last-key'; File = 'FormalPublication.fs'; Old = '|> Seq.tryLast'; New = '|> Seq.tryHead' },
+        @{ Name = 'pub-warmup'; File = 'FormalPublication.fs'; Old = 'Some n -> n = float target.Warmup'; New = 'Some _ -> true' },
+        @{ Name = 'pub-source-clean'; File = 'FormalPublication.fs'; Old = ' && isTrue (member'' "sourceClean" data)'; New = '' },
+        @{ Name = 'pub-browser'; File = 'FormalPublication.fs'; Old = 'textIs f.Browser (member'' "browser" data)'; New = 'true' },
+        @{ Name = 'pub-replay'; File = 'FormalPublication.fs'; Old = 'Replay = isTrue (member'' "replayPass" data)'; New = 'Replay = true' },
+        @{ Name = 'pub-frame'; File = 'FormalPublication.fs'; Old = 'if hashPattern.IsMatch s then Some s else None'; New = 'Some s' },
+        @{ Name = 'pub-metric-range'; File = 'FormalPublication.fs'; Old = 'Double.IsFinite n && n >= 0.0'; New = 'Double.IsFinite n' },
+        @{ Name = 'pub-parse-confirmed'; File = 'FormalPublication.fs'; Old = 'if o.Status = "ok" && not (unconfirmedProcess method proc) then'; New = 'if o.Status = "ok" then' },
+        @{ Name = 'pub-build-validate'; File = 'FormalPublication.fs'; Old = 'match validate plan sampleBytes evidenceBytes with'; New = 'match Ok { Validity = (if valid then Valid else Invalid ProcessFailed); Stop = None; Consistent = true } with' },
+        @{ Name = 'pub-scan-unfinished'; File = 'FormalPublication.fs'; Old = '| Unfinished -> [ Hold ]'; New = '| Unfinished -> []' },
+        @{ Name = 'pub-scan-stderr'; File = 'FormalPublication.fs'; Old = '[ inspectPublic home user stdout; inspectPublic home user stderr ]'; New = '[ inspectPublic home user stdout ]' },
+        @{ Name = 'pub-scan-hold-first'; File = 'FormalPublication.fs'; Old = 'if List.contains Hold results then Hold'; New = 'if false then Hold' },
+        @{ Name = 'pub-stop-both'; File = 'FormalPublication.fs'; Old = 'if privateFound then PrivateEvidence'; New = 'if privateFound && not cleanup then PrivateEvidence' },
+        @{ Name = 'pub-stop-cleanup-first'; File = 'FormalPublication.fs'; Old = 'elif fixedChanged then FixedInputChanged'; New = 'if fixedChanged then FixedInputChanged' },
+        @{ Name = 'pub-canonical'; File = 'FormalPublication.fs'; Old = '| [ StopReason.CleanupUnconfirmed; PrivateEvidence ] | [ FixedInputChanged; PrivateEvidence ] -> true'; New = '| [ _; _ ] -> true' },
+        @{ Name = 'pub-v3-schema'; File = 'FormalPublication.fs'; Old = 'if reasons.Length = 1 then stopSchemaV1 else stopSchemaV3'; New = 'stopSchemaV1' },
+        @{ Name = 'pub-parse-roundtrip'; File = 'FormalPublication.fs'; Old = 'canonicalReasons reasons && stopRecordBytes planId runId reasons stopped = bytes'; New = 'canonicalReasons reasons' },
+        @{ Name = 'pub-run-unchecked'; File = 'FormalRun.fs'; Old = 'if privacy = Hold then Withheld(run, OutputUnchecked) else'; New = 'if false then Withheld(run, OutputUnchecked) else' },
+        @{ Name = 'pub-run-both'; File = 'FormalRun.fs'; Old = 'publishStop (stopReasons true false privateFound)'; New = 'publishStop (stopReasons true false false)' },
+        @{ Name = 'pub-run-fixed-failure'; File = 'FormalRun.fs'; Old = 'with _ -> Error()) with'; New = 'with _ -> Ok None) with' },
+        @{ Name = 'pub-run-private-stop'; File = 'FormalRun.fs'; Old = 'if fixedChanged || privateFound then'; New = 'if fixedChanged then' },
+        @{ Name = 'pub-run-isolation-vocabulary'; File = 'FormalRun.fs'; Old = '| "unchanged" | "changed" as value -> value'; New = '| value -> value' },
+        @{ Name = 'pub-run-file-scan'; File = 'FormalRun.fs'; Old = '| results when List.contains Private results -> publishStop [ PrivateEvidence ]'; New = '| results when false -> publishStop [ PrivateEvidence ]' },
+        @{ Name = 'pub-run-samples-durable'; File = 'FormalRun.fs'; Old = 'sampleBytes)) <> Durable then ResultUnpublished run'; New = 'sampleBytes)) = Failed then ResultUnpublished run' },
+        @{ Name = 'pub-run-evidence-durable'; File = 'FormalRun.fs'; Old = 'evidenceBytes)) <> Durable then ResultUnpublished run'; New = 'evidenceBytes)) = Failed then ResultUnpublished run' },
+        @{ Name = 'pub-recover-canonical'; File = 'FormalRun.fs'; Old = 'elif not automatic.IsEmpty && not (canonicalReasons automatic) then Error EvidenceConflict'; New = 'elif false then Error EvidenceConflict' },
+        @{ Name = 'pub-recover-primary'; File = 'FormalRun.fs'; Old = 'let primary = List.tryHead automatic'; New = 'let primary = List.tryLast automatic' },
+        @{ Name = 'pub-adapter-stderr'; File = 'CollectionAdapter.fs'; Old = '| Some out, Some err -> Complete(out, err)'; New = '| Some out, _ -> Complete(out, [||])' },
+        @{ Name = 'pub-adapter-raw'; File = 'CollectionAdapter.fs'; Old = 'with Streams = raw }'; New = 'with Streams = NoStreams }' },
+        @{ Name = 'pub-evidence-private-cleanup'; File = 'FormalEvidence.fs'; Old = 'elif List.contains Private results then Private'; New = 'elif List.contains Private results then (if cleanupUnconfirmed then Hold else Private)' }
+    )
+    foreach ($mutation in $publicationMutations) {
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
+        $path = Join-Path $source $mutation.File
+        $original = [IO.File]::ReadAllText($path)
+        if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+        try {
+            [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' --nologo 2>&1 | Out-String
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"

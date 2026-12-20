@@ -131,10 +131,16 @@ type StartPermit internal (planId: string, runId: string, cache: string, attempt
 // that a stop record cannot carry is a conflict.
 let recoverReasons (planId: string) (runId: string) (cache: string) (attempts: (int * Attempt) list) (automatic: StopReason list) (operatorAbort: bool) complete completionMatches hasUnknown
     : Result<Recovered, Error> =
-    if automatic.Length > 1 then raise (NotImplementedException()) else
+    // A completion record and an operator abort cannot both stand, like completion and an automatic stop.
     if complete && operatorAbort then Error EvidenceConflict
+    elif not automatic.IsEmpty && not (canonicalReasons automatic) then Error EvidenceConflict
     else
+        // Finished v1 evidence carries at most one stop. It is compared with the record's first reason: a cleanup or fixed
+        // input reason, or private-evidence alone. A v3 record is written instead of evidence, so its private-evidence
+        // reason never appears in evidence.
         let primary = List.tryHead automatic
+        // An operator abort allows the same unfinished last attempt as an automatic stop. Finished v1 evidence stops are
+        // compared with the automatic record only, because v1 evidence cannot express operator-abort.
         match recoverAllowing (primary.IsSome || operatorAbort) attempts primary complete completionMatches hasUnknown with
         | Error e -> Error e
         | Ok evidence ->
@@ -193,12 +199,40 @@ type AttemptResult =
 // After the groups ran: privacy check of the raw streams, stop decision, then either the stop record alone or samples and
 // evidence. Every check ends before the first publication, and nothing is published after a stop record.
 let private finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> DateTimeOffset) (request: AttemptRequest) (run: AttemptRun) =
-    match run.Stop with
-    | Some(Stop.CleanupUnconfirmed _) ->
-        let reasons = [ StopReason.CleanupUnconfirmed ]
+    let publishStop reasons =
+        // The stop record comes first; nothing is published after it.
         let published = try stops.PublishStop(stopRecordBytes request.PlanId request.RunId reasons (clock ())) with _ -> Uncertain
         if published = Durable then Stopped(run, reasons) else StopUnpublished(run, reasons)
-    | _ -> raise (NotImplementedException())
+    let privacy = try scanStreams publisher.Home publisher.User run.Outcomes with _ -> Hold
+    if privacy = Hold then Withheld(run, OutputUnchecked) else
+    let privateFound = privacy = Private
+    match run.Stop with
+    | Some(Stop.CleanupUnconfirmed _) -> publishStop (stopReasons true false privateFound)
+    | _ ->
+    match (try Ok(publisher.After.FixedAfter()) with _ -> Error()) with
+    | Error() -> Withheld(run, AfterCheckFailed)
+    | Ok fixedAfter ->
+    let fixedChanged = fixedAfter |> Option.exists (fun f -> f.Source <> "clean" || f.Inputs <> "unchanged" || f.External <> "unchanged")
+    if fixedChanged || privateFound then publishStop (stopReasons false fixedChanged privateFound) else
+    let isolationAfter =
+        match (try publisher.After.IsolationAfter() with _ -> "unverified") with
+        | "unchanged" | "changed" as value -> value
+        | _ -> "unverified"
+    let plan = { PlanId = request.PlanId; RunId = request.RunId; Cache = request.Cache; Attempt = request.Attempt; Groups = request.Groups
+                 Metrics = publisher.Metrics; Fixed = publisher.Target.Fixed.IsSome }
+    let processes = run.Outcomes |> List.map (processOf publisher.Target publisher.Metrics run.Method)
+    match buildAttempt plan run.Method isolationAfter fixedAfter (clock ()) processes with
+    | Error() -> Withheld(run, EvidenceUnbuilt)
+    | Ok(sampleBytes, evidenceBytes, evidence) ->
+    // The files hold only allowed keys, but plan names and IDs are checked again as written.
+    match [ sampleBytes; evidenceBytes ] |> List.map (fun b -> try inspectPublic publisher.Home publisher.User b with _ -> Hold) with
+    | results when List.contains Hold results -> Withheld(run, OutputUnchecked)
+    | results when List.contains Private results -> publishStop [ PrivateEvidence ]
+    | _ ->
+    let publish action = try action () with _ -> Uncertain
+    if publish (fun () -> publisher.Results.PublishSamples(request.Cache, request.Attempt, sampleBytes)) <> Durable then ResultUnpublished run
+    elif publish (fun () -> publisher.Results.PublishEvidence(request.Cache, request.Attempt, evidenceBytes)) <> Durable then ResultUnpublished run
+    else Recorded(run, evidence)
 
 let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (stops: IStopStore) (operator: IOperatorStops)
                          (boundary: IIsolationBoundary) (lookup: string -> string) (clock: unit -> DateTimeOffset)

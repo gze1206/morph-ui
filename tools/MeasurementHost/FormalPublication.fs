@@ -22,9 +22,10 @@ type Target = { Engine: string; Workload: string; Stage: string; Warmup: int; Fi
 let private lenient = UTF8Encoding(false, false)
 let private hashPattern = Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant)
 
-// The last value of a key, as JSON.parse keeps the last of duplicate keys.
+// The last value of a key, as JSON.parse keeps the last of duplicate keys. None when x is not an object.
 let private member' (name: string) (x: JsonElement) =
-    x.EnumerateObject() |> Seq.filter (fun p -> p.Name = name) |> Seq.tryLast |> Option.map (fun p -> p.Value)
+    if x.ValueKind <> JsonValueKind.Object then None
+    else x.EnumerateObject() |> Seq.filter (fun p -> p.Name = name) |> Seq.tryLast |> Option.map (fun p -> p.Value)
 let private textIs (expected: string) (x: JsonElement option) =
     match x with
     | Some v when v.ValueKind = JsonValueKind.String -> (try v.GetString() = expected with _ -> false)
@@ -43,7 +44,32 @@ let private finite (x: JsonElement option) =
 // tools/gh51-formal.mjs and tools/gh51-pilot.mjs: the bytes are read as UTF-8 like Buffer.toString, duplicate keys keep
 // the last value, and only an exact true passes replayPass and hasPixels. The raw output is not kept.
 let normalizeCollector (target: Target) (metrics: string list) (group: string) (stdout: byte array) : Collector option =
-    raise (NotImplementedException())
+    try
+        if isNull stdout then None else
+        // A leading byte order mark is kept as text, so the parser refuses it as JSON.parse does.
+        let text = lenient.GetString stdout
+        use document = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 1024))
+        let data = document.RootElement
+        if data.ValueKind <> JsonValueKind.Object then None else
+        let values = member' "metrics" data
+        let targetMatch =
+            textIs group (member' "group" data) && textIs target.Engine (member' "engine" data) &&
+            textIs target.Workload (member' "workload" data) && textIs target.Stage (member' "stage" data) &&
+            (match values with Some v -> v.ValueKind = JsonValueKind.Object | None -> false)
+        if not targetMatch then None else
+        let warmup = match finite (member' "warmup" data) with Some n -> n = float target.Warmup | None -> false
+        let source, browser =
+            match target.Fixed with
+            | None -> true, true
+            | Some f -> textIs f.SourceCommit (member' "sourceCommit" data) && isTrue (member' "sourceClean" data), textIs f.Browser (member' "browser" data)
+        let frame =
+            match member' "frameSha256" data with
+            | Some v when v.ValueKind = JsonValueKind.String ->
+                (try (let s = v.GetString() in if hashPattern.IsMatch s then Some s else None) with _ -> None)
+            | _ -> None
+        Some { Warmup = warmup; Source = source; Browser = browser; Replay = isTrue (member' "replayPass" data); Pixels = isTrue (member' "hasPixels" data)
+               Frame = frame; Metrics = metrics |> List.map (fun name -> { Name = name; Value = finite (member' name values.Value) }) }
+    with _ -> None
 
 let private unconfirmedProcess method (p: Process) =
     p.Status = "not-run" || p.Cleanup = "unverified" ||
@@ -51,7 +77,10 @@ let private unconfirmedProcess method (p: Process) =
 
 // One adapter outcome as an evidence process. The collector is parsed only for an ok group with confirmed cleanup.
 let processOf (target: Target) (metrics: string list) (method: Method) (o: Outcome) : Process =
-    raise (NotImplementedException())
+    let proc = { Group = o.Group; Status = o.Status; Cleanup = o.TreeCleanup; Collector = None }
+    if o.Status = "ok" && not (unconfirmedProcess method proc) then
+        { proc with Collector = o.Stdout |> Option.bind (normalizeCollector target metrics o.Group) }
+    else proc
 
 let private timeText (t: DateTimeOffset) = t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
 let private json (write: Utf8JsonWriter -> unit) =
@@ -74,13 +103,111 @@ let private good (plan: Plan) (c: Collector) =
 // validator would refuse (an invalid plan, more than 1 MiB, a rule mismatch) is never returned.
 let buildAttempt (plan: Plan) (method: Method) (isolationAfter: string) (fixedAfter: FixedAfter option) (ended: DateTimeOffset) (processes: Process list)
     : Result<byte array * byte array * Evidence, unit> =
-    raise (NotImplementedException())
+    try
+        let methodText = methodName method
+        let unconfirmed = unconfirmedProcess method
+        let badProcess = processes |> List.exists (fun p -> p.Status <> "ok" || unconfirmed p)
+        let badCollector = processes |> List.exists (fun p -> p.Collector |> Option.forall (good plan >> not))
+        let collectors = processes |> List.choose (fun p -> p.Collector)
+        let frameBad = collectors.Length = 3 && (collectors |> List.exists (fun c -> c.Frame.IsNone) || (collectors |> List.map (fun c -> c.Frame) |> List.distinct).Length <> 1)
+        let fixedBad = (plan.Fixed && fixedAfter.IsNone) || (fixedAfter |> Option.exists changed)
+        let valid = not (badProcess || badCollector || frameBad || isolationAfter <> "unchanged" || fixedBad)
+        let stop =
+            if processes |> List.exists unconfirmed then Some "cleanup-unconfirmed"
+            elif fixedAfter |> Option.exists changed then Some "fixed-input-changed"
+            else None
+        let samples =
+            [ for p in processes do
+                for name in plan.Metrics do
+                    if p.Status = "not-run" then yield p.Group, name, "missing", None
+                    elif p.Status <> "ok" || unconfirmed p || p.Collector |> Option.forall (good plan >> not) then yield p.Group, name, "failed", None
+                    else
+                        let value = (p.Collector.Value.Metrics |> List.find (fun m -> m.Name = name)).Value
+                        yield p.Group, name, (if valid then "ok" else "excluded"), value ]
+        let identity (writer: Utf8JsonWriter) schema =
+            writer.WriteString("schema", (schema: string))
+            writer.WriteString("planId", plan.PlanId)
+            writer.WriteString("runId", plan.RunId)
+            writer.WriteString("cache", plan.Cache)
+            writer.WriteNumber("attempt", plan.Attempt)
+        let sampleBytes =
+            json (fun writer ->
+                writer.WriteStartObject()
+                identity writer "gh164-formal-samples-v1"
+                writer.WriteStartArray "samples"
+                for group, metric, status, value in samples do
+                    writer.WriteStartObject()
+                    writer.WriteString("group", (group: string))
+                    writer.WriteString("metric", (metric: string))
+                    writer.WriteString("status", (status: string))
+                    number writer "value" value
+                    writer.WriteEndObject()
+                writer.WriteEndArray()
+                writer.WriteEndObject())
+        let evidenceBytes =
+            json (fun writer ->
+                writer.WriteStartObject()
+                identity writer "gh164-formal-attempt-evidence-v1"
+                writer.WriteString("endedUtc", timeText ended)
+                writer.WriteString("samplesSha256", sha256 sampleBytes)
+                writer.WriteBoolean("valid", valid)
+                match stop with Some s -> writer.WriteString("stop", s) | None -> writer.WriteNull "stop"
+                writer.WriteString("isolationMethod", methodText)
+                writer.WriteString("isolationAfter", isolationAfter)
+                writer.WriteStartArray "processes"
+                for p in processes do
+                    writer.WriteStartObject()
+                    writer.WriteString("group", p.Group)
+                    writer.WriteString("status", p.Status)
+                    writer.WriteString("treeCleanup", p.Cleanup)
+                    match p.Collector with
+                    | None -> writer.WriteNull "collector"
+                    | Some c ->
+                        writer.WriteStartObject "collector"
+                        writer.WriteBoolean("targetMatch", true)
+                        writer.WriteBoolean("warmupMatch", c.Warmup)
+                        writer.WriteBoolean("sourceMatch", c.Source)
+                        writer.WriteBoolean("browserMatch", c.Browser)
+                        writer.WriteBoolean("replayPass", c.Replay)
+                        writer.WriteBoolean("hasPixels", c.Pixels)
+                        match c.Frame with Some f -> writer.WriteString("frameSha256", f) | None -> writer.WriteNull "frameSha256"
+                        writer.WriteStartArray "metrics"
+                        for m in c.Metrics do
+                            writer.WriteStartObject()
+                            writer.WriteString("name", m.Name)
+                            number writer "value" m.Value
+                            writer.WriteEndObject()
+                        writer.WriteEndArray()
+                        writer.WriteEndObject()
+                    writer.WriteEndObject()
+                writer.WriteEndArray()
+                match fixedAfter with
+                | None -> writer.WriteNull "fixedAfter"
+                | Some f ->
+                    writer.WriteStartObject "fixedAfter"
+                    writer.WriteString("source", f.Source)
+                    writer.WriteString("inputs", f.Inputs)
+                    writer.WriteString("external", f.External)
+                    writer.WriteEndObject()
+                writer.WriteEndObject())
+        match validate plan sampleBytes evidenceBytes with
+        | Ok evidence when evidence.Validity = Valid = valid -> Ok(sampleBytes, evidenceBytes, evidence)
+        | _ -> Error()
+    with _ -> Error()
 
 // The privacy check of every launched child's raw stdout and stderr, before any normalization. A stream that was not read
 // completely (output limit, drain timeout, read failure) or is not valid UTF-8 is held: whether it hides a private path
 // cannot be known, and that policy is an open decision of the evidence contract.
 let scanStreams (home: string) (user: string) (outcomes: Outcome list) : PrivacyResult =
-    raise (NotImplementedException())
+    let results =
+        outcomes |> List.collect (fun o ->
+            match o.Streams with
+            | NoStreams -> []
+            | Unfinished -> [ Hold ]
+            | Complete(stdout, stderr) -> [ inspectPublic home user stdout; inspectPublic home user stderr ])
+    if List.contains Hold results then Hold
+    elif List.contains Private results then Private
+    else Public
 
 let reasonCode = function
     | StopReason.CleanupUnconfirmed -> "cleanup-unconfirmed"
@@ -90,13 +217,16 @@ let reasonCode = function
 // Automatic stop reasons of one attempt. Unconfirmed cleanup comes before a fixed input change, as in the evidence
 // contract, and the fixed inputs are not rechecked after unconfirmed cleanup. A private path found in the same attempt
 // is recorded as well (operator decision: both reasons, not one winner).
-let stopReasons (cleanup: bool) (fixedChanged: bool) (privateFound: bool) : StopReason list =
-    raise (NotImplementedException())
+let stopReasons (cleanup: bool) (fixedChanged: bool) (privateFound: bool) =
+    [ if cleanup then StopReason.CleanupUnconfirmed
+      elif fixedChanged then FixedInputChanged
+      if privateFound then PrivateEvidence ]
 
 // A reason list a stop record can carry: one reason (v1), or a cleanup or fixed input reason followed by private-evidence (v3).
 let canonicalReasons (reasons: StopReason list) =
     match reasons with
     | [ _ ] -> true
+    | [ StopReason.CleanupUnconfirmed; PrivateEvidence ] | [ FixedInputChanged; PrivateEvidence ] -> true
     | _ -> false
 
 let stopSchemaV1 = "gh164-formal-stop-v1"
@@ -134,4 +264,28 @@ let private reasonOf = function
 // values: key order, no duplicate or unknown keys, a canonical reason list, a final LF and no BOM. v2 (operator abort)
 // and every other schema are refused; OperatorAbort.parse reads v2.
 let parseStopRecord (bytes: byte array) : Result<StopRecord, unit> =
-    raise (NotImplementedException())
+    try
+        if isNull bytes || bytes.Length = 0 || bytes.Length > 64 * 1024 || bytes[bytes.Length - 1] <> 10uy then Error() else
+        strict.GetString bytes |> ignore
+        use document = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = document.RootElement
+        let text (name: string) = root.GetProperty(name).GetString()
+        let reasons =
+            match text "schema" with
+            | s when s = stopSchemaV1 -> [ reasonOf (text "reason") ]
+            | s when s = stopSchemaV3 -> [ for r in root.GetProperty("reasons").EnumerateArray() -> reasonOf (r.GetString()) ]
+            | _ -> [ None ]
+        let mutable stopped = DateTimeOffset.MinValue
+        let timeRead = DateTimeOffset.TryParseExact(text "stoppedUtc", "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture,
+                                                    DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal, &stopped)
+        let planId, runId = text "planId", text "runId"
+        let isHash = not (isNull planId) && hashPattern.IsMatch planId
+        let isRun = not (isNull runId) && runId.StartsWith("formal-", StringComparison.Ordinal) && strict.GetByteCount runId <= 128 && not (runId.Contains '/' || runId.Contains '\\')
+        if not timeRead || not isHash || not isRun || List.contains None reasons then Error() else
+        let reasons = List.choose id reasons
+        // Rewriting the parsed values must give the same bytes; this rejects other key orders, extra or duplicate keys,
+        // escapes and spacing.
+        if canonicalReasons reasons && stopRecordBytes planId runId reasons stopped = bytes then
+            Ok { PlanId = planId; RunId = runId; Reasons = reasons; StoppedUtc = stopped }
+        else Error()
+    with _ -> Error()
