@@ -116,6 +116,13 @@ let ``privacy check covers both raw streams and holds unchecked output`` () =
     Assert.Equal(Private, scan [ child (Complete(utf8 (Convert.ToBase64String(utf8 "C:\\Users\\alice\\x")), utf8 "")) ])
     Assert.Equal(Hold, scan [ child Unfinished ])
     Assert.Equal(Hold, scan [ child (Complete([| 0xffuy |], utf8 "")) ])
+    // Raw bytes the UTF-8 check cannot read as written are held: UTF-16 text (a NUL after each ASCII character), a NUL
+    // byte, a UTF-8 BOM, a UTF-16 BOM and invalid UTF-8.
+    let utf16 = Encoding.Unicode.GetBytes "at C:\\Users\\alice\\x.js"
+    for raw in [ utf16; Encoding.BigEndianUnicode.GetBytes "C:\\Users\\alice\\x.js"; Array.append [| 0xFFuy; 0xFEuy |] utf16
+                 utf8 "ordinary\u0000text"; Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (utf8 "ordinary"); [| 0xC3uy; 0x28uy |] ] do
+        Assert.Equal(Hold, scan [ child (Complete(utf8 "ordinary", raw)) ])
+        Assert.Equal(Hold, scan [ child (Complete(raw, utf8 "ordinary")) ])
     // A hold is not overridden by a private finding elsewhere: the unchecked stream may hold more.
     Assert.Equal(Hold, scan [ child (Complete(utf8 "C:\\Users\\alice\\x", utf8 "")); child Unfinished ])
     // FormalEvidence.inspectPublication follows the same decision: a private path next to unconfirmed cleanup is private.
@@ -251,8 +258,8 @@ let ``formal attempt publishes samples then evidence`` () =
 // GH-164 AC-9: a private path next to unconfirmed cleanup is recorded with both reasons in one v3 stop record.
 [<Fact>]
 let ``formal attempt records both reasons for a private path and unconfirmed cleanup`` () =
-    // The private path is in an earlier group's stdout, or in the stderr of the group whose cleanup is unconfirmed.
-    for children in [ [ "pass-on", (Array.append (good "pass-on") privateText, Array.empty, Confirmed); "pass-off", (good "pass-off", Array.empty, Unverified) ]
+    // The private path is in the stdout or the stderr of the group whose cleanup is unconfirmed.
+    for children in [ [ "pass-on", (Array.append (good "pass-on") privateText, Array.empty, Unverified) ]
                       [ "pass-on", (good "pass-on", privateText, Unverified) ] ] do
         let result, log, stops, results = plain children
         match result with
@@ -276,25 +283,94 @@ let ``formal attempt records both reasons for a private path and unconfirmed cle
 let ``formal attempt stops on a private path or a changed fixed input`` () =
     let dirty = Some { Source = "dirty"; Inputs = "unchanged"; External = "unchanged" }
     let cases =
-        [ [ "pass-off", (good "pass-off", privateText, Confirmed) ], None, [ PrivateEvidence ], v1At "private-evidence"
-          [], dirty, [ FixedInputChanged ], v1At "fixed-input-changed"
-          [ "manual-optimized", (Array.append privateText (good "manual-optimized"), Array.empty, Confirmed) ], dirty, [ FixedInputChanged; PrivateEvidence ], v3At [ "fixed-input-changed"; "private-evidence" ] ]
-    for children, fixedAfter, reasons, record in cases do
+        [ [ "pass-off", (good "pass-off", privateText, Confirmed) ], None, [ PrivateEvidence ], v1At "private-evidence", Some(PrivacyHalted "pass-off")
+          [], dirty, [ FixedInputChanged ], v1At "fixed-input-changed", None
+          [ "manual-optimized", (Array.append privateText (good "manual-optimized"), Array.empty, Confirmed) ], dirty, [ FixedInputChanged; PrivateEvidence ],
+          v3At [ "fixed-input-changed"; "private-evidence" ], Some(PrivacyHalted "manual-optimized") ]
+    for children, fixedAfter, reasons, record, stop in cases do
         let after = AfterChecks("unchanged", fixedAfter)
         let result, _, stops, results = attemptScripted children after ("durable", "durable") [ "frame-ms" ]
         match result with
-        | Stopped(run, actual) -> Assert.Equal<StopReason list>(reasons, actual); Assert.Equal(None, run.Stop)
+        | Stopped(run, actual) -> Assert.Equal<StopReason list>(reasons, actual); Assert.Equal(stop, run.Stop)
         | other -> unexpected other
         Assert.Equal<string list>([ record ], stopText stops)
         Assert.Equal(1, after.Calls)
         Assert.Empty(results.Samples)
-    // A private name in the files themselves (here a metric name) is found by the second check, before anything is published.
-    let result, _, stops, results = attemptScripted [] (AfterChecks()) ("durable", "durable") [ "alice-ms" ]
+
+// GH-164 AC-9: a private or unchecked group output halts the later groups at once; the run stops or is withheld as before.
+[<Fact>]
+let ``formal attempt does not start the next group after a private or unchecked output`` () =
+    let launches (log: Log) = log.List |> List.filter (fun e -> e.StartsWith "launch:")
+    let result, log, stops, results = plain [ "pass-on", (Array.append (good "pass-on") privateText, Array.empty, Confirmed) ]
     match result with
-    | Stopped(_, reasons) -> Assert.Equal<StopReason list>([ PrivateEvidence ], reasons)
+    | Stopped(run, reasons) ->
+        Assert.Equal<StopReason list>([ PrivateEvidence ], reasons)
+        Assert.Equal(Some(PrivacyHalted "pass-on"), run.Stop)
+        Assert.Equal<string list>([ "ok"; "not-run"; "not-run" ], run.Outcomes |> List.map (fun o -> o.Status))
     | other -> unexpected other
+    Assert.Equal<string list>([ "launch:pass-on" ], launches log)
+    // The halted group's resolved record is still published before the stop record.
+    Assert.Equal<string list>([ "resolved:IsolationEnded"; "stop" ], log.List |> List.skip (log.List.Length - 2))
     Assert.Equal<string list>([ v1At "private-evidence" ], stopText stops)
     Assert.Empty(results.Samples)
+    // Output that cannot be checked (over the limit, UTF-16) halts the later groups too, and nothing is published.
+    for raw in [ Array.create (streamLimit + 1) (byte 'x'); Encoding.Unicode.GetBytes "C:\\Users\\alice\\x.js" ] do
+        let result, log, stops, results = plain [ "pass-on", (good "pass-on", raw, Confirmed) ]
+        match result with
+        | Withheld(run, OutputUnchecked) -> Assert.Equal(Some(PrivacyHalted "pass-on"), run.Stop)
+        | other -> unexpected other
+        Assert.Equal<string list>([ "launch:pass-on" ], launches log)
+        Assert.Empty(stops.Published)
+        Assert.Empty(results.Samples)
+
+// GH-164 AC-9: a plan identity, group or metric name that fails the public check is refused before the start marker.
+[<Fact>]
+let ``formal attempt refuses a private identity before anything is published`` () =
+    for candidate, metrics in [ { request with RunId = "formal-alice" }, [ "frame-ms" ]; request, [ "alice-ms" ]; request, [ "frame-ms"; "C:/Users/alice" ] ] do
+        let log = Log()
+        let stops = MemoryStops(log, "durable")
+        let results = MemoryResults(log, "durable", "durable")
+        let publisher = { publisherWith results (AfterChecks()) with Metrics = metrics }
+        let boundary = ScriptBoundary(log, Map.empty)
+        let result = attemptWith 5000 (MemoryLedger(log, Map.empty)) (MemoryStore(log, "durable")) stops (OperatorFlag()) boundary lookup (fun () -> stoppedAt) (counter ()) publisher (permitFor candidate) candidate
+        Assert.Equal(PrivateIdentity, result)
+        Assert.Empty(log.List)
+
+let private finished (group: string) (stderr: byte array) : Outcome =
+    { Group = group; Status = "ok"; TreeCleanup = "confirmed"; Stdout = Some(good group); Streams = Complete(good group, stderr) }
+let private finishWith (candidate: AttemptRequest) metrics (outcomes: Outcome list) stop =
+    let log = Log()
+    let stops = MemoryStops(log, "durable")
+    let results = MemoryResults(log, "durable", "durable")
+    let publisher = { publisherWith results (AfterChecks()) with Metrics = metrics }
+    finish publisher stops (fun () -> stoppedAt) candidate { Outcomes = outcomes; Stop = stop; Method = WindowsJob }, stops, results
+
+// GH-164 AC-9: the stop record is checked as written; a record that would carry a private text is not published.
+[<Fact>]
+let ``formal attempt withholds a stop record that fails the public check`` () =
+    let clean = order |> List.map (fun g -> finished g Array.empty)
+    let privateRun = finished "pass-on" privateText :: clean.Tail
+    let alice = { request with RunId = "formal-alice" }
+    // A private raw stream, a private name in the files, and unconfirmed cleanup: the record would name formal-alice.
+    let cases =
+        [ [ "frame-ms" ], privateRun, Some(PrivacyHalted "pass-on"), [ PrivateEvidence ]
+          [ "alice-ms" ], clean, None, [ PrivateEvidence ]
+          [ "frame-ms" ], privateRun, Some(Stop.CleanupUnconfirmed "pass-on"), [ StopReason.CleanupUnconfirmed; PrivateEvidence ] ]
+    for metrics, outcomes, stop, reasons in cases do
+        match finishWith alice metrics outcomes stop with
+        | StopWithheld(_, actual), stops, results ->
+            Assert.Equal<StopReason list>(reasons, actual)
+            Assert.Empty(stops.Published)
+            Assert.Empty(results.Samples)
+        | other, _, _ -> unexpected other
+    // The same files with a public run ID publish the private-evidence record.
+    match finishWith request [ "alice-ms" ] clean None with
+    | Stopped(_, [ PrivateEvidence ]), stops, results -> Assert.Equal<string list>([ v1At "private-evidence" ], stopText stops); Assert.Empty(results.Samples)
+    | other, _, _ -> unexpected other
+    // A halt whose cause the full check does not find again publishes nothing.
+    match finishWith request [ "frame-ms" ] clean (Some(PrivacyHalted "pass-on")) with
+    | Withheld(_, OutputUnchecked), stops, results -> Assert.Empty(stops.Published); Assert.Empty(results.Samples)
+    | other, _, _ -> unexpected other
 
 // GH-164 AC-9: output that cannot be checked, a failing fixed recheck or unbuildable files publish nothing after the marker.
 [<Fact>]

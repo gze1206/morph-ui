@@ -184,6 +184,9 @@ type AttemptResult =
     | Stopped of AttemptRun * StopReason list
     // A stop was detected but its record is not durable: progress is held for the operator, and nothing is resumed.
     | StopUnpublished of AttemptRun * StopReason list
+    // A stop was detected but its record fails the public check, so it is not written. Nothing is published after the
+    // marker; progress is held for the operator, and nothing is resumed.
+    | StopWithheld of AttemptRun * StopReason list
     // Nothing was published after the marker; the attempt stays unfinished and is not resumed automatically.
     | Withheld of AttemptRun * Withholding
     // Samples or evidence are not durable. The attempt stays unfinished and is not resumed automatically.
@@ -195,16 +198,25 @@ type AttemptResult =
     | NotPermitted
     // run.stopped.json exists or cannot be ruled out. Nothing was published.
     | StopRecorded
+    // The plan or run ID, the series, a group name or a metric name fails the public check. Nothing was published and no
+    // child was started.
+    | PrivateIdentity
 
 // After the groups ran: privacy check of the raw streams, stop decision, then either the stop record alone or samples and
 // evidence. Every check ends before the first publication, and nothing is published after a stop record.
-let private finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> DateTimeOffset) (request: AttemptRequest) (run: AttemptRun) =
+let internal finish (publisher: Publisher) (stops: IStopStore) (clock: unit -> DateTimeOffset) (request: AttemptRequest) (run: AttemptRun) =
     let publishStop reasons =
-        // The stop record comes first; nothing is published after it.
-        let published = try stops.PublishStop(stopRecordBytes request.PlanId request.RunId reasons (clock ())) with _ -> Uncertain
-        if published = Durable then Stopped(run, reasons) else StopUnpublished(run, reasons)
+        // The stop record is checked as written, like the files: it carries the plan and run IDs.
+        // A record that cannot be prepared (a failing clock) is unpublished, as a failed publication is.
+        match (try Some(stopRecordBytes request.PlanId request.RunId reasons (clock ())) with _ -> None) with
+        | None -> StopUnpublished(run, reasons)
+        | Some bytes ->
+            // The stop record comes first; nothing is published after it.
+            let published = try stops.PublishStop bytes with _ -> Uncertain
+            if published = Durable then Stopped(run, reasons) else StopUnpublished(run, reasons)
     let privacy = try scanStreams publisher.Home publisher.User run.Outcomes with _ -> Hold
     if privacy = Hold then Withheld(run, OutputUnchecked) else
+    // A group halted by the per-group check must be found again here; otherwise the halt has no recorded cause.
     let privateFound = privacy = Private
     match run.Stop with
     | Some(Stop.CleanupUnconfirmed _) -> publishStop (stopReasons true false privateFound)
@@ -242,14 +254,19 @@ let internal attemptWith (drainMs: int) (ledger: IBarrierLedger) (store: IAttemp
     if isNull permit || not (permit.Take request) then NotPermitted
     // run.stopped.json ends the run permanently, even after operator recovery resolved its barrier records.
     elif (try stops.Recorded request.RunId with _ -> true) then StopRecorded
+    // A private identity would be written into the start marker first, so it is refused before anything is published.
+    elif not (try identityPublic publisher.Home publisher.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ publisher.Metrics) with _ -> false) then
+        PrivateIdentity
     else
-    match runGuarded drainMs ledger store boundary lookup clock newToken aborted request with
+    // Each group's raw output is checked once its cleanup is confirmed; a private or unchecked one halts the later groups.
+    let groupPublic outcome = scanStreams publisher.Home publisher.User [ outcome ] = Public
+    match runChecked drainMs ledger store boundary lookup clock newToken aborted groupPublic request with
     | Error refusal -> Refused refusal
     | Ok run ->
         match run.Stop with
         | Some(OperatorAborted _) -> Aborted run
         // The adapter has already halted the later groups after unconfirmed cleanup.
-        | None | Some(Stop.CleanupUnconfirmed _) -> finish publisher stops clock request run
+        | None | Some(Stop.CleanupUnconfirmed _) | Some(PrivacyHalted _) -> finish publisher stops clock request run
         | Some _ -> Held run
 
 let attempt ledger store stops operator boundary lookup publisher permit request =
