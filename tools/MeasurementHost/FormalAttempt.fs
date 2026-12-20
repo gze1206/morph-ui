@@ -13,7 +13,7 @@ open MeasurementHost.CollectionAdapter
 // marker and the collection adapter are joined in the approved order:
 // barrier resolved -> start marker durable -> per group: active durable -> launch -> confirmed cleanup -> resolved durable.
 // Only in-memory doubles implement the ledger and the store. The defaults refuse, so no formal attempt can start.
-// Collector output parsing, the privacy check, samples, evidence and stop records are not wired here.
+// Collector output parsing, the privacy check, samples, evidence and stop records are joined in FormalRun.
 
 // Durable: published without replacement, flushed, and for the barrier the anchor advance was confirmed.
 // Failed: certainly not published. Uncertain: unknown; it must be treated as possibly published.
@@ -37,7 +37,11 @@ type Stop =
     | ActiveUnpublished of group: string | ResolvedUnpublished of group: string | CleanupUnconfirmed of group: string | PreparationFailed
     // An operator abort was observed before this group's active record; this group and the rest were not launched.
     | OperatorAborted of group: string
-type AttemptRun = { Outcomes: Outcome list; Stop: Stop option }
+    // This group's raw output was private or could not be checked; its cleanup was confirmed and the later groups were not
+    // launched. The caller rechecks every stream before deciding what to publish.
+    | PrivacyHalted of group: string
+// Method is the isolation method read once before anything was published; the evidence records it.
+type AttemptRun = { Outcomes: Outcome list; Stop: Stop option; Method: Method }
 
 // No real barrier service or attempt store is wired: the anchor, publication and host experiments must pass first.
 type private RefusingLedger() =
@@ -85,8 +89,11 @@ let private publish (action: unit -> Publication) = try action () with _ -> Unce
 
 // aborted reports an operator abort for the run. It is read before anything is published and before each group's
 // active record; an abort state that cannot be read counts as an abort. A running child is not interrupted.
-let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
-                        (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (request: AttemptRequest) : Result<AttemptRun, Refusal> =
+// groupPublic checks one finished group's raw output after its resolved record is durable; false (or an exception) halts
+// the later groups, so a private finding never starts the next group.
+let internal runChecked (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
+                        (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (groupPublic: Outcome -> bool)
+                        (request: AttemptRequest) : Result<AttemptRun, Refusal> =
     let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
     // The isolation method and the environment are read before anything is published, so a failure is a refusal.
     // The isolation method is read once and that value is used for the handle check, the adapter and the cleanup rule.
@@ -133,18 +140,26 @@ let internal runGuarded (drainMs: int) (ledger: IBarrierLedger) (store: IAttempt
                 // Called by the adapter only after confirmed cleanup, so the active record may be resolved.
                 let afterGroup (outcome: Outcome) =
                     let resolution = if outcome.TreeCleanup = "not-started" then Resolution.NotStarted else IsolationEnded
-                    if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) = Durable then true
-                    else stop <- Some(ResolvedUnpublished outcome.Group); false
+                    if publish (fun () -> ledger.Publish(Resolved(token[outcome.Group], resolution))) <> Durable then
+                        stop <- Some(ResolvedUnpublished outcome.Group)
+                        false
+                    elif not (try groupPublic outcome with _ -> false) then
+                        stop <- Some(PrivacyHalted outcome.Group)
+                        false
+                    else true
                 match collectGated drainMs boundary method.Value lookup request.Collection order beforeLaunch afterGroup with
                 // Only a failure while preparing the children reaches here, after the marker and before any launch.
-                | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None }); Stop = Some PreparationFailed }
+                | Error _ -> Ok { Outcomes = order |> List.map (fun g -> { Group = g; Status = "not-run"; TreeCleanup = "not-started"; Stdout = None; Streams = NoStreams }); Stop = Some PreparationFailed; Method = method.Value }
                 | Ok outcomes ->
                     let stop =
                         match stop with
                         | Some _ -> stop
                         | None -> outcomes |> List.tryFind (fun o -> o.Status <> "not-run" && unconfirmed method.Value o) |> Option.map (fun o -> CleanupUnconfirmed o.Group)
-                    Ok { Outcomes = outcomes; Stop = stop }
+                    Ok { Outcomes = outcomes; Stop = stop; Method = method.Value }
         | _ -> Error BarrierUnresolved
+
+let internal runGuarded drainMs ledger store boundary lookup clock newToken aborted request =
+    runChecked drainMs ledger store boundary lookup clock newToken aborted (fun _ -> true) request
 
 let internal runWith drainMs ledger store boundary lookup clock newToken request =
     runGuarded drainMs ledger store boundary lookup clock newToken (fun () -> false) request

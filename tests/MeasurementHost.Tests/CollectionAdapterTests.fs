@@ -297,3 +297,17 @@ let ``default isolation boundary refuses to start children`` () =
         Assert.Equal<(string * string * string) list>(groups |> List.map (fun g -> g, "isolation-unsupported", "not-started"), summary outcomes)
         Assert.True(outcomes |> List.forall (fun o -> o.Stdout.IsNone))
     | Error e -> failwithf "collect failed: %A" e
+
+// GH-164 AC-9: both raw streams of a launched child are kept for the privacy check, but only when read completely.
+[<Fact>]
+let ``collection adapter keeps complete raw streams for the privacy check`` () =
+    let over = Array.create (streamLimit + 1) (byte 'x')
+    let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with Cleanup = Unverified }]
+    // A child with unconfirmed cleanup is not parsed, but its complete streams are still checked.
+    Assert.Equal(Complete(output "pass-on", utf8 "diagnostic"), outcomes.Head.Streams)
+    Assert.True(outcomes.Head.Stdout.IsNone)
+    Assert.Equal(NoStreams, outcomes[1].Streams)
+    let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with Stdout = over }; "manual-optimized", { ok "manual-optimized" with Stderr = over }]
+    Assert.Equal<Streams list>([ Unfinished; Unfinished; Complete(output "pass-off", utf8 "diagnostic") ], outcomes |> List.map (fun o -> o.Streams))
+    let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with Launch = "spawn-error" }; "manual-optimized", { ok "manual-optimized" with Launch = "lost" }]
+    Assert.Equal<Streams list>([ NoStreams; NoStreams ], outcomes |> List.take 2 |> List.map (fun o -> o.Streams))

@@ -198,8 +198,11 @@ let inspectPublic (home:string) (user:string) (bytes:byte[]) =
  with _ -> Hold
 
 // A hold takes precedence when bytes are incomplete or undecodable; its stop policy is unresolved.
-let inspectPublication home user outputExceeded cleanupUnconfirmed stdout stderr sampleBytes evidenceBytes =
+// A private path is Private also when cleanup is unconfirmed: the stop record then carries both reasons (operator decision).
+// cleanupUnconfirmed is kept for callers; it no longer changes the result.
+let inspectPublication home user outputExceeded (cleanupUnconfirmed: bool) stdout stderr sampleBytes evidenceBytes =
+ ignore cleanupUnconfirmed
  let results = [stdout;stderr;sampleBytes;evidenceBytes] |> List.map (inspectPublic home user)
  if outputExceeded || List.contains Hold results then Hold
- elif List.contains Private results then if cleanupUnconfirmed then Hold else Private
+ elif List.contains Private results then Private
  else Public

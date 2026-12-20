@@ -64,7 +64,8 @@ if inspectPublication "C:\\Users\\alice" "alice" false false (privateBytes "C:\\
 
 let privateRaw = privateBytes "C:\\Users\\alice\\file"
 let empty = [||]
-if inspectPublication "C:\\Users\\alice" "alice" false true privateRaw empty sb eb <> Hold then failwith "cleanup/private priority must remain unresolved"
+// Operator decision: a private path next to unconfirmed cleanup is detected as private; the stop record carries both reasons.
+if inspectPublication "C:\\Users\\alice" "alice" false true privateRaw empty sb eb <> Private then failwith "private output next to unconfirmed cleanup must be detected"
 if inspectPublication "" "" true false empty empty sb eb <> Hold then failwith "output-limit must be held"
 if inspectPublication "C:\\Users\\alice" "alice" false false privateRaw empty sb eb <> Private then failwith "private output not detected"
 let exited = ps |> List.map (fun x -> x.Replace("\"treeCleanup\":\"confirmed\"", "\"treeCleanup\":\"collector-exited\""))
