@@ -47,6 +47,10 @@ test('GH-164 AC-6 offline source validation rejects altered mapping and archive 
   for(const invalid of [[],[entry,entry],[{...entry,jsCommit:'0'.repeat(40)}]]){
    setEntries(invalid);const result=run(input,root);assert.equal(result.status,1);assert.equal(result.stdout,'');
   }
+  for(const text of [JSON.stringify({version:2,entries:[entry]}),`{"version":2,"version":1,"entries":[${JSON.stringify(entry)}]}`]){
+   writeFileSync(mapping,text);git('add',mapping);git('commit','-qm','invalid mapping');
+   const result=run(input,root);assert.equal(result.status,1);assert.equal(result.stdout,'');
+  }
   setEntries([entry]);
   for(const altered of [
    {...input,archived:{...archived,[paths[0]]:Buffer.from('modified').toString('base64')}},
