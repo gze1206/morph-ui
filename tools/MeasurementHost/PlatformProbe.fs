@@ -167,6 +167,32 @@ type PlatformProbe =
             try action.Invoke() with error -> failures.Add(error)
         if failures.Count > 0 then raise (AggregateException(failures))
 
+    /// Always close the process handle, including when termination fails.
+    static member DisposeExperimentProcess(terminate: Action, close: Action) =
+        try terminate.Invoke() finally close.Invoke()
+
+    /// Preserve the directory when any process could not be confirmed stopped.
+    static member CleanupExperimentScope(actions: Action array, deleteRoot: Action) =
+        PlatformProbe.RunExperimentCleanup(actions)
+        deleteRoot.Invoke()
+
+    /// A timeout is reported only after the reader has actually stopped.
+    static member StopExperimentReader(cancellation: CancellationTokenSource, reader: Task, timeout: TimeSpan) =
+        try cancellation.Cancel()
+        finally
+            if not (reader.Wait(timeout)) then
+                try reader.GetAwaiter().GetResult()
+                finally raise (TimeoutException("destination reader did not stop in time"))
+
+    static member PublishSourcesMatch(expected: byte array array, actual: byte array array) =
+        expected.Length = actual.Length && Array.forall2 (=) expected actual
+
+    static member PublishWinnerMatches(expected: byte array array, outcomes: bool array, destination: byte array) =
+        if expected.Length <> outcomes.Length then false
+        else
+            let winners = outcomes |> Array.indexed |> Array.filter snd
+            winners.Length = 1 && expected[fst winners[0]] = destination
+
     /// Refuses a publish round unless both sources sit in the destination directory, were completely
     /// written and flushed, the destination was absent before release and the contenders are separate processes.
     static member ValidatePublishRound(sameDirectory: bool, sourcesComplete: bool, destinationAbsent: bool, contendersDistinct: bool) =

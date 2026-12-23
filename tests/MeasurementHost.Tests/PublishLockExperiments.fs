@@ -42,19 +42,25 @@ module private Experiment =
     open System.Diagnostics
     open System.IO
 
-    type ProcessOwner(handle: Process) =
+    type ProcessOwner(handle: Process, terminateOverride: Action) =
         let mutable disposed = false
+        let mutable exitedConfirmed = false
+        new(handle: Process) = new ProcessOwner(handle, null)
         member _.Handle = handle
+        member _.ExitedConfirmed = exitedConfirmed
         member _.Kill() =
             if not disposed then
-                if not handle.HasExited then handle.Kill(true)
-                if not (handle.WaitForExit(30000)) then failwith "experiment process did not exit"
+                if isNull terminateOverride then
+                    if not handle.HasExited then handle.Kill(true)
+                    if not (handle.WaitForExit(30000)) then failwith "experiment process did not exit"
+                else terminateOverride.Invoke()
+                exitedConfirmed <- true
         interface IDisposable with
             member this.Dispose() =
                 if not disposed then
-                    this.Kill()
-                    handle.Dispose()
-                    disposed <- true
+                    MeasurementHost.PlatformProbe.DisposeExperimentProcess(
+                        Action(fun () -> this.Kill()),
+                        Action(fun () -> try handle.Dispose() finally disposed <- true))
 
     type ProcessScope() =
         let owners = Collections.Generic.List<ProcessOwner>()
@@ -63,7 +69,9 @@ module private Experiment =
             owners.Add(owner)
             owner
         member _.CleanupActions() =
-            owners |> Seq.rev |> Seq.map (fun owner -> Action(fun () -> (owner :> IDisposable).Dispose())) |> Seq.toArray
+            owners |> Seq.rev |> Seq.map (fun owner -> Action(fun () ->
+                (owner :> IDisposable).Dispose()
+                if not owner.ExitedConfirmed then failwith "experiment process exit was not confirmed")) |> Seq.toArray
 
     /// A script process started through fsi.dll so that the process id the observer sees is the script itself.
     type Script(scope: ProcessScope, root: string, name: string, body: string list) =
@@ -202,6 +210,7 @@ type PublishLockExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
                 let sources = [| for line in ready -> IO.Path.Combine(publish, Experiment.field line 2) |]
                 let complete =
                     Array.forall2 (fun (line: string) (source: string) -> int64 (Experiment.field line 3) = int64 size && IO.FileInfo(source).Length = int64 size) ready sources
+                    && MeasurementHost.PlatformProbe.PublishSourcesMatch([| expected[1]; expected[2] |], sources |> Array.map IO.File.ReadAllBytes)
                 probe.GetMethod("ValidatePublishRound").Invoke(null, [|
                     box (sources |> Array.forall (fun s -> IO.Path.GetDirectoryName(s) = IO.Path.GetDirectoryName(destination)))
                     box complete
@@ -214,13 +223,13 @@ type PublishLockExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
                     let mutable partial = 0
                     while not stop.IsCancellationRequested do
                         try
-                            use stream = new IO.FileStream(destination, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.ReadWrite ||| IO.FileShare.Delete)
+                            use stream = new IO.FileStream(destination, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.ReadWrite ||| IO.FileShare.Delete, 4096, IO.FileOptions.Asynchronous)
                             use copy = new IO.MemoryStream()
-                            stream.CopyTo(copy)
+                            stream.CopyToAsync(copy, stop.Token).GetAwaiter().GetResult()
                             let bytes = copy.ToArray()
                             seen <- seen + 1
                             if not (bytes = expected[1] || bytes = expected[2]) then partial <- partial + 1
-                        with :? IO.IOException | :? UnauthorizedAccessException -> ()
+                        with :? IO.IOException | :? UnauthorizedAccessException | :? OperationCanceledException -> ()
                     seen, partial)
                 let release = Diagnostics.Stopwatch.GetTimestamp() + Diagnostics.Stopwatch.Frequency / 5L
                 let moved =
@@ -232,23 +241,24 @@ type PublishLockExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
                         lines
                     finally
                         // The reader must stop on every path so that no handle on the destination outlives the round.
-                        stop.Cancel()
-                        if not (reader.Wait(TimeSpan.FromSeconds(10.0))) then failwith "destination reader did not stop"
+                        MeasurementHost.PlatformProbe.StopExperimentReader(stop, reader :> Threading.Tasks.Task, TimeSpan.FromSeconds(10.0))
                 let seen, partial = reader.Result
                 reads <- reads + seen
                 partialReads <- partialReads + partial
                 let results = [| for line in moved -> bool.Parse(Experiment.field line 2), int (Experiment.field line 3), int64 (Experiment.field line 4), int64 (Experiment.field line 5) |]
                 let winners = results |> Array.filter (fun (ok, _, _, _) -> ok) |> Array.length
                 let (_, _, s1, f1), (_, _, s2, f2) = results[0], results[1]
+                // These timestamps bracket the native call in user space; overlapping intervals do not prove kernel concurrency.
                 if s1 <= f2 && s2 <= f1 then overlapped <- overlapped + 1
                 let final = IO.File.ReadAllBytes(destination)
                 let winnerSeed = [ 1; 2 ] |> List.tryFind (fun seed -> final = expected[seed])
+                let winnerMatches = MeasurementHost.PlatformProbe.PublishWinnerMatches([| expected[1]; expected[2] |], results |> Array.map (fun (ok, _, _, _) -> ok), final)
                 // Contender a wrote seed 1 and contender b seed 2; a loser's temporary file must keep its bytes.
                 let losersIntact =
                     results |> Array.mapi (fun index (ok, _, _, _) -> ok || (IO.File.Exists(sources[index]) && IO.File.ReadAllBytes(sources[index]) = expected[index + 1])) |> Array.forall id
                 for ok, error, _, _ in results do
                     if not ok then loserErrors[error] <- (match loserErrors.TryGetValue(error) with | true, n -> n + 1 | _ -> 1)
-                if winners = 1 && winnerSeed.IsSome && losersIntact then singleWinner <- singleWinner + 1
+                if winnerMatches && losersIntact then singleWinner <- singleWinner + 1
                 output.WriteLine("publish round {0}: winners={1} destination={2} losersIntact={3} overlap={4} errors={5} reads={6} partialReads={7}", round, winners, (match winnerSeed with Some s -> string s | None -> "other"), losersIntact, (s1 <= f2 && s2 <= f1), String.Join(",", results |> Array.map (fun (_, e, _, _) -> e)), seen, partial)
                 for source in sources do if IO.File.Exists(source) then IO.File.Delete(source)
                 IO.File.Delete(destination)
@@ -299,5 +309,4 @@ type PublishLockExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
                 output.WriteLine("lock round {0}: contender={1} observer={2} idleHolder5000ms={3} holderAliveBeforeKill={4} afterKill={5} fileLeft={6} contentUnchanged={7}", round, otherProcess, inProcess, whileAlive, aliveBeforeKill, afterKill, leftBehind, (bytes = "existing"))
             contender.Send("quit")
         finally
-            let cleanup = Array.append (scope.CleanupActions()) [| Action(fun () -> if IO.Directory.Exists(root) then IO.Directory.Delete(root, true)) |]
-            MeasurementHost.PlatformProbe.RunExperimentCleanup(cleanup)
+            MeasurementHost.PlatformProbe.CleanupExperimentScope(scope.CleanupActions(), Action(fun () -> if IO.Directory.Exists(root) then IO.Directory.Delete(root, true)))

@@ -217,10 +217,16 @@ try {
         @{ Name = 'publish-guard-ci'; Old = 'windows && optedIn && not ci'; New = 'windows && optedIn'; Filter = 'experiment guard refuses'; Evidence = 'Assert\.False\(\) Failure' }
         @{ Name = 'publish-guard-opt-in'; Old = 'windows && optedIn && not ci'; New = 'windows && not ci'; Filter = 'experiment guard refuses'; Evidence = 'Assert\.False\(\) Failure' }
         @{ Name = 'publish-guard-windows'; Old = 'windows && optedIn && not ci'; New = 'optedIn && not ci'; Filter = 'experiment guard refuses'; Evidence = 'Assert\.False\(\) Failure' }
+        @{ Name = 'process-close-on-failure'; Old = 'try terminate.Invoke() finally close.Invoke()'; New = 'terminate.Invoke()'; Filter = 'process cleanup closes'; Evidence = 'Assert\.True\(\) Failure' }
+        @{ Name = 'process-owner-close-handle'; File = 'PublishLockExperiments.fs'; Old = 'Action(fun () -> try handle.Dispose() finally disposed <- true)'; New = 'Action(fun () -> disposed <- true)'; Filter = 'process owner closes real handle'; Evidence = 'Assert\.True\(\) Failure' }
+        @{ Name = 'scope-preserve-on-failure'; Old = 'PlatformProbe.RunExperimentCleanup(actions)'; New = 'try PlatformProbe.RunExperimentCleanup(actions) with _ -> ()'; Filter = 'failed process cleanup'; Evidence = 'Assert\.Throws\(\) Failure' }
+        @{ Name = 'reader-wait-after-timeout'; Old = 'try reader.GetAwaiter().GetResult()'; New = 'try ()'; Filter = 'reader timeout'; Evidence = 'Assert\.False\(\) Failure' }
+        @{ Name = 'publish-source-bytes'; Old = 'expected.Length = actual.Length && Array.forall2 (=) expected actual'; New = 'expected.Length = actual.Length'; Filter = 'publish contents match'; Evidence = 'Assert\.False\(\) Failure' }
+        @{ Name = 'publish-winner-bytes'; Old = 'expected[fst winners[0]] = destination'; New = 'Array.contains destination expected'; Filter = 'publish contents match'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $probeMutations) {
         if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyRunMutation -or ($OnlyProbeMutation -and $OnlyProbeMutation -ne 'all' -and $mutation.Name -ne $OnlyProbeMutation)) { continue }
-        $path = Join-Path $source 'PlatformProbe.fs'
+        $path = if ($mutation.File) { Join-Path $test $mutation.File } else { Join-Path $source 'PlatformProbe.fs' }
         $filter = if ($mutation.Filter) { $mutation.Filter } else { 'job fixture validation' }
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
