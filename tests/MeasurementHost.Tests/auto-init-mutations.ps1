@@ -203,16 +203,25 @@ try {
         @{ Name = 'job-child-assignment'; Old = 'if not childInJob then raise'; New = 'if false then raise' },
         @{ Name = 'job-control-separation'; Old = 'if controlInJob then raise'; New = 'if false then raise' },
         @{ Name = 'job-control-outer'; Old = 'if controlInAnyJob then raise'; New = 'if false then raise' },
-        @{ Name = 'job-descendant'; Old = 'if not descendantInJob then raise'; New = 'if false then raise' }
+        @{ Name = 'job-descendant'; Old = 'if not descendantInJob then raise'; New = 'if false then raise' },
+        @{ Name = 'publish-same-directory'; Old = 'if not sameDirectory then raise'; New = 'if false then raise'; Filter = 'publish round validation' },
+        @{ Name = 'publish-sources-complete'; Old = 'if not sourcesComplete then raise'; New = 'if false then raise'; Filter = 'publish round validation' },
+        @{ Name = 'publish-destination-absent'; Old = 'if not destinationAbsent then raise'; New = 'if false then raise'; Filter = 'publish round validation' },
+        @{ Name = 'publish-contenders-distinct'; Old = 'if not contendersDistinct then raise'; New = 'if false then raise'; Filter = 'publish round validation' },
+        @{ Name = 'lock-file-existed'; Old = 'if not fileExisted then raise'; New = 'if false then raise'; Filter = 'lock round validation' },
+        @{ Name = 'lock-holder-separate'; Old = 'if not holderSeparate then raise'; New = 'if false then raise'; Filter = 'lock round validation' },
+        @{ Name = 'lock-holder-reported'; Old = 'if not holderReported then raise'; New = 'if false then raise'; Filter = 'lock round validation' },
+        @{ Name = 'lock-holder-alive'; Old = 'if not holderAlive then raise'; New = 'if false then raise'; Filter = 'lock round validation' }
     )
     foreach ($mutation in $probeMutations) {
         if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyRunMutation -or ($OnlyProbeMutation -and $OnlyProbeMutation -ne 'all' -and $mutation.Name -ne $OnlyProbeMutation)) { continue }
         $path = Join-Path $source 'PlatformProbe.fs'
+        $filter = if ($mutation.Filter) { $mutation.Filter } else { 'job fixture validation' }
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~job fixture validation' --nologo 2>&1 | Out-String
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$filter" --nologo 2>&1 | Out-String
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.Throws\(\) Failure') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
