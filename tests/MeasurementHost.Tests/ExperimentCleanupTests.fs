@@ -38,6 +38,18 @@ let ``process cleanup closes handle when termination fails`` () =
     Assert.IsType<TimeoutException>(error.InnerException) |> ignore
     Assert.True(closed)
 
+// GH-164 AC-9: the actual process owner closes its OS handle even on a timeout.
+[<Fact>]
+let ``process owner closes real handle after termination timeout`` () =
+    let ownerType = Assembly.GetExecutingAssembly().GetTypes() |> Array.find (fun t -> t.Name = "ProcessOwner")
+    let constructor = ownerType.GetConstructor([| typeof<Diagnostics.Process>; typeof<Action> |])
+    Assert.True(not (isNull constructor), "process owner timeout injection is missing")
+    use processHandle = Diagnostics.Process.GetCurrentProcess()
+    let osHandle = processHandle.SafeHandle
+    let owner = constructor.Invoke([| box processHandle; box (Action(fun () -> raise (TimeoutException()))) |]) :?> IDisposable
+    Assert.Throws<TimeoutException>(Action(fun () -> owner.Dispose())) |> ignore
+    Assert.True(osHandle.IsClosed)
+
 // GH-164 AC-9: retain the directory if any process termination is unconfirmed, but attempt all processes.
 [<Fact>]
 let ``failed process cleanup preserves directory and attempts other processes`` () =
