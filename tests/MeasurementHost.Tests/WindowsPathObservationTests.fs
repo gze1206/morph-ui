@@ -17,6 +17,8 @@ type private Handle(path: string, released: ResizeArray<string>) =
 let private run failAt mutate parts =
     let released = ResizeArray<string>()
     let ops = { new IOps with
+                    member _.ValidRoot path = path = root
+                    member _.Combine(parent, part) = parent.TrimEnd('\\') + "\\" + part
                     member _.Open(path) =
                         if failAt = Some ("open:" + path) then raise (IOException())
                         new Handle(path, released) :> IDisposable
@@ -30,7 +32,7 @@ let private run failAt mutate parts =
     let result = check ops root rootId parts
     result, released
 
-// GH-164 AC-9: all opened directory handles remain held until the observation is disposed.
+// GH-164: all opened directory handles remain held until the observation is disposed.
 [<Fact>]
 let ``valid chain holds every component`` () =
     let result, released = run None id ["child"]
@@ -39,7 +41,7 @@ let ``valid chain holds every component`` () =
     result.Value.Dispose()
     Assert.True(released.ToArray() = [| @"C:\trusted\child"; root |])
 
-// GH-164 AC-9: failures and mismatches release every opened component.
+// GH-164: failures and mismatches release every opened component.
 [<Fact>]
 let ``failed observation closes handles`` () =
     for failure in ["open:"; "id:"; "path:"] do
@@ -56,7 +58,7 @@ let ``failed observation closes handles`` () =
     Assert.True(result.IsNone)
     Assert.True(released.ToArray() = [| @"C:\trusted\child"; root |])
 
-// GH-164 AC-9: traversal, aliases and non-component input cannot escape the trusted root.
+// GH-164: traversal, aliases and non-component input cannot escape the trusted root.
 [<Theory>]
 [<InlineData("..")>]
 [<InlineData(".")>]
@@ -71,14 +73,29 @@ let ``invalid components are rejected`` part =
     Assert.True(result.IsNone)
     Assert.Empty(released)
 
+[<Fact>]
+let ``invalid root and path operation failures are rejected before opening`` () =
+    for mode in [0; 1; 2] do
+        let mutable opened = false
+        let ops = { new IOps with
+                        member _.ValidRoot _ =
+                            if mode = 1 then raise (IOException("root validation"))
+                            mode <> 0
+                        member _.Combine(_, _) = raise (IOException("path combination"))
+                        member _.Open _ = opened <- true; null
+                        member _.Identity _ = None
+                        member _.FinalPath _ = None }
+        Assert.True((check ops root rootId ["child"]).IsNone)
+        Assert.False(opened)
+
 open System.Runtime.InteropServices
 open Microsoft.Win32.SafeHandles
 
 [<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern SafeFileHandle private CreateFileW(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
 
-// GH-164 AC-9: use real handles for each component and reject a junction before its child is opened.
-[<Fact>]
+// GH-164: use real handles for each component and reject a junction before its child is opened.
+[<MeasurementHost.PlatformExperiments.WindowsFact>]
 let ``windows observes real directories and rejects a junction`` () =
     if OperatingSystem.IsWindows() then
         let root = Path.Combine(Path.GetTempPath(), "morph-path-" + Guid.NewGuid().ToString("N"))
@@ -90,6 +107,7 @@ let ``windows observes real directories and rejects a junction`` () =
             let identity = MeasurementHost.RootObservation.observe handle
             Assert.True(identity.IsSome)
             handle.Dispose()
+            Assert.True((observe (root + @"\.") identity.Value []).IsNone)
             use lease = (observe root identity.Value ["child"]).Value
             Directory.Move(child, child + "-moved")
             Assert.True((observe root identity.Value ["child"]).IsNone)
@@ -112,12 +130,22 @@ let ``windows observes real directories and rejects a junction`` () =
             Assert.True((observe root { identity.Value with IdLow = identity.Value.IdLow ^^^ 1UL } ["child"]).IsNone)
         finally Directory.Delete(root, true)
 
-// GH-164 AC-9: root identity mismatch and malformed final-path observations fail closed.
+type NonWindowsFactAttribute() as this =
+    inherit FactAttribute()
+    do if OperatingSystem.IsWindows() then this.Skip <- "Non-Windows refusal requires a non-Windows platform"
+
+[<NonWindowsFact>]
+let ``non windows observation is refused`` () =
+    Assert.True((observe root rootId ["child"]).IsNone)
+
+// GH-164: root identity mismatch and malformed final-path observations fail closed.
 [<Fact>]
 let ``root and final path mismatches are rejected`` () =
     let badRoot = { rootId with IdLow = 99UL }
     let released = ResizeArray<string>()
     let ops = { new IOps with
+                    member _.ValidRoot path = path = root
+                    member _.Combine(parent, part) = parent.TrimEnd('\\') + "\\" + part
                     member _.Open path = new Handle(path, released) :> IDisposable
                     member _.Identity _ = Some rootId
                     member _.FinalPath _ = Some root }
@@ -128,7 +156,7 @@ let ``root and final path mismatches are rejected`` () =
     let result, _ = run None id ["child"; "child"]
     Assert.True(result.IsNone)
 
-// GH-164 AC-9: a changed handle observation during the second pass is rejected and released.
+// GH-164: a changed handle observation during the second pass is rejected and released.
 [<Fact>]
 let ``recheck rejects changed identity and final path`` () =
     for changePath in [false; true] do
@@ -136,6 +164,8 @@ let ``recheck rejects changed identity and final path`` () =
         let mutable identities = 0
         let mutable paths = 0
         let ops = { new IOps with
+                        member _.ValidRoot path = path = root
+                        member _.Combine(parent, part) = parent.TrimEnd('\\') + "\\" + part
                         member _.Open path = new Handle(path, released) :> IDisposable
                         member _.Identity _ =
                             identities <- identities + 1

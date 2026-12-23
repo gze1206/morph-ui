@@ -8,6 +8,8 @@ open Microsoft.Win32.SafeHandles
 open MeasurementHost.RootObservation
 
 type internal IOps =
+    abstract ValidRoot: string -> bool
+    abstract Combine: string * string -> string
     abstract Open: string -> IDisposable
     abstract Identity: IDisposable -> RootIdentity option
     abstract FinalPath: IDisposable -> string option
@@ -28,18 +30,14 @@ let private validComponent (s: string) =
 let internal check (ops: IOps) (root: string) (rootId: RootIdentity) (parts: string list) : IDisposable option =
     let handles = ResizeArray<IDisposable>()
     try
-        let validRoot =
-            not (String.IsNullOrWhiteSpace root) && root.Length >= 3 &&
-            Char.IsAsciiLetter(root[0]) && root[1] = ':' && root[2] = '\\' &&
-            String.Equals(Path.GetFullPath(root).TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
-        if isNull (box ops) || not validRoot || not (goodId rootId) || isNull (box parts) || not (List.forall validComponent parts) then None
+        if isNull (box ops) || not (ops.ValidRoot root) || not (goodId rootId) || isNull (box parts) || not (List.forall validComponent parts) then None
         else
             let mutable path = root.TrimEnd('\\')
             if path.Length = 2 then path <- path + "\\"
             let observed = ResizeArray<RootIdentity * string>()
             let mutable previous = Set.empty
             let mutable ok = true
-            let paths = List.scan (fun p part -> Path.Combine(p, part)) path parts
+            let paths = List.scan (fun p part -> ops.Combine(p, part)) path parts
             for (index, p) in List.indexed paths do
                 if ok then
                     let h = ops.Open p
@@ -85,6 +83,11 @@ let internal observe root rootId parts =
     if not (OperatingSystem.IsWindows()) then None
     else
         let ops = { new IOps with
+                        member _.ValidRoot root =
+                            not (String.IsNullOrWhiteSpace root) && root.Length >= 3 &&
+                            Char.IsAsciiLetter(root[0]) && root[1] = ':' && root[2] = '\\' &&
+                            String.Equals(Path.GetFullPath(root).TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                        member _.Combine(parent, part) = Path.Combine(parent, part)
                         member _.Open path =
                             let h = createFile(path, 0x80u, 3u, 0n, 3u, 0x02200000u, 0n)
                             if h.IsInvalid then h.Dispose(); raise (IOException("directory open failed"))
