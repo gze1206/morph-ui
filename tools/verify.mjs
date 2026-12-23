@@ -67,10 +67,12 @@ if (hasSdk) {
   run('F# pilot plan schema and registration', process.execPath, ['--test', 'tests/gh-164-fsharp-pilot-schema.test.mjs', 'tests/gh-164-fsharp-formal-schema.test.mjs', 'tests/gh-164-fsharp-registration.test.mjs', 'tests/gh-164-fsharp-plan-create.test.mjs', 'tests/gh-164-fsharp-pilot-run.test.mjs'], 180000);
   run('Measurement host approval fixture independence', process.execPath, ['--test', 'tests/gh-164-fixture-independence.test.mjs'], 180000);
   run('Measurement host offline JS reference', process.execPath, ['--test', 'tests/gh-164-offline-reference.test.mjs'], 240000);
+  run('Measurement host historical source', process.execPath, ['--test', 'tests/gh-164-historical-source.test.mjs'], 180000);
 } else {
   record('Measurement host publish, lock, experiment guards, barrier, anchor, first-state, bootstrap, initial-chain, auto-init, root-registry, recovery, operator-abort, collection-adapter, formal-attempt, formal-run, formal-publication and platform tests', 'SKIP', sdkRequired);
   record('Measurement host approval fixture independence', 'SKIP', sdkRequired);
   record('Measurement host offline JS reference', 'SKIP', sdkRequired);
+  record('Measurement host historical source', 'SKIP', sdkRequired);
   record('Measurement host equivalence', 'SKIP', sdkRequired);
   record('Measurement host JSONL', 'SKIP', sdkRequired);
   record('Measurement host evidence', 'SKIP', sdkRequired);
