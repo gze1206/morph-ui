@@ -13,7 +13,20 @@ type internal HostEvidence = {
     IsolationVerified: bool; CollectorVerified: bool
 }
 
-let internal matchesHostEvidence (_approved: HostEvidence list) (_observed: HostEvidence) = false
+let private completeEvidence (e: HostEvidence) =
+    not (obj.ReferenceEquals(e, null)) &&
+    [e.OsBuild; e.FileSystem; e.Volume; e.Device; e.Runtime; e.ManagementPath;
+     e.Acl; e.ServiceVersion; e.ObserverVersion]
+    |> List.forall (String.IsNullOrWhiteSpace >> not)
+    && e.LockVerified && e.PublicationVerified && e.AnchorVerified
+    && e.IsolationVerified && e.CollectorVerified
+
+/// Comparison of injected test data only; it neither authenticates observations nor enables execution.
+let internal matchesHostEvidence (approved: HostEvidence list) (observed: HostEvidence) =
+    not (obj.ReferenceEquals(approved, null)) && completeEvidence observed &&
+    List.forall completeEvidence approved &&
+    (approved |> List.distinct |> List.length) = List.length approved &&
+    (approved |> List.filter ((=) observed) |> List.length) = 1
 
 /// Acquisition is independent of registration and never initializes storage.
 type ILockProvider =
