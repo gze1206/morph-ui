@@ -120,7 +120,7 @@ Linux와 Windows는 같은 외부 서비스를 사용한다. Linux 관리자는 
 | 플랫폼 | 후보 | 확인할 조건 |
 | --- | --- | --- |
 | Linux | 동일 파일 시스템에서 `renameat2(RENAME_NOREPLACE)`, 파일 `fsync`, 부모 디렉터리 `fsync` | 커널·파일 시스템 지원 및 오류를 실제 확인한다. 미지원이면 거부하며 덮어쓰기 가능한 rename으로 대체하지 않는다. |
-| Windows | `CreateFileW` 독점 생성 및 `FlushFileBuffers`, 동일 볼륨에서 교체 없는 `MoveFileExW` 후보 | 목적지 충돌의 원자성, 핸들 공유와 디렉터리 flush 가능성 및 전원 장애 내구성은 미검증이다. 보장을 입증할 수 없으면 정식 실행을 거부한다. |
+| Windows | `CreateFileW` 독점 생성 및 `FlushFileBuffers`, 동일 볼륨에서 교체 없는 `MoveFileExW` 후보 | 한 Windows NTFS 호스트에서 쓰기 핸들의 디렉터리 flush 호출 성공과 제한된 게시·잠금 관측을 확인했다. 조건과 결과는 [플랫폼 실험 결과](gh-164-platform-experiment-results.md)를 따른다. 다른 환경과 전원 장애 내구성은 미검증이다. 보장을 입증할 수 없으면 정식 실행을 거부한다. |
 
 프로세스 크래시 시험은 전원 차단 내구성을 입증하지 않는다. 디렉터리 flush의 성공만으로 모든 하드웨어의 내구성을 주장하지 않는다. 지원 OS·파일 시스템·저장 장치와 실패 모델을 승인된 범위로 제한한다.
 
