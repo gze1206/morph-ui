@@ -49,7 +49,7 @@ test('GH-164 archived JS restores offline and matches live JS and F#', {timeout:
   }
   // Replay altered process and isolation evidence against the restored implementation.
   // These cases do not rely on live JS as the sole oracle after source deletion.
-  for(const attempt of [0,5]) {
+  for(let attempt=0;attempt<6;attempt++) {
    const evidence=JSON.parse(readFileSync(join(dest,`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`)));
    const base={plan,series:plan.series[0],attempt,processRecords:evidence.processRecords,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter};
    const cases=[
