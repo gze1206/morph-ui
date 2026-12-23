@@ -25,6 +25,33 @@ let ``fixture completes under guard and lock`` () =
     Assert.Equal(0, held)
     Assert.Equal(1, service.Current)
 
+// GH-164 AC-9: a reentrant callback must poison the outer operation before it mutates the service.
+[<Fact>]
+let ``reentrant verification blocks the outer operation`` () =
+    let issuer = FixtureIssuer()
+    let service = TestDouble(0)
+    let mutable checks = 0
+    let mutable nested = Some Applied
+    let mutable boundary: Boundary option = None
+    let mutable releases = 0
+    let lease () = { new IDisposable with member _.Dispose() = releases <- releases + 1 }
+    let deps = { Verify = fun () ->
+                    checks <- checks + 1
+                    if checks = 3 then nested <- boundary.Value.Execute Unchecked.defaultof<Request>
+                    true
+                 AcquireGuard = lease; AcquireLock = lease
+                 OpenStore = fun () -> service :> IAnchorStore
+                 Receipt = issuer.IssueReceipt; Evidence = issuer.IssueEvidence }
+    let current = Boundary(deps)
+    boundary <- Some current
+    let result = current.Execute request
+    Assert.Equal(None, nested)
+    Assert.Equal(None, result)
+    Assert.Equal(0, service.Current)
+    Assert.True(service.Find(request.Id).IsNone)
+    Assert.Equal(2, releases)
+    Assert.Equal(None, current.Execute request)
+
 // GH-164 AC-9: failures at any service stage are sticky and never advance to a later stage.
 [<Fact>]
 let ``service failures stop the fixture boundary and release leases`` () =
