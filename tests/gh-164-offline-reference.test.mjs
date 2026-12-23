@@ -59,6 +59,13 @@ test('GH-164 archived JS restores offline and matches live JS and F#', {timeout:
     ['missing isolation after',x=>delete x.isolationAfter],
     ['missing fixed after',x=>delete x.fixedAfter],
     ['missing isolation method',x=>delete x.isolation.method],
+    ['unconfirmed cleanup',x=>x.processRecords[0].treeCleanup='unverified'],
+    ['isolation changed',x=>x.isolationAfter='changed'],
+    ['fixed input changed',x=>x.fixedAfter.inputs='changed'],
+    ['fixed source dirty',x=>x.fixedAfter.source='dirty'],
+    ['invalid collector JSON',x=>x.processRecords[0].stdoutBase64=Buffer.from('invalid JSON').toString('base64')],
+    ['collector replay failed',x=>{const r=x.processRecords[0],d=JSON.parse(Buffer.from(r.stdoutBase64,'base64'));d.replayPass=false;r.stdoutBase64=Buffer.from(JSON.stringify(d)).toString('base64');}],
+    ['collector frame mismatch',x=>{const r=x.processRecords[0],d=JSON.parse(Buffer.from(r.stdoutBase64,'base64'));d.frameSha256='b'.repeat(64);r.stdoutBase64=Buffer.from(JSON.stringify(d)).toString('base64');}],
    ];
    for(const [label,mutate] of cases) {
     const input=structuredClone(base);mutate(input);
@@ -67,9 +74,16 @@ test('GH-164 archived JS restores offline and matches live JS and F#', {timeout:
     const live=select(classifyGh51FormalAttempt(input.plan,input.series,attempt,input));
     assert.deepEqual(archived,live,`${attempt}/${label} live`);
     const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-attempt-validity'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
-    assert.equal(result.status,0,`${attempt}/${label}: ${result.stderr}`);
-    assert.equal(result.stderr,'',`${attempt}/${label}`);
-    assert.equal(result.stdout,JSON.stringify(archived)+'\n',`${attempt}/${label} archived`);
+    if(label==='invalid collector JSON') {
+     // The F# CLI requires valid JSON in decoded collector output.
+     assert.equal(result.status,1,`${attempt}/${label}`);
+     assert.equal(result.stderr,'invalid-input\n',`${attempt}/${label}`);
+     assert.equal(result.stdout,'',`${attempt}/${label}`);
+    } else {
+     assert.equal(result.status,0,`${attempt}/${label}: ${result.stderr}`);
+     assert.equal(result.stderr,'',`${attempt}/${label}`);
+     assert.equal(result.stdout,JSON.stringify(archived)+'\n',`${attempt}/${label} archived`);
+    }
    }
   }
   const ev=JSON.parse(readFileSync(join(dest,'docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json')));
