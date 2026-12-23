@@ -1,5 +1,16 @@
 # GH-164 플랫폼 실험 결과
 
+## Windows 프로세스 간 게시와 잠금 실험
+
+2026-12-23에 Windows 11 Pro 빌드 26300 64비트, NTFS의 로컬 임시 디렉터리, .NET SDK 11.0.100과 런타임 11.0.0에서 실험을 두 번 단독 실행했다. CPU는 AMD Ryzen 7 3700X다. 저장 장치는 NVMe Samsung SSD 970 EVO Plus 1TB다. 장치 캐시와 전원 보호 설정은 확인하지 않았다. 실행은 Windows에서 `GH164_PUBLISH_LOCK_EXPERIMENT=1`을 설정한 뒤 `mise exec -- dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~PublishLockExperiment.publish' --logger 'console;verbosity=detailed'`로 시작한다. CI에서는 이 값을 설정해도 건너뛴다.
+
+- 각 실행에서 서로 다른 두 프로세스가 같은 디렉터리에 1 MiB 원본을 완전히 쓰고 `Flush(true)`한 뒤, 같은 이름으로 `MoveFileExW`를 플래그 0으로 호출했다. 실행별 50회 모두 한 호출만 성공하고 다른 호출은 오류 183을 반환했으며 패자의 원본과 목적지 내용이 완전했다. 호출 구간은 각각 50회 모두 겹쳤다. 목적지 읽기는 첫 실행 640회, 정리 경로 수정 후 두 번째 실행 580회였고 완전한 두 원본 중 하나와 다른 내용은 각각 0회였다. 반복과 폴링은 가능한 모든 시점을 관찰하거나 원자성을 증명하지 않는다.
+- 각 실행에서 별도 프로세스를 절반 쓰기 후 종료한 세 차례에는 각각 524288바이트 임시 파일만 관측했다. 게시 호출 전 종료이므로 게시 중 강제 종료의 결과는 측정하지 않았다.
+- 각 실행의 파일과 디렉터리 쓰기 핸들에서 `FlushFileBuffers`는 성공했고, 읽기 전용 핸들에서는 오류 5로 실패했다. 각 호출은 한 번씩 관측했다. 호출 성공은 실제 전원 차단 뒤 데이터의 내구성을 증명하지 않는다.
+- 각 실행의 다섯 회에서 보유 프로세스가 잠금을 잡은 동안 다른 프로세스와 관찰 프로세스는 획득에 실패했다. 보유자를 약 5초간 유휴 상태로 둔 동안에도 다른 프로세스의 20회 시도는 모두 실패했다. 보유자를 강제 종료하고 종료를 기다린 뒤 다른 프로세스는 첫 재시도에 획득했고, 기존 잠금 파일과 그 내용은 남았다. 이 관찰은 종료 시점부터 재획득까지의 지연이나 자손 종료를 측정하지 않는다.
+
+이 실험의 Linux 실행은 Debian에서 .NET을 실행할 수 없어 수행하지 않았다. 기존 Debian 관측은 아래에 별도로 보존한다. VM 전원 차단, 저장 장치의 물리 내구성, 다른 파일 시스템과 네트워크 드라이브, ACL·파일 교체·경로 별칭, 게시 호출 중 크래시와 오류 주입은 이 실험에서 측정하지 않았다. 실험 결과는 호스트 허용이나 정식 실행의 근거가 아니다.
+
 2026-12-18에 `mise exec -- dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~PlatformExperiments' --disable-build-servers --logger 'console;verbosity=detailed'`를 실행했다. 테스트 디렉터리는 Windows 임시 디렉터리이며 C 드라이브는 NTFS다. C 드라이브는 NVMe 방식 Samsung SSD 970 EVO Plus 1TB에 있다. 장치 캐시 설정과 전원 보호 기능은 확인하지 않았다. OS는 Windows 11 Pro 10.0.26300 64비트, SDK는 11.0.100, 테스트 런타임은 .NET 11.0.0이다.
 
 - `CreateFileW`로 쓰기 접근과 백업 의미 플래그를 지정하여 디렉터리를 열고 `FlushFileBuffers`를 호출한 결과 성공했다. 이 결과는 전원 장애 내구성을 입증하지 않는다.

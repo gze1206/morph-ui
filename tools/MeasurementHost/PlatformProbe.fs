@@ -157,6 +157,9 @@ module private PublishNative =
 
 /// Isolated experiments only; these observations do not authorize a host.
 type PlatformProbe =
+    static member ShouldRunPublishLockExperiment(windows: bool, optedIn: bool, ci: bool) =
+        windows && optedIn && not ci
+
     /// Attempt every cleanup action and report all failures to the caller.
     static member RunExperimentCleanup(actions: Action array) =
         let failures = ResizeArray<Exception>()

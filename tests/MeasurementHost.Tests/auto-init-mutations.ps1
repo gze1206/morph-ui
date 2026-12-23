@@ -212,6 +212,11 @@ try {
         @{ Name = 'lock-holder-separate'; Old = 'if not holderSeparate then raise'; New = 'if false then raise'; Filter = 'lock round validation' },
         @{ Name = 'lock-holder-reported'; Old = 'if not holderReported then raise'; New = 'if false then raise'; Filter = 'lock round validation' },
         @{ Name = 'lock-holder-alive'; Old = 'if not holderAlive then raise'; New = 'if false then raise'; Filter = 'lock round validation' }
+        @{ Name = 'cleanup-failure'; Old = 'if failures.Count > 0 then raise (AggregateException(failures))'; New = '()'; Filter = 'cleanup reports failures' }
+        @{ Name = 'cleanup-all-actions'; Old = 'for action in actions do'; New = 'for action in actions |> Array.truncate 1 do'; Filter = 'cleanup reports failures'; Evidence = 'Assert\.True\(\) Failure' }
+        @{ Name = 'publish-guard-ci'; Old = 'windows && optedIn && not ci'; New = 'windows && optedIn'; Filter = 'experiment guard refuses'; Evidence = 'Assert\.False\(\) Failure' }
+        @{ Name = 'publish-guard-opt-in'; Old = 'windows && optedIn && not ci'; New = 'windows && not ci'; Filter = 'experiment guard refuses'; Evidence = 'Assert\.False\(\) Failure' }
+        @{ Name = 'publish-guard-windows'; Old = 'windows && optedIn && not ci'; New = 'optedIn && not ci'; Filter = 'experiment guard refuses'; Evidence = 'Assert\.False\(\) Failure' }
     )
     foreach ($mutation in $probeMutations) {
         if ($OnlyPublicationMutation -or $OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyRunMutation -or ($OnlyProbeMutation -and $OnlyProbeMutation -ne 'all' -and $mutation.Name -ne $OnlyProbeMutation)) { continue }
@@ -222,7 +227,8 @@ try {
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$filter" --nologo 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.Throws\(\) Failure') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
+            $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.Throws\(\) Failure' }
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
     }

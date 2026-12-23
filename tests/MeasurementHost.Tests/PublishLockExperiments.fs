@@ -34,9 +34,9 @@ let ``lock round validation rejects an unconfirmed holder`` () =
 type PublishLockExperimentFactAttribute() as this =
     inherit FactAttribute()
     do
-        if not (OperatingSystem.IsWindows()) then this.Skip <- "publish and lock experiment requires Windows"
-        elif Environment.GetEnvironmentVariable("GH164_PUBLISH_LOCK_EXPERIMENT") <> "1" then
-            this.Skip <- "publish and lock experiment runs only when GH164_PUBLISH_LOCK_EXPERIMENT=1"
+        let ci = not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")))
+        if not (MeasurementHost.PlatformProbe.ShouldRunPublishLockExperiment(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("GH164_PUBLISH_LOCK_EXPERIMENT") = "1", ci)) then
+            this.Skip <- "publish and lock experiment requires Windows, explicit opt-in and a non-CI environment"
 
 module private Experiment =
     open System.Diagnostics
@@ -59,7 +59,7 @@ module private Experiment =
     type ProcessScope() =
         let owners = Collections.Generic.List<ProcessOwner>()
         member _.Start(info: ProcessStartInfo) =
-            let owner = ProcessOwner(Process.Start(info))
+            let owner = new ProcessOwner(Process.Start(info))
             owners.Add(owner)
             owner
         member _.CleanupActions() =
@@ -84,9 +84,11 @@ module private Experiment =
             info.ArgumentList.Add("--version")
             info.UseShellExecute <- false
             info.RedirectStandardOutput <- true
+            info.RedirectStandardError <- true
             use queryOwner = scope.Start(info)
             let query = queryOwner.Handle
             let response = query.StandardOutput.ReadToEndAsync()
+            let _errors = query.StandardError.ReadToEndAsync()
             if not (query.WaitForExit(30000)) then failwith "SDK version query timed out"
             if query.ExitCode <> 0 then failwith "SDK version query failed"
             let text = response.GetAwaiter().GetResult().Trim()
@@ -114,7 +116,7 @@ module private Experiment =
             if not (line.Wait(TimeSpan.FromSeconds(seconds))) then failwithf "%s did not answer within %.0f s" name seconds
             if isNull line.Result then
                 stderr.Wait(TimeSpan.FromSeconds(5.0)) |> ignore
-                failwithf "%s ended: %s" name (if stderr.IsCompleted then stderr.Result else "")
+                failwithf "%s ended before responding" name
             line.Result
         member _.Kill() =
             owner.Kill()
