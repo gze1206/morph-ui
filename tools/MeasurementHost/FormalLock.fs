@@ -4,6 +4,17 @@ open System
 open System.IO
 open System.Runtime.InteropServices
 
+/// Test-only observations; these values do not establish host trust.
+type internal HostEvidence = {
+    OsBuild: string; FileSystem: string; Volume: string; Device: string
+    Runtime: string; ManagementPath: string; Acl: string
+    ServiceVersion: string; ObserverVersion: string
+    LockVerified: bool; PublicationVerified: bool; AnchorVerified: bool
+    IsolationVerified: bool; CollectorVerified: bool
+}
+
+let internal matchesHostEvidence (_approved: HostEvidence list) (_observed: HostEvidence) = false
+
 /// Acquisition is independent of registration and never initializes storage.
 type ILockProvider =
     abstract Acquire: path: string -> IDisposable

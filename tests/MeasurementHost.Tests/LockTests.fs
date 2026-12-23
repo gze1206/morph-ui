@@ -4,6 +4,37 @@ open System
 open System.IO
 open System.Reflection
 open Xunit
+open MeasurementHost.FormalLock
+
+let private evidence = {
+    OsBuild = "build"; FileSystem = "fs"; Volume = "volume"; Device = "device"
+    Runtime = "runtime"; ManagementPath = "path"; Acl = "acl"
+    ServiceVersion = "service"; ObserverVersion = "observer"
+    LockVerified = true; PublicationVerified = true; AnchorVerified = true
+    IsolationVerified = true; CollectorVerified = true
+}
+
+// GH-164 AC-9: experimental evidence must match one complete approved entry.
+[<Fact>]
+let ``host evidence requires an exact complete unambiguous match`` () =
+    Assert.True(matchesHostEvidence [evidence] evidence)
+    Assert.False(matchesHostEvidence [] evidence)
+    Assert.False(matchesHostEvidence [evidence; evidence] evidence)
+    let variants = [
+        { evidence with OsBuild = "other" }; { evidence with FileSystem = "other" }
+        { evidence with Volume = "other" }; { evidence with Device = "other" }
+        { evidence with Runtime = "other" }; { evidence with ManagementPath = "other" }
+        { evidence with Acl = "other" }; { evidence with ServiceVersion = "other" }
+        { evidence with ObserverVersion = "other" } ]
+    for variant in variants do Assert.False(matchesHostEvidence [evidence] variant)
+    let incomplete = [
+        { evidence with OsBuild = null }
+        { evidence with LockVerified = false }; { evidence with PublicationVerified = false }
+        { evidence with AnchorVerified = false }; { evidence with IsolationVerified = false }
+        { evidence with CollectorVerified = false } ]
+    for variant in incomplete do
+        Assert.False(matchesHostEvidence [evidence] variant)
+        Assert.False(matchesHostEvidence [variant] variant)
 
 // GH-164 AC-9: formal lock acquisition must remain unavailable without verified policy and anchor.
 [<Fact>]
