@@ -1,7 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+test('GH-164 AC-13 folder map covers tracked top-level directories', () => {
+  const root = new URL('../', import.meta.url);
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' });
+  const directories = new Set(tracked.split('\0').filter(path => path.includes('/')).map(path => path.split('/')[0]));
+  const section = readme.replaceAll('\r\n', '\n').split('## 폴더 안내\n')[1]?.split('\n## ')[0];
+  assert.ok(section, 'README folder map is missing');
+  const links = [...section.matchAll(/\| \[([^\]]+)\/\]\(([^)]+)\/\) \|/g)];
+  const mapped = links.map(([, label, target]) => {
+    assert.equal(label, target, `folder label and target differ: ${label}`);
+    return target;
+  });
+  assert.equal(new Set(mapped).size, mapped.length, 'duplicate folder map entry');
+  assert.deepEqual(mapped.sort(), [...directories].sort());
+});
 test('GH-42 AC-5 documents frameworks and compatibility dependency', () => {
   assert.match(readme, /netstandard2\.1/);
   assert.match(readme, /System\.Text\.Json/);
