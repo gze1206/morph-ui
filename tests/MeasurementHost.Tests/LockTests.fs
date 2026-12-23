@@ -5,6 +5,16 @@ open System.IO
 open System.Reflection
 open Xunit
 
+// GH-164 AC-9: formal lock acquisition must remain unavailable without verified policy and anchor.
+[<Fact>]
+let ``formal global lock refuses unverified host and anchor`` () =
+    let methodInfo = typeof<MeasurementHost.FormalLock.ILockProvider>.Assembly.GetType("MeasurementHost.FormalLock").GetMethod("acquireFormal", BindingFlags.Public ||| BindingFlags.Static)
+    Assert.NotNull(methodInfo)
+    let path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    let error = Assert.Throws<TargetInvocationException>(fun () -> methodInfo.Invoke(null, [| box path |]) |> ignore)
+    Assert.IsType<NotSupportedException>(error.InnerException) |> ignore
+    Assert.False(File.Exists(path))
+
 // GH-164 AC-9: unverified host policy cannot create or acquire a lock.
 [<Fact>]
 let ``unverified policy refuses without creating a file`` () =
