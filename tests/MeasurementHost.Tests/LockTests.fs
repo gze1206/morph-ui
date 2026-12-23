@@ -4,6 +4,63 @@ open System
 open System.IO
 open System.Reflection
 open Xunit
+open MeasurementHost.FormalLock
+
+let private evidence = {
+    OsBuild = "build"; FileSystem = "fs"; Volume = "volume"; Device = "device"
+    Runtime = "runtime"; ManagementPath = "path"; Acl = "acl"
+    ServiceVersion = "service"; ObserverVersion = "observer"
+    LockVerified = true; PublicationVerified = true; AnchorVerified = true
+    IsolationVerified = true; CollectorVerified = true
+}
+
+// GH-164 AC-9: experimental evidence must match one complete approved entry.
+[<Fact>]
+let ``host evidence requires an exact complete unambiguous match`` () =
+    Assert.True(matchesHostEvidence [evidence] evidence)
+    Assert.False(matchesHostEvidence [] evidence)
+    Assert.False(matchesHostEvidence [evidence; evidence] evidence)
+    let variants = [
+        { evidence with OsBuild = "other" }; { evidence with FileSystem = "other" }
+        { evidence with Volume = "other" }; { evidence with Device = "other" }
+        { evidence with Runtime = "other" }; { evidence with ManagementPath = "other" }
+        { evidence with Acl = "other" }; { evidence with ServiceVersion = "other" }
+        { evidence with ObserverVersion = "other" } ]
+    for variant in variants do Assert.False(matchesHostEvidence [evidence] variant)
+    let incomplete = [
+        { evidence with OsBuild = null }; { evidence with FileSystem = " " }
+        { evidence with Volume = "" }; { evidence with Device = null }
+        { evidence with Runtime = "" }; { evidence with ManagementPath = null }
+        { evidence with Acl = "" }; { evidence with ServiceVersion = null }
+        { evidence with ObserverVersion = "" }
+        { evidence with LockVerified = false }; { evidence with PublicationVerified = false }
+        { evidence with AnchorVerified = false }; { evidence with IsolationVerified = false }
+        { evidence with CollectorVerified = false } ]
+    for variant in incomplete do
+        Assert.False(matchesHostEvidence [evidence] variant)
+        Assert.False(matchesHostEvidence [variant] variant)
+        Assert.False(matchesHostEvidence [evidence; variant] evidence)
+    Assert.True(matchesHostEvidence [evidence; { evidence with Volume = "other" }] evidence)
+
+// GH-164 AC-9: changed or unavailable observations after locking release the handle.
+[<Fact>]
+let ``host evidence failure after acquisition releases lock`` () =
+    for failWithException in [false; true] do
+        let mutable calls = 0
+        let mutable releases = 0
+        let provider = { new ILockProvider with
+                            member _.Acquire(_) = { new IDisposable with member _.Dispose() = releases <- releases + 1 } }
+        let policy () =
+            calls <- calls + 1
+            if calls = 2 && failWithException then raise (IOException("observation unavailable"))
+            let observed = if calls = 2 then { evidence with Volume = "changed" } else evidence
+            matchesHostEvidence [evidence] observed
+        let mutable anchorCalled = false
+        let anchor () = anchorCalled <- true; true
+        Assert.ThrowsAny<Exception>(fun () -> acquireExperimental policy anchor provider "unused" |> ignore) |> ignore
+        Assert.Equal(2, calls)
+        Assert.Equal(1, releases)
+        Assert.False(anchorCalled)
 
 // GH-164 AC-9: formal lock acquisition must remain unavailable without verified policy and anchor.
 [<Fact>]
