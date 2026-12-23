@@ -19,8 +19,11 @@ let ``file publisher preserves an existing destination`` () =
         let destination = Path.Combine(directory, "result")
         File.WriteAllText(destination, "original")
         let result = methodInfo.Invoke(null, [| box directory; box "result"; box (Encoding.UTF8.GetBytes("new")) |])
-        Assert.True(string result <> "Durable")
+        Assert.Equal(box MeasurementHost.FormalAttempt.Uncertain, result)
         Assert.Equal("original", File.ReadAllText(destination))
+        let pending = Directory.GetFiles(directory, ".pending-*")
+        Assert.Single(pending) |> ignore
+        Assert.Equal("new", File.ReadAllText(pending[0]))
     finally
         Directory.Delete(directory, true)
 
@@ -37,7 +40,7 @@ let ``file publisher writes complete bytes and preserves them on retry`` () =
         Assert.True(first = MeasurementHost.FormalAttempt.Durable || first = MeasurementHost.FormalAttempt.Uncertain)
         Assert.Equal<byte>(expected, File.ReadAllBytes(Path.Combine(directory, "result")))
         let second = MeasurementHost.FilePublication.Publish directory "result" (Encoding.UTF8.GetBytes("different"))
-        Assert.NotEqual<MeasurementHost.FormalAttempt.Publication>(MeasurementHost.FormalAttempt.Durable, second)
+        Assert.Equal(MeasurementHost.FormalAttempt.Uncertain, second)
         Assert.Equal<byte>(expected, File.ReadAllBytes(Path.Combine(directory, "result")))
     finally Directory.Delete(directory, true)
 
@@ -51,3 +54,51 @@ let ``file publisher rejects non leaf names before writing`` () =
             Assert.Equal(MeasurementHost.FormalAttempt.Failed, MeasurementHost.FilePublication.Publish directory name [| 1uy |])
         Assert.Empty(Directory.GetFileSystemEntries(directory))
     finally Directory.Delete(directory, true)
+
+// GH-164 AC-9: file flush failure precedes the move and preserves the complete temporary file.
+[<Fact>]
+let ``file flush failure leaves only the temporary file`` () =
+    let adapter = Assembly.Load("MeasurementHost").GetType("MeasurementHost.FilePublication")
+    let publish = adapter.GetMethod("publishWith", BindingFlags.Static ||| BindingFlags.NonPublic)
+    Assert.True(not (isNull publish), "fault injection boundary is missing")
+    let directory = Path.Combine(Path.GetTempPath(), "gh164-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(directory) |> ignore
+    try
+        let expected = Encoding.UTF8.GetBytes("payload")
+        let mutable directoryFlushes = 0
+        let failFile (_: FileStream) : unit = raise (IOException("injected file flush failure"))
+        let flushDirectory (_: string) = directoryFlushes <- directoryFlushes + 1; true
+        let result = publish.Invoke(null, [| box failFile; box flushDirectory; box directory; box "result"; box expected |])
+        Assert.Equal(box MeasurementHost.FormalAttempt.Failed, result)
+        Assert.False(File.Exists(Path.Combine(directory, "result")))
+        let files = Directory.GetFiles(directory)
+        Assert.Single(files) |> ignore
+        Assert.StartsWith(".pending-", Path.GetFileName(files[0]))
+        Assert.Equal<byte>(expected, File.ReadAllBytes(files[0]))
+        Assert.Equal(0, directoryFlushes)
+    finally Directory.Delete(directory, true)
+
+// GH-164 AC-9: directory flush failure after the move cannot be reported as durable or rolled back.
+[<Fact>]
+let ``directory flush failures preserve the published destination as uncertain`` () =
+    let adapter = Assembly.Load("MeasurementHost").GetType("MeasurementHost.FilePublication")
+    let publish = adapter.GetMethod("publishWith", BindingFlags.Static ||| BindingFlags.NonPublic)
+    Assert.True(not (isNull publish), "fault injection boundary is missing")
+    for throws in [ false; true ] do
+        let directory = Path.Combine(Path.GetTempPath(), "gh164-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory) |> ignore
+        try
+            let expected = Encoding.UTF8.GetBytes("payload")
+            let mutable calls = 0
+            let flushFile (stream: FileStream) = stream.Flush(true)
+            let failDirectory (path: string) =
+                Assert.Equal(directory, path)
+                calls <- calls + 1
+                if throws then raise (IOException("injected directory flush failure"))
+                false
+            let result = publish.Invoke(null, [| box flushFile; box failDirectory; box directory; box "result"; box expected |])
+            Assert.Equal(box MeasurementHost.FormalAttempt.Uncertain, result)
+            Assert.Equal<byte>(expected, File.ReadAllBytes(Path.Combine(directory, "result")))
+            Assert.Equal<string[]>([| "result" |], Directory.GetFiles(directory) |> Array.map Path.GetFileName)
+            Assert.Equal(1, calls)
+        finally Directory.Delete(directory, true)
