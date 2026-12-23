@@ -28,8 +28,8 @@ let private flushDirectory directory =
     else false
 
 // An experimental filesystem primitive. It does not validate a host, a directory handle, ACLs, or an anchor.
-// A failed move or directory flush is uncertain; temporary files are deliberately retained on failure.
-let Publish (directory: string) (name: string) (bytes: byte array) : Publication =
+// A failed move or directory flush is uncertain; any temporary file still present is retained.
+let internal publishWith (flushFile: FileStream -> unit) (syncDirectory: string -> bool) (directory: string) (name: string) (bytes: byte array) : Publication =
     let validName =
         not (String.IsNullOrWhiteSpace name) && name <> "." && name <> ".." &&
         name = Path.GetFileName(name) && not (name.Contains('/') || name.Contains('\\') || name.Contains(':'))
@@ -42,10 +42,14 @@ let Publish (directory: string) (name: string) (bytes: byte array) : Publication
             do
                 use file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)
                 file.Write(bytes, 0, bytes.Length)
-                file.Flush(true)
+                flushFile file
             moving <- true
             let moved, _ = MeasurementHost.PlatformProbe.NoReplaceMove(temporary, destination)
             if not moved then Uncertain
-            elif flushDirectory directory then Durable
+            elif syncDirectory directory then Durable
             else Uncertain
         with _ -> if moving then Uncertain else Failed
+
+// Production uses the same publication path with the real platform flush operations.
+let Publish directory name bytes =
+    publishWith (fun file -> file.Flush(true)) flushDirectory directory name bytes
