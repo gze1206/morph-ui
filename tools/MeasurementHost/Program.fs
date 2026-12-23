@@ -2939,7 +2939,7 @@ let private warmPilotCli planPath runId manifestPath =
     if String.IsNullOrEmpty(planPath) || String.IsNullOrEmpty(runId) || String.IsNullOrEmpty(manifestPath) then invalidArg "args" "Missing argument"
     let rec sourceRoot (directory: DirectoryInfo) =
         if isNull directory then invalidArg "source" "No source checkout"
-        elif File.Exists(Path.Combine(directory.FullName, "tools", "summarize-gh51-warm-pilot.mjs")) then directory.FullName
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
         else sourceRoot directory.Parent
     let root = sourceRoot (DirectoryInfo(AppContext.BaseDirectory))
     let planBytes = readBounded planPath rawLimit

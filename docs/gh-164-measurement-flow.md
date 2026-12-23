@@ -151,13 +151,13 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | 예비 계획 생성 | 동기식 계획 생성이 웜 규칙과 정책 예열 수를 JS 모듈에서 읽는다. F# 경로로 바꾸려면 규칙 제공, 실패 방식과 동기 호출자의 호환성을 확인해야 한다. | [계획 생성기](../tools/gh51-pilot-plan.mjs), [웜 규칙 검사](../tests/measurement-host-warm-rules.test.mjs) |
 | 정식 계획 검증 | 부수 비용 상한을 같은 JS 모듈에서 읽는다. F# 경로와 실제 정식 계획 검증의 허용·거부 결과를 비교해야 한다. | [정식 실행기](../tools/gh51-formal.mjs), [정식 시험](../tests/gh-51-formal.test.mjs) |
 | 차등 시험과 verify | 호스트 시험은 실제 JS를 독립 비교 기준으로 가져오고 verify가 시험을 실행한다. 비교 대상을 호스트 자신으로 바꾸면 동등성 근거가 사라지므로 삭제 전 대체 기준과 보존 방식을 정해야 한다. | [CLI 비교](../tests/gh-174-warm-cli.test.mjs), [규칙 비교](../tests/measurement-host-warm-rules.test.mjs), [verify](../tools/verify.mjs) |
-| 계획 출처와 공개 CLI | 호스트가 과거 계획의 JS 다섯 파일을 현재 작업 트리와 비교하고 JS CLI 파일로 저장소 루트를 찾는다. 호스트 코드는 계획 커밋에 묶이지 않으므로 과거 계획의 보증 계약과 삭제 후 루트 탐색을 결정하고 시험해야 한다. | [호스트 구현](../tools/MeasurementHost/Program.fs), [출처 비교 시험](../tests/gh-174-warm-source.test.mjs), [호스트 설명](../tools/MeasurementHost/README.md) |
+| 계획 출처와 공개 CLI | 호스트가 과거 계획의 JS 다섯 파일을 현재 작업 트리와 비교한다. 저장소 루트 탐색은 F# 프로젝트 파일을 사용한다. 호스트 코드는 계획 커밋에 묶이지 않으므로 과거 계획의 보증 계약을 결정하고 시험해야 한다. | [호스트 구현](../tools/MeasurementHost/Program.fs), [출처 비교 시험](../tests/gh-174-warm-source.test.mjs), [호스트 설명](../tools/MeasurementHost/README.md) |
 | 문서·외부 소비자 | 저장소 사용자 지침은 F# CLI를 안내하지만 과거 산정 규칙은 JS 출처를 설명한다. 외부 사용자의 직접 import와 CLI 사용 여부는 알 수 없다. | [실행 절차](benchmarks/gh-51/README.md), [산정 규칙](benchmarks/gh-51/warm-pilot-candidates.md) |
 
 | 전제조건 | 현재 상태 |
 | --- | --- |
 | 실제 소비자 전환 | [예열 실행 절차](benchmarks/gh-51/README.md)와 [후보 산정 지침](benchmarks/gh-51/warm-pilot-candidates.md)은 F# CLI를 안내한다. [CLI 시험](../tests/gh-174-warm-cli.test.mjs)은 이 사용자 명령을 실제 JS CLI와 비교하고, [verify](../tools/verify.mjs)와 [CI](../.github/workflows/verify.yml)가 이를 실행한다. 두 npm 패키지의 스크립트에는 웜 요약 CLI 호출이 없으며 저장소 밖 소비자는 확인하지 못했다. JS 모듈은 다른 계획·정식 실행 경로와 시험의 기준값으로 남아 있다. |
-| 과거 계획 출처 | [F# 호스트](../tools/MeasurementHost/Program.fs)는 저장소 위치 확인과 과거 계획의 요약 코드 출처 검증에 JS 파일을 사용한다. F# 호스트 코드 자체는 계획 커밋에 묶여 있지 않으므로 출처 계약을 대체·검증해야 한다. |
+| 과거 계획 출처 | [F# 호스트](../tools/MeasurementHost/Program.fs)는 과거 계획의 요약 코드 출처 검증에 JS 파일을 사용한다. 저장소 위치 확인은 F# 프로젝트 파일을 사용한다. F# 호스트 코드 자체는 계획 커밋에 묶여 있지 않으므로 출처 계약을 대체·검증해야 한다. |
 | 동등성 근거 | [웜 공개 CLI 시험](../tests/gh-174-warm-cli.test.mjs)은 격리된 Git 저장소에서 실제 JS와 파일·출력·거부를 비교한다. [runner 시험](../tests/gh-194-runner-hash.test.mjs)은 브라우저 대역을 사용해 실제 JS runner의 네 워크로드 fixture 해시를 비교한다. 지원 제한 및 실제 소비자 환경의 종단 간 결과는 추가 확인이 필요하다. |
 | 알려진 제한 | [호스트 계약](../tools/MeasurementHost/README.md)은 표준 입력 8 MiB, 파일 16 MiB, JSON 깊이 256 제한을 명시한다. 웜 파일 입력의 일부 형식, Windows에서 대소문자 구분이 있는 비ASCII 문자·조합 문자·서로게이트 쌍이 포함된 정규화 경로, 공개 경로 검사의 비ASCII 개인정보·U+0130 및 링크·특수 파일은 거부한다. |
 

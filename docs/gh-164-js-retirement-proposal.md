@@ -18,7 +18,7 @@ Node의 해시 검사와 실행 사이 교체 가능성은 [승인된 로컬 개
 | --- | --- | --- |
 | [예비 계획 생성기](../tools/gh51-pilot-plan.mjs) | [CLI](../tools/make-gh51-pilot-plan.mjs), [계획 시험](../tests/gh-51-pilot-plan.test.mjs), [웜 시험](../tests/gh-51-warm-pilot.test.mjs). 생성기는 `gh51-warm-pilot.mjs` 규칙과 `gh51-pilot.mjs` 실행 환경을 사용한다. | 공개 CLI, 계획 바이트, 사전 등록과 기존 계열 실행 가능 경로 |
 | [정식 실행기](../tools/gh51-formal.mjs) | [실행 CLI](../tools/run-gh51-formal.mjs), [정식 요약](../tools/gh51-formal-summary.mjs), [요약 CLI](../tools/summarize-gh51-formal.mjs), [정식 시험](../tests/gh-51-formal.test.mjs), `tests/gh-190-*`, [호스트 정식 시험](../tests/measurement-host-formal-report.test.mjs). 실행기는 파일·등록·격리·브라우저 비교 모듈과 웜 규칙을 사용한다. | 유효성·중단 순서, 출처, 재개, 파일과 플랫폼 격리 |
-| [웜 규칙과 요약](../tools/gh51-warm-pilot.mjs) | 계획 생성기, 정식 실행기, [웜 CLI](../tools/summarize-gh51-warm-pilot.mjs), `tests/measurement-host-warm-*`, `tests/gh-174-warm-*`(특히 `tests/gh-174-warm-approval.test.mjs`의 직접 읽기), [서로게이트 시험](../tests/gh-194-surrogate-matrix.test.mjs). F# 호스트는 원래 JS 파일 다섯 개를 출처와 저장소 위치 확인에 사용한다. | 승인 매핑, 원계획 출처, 파일·규칙 검사, JS 기준 보존 |
+| [웜 규칙과 요약](../tools/gh51-warm-pilot.mjs) | 계획 생성기, 정식 실행기, [웜 CLI](../tools/summarize-gh51-warm-pilot.mjs), `tests/measurement-host-warm-*`, `tests/gh-174-warm-*`(특히 `tests/gh-174-warm-approval.test.mjs`의 직접 읽기), [서로게이트 시험](../tests/gh-194-surrogate-matrix.test.mjs). F# 호스트는 원래 JS 파일 다섯 개를 출처 확인에 사용하고 F# 프로젝트 파일로 저장소 위치를 확인한다. | 승인 매핑, 원계획 출처, 파일·규칙 검사, JS 기준 보존 |
 | 실제 JS 차등 기준 | [정식 상태 행렬](../tests/gh-190-formal-matrix.test.mjs), `tests/gh-190-*`, [웜 CLI 비교](../tests/gh-174-warm-cli.test.mjs), `tests/measurement-host-warm-*`가 실제 JS 함수를 호출한다. [verify](../tools/verify.mjs)와 [CI](../.github/workflows/verify.yml)가 시험을 실행한다. | 불변 원본, 전이 import·런타임·패키지, 경계 입력과 고정 기대값, 복원 시험 |
 | 보관 기록과 문서 | [기존 예비 계획](benchmarks/gh-51/pilot-2026-12-12-warm.json), [60회 계획](benchmarks/gh-51/pilot-2026-12-12-warm60.json), [측정 절차](benchmarks/gh-51/README.md), [후보 규칙](benchmarks/gh-51/warm-pilot-candidates.md). F# 승인 매핑은 [파일](../tools/measurement-host-approvals.json)에 있다. | 계획·증거 바이트, 원래 커밋, 승인 기록, 공개 복원과 소비 시험 |
 
@@ -30,7 +30,7 @@ Node의 해시 검사와 실행 사이 교체 가능성은 [승인된 로컬 개
 | --- | --- | --- |
 | 1 | 공개 F# 계획 생성기와 실제 승인 절차: 계획 바이트·등록·소스와 플랫폼별 DLL 해시를 연결하고 미승인·변조·사후 등록을 거부한다. 실제 JS와 고정·경계 입력을 비교하고 새 계열의 의도적 차이를 기록한다. | F# 추가량 미정, 삭제 없음 |
 | 2 | 기존 정식 실행기를 대체할 F# 실행기: 실제 JS와 오류·파일·등록·중단·재개를 비교하고 실제 브라우저·플랫폼 격리와 종료를 검증한다. | F# 추가량 미정, 삭제 없음 |
-| 3 | CLI·스크립트·시험·문서·CI 소비자 전환과 보관 결과 읽기를 검증한다. `MeasurementHost/Program.fs`의 기존 출처 검사에 쓰이는 `tools/gh51-warm-pilot.mjs`, `tools/summarize-gh51-warm-pilot.mjs`, `tools/gh51-summary.mjs`, `tools/phase2-benchmark.mjs`, `tools/gh51-public.mjs` 다섯 경로와 `summarize-gh51-warm-pilot.mjs`를 이용한 저장소 루트 탐색도 추적하고 대체 또는 보존을 입증한다. 실제 JS 차등 기준은 불변 보관물에서 계속 실행하고 공개 오프라인 복원과 해시를 시험한다. | 변경량 미정, 삭제 없음 |
+| 3 | CLI·스크립트·시험·문서·CI 소비자 전환과 보관 결과 읽기를 검증한다. `MeasurementHost/Program.fs`의 기존 출처 검사에 쓰이는 `tools/gh51-warm-pilot.mjs`, `tools/summarize-gh51-warm-pilot.mjs`, `tools/gh51-summary.mjs`, `tools/phase2-benchmark.mjs`, `tools/gh51-public.mjs` 다섯 경로의 출처 검사를 추적하고 대체 또는 보존을 입증한다. 저장소 루트 탐색은 F# 프로젝트 파일을 사용한다. 실제 JS 차등 기준은 불변 보관물에서 계속 실행하고 공개 오프라인 복원과 해시를 시험한다. | 변경량 미정, 삭제 없음 |
 | 4 | 아래 후보를 **파일별 별도 PR**로 처리한다. 각 PR은 아래 전제 표와 해당 파일의 증거를 포함한다. 공유 기능의 모든 소비자를 보존할 수 없는 파일은 유지한다. | 아래 가상 계산 참조 |
 
 실제 JS를 차등 기준으로 보존하며 F# 자기 비교로 바꾸지 않는다. JS 기준 자체를 다른 증거로 대체하거나 없애려면 고정 산출물의 입력·생성 명령·환경·원본 커밋·출력 해시와 변형 입력에 대한 한계를 제시하고 운영자의 대체 증거 승인을 먼저 받는다. 그전에는 실제 JS와 전이 의존성을 해시 검증된 불변 보관물에서 오프라인 복원하여 계속 실행한다. 기존 원래 경로 삭제와 보관된 차등 기준 제거는 서로 다른 결정이다.
