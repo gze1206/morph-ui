@@ -10,6 +10,7 @@ morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 �
 | [runtimes/](runtimes/) | Godot, Three.js, Unity, Canvas와 Phaser 런타임 |
 | [demo/](demo/) | F# HUD·인벤토리 예제와 에셋 참조 |
 | [games/](games/) | 게임 예제와 공용 이미지 에셋 |
+| [examples/](examples/) | Babylon.js 장면과 Canvas HUD 통합 예제 |
 | [playground/](playground/) | F# 소스를 편집하고 미리 보는 로컬 도구 |
 | [public-dsl/](public-dsl/) | 브라우저에서 사용하는 공개 DSL 컴파일러와 예제 |
 | [public-playground/](public-playground/) | 공개 DSL 편집기와 브라우저 검증 |
