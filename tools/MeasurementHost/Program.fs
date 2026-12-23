@@ -660,13 +660,25 @@ let private historicalSource root (input: JsonElement) =
     if not (System.Text.RegularExpressions.Regex.IsMatch(commit, "\\A[a-f0-9]{40}\\z")) then invalidArg "plan" "Invalid source commit"
     let head = Encoding.UTF8.GetString(git ["rev-parse"; "--verify"; "HEAD"]).Trim()
     use approvals = JsonDocument.Parse(git ["show"; head + ":tools/measurement-host-approvals.json"], JsonDocumentOptions(MaxDepth = 256))
+    let rec unique (value: JsonElement) =
+        match value.ValueKind with
+        | JsonValueKind.Object ->
+            let names = Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+            for name, child in objectEntries value do
+                if not (names.Add name) then invalidArg "approval" "Duplicate key"
+                unique child
+        | JsonValueKind.Array -> for child in value.EnumerateArray() do unique child
+        | _ -> ()
+    unique approvals.RootElement
+    let version = field approvals.RootElement "version"
+    if version.ValueKind <> JsonValueKind.Number || version.GetDouble() <> 1.0 then invalidArg "approval" "Invalid version"
     let planId = digest planBytes
     let entries = field approvals.RootElement "entries"
     if entries.ValueKind <> JsonValueKind.Array then invalidArg "approval" "Invalid entries"
     let matches = entries.EnumerateArray() |> Seq.filter (fun entry ->
         let id = field entry "planId"
         id.ValueKind = JsonValueKind.String && id.GetString() = planId) |> Seq.toArray
-    if matches.Length <> 1 || (field matches[0] "jsCommit").GetString() <> commit then invalidArg "approval" "Unmatched plan"
+    if matches.Length <> 1 || (field matches[0] "jsCommit").GetString() <> commit || (field matches[0] "fsharp").ValueKind <> JsonValueKind.Object then invalidArg "approval" "Unmatched plan"
     let paths = ["tools/gh51-warm-pilot.mjs"; "tools/summarize-gh51-warm-pilot.mjs"; "tools/gh51-summary.mjs"; "tools/phase2-benchmark.mjs"; "tools/gh51-public.mjs"]
     let archived = field input "archived"
     if archived.ValueKind <> JsonValueKind.Object then invalidArg "archive" "Invalid archive"
