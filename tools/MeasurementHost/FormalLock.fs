@@ -39,6 +39,24 @@ type internal ObservedLockProvider() =
     interface ILockProvider with
         member _.Acquire(path) = observedAcquire path
 
+/// Formal acquisition remains disabled until host policy and protected anchor verification exist.
+let acquireFormal (_path: string) : IDisposable =
+    raise (NotSupportedException("host policy and protected anchor are unverified"))
+
+/// Test-only composition: supplied checks are observations, not evidence of a trusted host.
+/// No storage is created, flushed, or repaired by this layer.
+let internal acquireExperimental (policy: unit -> bool) (anchor: unit -> bool) (provider: ILockProvider) (path: string) : IDisposable =
+    if not (policy()) then raise (NotSupportedException("host policy is unverified"))
+    let held = provider.Acquire(path)
+    if isNull held then raise (IOException("lock unavailable"))
+    try
+        if not (policy()) then raise (NotSupportedException("host policy is unverified"))
+        if not (anchor()) then raise (NotSupportedException("anchor is unverified"))
+        held
+    with _ ->
+        held.Dispose()
+        reraise()
+
 /// Anchor storage is intentionally unavailable until its trust model is implemented.
 type IAnchorStore =
     abstract Read: unit -> unit

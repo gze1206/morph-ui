@@ -15,6 +15,71 @@ let ``formal global lock refuses unverified host and anchor`` () =
     Assert.IsType<NotSupportedException>(error.InnerException) |> ignore
     Assert.False(File.Exists(path))
 
+// GH-164 AC-9: policy is checked before acquiring and again while the lock is held.
+[<Fact>]
+let ``experimental lock refuses policy changes and releases the handle`` () =
+    let mutable checks = 0
+    let mutable released = false
+    let provider = { new MeasurementHost.FormalLock.ILockProvider with
+                        member _.Acquire(_) = { new IDisposable with member _.Dispose() = released <- true } }
+    let policy () = checks <- checks + 1; checks = 1
+    let mutable anchorCalled = false
+    let anchor () = anchorCalled <- true; true
+    Assert.Throws<NotSupportedException>(fun () -> MeasurementHost.FormalLock.acquireExperimental policy anchor provider "unused" |> ignore) |> ignore
+    Assert.Equal(2, checks)
+    Assert.True(released)
+    Assert.False(anchorCalled)
+
+// GH-164 AC-9: failed verification, IO errors and missing handles never return a lock.
+[<Fact>]
+let ``experimental lock fails closed on verification and IO errors`` () =
+    let mutable acquired = 0
+    let mutable released = 0
+    let provider = { new MeasurementHost.FormalLock.ILockProvider with
+                        member _.Acquire(_) =
+                            acquired <- acquired + 1
+                            { new IDisposable with member _.Dispose() = released <- released + 1 } }
+    let run policy anchor = MeasurementHost.FormalLock.acquireExperimental policy anchor provider "unused" |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> run (fun () -> false) (fun () -> true)) |> ignore
+    Assert.Equal(0, acquired)
+    Assert.Throws<NotSupportedException>(fun () -> run (fun () -> true) (fun () -> false)) |> ignore
+    Assert.Equal(1, released)
+    Assert.Throws<IOException>(fun () -> run (fun () -> true) (fun () -> raise (IOException("flush failed")))) |> ignore
+    Assert.Equal(2, released)
+    let mutable checks = 0
+    let failingPolicy () =
+        checks <- checks + 1
+        if checks = 2 then raise (IOException("policy IO failed"))
+        true
+    Assert.Throws<IOException>(fun () -> run failingPolicy (fun () -> true)) |> ignore
+    Assert.Equal(3, released)
+    let bad = { new MeasurementHost.FormalLock.ILockProvider with member _.Acquire(_) = raise (IOException("open failed")) }
+    Assert.Throws<IOException>(fun () -> MeasurementHost.FormalLock.acquireExperimental (fun () -> true) (fun () -> true) bad "unused" |> ignore) |> ignore
+    let empty = { new MeasurementHost.FormalLock.ILockProvider with member _.Acquire(_) = null }
+    Assert.Throws<IOException>(fun () -> MeasurementHost.FormalLock.acquireExperimental (fun () -> true) (fun () -> true) empty "unused" |> ignore) |> ignore
+    let badRelease = { new MeasurementHost.FormalLock.ILockProvider with
+                         member _.Acquire(_) = { new IDisposable with member _.Dispose() = raise (IOException("close failed")) } }
+    Assert.Throws<IOException>(fun () -> MeasurementHost.FormalLock.acquireExperimental (fun () -> true) (fun () -> false) badRelease "unused" |> ignore) |> ignore
+
+// GH-164 AC-9: the composed layer keeps the OS lock until its returned handle is disposed.
+[<Fact>]
+let ``experimental lock holds the existing OS lock through verification`` () =
+    let path = Path.GetTempFileName()
+    try
+        let provider = MeasurementHost.FormalLock.ObservedLockProvider() :> MeasurementHost.FormalLock.ILockProvider
+        let mutable verified = false
+        let anchor () =
+            Assert.Throws<IOException>(fun () -> provider.Acquire(path) |> ignore) |> ignore
+            verified <- true
+            true
+        let held = MeasurementHost.FormalLock.acquireExperimental (fun () -> true) anchor provider path
+        Assert.True(verified)
+        Assert.Throws<IOException>(fun () -> provider.Acquire(path) |> ignore) |> ignore
+        held.Dispose()
+        use reacquired = provider.Acquire(path)
+        Assert.True(File.Exists(path))
+    finally File.Delete(path)
+
 // GH-164 AC-9: unverified host policy cannot create or acquire a lock.
 [<Fact>]
 let ``unverified policy refuses without creating a file`` () =
