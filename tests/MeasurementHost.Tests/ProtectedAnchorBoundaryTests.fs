@@ -52,6 +52,49 @@ let ``reentrant verification blocks the outer operation`` () =
     Assert.Equal(2, releases)
     Assert.Equal(None, current.Execute request)
 
+// GH-164 AC-9: reentry from every injected callback rejects even a valid nested request.
+[<Fact>]
+let ``reentry from each callback stops later work and poisons the boundary`` () =
+    let callbacks = ["verify"; "guard"; "lock"; "open"; "prepare"; "decide"; "deliver"; "send"; "receipt"; "ack"; "evidence"; "complete"; "confirm"; "lock-dispose"; "guard-dispose"]
+    for trigger in callbacks do
+        let issuer = FixtureIssuer()
+        let events = ResizeArray<string>()
+        let mutable boundary: Boundary option = None
+        let mutable nested = Some Applied
+        let mutable invoked = false
+        let record name =
+            events.Add name
+            if name = trigger && not invoked then
+                invoked <- true
+                nested <- boundary.Value.Execute request
+        let lease name = { new IDisposable with member _.Dispose() = record (name + "-dispose") }
+        let store = { new IAnchorStore with
+                        member _.Read() = raise (NotSupportedException())
+                        member _.Prepare _ = record "prepare"; true
+                        member _.Decide _ = record "decide"; Some Applied
+                        member _.DeliverDecision _ = record "deliver"; true
+                        member _.SendReceipt _ = record "send"; true
+                        member _.Acknowledge(_, _, _) = record "ack"; true
+                        member _.Complete(_, _, _) = record "complete"; true
+                        member _.ConfirmFinalResponse _ = record "confirm"; true }
+        let deps = { Verify = fun () -> record "verify"; true
+                     AcquireGuard = fun () -> record "guard"; lease "guard"
+                     AcquireLock = fun () -> record "lock"; lease "lock"
+                     OpenStore = fun () -> record "open"; store
+                     Receipt = fun r -> record "receipt"; issuer.IssueReceipt r
+                     Evidence = fun r -> record "evidence"; issuer.IssueEvidence r }
+        let current = Boundary(deps)
+        boundary <- Some current
+        let result = current.Execute request
+        Assert.True(invoked, trigger)
+        Assert.Equal(None, nested)
+        Assert.Equal(None, result)
+        let after = events |> Seq.skip ((events |> Seq.findIndex ((=) trigger)) + 1) |> Seq.toList
+        Assert.True(after |> List.forall (fun event -> event.EndsWith("-dispose")), trigger)
+        let count = events.Count
+        Assert.Equal(None, current.Execute request)
+        Assert.Equal(count, events.Count)
+
 // GH-164 AC-9: failures at any service stage are sticky and never advance to a later stage.
 [<Fact>]
 let ``service failures stop the fixture boundary and release leases`` () =

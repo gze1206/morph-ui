@@ -18,16 +18,21 @@ type internal Dependencies = {
 type internal Boundary(dependencies: Dependencies) =
     let gate = obj ()
     let mutable blocked = false
+    let mutable active = false
 
     member _.Execute(request: Request) : Decision option = lock gate (fun () ->
         if blocked then None
+        elif active then
+            blocked <- true
+            None
         else
+            active <- true
             let mutable guard: IDisposable = null
             let mutable held: IDisposable = null
             let mutable result = None
             let mutable releaseFailed = false
             try
-                let require condition = if not condition then raise (InvalidOperationException("fixture boundary refused"))
+                let require condition = if blocked || not condition then raise (InvalidOperationException("fixture boundary refused"))
                 let verify () = require (dependencies.Verify())
                 require (not (isNull (box dependencies)) && not (isNull (box request)))
                 require (not (String.IsNullOrWhiteSpace request.Id || String.IsNullOrWhiteSpace request.Hash))
@@ -67,7 +72,8 @@ type internal Boundary(dependencies: Dependencies) =
                 try held.Dispose() with _ -> releaseFailed <- true
             if not (isNull guard) then
                 try guard.Dispose() with _ -> releaseFailed <- true
-            if releaseFailed || result.IsNone then
+            active <- false
+            if blocked || releaseFailed || result.IsNone then
                 blocked <- true
                 None
             else result)
