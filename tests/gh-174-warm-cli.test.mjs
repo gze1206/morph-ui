@@ -69,6 +69,9 @@ test('GH-174 public warm CLI matches the actual JS CLI for files, source and pri
       else{assert.notEqual(js.status,0,`${label} JS`);assert.equal(js.stdout,'',label);assert.match(jsMessage(js),errors[label][0],`${label} JS error`);assert.equal(fs.status,1,`${label}: ${fs.stderr}`);assert.equal(fs.stderr,errors[label][1],`${label} host error`);assert.equal(fs.stdout,'',label);assert.doesNotMatch(fs.stderr,/private\/secret|fake-home\/secret/);}
     };
     prepare(base);compare('valid',true);compare('relative input paths',true,'run',true);
+    // GH-164 AC-11: a nested legacy CLI must not choose a different source checkout.
+    const decoy=join(binary,'tools');mkdirSync(decoy);writeFileSync(join(decoy,'summarize-gh51-warm-pilot.mjs'),'decoy');
+    compare('nested legacy CLI',true);rmSync(decoy,{recursive:true});
     const userCommand='dotnet run --no-build --project tools/MeasurementHost/MeasurementHost.fsproj -- warm-pilot';
     for(const doc of ['docs/benchmarks/gh-51/README.md','docs/benchmarks/gh-51/warm-pilot-candidates.md'])assert.ok(readFileSync(resolve(doc),'utf8').includes(userCommand),`${doc} uses the F# consumer command`);
     const reference=spawnSync(process.execPath,[cli,planPath,'run',manifest],{cwd:root,encoding:'utf8',timeout:30000});
