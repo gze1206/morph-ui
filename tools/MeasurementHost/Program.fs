@@ -609,6 +609,76 @@ let private warmSourceChecked root (input: JsonElement) (checkApproval: (string 
 
 let private warmSource root input = warmSourceChecked root input None true
 
+// GH-164 AC-6: read historical Git blobs without changing the execution approval path.
+let private historicalSource root (input: JsonElement) =
+    let git (args: string list) =
+        let start = ProcessStartInfo("git")
+        start.WorkingDirectory <- root
+        start.UseShellExecute <- false
+        start.RedirectStandardOutput <- true
+        start.RedirectStandardError <- true
+        for key in start.Environment.Keys |> Seq.toArray do
+            if key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then start.Environment.Remove key |> ignore
+        for arg in args do start.ArgumentList.Add arg
+        use child = Process.Start start
+        let read (stream: Stream) = task {
+            use result = new MemoryStream()
+            let buffer = Array.zeroCreate<byte> 8192
+            let mutable running = true
+            while running do
+                let! n = stream.ReadAsync(buffer.AsMemory())
+                if n = 0 then running <- false
+                elif result.Length + int64 n > 1048576L then
+                    try child.Kill(true) with _ -> ()
+                    invalidArg "git" "Output limit"
+                else result.Write(buffer, 0, n)
+            return result.ToArray()
+        }
+        let stdout = read child.StandardOutput.BaseStream
+        let stderr = read child.StandardError.BaseStream
+        if not (child.WaitForExit 30000) then
+            child.Kill(true)
+            child.WaitForExit()
+            invalidArg "git" "Timeout"
+        let bytes = stdout.GetAwaiter().GetResult()
+        stderr.GetAwaiter().GetResult() |> ignore
+        if child.ExitCode <> 0 then invalidArg "git" "Git failed"
+        bytes
+    let digest bytes = Convert.ToHexString(SHA256.HashData(bytes: byte array)).ToLowerInvariant()
+    let decode (value: JsonElement) =
+        if value.ValueKind <> JsonValueKind.String then invalidArg "archive" "Expected base64"
+        let encoded = value.GetString()
+        let bytes = Convert.FromBase64String(encoded)
+        if Convert.ToBase64String(bytes) <> encoded then invalidArg "archive" "Invalid base64"
+        bytes
+    let planBytes = decode (field input "planBase64")
+    use plan = JsonDocument.Parse(planBytes, JsonDocumentOptions(MaxDepth = 256))
+    let commitValue = field (field (field plan.RootElement "fixed") "source") "commit"
+    if commitValue.ValueKind <> JsonValueKind.String then invalidArg "plan" "Missing source commit"
+    let commit = commitValue.GetString()
+    if not (System.Text.RegularExpressions.Regex.IsMatch(commit, "\\A[a-f0-9]{40}\\z")) then invalidArg "plan" "Invalid source commit"
+    let head = Encoding.UTF8.GetString(git ["rev-parse"; "--verify"; "HEAD"]).Trim()
+    use approvals = JsonDocument.Parse(git ["show"; head + ":tools/measurement-host-approvals.json"], JsonDocumentOptions(MaxDepth = 256))
+    let planId = digest planBytes
+    let entries = field approvals.RootElement "entries"
+    if entries.ValueKind <> JsonValueKind.Array then invalidArg "approval" "Invalid entries"
+    let matches = entries.EnumerateArray() |> Seq.filter (fun entry ->
+        let id = field entry "planId"
+        id.ValueKind = JsonValueKind.String && id.GetString() = planId) |> Seq.toArray
+    if matches.Length <> 1 || (field matches[0] "jsCommit").GetString() <> commit then invalidArg "approval" "Unmatched plan"
+    let paths = ["tools/gh51-warm-pilot.mjs"; "tools/summarize-gh51-warm-pilot.mjs"; "tools/gh51-summary.mjs"; "tools/phase2-benchmark.mjs"; "tools/gh51-public.mjs"]
+    let archived = field input "archived"
+    if archived.ValueKind <> JsonValueKind.Object then invalidArg "archive" "Invalid archive"
+    let names = objectEntries archived |> Array.map fst
+    if names.Length <> paths.Length || Set.ofArray names <> Set.ofList paths then invalidArg "archive" "Invalid archive paths"
+    let files = paths |> List.map (fun path ->
+        let expected = git ["show"; commit + ":" + path]
+        let actual = decode (field archived path)
+        if expected <> actual then invalidArg "archive" "Source mismatch"
+        quote path + ":" + quote (digest actual))
+    if Encoding.UTF8.GetString(git ["rev-parse"; "--verify"; "HEAD"]).Trim() <> head then invalidArg "git" "HEAD changed"
+    "{\"planId\":" + quote planId + ",\"sourceCommit\":" + quote commit + ",\"files\":{" + String.concat "," files + "}}\n"
+
 let private limitPilotEnvironment (info: ProcessStartInfo) =
     let allowed = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
     let values = allowed |> List.choose (fun key -> let value = Environment.GetEnvironmentVariable key in if isNull value then None else Some(key, value))
@@ -3365,6 +3435,12 @@ let run args =
         checkDepth output.RootElement
         Console.OutputEncoding <- UTF8Encoding(false)
         Console.Write(stringifyTree output.RootElement + "\n")
+        0
+    | [| "historical-source"; root |] ->
+        use doc = readJsonInput()
+        checkDepth doc.RootElement
+        Console.OutputEncoding <- UTF8Encoding(false)
+        Console.Write(historicalSource root doc.RootElement)
         0
     | [| "warm-source"; root |] ->
         use doc = readJsonInput()
