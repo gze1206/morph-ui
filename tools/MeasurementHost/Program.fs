@@ -619,6 +619,7 @@ let private historicalSource root (input: JsonElement) =
         start.RedirectStandardError <- true
         for key in start.Environment.Keys |> Seq.toArray do
             if key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then start.Environment.Remove key |> ignore
+        start.Environment["GIT_NO_REPLACE_OBJECTS"] <- "1"
         for arg in args do start.ArgumentList.Add arg
         use child = Process.Start start
         let read (stream: Stream) = task {
