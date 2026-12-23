@@ -47,6 +47,31 @@ test('GH-164 archived JS restores offline and matches live JS and F#', {timeout:
     assert.equal(result.status,expected.exitCode,result.stderr);assert.equal(result.stderr,expected.stderr);assert.equal(result.stdout,JSON.stringify(saved)+'\n',`${attempt}/${state}`);
    }
   }
+  // Replay altered process and isolation evidence against the restored implementation.
+  // These cases do not rely on live JS as the sole oracle after source deletion.
+  for(const attempt of [0,5]) {
+   const evidence=JSON.parse(readFileSync(join(dest,`docs/benchmarks/gh-51/formal-20261214a/cold-${attempt}.jsonl.processes.json`)));
+   const base={plan,series:plan.series[0],attempt,processRecords:evidence.processRecords,isolation:evidence.isolation,isolationAfter:evidence.isolationAfter,fixedAfter:evidence.fixedAfter};
+   const cases=[
+    ['timeout',x=>x.processRecords[0].status='timeout'],
+    ['missing status',x=>delete x.processRecords[0].status],
+    ['missing cleanup',x=>delete x.processRecords[0].treeCleanup],
+    ['missing isolation after',x=>delete x.isolationAfter],
+    ['missing fixed after',x=>delete x.fixedAfter],
+    ['missing isolation method',x=>delete x.isolation.method],
+   ];
+   for(const [label,mutate] of cases) {
+    const input=structuredClone(base);mutate(input);
+    const select=x=>({blockValid:x.blockValid,invalidReasons:x.invalidReasons,stop:x.stop});
+    const archived=select(formal.classifyGh51FormalAttempt(input.plan,input.series,attempt,input));
+    const live=select(classifyGh51FormalAttempt(input.plan,input.series,attempt,input));
+    assert.deepEqual(archived,live,`${attempt}/${label} live`);
+    const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','formal-attempt-validity'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000});
+    assert.equal(result.status,0,`${attempt}/${label}: ${result.stderr}`);
+    assert.equal(result.stderr,'',`${attempt}/${label}`);
+    assert.equal(result.stdout,JSON.stringify(archived)+'\n',`${attempt}/${label} archived`);
+   }
+  }
   const ev=JSON.parse(readFileSync(join(dest,'docs/benchmarks/gh-51/formal-20261214a/cold-0.jsonl.processes.json')));
   const changed=structuredClone(plan);changed.target.workload='x';
   const input={plan:changed,series:changed.series[0],attempt:0,processRecords:ev.processRecords,isolation:ev.isolation,isolationAfter:ev.isolationAfter,fixedAfter:ev.fixedAfter};
