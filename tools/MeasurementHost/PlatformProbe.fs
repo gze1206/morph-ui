@@ -138,8 +138,173 @@ module private JobNative =
             [| for index in 0 .. count - 1 -> int (Marshal.ReadIntPtr(buffer, 8 + index * IntPtr.Size)) |]
         finally Marshal.FreeHGlobal(buffer)
 
+module private PublishNative =
+    [<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+    extern bool MoveFileExW(string existing, string destination, uint32 flags)
+    [<DllImport("kernel32.dll", SetLastError = true)>]
+    extern bool FlushFileBuffers(SafeFileHandle handle)
+    [<DllImport("libc", SetLastError = true, EntryPoint = "renameat2")>]
+    extern int renameat2(int olddir, string oldpath, int newdir, string newpath, uint32 flags)
+    [<DllImport("libc", SetLastError = true, EntryPoint = "fsync")>]
+    extern int fsync(int fd)
+    [<DllImport("libc", SetLastError = true, EntryPoint = "open")>]
+    extern int openPath(string path, int flags)
+    [<DllImport("libc", SetLastError = true, EntryPoint = "close")>]
+    extern int closeDescriptor(int fd)
+
+    /// Deterministic payload so the observer can tell a complete file from any other content.
+    let payload (seed: int) (size: int) = Array.init size (fun index -> byte ((index * 31 + seed * 7) % 251))
+
 /// Isolated experiments only; these observations do not authorize a host.
 type PlatformProbe =
+    static member ShouldRunPublishLockExperiment(windows: bool, optedIn: bool, ci: bool) =
+        windows && optedIn && not ci
+
+    /// Attempt every cleanup action and report all failures to the caller.
+    static member RunExperimentCleanup(actions: Action array) =
+        let failures = ResizeArray<Exception>()
+        for action in actions do
+            try action.Invoke() with error -> failures.Add(error)
+        if failures.Count > 0 then raise (AggregateException(failures))
+
+    /// Always close the process handle, including when termination fails.
+    static member DisposeExperimentProcess(terminate: Action, close: Action) =
+        try terminate.Invoke() finally close.Invoke()
+
+    /// Preserve the directory when any process could not be confirmed stopped.
+    static member CleanupExperimentScope(actions: Action array, deleteRoot: Action) =
+        PlatformProbe.RunExperimentCleanup(actions)
+        deleteRoot.Invoke()
+
+    /// A timeout is reported only after the reader has actually stopped.
+    static member StopExperimentReader(cancellation: CancellationTokenSource, reader: Task, timeout: TimeSpan) =
+        try cancellation.Cancel()
+        finally
+            if not (reader.Wait(timeout)) then
+                try reader.GetAwaiter().GetResult()
+                finally raise (TimeoutException("destination reader did not stop in time"))
+
+    static member PublishSourcesMatch(expected: byte array array, actual: byte array array) =
+        expected.Length = actual.Length && Array.forall2 (=) expected actual
+
+    static member PublishWinnerMatches(expected: byte array array, outcomes: bool array, destination: byte array) =
+        if expected.Length <> outcomes.Length then false
+        else
+            let winners = outcomes |> Array.indexed |> Array.filter snd
+            winners.Length = 1 && expected[fst winners[0]] = destination
+
+    /// Refuses a publish round unless both sources sit in the destination directory, were completely
+    /// written and flushed, the destination was absent before release and the contenders are separate processes.
+    static member ValidatePublishRound(sameDirectory: bool, sourcesComplete: bool, destinationAbsent: bool, contendersDistinct: bool) =
+        if not sameDirectory then raise (InvalidOperationException("publish sources are not in the destination directory"))
+        if not sourcesComplete then raise (InvalidOperationException("publish sources were not completely written and flushed"))
+        if not destinationAbsent then raise (InvalidOperationException("publish destination existed before release"))
+        if not contendersDistinct then raise (InvalidOperationException("publish contenders are not separate processes"))
+
+    /// Refuses a lock round unless the lock file existed before acquisition and another live process reported holding it.
+    static member ValidateLockRound(fileExisted: bool, holderSeparate: bool, holderReported: bool, holderAlive: bool) =
+        if not fileExisted then raise (InvalidOperationException("lock file did not exist before acquisition"))
+        if not holderSeparate then raise (InvalidOperationException("lock holder is not a separate process"))
+        if not holderReported then raise (InvalidOperationException("lock holder did not report the lock"))
+        if not holderAlive then raise (InvalidOperationException("lock holder was not alive at the attempt"))
+
+    static member PublishPayload(seed: int, size: int) = PublishNative.payload seed size
+
+    /// Same-volume rename that never replaces an existing destination and never falls back to copying.
+    static member NoReplaceMove(source: string, destination: string) : bool * int =
+        if OperatingSystem.IsWindows() then
+            // Flags 0: no MOVEFILE_REPLACE_EXISTING and no MOVEFILE_COPY_ALLOWED.
+            let moved = PublishNative.MoveFileExW(source, destination, 0u)
+            moved, (if moved then 0 else Marshal.GetLastPInvokeError())
+        elif OperatingSystem.IsLinux() then
+            // AT_FDCWD with RENAME_NOREPLACE.
+            let result = PublishNative.renameat2(-100, source, -100, destination, 1u)
+            result = 0, (if result = 0 then 0 else Marshal.GetLastPInvokeError())
+        else raise (PlatformNotSupportedException())
+
+    /// Calls the native flush primitives on a new file, a read-only handle and the directory, and reports each result.
+    static member ObserveFlush(directory: string) : string array =
+        let file = Path.Combine(directory, "flush.probe")
+        let lines = ResizeArray<string>()
+        if OperatingSystem.IsWindows() then
+            let flush label (handle: SafeFileHandle) =
+                if handle.IsInvalid then lines.Add(sprintf "%s open=false error=%d" label (Marshal.GetLastPInvokeError()))
+                else
+                    let flushed = PublishNative.FlushFileBuffers(handle)
+                    lines.Add(sprintf "%s open=true flush=%b error=%d" label flushed (if flushed then 0 else Marshal.GetLastPInvokeError()))
+            do
+                use stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                stream.Write(PublishNative.payload 0 4096, 0, 4096)
+                flush "FlushFileBuffers file-write-handle" stream.SafeFileHandle
+            do
+                use readOnly = Native.CreateFileW(file, 0x80000000u, 7u, 0n, 3u, 0u, 0n)
+                flush "FlushFileBuffers file-read-only-handle" readOnly
+            do
+                use writable = Native.CreateFileW(directory, 0x40000000u, 7u, 0n, 3u, 0x02000000u, 0n)
+                flush "FlushFileBuffers directory-write-handle" writable
+            do
+                use readable = Native.CreateFileW(directory, 0x80000000u, 7u, 0n, 3u, 0x02000000u, 0n)
+                flush "FlushFileBuffers directory-read-handle" readable
+        elif OperatingSystem.IsLinux() then
+            let sync label (descriptor: int) =
+                if descriptor < 0 then lines.Add(sprintf "%s open=false errno=%d" label (Marshal.GetLastPInvokeError()))
+                else
+                    let result = PublishNative.fsync(descriptor)
+                    lines.Add(sprintf "%s open=true fsync=%d errno=%d" label result (if result = 0 then 0 else Marshal.GetLastPInvokeError()))
+            let openSync label path flags =
+                let descriptor = PublishNative.openPath(path, flags)
+                try sync label descriptor finally if descriptor >= 0 then PublishNative.closeDescriptor(descriptor) |> ignore
+            do
+                use stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                stream.Write(PublishNative.payload 0 4096, 0, 4096)
+                sync "fsync file-write-descriptor" (int (stream.SafeFileHandle.DangerousGetHandle()))
+            // O_RDONLY, O_RDONLY|O_DIRECTORY and O_WRONLY|O_DIRECTORY on x86-64 Linux.
+            openSync "fsync file-read-only-descriptor" file 0
+            openSync "fsync directory-read-descriptor" directory 0x10000
+            openSync "fsync directory-write-descriptor" directory 0x10001
+        else raise (PlatformNotSupportedException())
+        File.Delete(file)
+        lines.ToArray()
+
+    /// Runs in a disposable contender process. Commands arrive on standard input, one per line:
+    /// `prepare <round> <size> <seed>` writes and flushes a temporary file next to the destination,
+    /// `go <round> <timestamp> <name>` spins until the shared monotonic timestamp and then publishes without replacement,
+    /// `partial <round> <size> <seed>` writes and flushes half of a temporary file and waits to be killed, `quit` ends.
+    static member RunPublishContender(directory: string, label: string) =
+        Console.Out.WriteLine(sprintf "contender pid=%d frequency=%d" Environment.ProcessId Diagnostics.Stopwatch.Frequency)
+        Console.Out.Flush()
+        let temporary round = Path.Combine(directory, sprintf "%s.%s.tmp" label round)
+        let write (path: string) (bytes: byte array) count =
+            use stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+            stream.Write(bytes, 0, count)
+            // FileStream.Flush(true) calls FlushFileBuffers on Windows and fsync on Linux.
+            stream.Flush(true)
+            stream.Length
+        let mutable running = true
+        while running do
+            let line = Console.In.ReadLine()
+            let fields = if isNull line then [| "quit" |] else line.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            match fields with
+            | [| "prepare"; round; size; seed |] ->
+                let path = temporary round
+                let length = write path (PublishNative.payload (int seed) (int size)) (int size)
+                Console.Out.WriteLine(sprintf "ready %s %s %d" round (Path.GetFileName(path)) length)
+            | [| "go"; round; target; name |] ->
+                let release = int64 target
+                while Diagnostics.Stopwatch.GetTimestamp() < release do Thread.SpinWait(20)
+                let started = Diagnostics.Stopwatch.GetTimestamp()
+                let moved, error = PlatformProbe.NoReplaceMove(temporary round, Path.Combine(directory, name))
+                let finished = Diagnostics.Stopwatch.GetTimestamp()
+                Console.Out.WriteLine(sprintf "moved %s %b %d %d %d" round moved error started finished)
+            | [| "partial"; round; size; seed |] ->
+                let path = temporary round
+                let length = write path (PublishNative.payload (int seed) (int size)) (int size / 2)
+                Console.Out.WriteLine(sprintf "partial %s %s %d" round (Path.GetFileName(path)) length)
+                Console.Out.Flush()
+                Thread.Sleep(Timeout.Infinite)
+            | _ -> running <- false
+            Console.Out.Flush()
+
     static member ValidateGuardCreateFailure(invalid: bool, errorCode: int) =
         if not invalid then raise (InvalidOperationException("guard recreation unexpectedly succeeded"))
         if errorCode <> 5 then raise (System.ComponentModel.Win32Exception(errorCode))
