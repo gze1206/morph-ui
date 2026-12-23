@@ -44,8 +44,14 @@ let ``valid chain holds every component`` () =
 let ``failed observation closes handles`` () =
     for failure in ["open:"; "id:"; "path:"] do
         for path in [root; @"C:\trusted\child"] do
-            let result, _ = run (Some (failure + path)) id ["child"]
+            let result, released = run (Some (failure + path)) id ["child"]
             Assert.True(result.IsNone)
+            let expected =
+                if path = root then
+                    if failure = "open:" then [||] else [| root |]
+                elif failure = "open:" then [| root |]
+                else [| @"C:\trusted\child"; root |]
+            Assert.True(released.ToArray() = expected)
     let result, released = run None (fun p -> if p = root then p else p + "-other") ["child"]
     Assert.True(result.IsNone)
     Assert.True(released.ToArray() = [| @"C:\trusted\child"; root |])
@@ -64,3 +70,78 @@ let ``invalid components are rejected`` part =
     let result, released = run None id [part]
     Assert.True(result.IsNone)
     Assert.Empty(released)
+
+open System.Runtime.InteropServices
+open Microsoft.Win32.SafeHandles
+
+[<DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle private CreateFileW(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
+
+// GH-164 AC-9: use real handles for each component and reject a junction before its child is opened.
+[<Fact>]
+let ``windows observes real directories and rejects a junction`` () =
+    if OperatingSystem.IsWindows() then
+        let root = Path.Combine(Path.GetTempPath(), "morph-path-" + Guid.NewGuid().ToString("N"))
+        let child = Path.Combine(root, "child")
+        let link = Path.Combine(root, "junction")
+        Directory.CreateDirectory(child) |> ignore
+        try
+            use handle = CreateFileW(root, 0u, 7u, 0n, 3u, 0x02200000u, 0n)
+            let identity = MeasurementHost.RootObservation.observe handle
+            Assert.True(identity.IsSome)
+            handle.Dispose()
+            use lease = (observe root identity.Value ["child"]).Value
+            Directory.Move(child, child + "-moved")
+            Assert.True((observe root identity.Value ["child"]).IsNone)
+            Directory.Move(child + "-moved", child)
+            lease.Dispose()
+            let start = System.Diagnostics.ProcessStartInfo("cmd.exe")
+            start.UseShellExecute <- false
+            start.CreateNoWindow <- true
+            start.ArgumentList.Add("/c")
+            start.ArgumentList.Add("mklink")
+            start.ArgumentList.Add("/J")
+            start.ArgumentList.Add(link)
+            start.ArgumentList.Add(child)
+            use proc = System.Diagnostics.Process.Start(start)
+            proc.WaitForExit()
+            Assert.Equal(0, proc.ExitCode)
+            Assert.True((observe root identity.Value ["junction"]).IsNone)
+            Assert.True((observe root identity.Value ["junction"; "missing"]).IsNone)
+            Directory.Delete(link)
+            Assert.True((observe root { identity.Value with IdLow = identity.Value.IdLow ^^^ 1UL } ["child"]).IsNone)
+        finally Directory.Delete(root, true)
+
+// GH-164 AC-9: root identity mismatch and malformed final-path observations fail closed.
+[<Fact>]
+let ``root and final path mismatches are rejected`` () =
+    let badRoot = { rootId with IdLow = 99UL }
+    let released = ResizeArray<string>()
+    let ops = { new IOps with
+                    member _.Open path = new Handle(path, released) :> IDisposable
+                    member _.Identity _ = Some rootId
+                    member _.FinalPath _ = Some root }
+    Assert.True((check ops root badRoot []).IsNone)
+    Assert.True(released.ToArray() = [| root |])
+    let result, _ = run None (fun _ -> null) ["child"]
+    Assert.True(result.IsNone)
+    let result, _ = run None id ["child"; "child"]
+    Assert.True(result.IsNone)
+
+// GH-164 AC-9: a changed handle observation during the second pass is rejected and released.
+[<Fact>]
+let ``recheck rejects changed identity and final path`` () =
+    for changePath in [false; true] do
+        let released = ResizeArray<string>()
+        let mutable identities = 0
+        let mutable paths = 0
+        let ops = { new IOps with
+                        member _.Open path = new Handle(path, released) :> IDisposable
+                        member _.Identity _ =
+                            identities <- identities + 1
+                            if identities > 1 && not changePath then Some childId else Some rootId
+                        member _.FinalPath _ =
+                            paths <- paths + 1
+                            if paths > 1 && changePath then Some (root + "-moved") else Some root }
+        Assert.True((check ops root rootId []).IsNone)
+        Assert.True(released.ToArray() = [| root |])
