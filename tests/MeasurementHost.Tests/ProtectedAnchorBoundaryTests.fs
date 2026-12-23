@@ -65,7 +65,7 @@ let ``service failures stop the fixture boundary and release leases`` () =
 // GH-164 AC-9: each observation is checked again and uncertainty blocks all later calls.
 [<Fact>]
 let ``verification failures and exceptions poison the boundary`` () =
-    for failureCheck in 1 .. 11 do
+    for failureCheck in 1 .. 12 do
         for throws in [false; true] do
             let issuer = FixtureIssuer()
             let service = TestDouble(0)

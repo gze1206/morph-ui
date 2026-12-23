@@ -39,6 +39,7 @@ type internal Boundary(dependencies: Dependencies) =
                 verify ()
                 let store = dependencies.OpenStore()
                 require (not (isNull (box store)))
+                verify ()
                 require (store.Prepare request)
                 verify ()
                 let decision = store.Decide request
