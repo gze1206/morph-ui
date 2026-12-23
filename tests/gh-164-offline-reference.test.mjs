@@ -139,3 +139,24 @@ test('GH-164 path reopening fails after the same post-verification replacement',
   assert.ifError(legacy.error);assert.ok(Number.isInteger(legacy.status)&&legacy.status!==0);assert.deepEqual(readdirSync(dest),[]);
  } finally {rmSync(dest,{recursive:true,force:true});rmSync(source,{recursive:true,force:true});}
 });
+
+test('GH-164 archived block reader reproduces original and changed evidence offline', {timeout:120000}, async()=>{
+ const dest=mkdtempSync(join(tmpdir(),'gh164-block-reference-'));
+ try {
+  restoreReference(dest);
+  const {readGh51BlockEvidence}=await import(pathToFileURL(join(dest,'tools/gh51-summary.mjs')));
+  const original=JSON.parse(readFileSync(join(dest,'docs/benchmarks/gh-51/pilot-20261211/block-0.jsonl.processes.json')));
+  const planId=original.freeze.planId,runId=original.runId;
+  const variants=[['original',original],['wrong run',{...original,runId:'wrong'}],['wrong plan',{...original,freeze:{...original.freeze,planId:'0'.repeat(64)}}],['missing start',{...original,start:null}],['wrong block',{...original,blockIndex:'0'}]];
+  for(const [label,value] of variants) {
+   const bytes=Buffer.from(JSON.stringify(value)),sha256=createHash('sha256').update(bytes).digest('hex'),path=join(dest,'evidence.json');
+   writeFileSync(path,bytes);
+   let expected;try {expected=JSON.stringify(await readGh51BlockEvidence({path:'block',processes:{path,sha256}},{planId,runId}))+'\n';}catch {expected=null;}
+   assert.equal(expected===null,label!=='original',label);
+   const actual=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','block-evidence'],{input:JSON.stringify({evidenceBase64:bytes.toString('base64'),sha256,planId,runId}),encoding:'utf8',timeout:30000});
+   assert.equal(actual.status,expected===null?1:0,`${label}: ${actual.stderr}`);
+   assert.equal(actual.stdout,expected??'',label);
+   assert.equal(actual.stderr,expected===null?'invalid-input\n':'',label);
+  }
+ } finally {rmSync(dest,{recursive:true,force:true});}
+});
