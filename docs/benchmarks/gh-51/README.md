@@ -78,6 +78,8 @@
 
 기존 JS 계열의 실행 기록을 재현하는 절차는 아래에 유지한다. 새 계열의 계획은 `dotnet run --project tools/MeasurementHost -- pilot-plan-create <요청.json> <새 계획.json>`으로 생성한다. 먼저 `dotnet build tools/MeasurementHost`와 `dotnet build tools/MeasurementBrowser`를 실행하고 깨끗한 체크아웃을 준비한다. 요청 JSON에는 `browserPath`, `collectorPath`, `nodePath`, `jsPlaywrightPath`, `seriesId`, `warmup`, `attempts`를 넣는다. 경로는 실행 환경의 실제 파일을 가리키며 수집기는 이 체크아웃의 `runtimes/threejs/gh51-browser-runner.mjs`여야 한다. 출력 파일은 새 경로여야 한다. 자세한 입력과 제한은 [호스트 안내](../../../tools/MeasurementHost/README.md)를 따른다.
 
+`warmup`은 60–1000, `attempts`는 1–4096의 정수여야 한다. 범위 밖 값, 소수, 문자열과 null은 거부한다. 기존 JS 계획 생성 함수도 웜 예열 수는 같은 범위의 정수로 검사하지만 `attempts`에는 이 제한을 적용하지 않는다. 기존 JS CLI의 인자 형식 검사는 별도다.
+
 이 명령은 새 계열의 v2 계획을 만들며 기존 JS 계획과 바이트나 등록 계약이 같지 않다. 계획 생성은 실행 승인이나 등록이 아니다. `fsharpSeries`에는 실제 승인 항목이 없고 새 계열의 승인과 등록은 운영자 결정이 필요하다. 실제 정식 실행은 비활성 상태다. 실제 JS 생성기와 F# 생성기의 예열 정책 경계는 [차등 시험](../../../tests/gh-164-pilot-generation-differential.test.mjs)이 비교한다. 이 시험의 F# 입력은 주입된 관측값이며 실제 브라우저 관측이나 실행을 증명하지 않는다.
 
 ## 예비 블록 연결

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildGh51PilotPlan} from '../tools/gh51-pilot-plan.mjs';
@@ -12,13 +12,19 @@ const oldOptions = {commit:facts.commit,node:'C:/gh51/node.exe',browser:'C:/gh51
 
 // This classifier must reject crashes, launch errors and timeouts as well as unexpected output.
 function assertPilotRejection(result) {
- assert.notEqual(result.status, 0);
+ assert.equal(result.error, undefined);
+ assert.equal(result.signal, null);
+ assert.equal(result.status, 1);
+ assert.equal(result.stdout, '');
+ assert.equal(result.stderr, 'invalid-input\n');
 }
 
 test('GH-164 AC-9: F# 거부 판정은 충돌과 잘못된 오류 출력을 수용하지 않는다', () => {
  assertPilotRejection({status:1,stdout:'',stderr:'invalid-input\n',error:undefined,signal:null});
  for (const result of [
   {status:null,stdout:'',stderr:'',error:new Error('spawn failed'),signal:null},
+  {status:1,stdout:'',stderr:'invalid-input\n',error:new Error('spawn failed'),signal:null},
+  {status:1,stdout:'',stderr:'invalid-input\n',error:undefined,signal:'SIGKILL'},
   {status:null,stdout:'',stderr:'',error:undefined,signal:'SIGKILL'},
   {status:2,stdout:'',stderr:'invalid-input\n',error:undefined,signal:null},
   {status:1,stdout:'',stderr:'crash\n',error:undefined,signal:null},
@@ -28,13 +34,27 @@ test('GH-164 AC-9: F# 거부 판정은 충돌과 잘못된 오류 출력을 수�
 
 test('GH-164 AC-9: 실제 JS 생성기와 F# 계획 생성은 웜 정책과 경계를 공유한다', () => {
  const dir=mkdtempSync(join(tmpdir(),'gh164-plan-diff-'));
+ const cases = [
+  {warmup:59,attempts:6,js:false,fs:false}, {warmup:60,attempts:6,js:true,fs:true},
+  {warmup:61,attempts:6,js:true,fs:true}, {warmup:1000,attempts:6,js:true,fs:true},
+  {warmup:1001,attempts:6,js:false,fs:false}, {warmup:60.5,attempts:6,js:false,fs:false},
+  {warmup:'60',attempts:6,js:false,fs:false}, {warmup:null,attempts:6,js:false,fs:false},
+  {warmup:60,attempts:1,js:true,fs:true}, {warmup:60,attempts:4096,js:true,fs:true},
+  {warmup:60,attempts:0,js:true,fs:false}, {warmup:60,attempts:4097,js:true,fs:false},
+  {warmup:60,attempts:1.5,js:true,fs:false}, {warmup:60,attempts:'6',js:true,fs:false},
+  {warmup:60,attempts:null,js:true,fs:false},
+ ];
  try {
-  for (const warmup of [59,60,61,1000,1001]) {
-   const path=join(dir,`plan-${warmup}.json`);
-   let js; try { js=JSON.parse(buildGh51PilotPlan({...oldOptions,warmup,attempts:6})); } catch { js=null; }
-   const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-plan-create-fixture',path],{input:JSON.stringify({request:{seriesId:'fsharp-test',warmup,attempts:6},facts}),encoding:'utf8',timeout:30000});
-   assert.equal(result.status===0,js!==null,`warmup ${warmup}: ${result.stderr}`);
-   if (js) { const fs=JSON.parse(readFileSync(path,'utf8')); assert.deepEqual(fs.rules,js.rules); }
+  for (const [i, input] of cases.entries()) {
+   const path=join(dir,`plan-${i}.json`);
+   let js;
+   if (input.js) js=JSON.parse(buildGh51PilotPlan({...oldOptions,warmup:input.warmup,attempts:input.attempts}));
+   else assert.throws(() => buildGh51PilotPlan({...oldOptions,warmup:input.warmup,attempts:input.attempts}), /warm-up/i);
+   const result=spawnSync('dotnet',['tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','pilot-plan-create-fixture',path],{input:JSON.stringify({request:{seriesId:'fsharp-test',warmup:input.warmup,attempts:input.attempts},facts}),encoding:'utf8',timeout:30000});
+   if (input.fs) {
+    assert.equal(result.error,undefined); assert.equal(result.signal,null); assert.equal(result.status,0,result.stderr); assert.equal(result.stdout,''); assert.equal(result.stderr,'');
+    const fs=JSON.parse(readFileSync(path,'utf8')); assert.deepEqual(fs.rules,js.rules); assert.equal(fs.warmup,js.warmup); assert.equal(fs.attempts,js.summary.attempts);
+   } else { assertPilotRejection(result); assert.equal(existsSync(path),false); }
   }
  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
