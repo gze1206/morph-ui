@@ -199,7 +199,7 @@ public sealed class JobChild
         do
         {
             var active = query();
-            if (!active.HasValue) return true;
+            if (!active.HasValue) return false;
             if (active.Value == 0) return true;
             if (timer.ElapsedMilliseconds < timeoutMs) Thread.Sleep(20);
         } while (timer.ElapsedMilliseconds < timeoutMs);
