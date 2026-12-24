@@ -66,7 +66,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
             else
                 match anchor.Read() with
                 | None -> None
-                | Some view when true ->
+                | Some view when not view.HasOperations || view.Owner = Some generation ->
                     let state = view.Head
                     let paths = Directory.GetFileSystemEntries(directory)
                     let records =
