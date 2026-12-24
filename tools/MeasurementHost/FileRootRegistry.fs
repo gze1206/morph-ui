@@ -47,7 +47,8 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     member _.Read() : Root list option = lock gate read
     member _.Register(plan: string, run: string, path: string) = lock gate (fun () ->
         try
-            match read(), anchor.Read(), observe path with
+            let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
+            match read(), anchor.Read(), (if validPath then observe path else None) with
             | Some roots, Some head, Some (identity, ancestors) when not (roots |> List.exists (fun r -> r.Plan = plan && r.Run = run)) ->
                 let root = { Plan = plan; Run = run; Path = Path.GetFullPath(path); Identity = identity; Ancestors = ancestors }
                 let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
