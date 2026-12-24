@@ -6,6 +6,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
+| `tools/MeasurementHost/FixedInputChecks.fs` | MeasurementHost 어셈블리; .NET 테스트 | 고정 커밋과 파일 해시 사후 검사 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/FixedInputChecksTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 명시적 생성만 가능하며 사후 격리는 미확인, 기본값과 정식 실행은 거부한다. |
+| `tests/MeasurementHost.Tests/FixedInputChecksTests.fs` | .NET 테스트 | 실제 임시 저장소와 파일의 변경 및 입력 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 경로 보호와 목록 완전성을 입증하지 않는다. |
 | `tools/MeasurementHost/WindowsJobBoundary.fs` | MeasurementHost 어셈블리; .NET 테스트 | Windows Job 격리 경계 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/WindowsJobBoundaryTests.fs` | 유지: 명시적 생성에서만 사용한다. 기본 경계와 정식 실행은 거부한다. 동일 계정 자식의 핸들 복제 가능성은 수용한 위험이다. |
 | `tools/MeasurementHost.WindowsJob/JobChild.cs`; `Native.cs`; `AssemblyInfo.cs`; `MeasurementHost.WindowsJob.csproj` | Windows .NET 어셈블리; .NET 테스트 | Job 생성, 자식 시작과 범위 종료 | `tools/MeasurementHost/WindowsJobBoundary.fs`; `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/WindowsJobBoundaryTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 별도 DLL이다. 실제 활성화 전에 이 DLL을 승인과 해시 범위에 포함해야 한다. |
 | `tests/MeasurementHost.Tests/WindowsJobBoundaryTests.fs` | .NET 테스트 | Job 시작·환경·핸들·정리와 선택적 플랫폼 관측 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 복제 관측 시험은 명시적으로 켜며 CI에서는 건너뛴다. |
