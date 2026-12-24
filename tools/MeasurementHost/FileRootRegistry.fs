@@ -61,7 +61,7 @@ let internal observeWindows (path: string) : Observation option =
                 Some { Identity = ids[ids.Count - 1]; Ancestors = ids |> Seq.take (ids.Count - 1) |> Seq.toList; Lease = { new IDisposable with member _.Dispose() = dispose() } }
     with _ -> dispose(); None
 
-type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication) =
+type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string) =
     static let generation = Guid.NewGuid()
     static let failedDirectories = ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase)
     let gate = obj()
