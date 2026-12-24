@@ -376,7 +376,7 @@ try {
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
         @{ Name = 'registry-owner'; File = 'FileRootRegistry.fs'; Old = '(not view.HasOperations || view.Owner = Some generation)'; New = 'true' }
-        @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let generation = Guid.NewGuid()'; New = 'static let generation = Guid.Empty'; Evidence = 'RESULT accepted' }
+        @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let generation = Guid.NewGuid()'; New = 'static let generation = Guid.Parse("11111111-1111-1111-1111-111111111111")'; Evidence = 'RESULT accepted' }
         @{ Name = 'registry-crash-test-head'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'saved = { op.Expected with Pending = true } && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
         @{ Name = 'registry-crash-test-owner'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'owner = op.Generation && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
         @{ Name = 'registry-crash-test-operation'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'prepared = op"'; New = 'true"'; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
