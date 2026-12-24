@@ -8,3 +8,99 @@ open Xunit
 let ``file barrier ledger exposes its implementation`` () =
     let ledger = Assembly.Load("MeasurementHost").GetType("MeasurementHost.FileBarrierLedger")
     Assert.True(not (isNull ledger), "file barrier ledger is missing")
+
+open System
+open System.IO
+open MeasurementHost.CleanupBarrier
+open MeasurementHost.FormalAttempt
+open MeasurementHost.FileBarrierLedger
+
+type MemoryBarrierAnchor(initial: Anchor) =
+    let mutable state = initial
+    member _.State = state
+    interface IBarrierAnchor with
+        member _.Read() = Some state
+        member _.Prepare(expected, _) =
+            if state <> expected || state.Pending then false
+            else state <- { state with Pending = true }; true
+        member _.Confirm(record) =
+            if not state.Pending then false
+            else state <- { state with Sequence = record.Sequence; Hash = recordHash record; Pending = false }; true
+
+let private sample = { Token = "token"; PlanId = "plan"; RunId = "run"; Series = "cold"; Attempt = 0; Group = "group"; Isolation = "job" }
+let private fixture (test: string -> MemoryBarrierAnchor -> IBarrierLedger -> unit) =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-barrier-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(dir) |> ignore
+    try
+        let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
+        File.WriteAllBytes(Path.Combine(dir, "00000000000000000000.record"), bytes genesis)
+        let hash = recordHash genesis
+        let anchor = MemoryBarrierAnchor({ InitialSequence = 0L; InitialHash = hash; Sequence = 0L; Hash = hash; Pending = false })
+        let publish directory name (data: byte array) = File.WriteAllBytes(Path.Combine(directory, name), data); Durable
+        let ledger = Store(dir, anchor, publish) :> IBarrierLedger
+        test dir anchor ledger
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: missing files, rollback and duplicate sequence names never resolve the barrier.
+[<Fact>]
+let ``file ledger detects deletion rollback and duplicate records`` () =
+    fixture (fun dir _ ledger ->
+        Assert.Equal(Some StructurallyResolved, ledger.Inspect())
+        Assert.Equal(Durable, ledger.Publish(Active sample))
+        Assert.Equal(Some (Incomplete (Set.singleton sample.Token)), ledger.Inspect())
+        let active = Path.Combine(dir, "00000000000000000001.record")
+        let snapshot = File.ReadAllBytes(active)
+        File.Delete(active)
+        Assert.Equal(None, ledger.Inspect())
+        File.WriteAllBytes(active, snapshot)
+        let renamed = Path.Combine(dir, "renamed.record")
+        File.Move(active, renamed)
+        Assert.Equal(None, ledger.Inspect())
+        File.Move(renamed, active)
+        File.Copy(active, Path.Combine(dir, "duplicate.record"))
+        Assert.Equal(None, ledger.Inspect())
+        File.Delete(Path.Combine(dir, "duplicate.record"))
+        Assert.Equal(Durable, ledger.Publish(Resolved(sample.Token, IsolationEnded)))
+        Assert.Equal(Some StructurallyResolved, ledger.Inspect())
+        File.Delete(Path.Combine(dir, "00000000000000000002.record"))
+        Assert.Equal(None, ledger.Inspect()))
+
+// GH-164 AC-9: uncertain publication remains pending even when reopened.
+[<Fact>]
+let ``uncertain publication cannot resolve after reopening`` () =
+    fixture (fun dir anchor _ ->
+        let uncertain = Store(dir, anchor, fun _ _ _ -> Uncertain) :> IBarrierLedger
+        Assert.Equal(Uncertain, uncertain.Publish(Active sample))
+        Assert.Equal(None, uncertain.Inspect())
+        let reopened = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
+        Assert.Equal(None, reopened.Inspect())
+        Assert.Equal(Failed, reopened.Publish(Resolved(sample.Token, IsolationEnded))))
+
+[<Fact>]
+let ``uncertain resolution remains blocked after reopening`` () =
+    fixture (fun dir anchor ledger ->
+        Assert.Equal(Durable, ledger.Publish(Active sample))
+        let uncertain = Store(dir, anchor, fun _ _ _ -> Uncertain) :> IBarrierLedger
+        Assert.Equal(Uncertain, uncertain.Publish(Resolved(sample.Token, IsolationEnded)))
+        let reopened = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
+        Assert.Equal(None, reopened.Inspect()))
+
+// GH-164 AC-9: real publication and the default anchor remain fail closed.
+[<Fact>]
+let ``file publication and refusing anchor remain fail closed`` () =
+    fixture (fun dir anchor _ ->
+        let ledger = create dir anchor
+        let result = ledger.Publish(Active sample)
+        Assert.True(result = Durable || result = Uncertain)
+        if result = Durable then
+            Assert.Equal(Some (Incomplete (Set.singleton sample.Token)), ledger.Inspect())
+            let path = Path.Combine(dir, "00000000000000000001.record")
+            let original = File.ReadAllBytes(path)
+            Assert.NotEqual(Durable, ledger.Publish(Active sample))
+            Assert.Equal<byte>(original, File.ReadAllBytes(path))
+        else Assert.Equal(None, ledger.Inspect())
+        let refused = create dir (RefusingAnchor())
+        Assert.Equal(None, refused.Inspect())
+        Assert.Equal(Failed, refused.Publish(Active sample)))
+
+

@@ -1,0 +1,100 @@
+module MeasurementHost.FileBarrierLedger
+
+open System
+open System.IO
+open System.Text
+open MeasurementHost.CleanupBarrier
+open MeasurementHost.FormalAttempt
+
+// Future service clients must persist the pending transition until confirmation or authorized recovery.
+type IBarrierAnchor =
+    abstract Read: unit -> Anchor option
+    abstract Prepare: expected: Anchor * next: Record -> bool
+    abstract Confirm: next: Record -> bool
+
+type RefusingAnchor() =
+    interface IBarrierAnchor with
+        member _.Read() = None
+        member _.Prepare(_, _) = false
+        member _.Confirm(_) = false
+
+let internal bytes (record: Record) =
+    use stream = new MemoryStream()
+    use writer = new BinaryWriter(stream, UTF8Encoding(false, true), true)
+    writer.Write(record.Sequence)
+    writer.Write(record.PreviousHash)
+    match record.Event with
+    | Genesis(kind, host, install) -> writer.Write(0uy); writer.Write(if kind = Barrier then 0uy else 1uy); writer.Write(host); writer.Write(install)
+    | Active a -> writer.Write(1uy); writer.Write(a.Token); writer.Write(a.PlanId); writer.Write(a.RunId); writer.Write(a.Series); writer.Write(a.Attempt); writer.Write(a.Group); writer.Write(a.Isolation)
+    | Resolved(token, resolution) -> writer.Write(2uy); writer.Write(token); writer.Write(if resolution = NotStarted then 0uy else 1uy)
+    writer.Flush()
+    stream.ToArray()
+
+let private decode (data: byte array) =
+    if data.Length > 16384 then failwith "record too large"
+    use stream = new MemoryStream(data)
+    use reader = new BinaryReader(stream, UTF8Encoding(false, true))
+    let sequence = reader.ReadInt64()
+    let previous = reader.ReadString()
+    let event =
+        match reader.ReadByte() with
+        | 0uy ->
+            let kind = match reader.ReadByte() with 0uy -> Barrier | 1uy -> Registry | _ -> failwith "invalid kind"
+            Genesis(kind, reader.ReadString(), reader.ReadString())
+        | 1uy -> Active { Token = reader.ReadString(); PlanId = reader.ReadString(); RunId = reader.ReadString(); Series = reader.ReadString(); Attempt = reader.ReadInt32(); Group = reader.ReadString(); Isolation = reader.ReadString() }
+        | 2uy ->
+            let token = reader.ReadString()
+            let evidence = match reader.ReadByte() with 0uy -> NotStarted | 1uy -> IsolationEnded | _ -> failwith "invalid evidence"
+            Resolved(token, evidence)
+        | _ -> failwith "invalid event"
+    let record = { Sequence = sequence; PreviousHash = previous; Event = event }
+    if stream.Position <> stream.Length || bytes record <> data then failwith "noncanonical record"
+    record
+
+let private name sequence = sprintf "%020d.record" sequence
+
+// Exclusive host lock, protected directory identity and access control are caller prerequisites.
+type Store internal (directory: string, anchor: IBarrierAnchor, publish: string -> string -> byte array -> Publication) =
+    let gate = obj()
+    let mutable blocked = false
+    let read () =
+        try
+            if blocked || String.IsNullOrWhiteSpace directory || isNull (box anchor) then None
+            else
+                match anchor.Read() with
+                | None -> None
+                | Some state ->
+                    let paths = Directory.GetFileSystemEntries(directory)
+                    let records =
+                        paths |> Array.map (fun path ->
+                            if (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 then failwith "invalid entry"
+                            let record = decode (File.ReadAllBytes(path))
+                            if Path.GetFileName(path) <> name record.Sequence then failwith "invalid name"
+                            record) |> Array.sortBy (fun r -> r.Sequence) |> Array.toList
+                    match inspect (Some state) records with
+                    | None -> None
+                    | Some result -> Some(state, records, result)
+        with _ -> None
+    interface IBarrierLedger with
+        member _.Inspect() = lock gate (fun () -> read() |> Option.map (fun (_, _, result) -> result))
+        member _.Publish event = lock gate (fun () ->
+            try
+                match read() with
+                | None -> Failed
+                | Some(state, records, _) when state.Sequence < Int64.MaxValue ->
+                    let record = { Sequence = state.Sequence + 1L; PreviousHash = state.Hash; Event = event }
+                    let target = { state with Sequence = record.Sequence; Hash = recordHash record }
+                    if inspect (Some target) (records @ [record]) |> Option.isNone then Failed
+                    elif not (anchor.Prepare(state, record)) then blocked <- true; Uncertain
+                    else
+                        match publish directory (name record.Sequence) (bytes record) with
+                        | Durable when anchor.Confirm(record) ->
+                            match read() with
+                            | Some(after, _, _) when after = target -> Durable
+                            | _ -> blocked <- true; Uncertain
+                        | _ -> blocked <- true; Uncertain
+                | _ -> Failed
+            with _ -> blocked <- true; Uncertain)
+
+let create directory anchor = Store(directory, anchor, MeasurementHost.FilePublication.Publish) :> IBarrierLedger
+
