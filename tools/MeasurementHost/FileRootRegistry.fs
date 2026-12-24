@@ -12,7 +12,7 @@ open MeasurementHost.FormalAttempt
 
 type Root = { Plan: string; Run: string; Path: string; Identity: string; Ancestors: string list }
 type Stored = { Sequence: int64; PreviousHash: string; Root: Root }
-type Head = { Sequence: int64; Hash: string; Pending: bool }
+type Head = { Host: string; Install: string; InitialHash: string; Sequence: int64; Hash: string; Pending: bool }
 type AnchorView = { Head: Head; Owner: Guid option; HasOperations: bool }
 type Operation = { Generation: Guid; Id: Guid; Expected: Head; Next: Head }
 type IRegistryAnchor =
@@ -80,13 +80,17 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
             match anchor.Read() with
             | Some view when not blocked && (not view.HasOperations || view.Owner = Some generation) && not view.Head.Pending && view.Head.Sequence >= 0L ->
                 let head = view.Head
-                let mutable previous = String.replicate 64 "0"
+                let genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, head.Host, head.Install) }
+                if String.IsNullOrWhiteSpace head.Host || String.IsNullOrWhiteSpace head.Install || MeasurementHost.CleanupBarrier.recordHash genesis <> head.InitialHash then failwith "invalid initial anchor"
+                let genesisBytes = MeasurementHost.FileBarrierLedger.bytes genesis
+                if File.ReadAllBytes(Path.Combine(directory, name 0L)) <> genesisBytes then failwith "invalid initial record"
+                let mutable previous = head.InitialHash
                 let roots = ResizeArray<Root>()
                 let entries = Directory.GetFileSystemEntries(directory)
                 let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
                 if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
                 if markers.Length = 1 && File.ReadAllBytes(markers[0]) <> [| 1uy |] then failwith "invalid marker"
-                if int64 (entries.Length - markers.Length) <> head.Sequence then failwith "unexpected files"
+                if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then failwith "unexpected files"
                 for sequence in 1L .. head.Sequence do
                     let bytes = File.ReadAllBytes(Path.Combine(directory, name sequence))
                     if bytes.Length > 16384 then failwith "record too large"
@@ -120,7 +124,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors }
                     let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
                     let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
-                    let next = { Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
+                    let next = { head with Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
                     let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = head; Next = next }
                     if roots |> List.exists (overlaps root) then false
                     else

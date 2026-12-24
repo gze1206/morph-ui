@@ -5,12 +5,17 @@ open System.IO
 open Xunit
 open MeasurementHost.FormalAttempt
 open MeasurementHost.FileRootRegistry
+open MeasurementHost.CleanupBarrier
+
+let private genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, "host", "install") }
+let private initialHash = recordHash genesis
+let private seed directory = File.WriteAllBytes(Path.Combine(directory, "00000000000000000000.record"), MeasurementHost.FileBarrierLedger.bytes genesis)
 
 let private observed identity ancestors =
     Some { Identity = identity; Ancestors = ancestors; Lease = { new IDisposable with member _.Dispose() = () } }
 
 type private Anchor() =
-    let mutable state = { Sequence = 0L; Hash = String.replicate 64 "0"; Pending = false }
+    let mutable state = { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
     let mutable owner = None
     let mutable prepared = None
     member val LoseConfirmation = false with get, set
@@ -34,6 +39,7 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let storage = Path.Combine(dir, "registry")
         Directory.CreateDirectory(storage) |> ignore
+        seed storage
         let registry = Store(storage, anchor, observe, publish)
         let root = Path.Combine(dir, "output")
         Directory.CreateDirectory(root) |> ignore
@@ -60,6 +66,7 @@ let ``file root registry fences lost confirmation`` () =
     let storage = Path.Combine(dir, "registry")
     let root = Path.Combine(dir, "output")
     [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
     try
         let anchor = Anchor(LoseConfirmation = true)
         let observe path = observed path []
@@ -79,6 +86,7 @@ let ``file root registry observes actual Windows directories`` () =
         let storage = Path.Combine(dir, "registry")
         let root = Path.Combine(dir, "output")
         [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
         try
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
@@ -95,6 +103,7 @@ let ``file root registry refuses overlapping roots`` () =
     let root = Path.Combine(dir, "output")
     let nested = Path.Combine(root, "nested")
     [storage; nested] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
     try
         let anchor = Anchor()
         let observe (path: string) = observed (path.ToLowerInvariant()) (if path = nested then [root.ToLowerInvariant()] else [])
@@ -114,6 +123,7 @@ let ``file root registry refuses path escape`` () =
         let anchor = Anchor()
         let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        seed dir
         let registry = Store(dir, anchor, observe, publish)
         Assert.False(registry.Register("plan", "run", Path.Combine("..", "outside")))
     finally Directory.Delete(dir, true)
@@ -126,6 +136,7 @@ let ``file root registry refuses modified earlier record`` () =
     let root1 = Path.Combine(dir, "output1")
     let root2 = Path.Combine(dir, "output2")
     [storage; root1; root2] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
     try
         let anchor = Anchor()
         let observe path = observed path []
@@ -146,6 +157,7 @@ let ``file root registry revalidates identity after restart`` () =
     let root = Path.Combine(dir, "output")
     Directory.CreateDirectory(storage) |> ignore
     Directory.CreateDirectory(root) |> ignore
+    seed storage
     try
         let anchor = Anchor()
         let mutable identity = "original"
