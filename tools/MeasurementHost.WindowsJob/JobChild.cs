@@ -14,6 +14,7 @@ public sealed class JobChild
     bool released;
     public Stream Stdout { get; }
     public Stream Stderr { get; }
+    internal IntPtr JobHandleForTest => job.DangerousGetHandle();
 
     JobChild(SafeFileHandle job, SafeFileHandle process, Stream stdout, Stream stderr)
         => (this.job, this.process, Stdout, Stderr) = (job, process, stdout, stderr);
@@ -208,7 +209,7 @@ public sealed class JobChild
 
     public void ReleaseScope()
     {
-        if (released) throw new InvalidOperationException("Scope already released");
+        // Red: remove the repeated-release guard.
         released = true;
         try { job.Dispose(); } finally { process.Dispose(); }
     }

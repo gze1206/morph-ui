@@ -131,6 +131,63 @@ let ``windows job cleanup requires successful empty scope query`` () =
     Assert.False(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable(1u)), 0))
     Assert.True(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable(0u)), 0))
 
+// GH-164 AC-9: the same scope cannot be released twice.
+[<Fact>]
+let ``windows job scope is released only once`` () =
+    if OperatingSystem.IsWindows() then
+        let boundary = MeasurementHost.WindowsJobBoundary.Boundary() :> IIsolationBoundary
+        let spec = { Executable = Path.Combine(Environment.SystemDirectory, "cmd.exe"); Arguments = ["/d"; "/c"; "exit 0"]; WorkingDirectory = Environment.SystemDirectory; Environment = [] }
+        match boundary.Launch spec with
+        | Started child ->
+            Assert.True(child.WaitForExit(10000))
+            Assert.Equal(Confirmed, child.TerminateScope())
+            child.ReleaseScope()
+            Assert.ThrowsAny<Exception>(fun () -> child.ReleaseScope()) |> ignore
+        | result -> failwithf "Expected an isolated child, got %A" result
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type JobDuplicationDecisionAttribute() as this =
+    inherit FactAttribute()
+    do
+        if not (OperatingSystem.IsWindows()) || Environment.GetEnvironmentVariable("GH164_JOB_DUPLICATION_DECISION") <> "1" || not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"))) then
+            this.Skip <- "Job handle duplication result awaits the owner decision"
+
+// GH-164 AC-9: a known failure, retained pending the decision on duplicated handles.
+[<JobDuplicationDecision>]
+let ``windows job child cannot duplicate owner job handle`` () =
+    if OperatingSystem.IsWindows() then
+        let directory = Path.Combine(Path.GetTempPath(), "gh164-job-dup-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory) |> ignore
+        let signal = Path.Combine(directory, "signal.txt")
+        let source = """
+using System;
+using System.Runtime.InteropServices;
+public static class DuplicateProbe {
+ [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+ [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr GetCurrentProcess();
+ [DllImport("kernel32.dll", SetLastError=true)] static extern bool DuplicateHandle(IntPtr source, IntPtr value, IntPtr target, out IntPtr copy, uint access, bool inherit, uint options);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ public static bool Run(int pid, long value) { IntPtr owner=OpenProcess(0x40,false,pid); if (owner==IntPtr.Zero) return false; IntPtr copy; bool ok=DuplicateHandle(owner,new IntPtr(value),GetCurrentProcess(),out copy,0,false,2); if(ok) CloseHandle(copy); CloseHandle(owner); return ok; }
+}
+"""
+        let script = "Add-Type -TypeDefinition @'\n" + source + "\n'@; while (-not (Test-Path -LiteralPath $env:GH164_SIGNAL)) { Start-Sleep -Milliseconds 20 }; $v=([IO.File]::ReadAllText($env:GH164_SIGNAL)).Split(' '); [Console]::WriteLine($(if ([DuplicateProbe]::Run([int]$v[0],[long]$v[1])) {'DUPLICATED'} else {'DENIED'}))"
+        let encoded = Convert.ToBase64String(Text.Encoding.Unicode.GetBytes(script))
+        let env = Array.append [| for name in ["SystemRoot"; "TEMP"; "TMP"] do let value = Environment.GetEnvironmentVariable(name) in if not (isNull value) then Collections.Generic.KeyValuePair(name, value) |] [| Collections.Generic.KeyValuePair("GH164_SIGNAL", signal) |]
+        let executable = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")
+        try
+            let child = MeasurementHost.WindowsJobNative.JobChild.Start(executable, [| "-NoProfile"; "-NonInteractive"; "-EncodedCommand"; encoded |], Environment.SystemDirectory, env)
+            try
+                File.WriteAllText(signal, sprintf "%d %d" Environment.ProcessId (child.JobHandleForTest.ToInt64()))
+                Assert.True(child.WaitForExit(60000))
+                use output = new StreamReader(child.Stdout)
+                use error = new StreamReader(child.Stderr)
+                let stdout, stderr = output.ReadToEnd(), error.ReadToEnd()
+                Assert.True(stdout.Contains("DENIED"), sprintf "Job handle duplication was allowed: %s %s" stdout stderr)
+            finally
+                child.TerminateScope() |> ignore
+                child.ReleaseScope()
+        finally Directory.Delete(directory, true)
+
 [<AttributeUsage(AttributeTargets.Method)>]
 type WindowsJobBoundaryExperimentAttribute() as this =
     inherit FactAttribute()
