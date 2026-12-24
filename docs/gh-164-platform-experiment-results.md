@@ -167,7 +167,7 @@ mise exec -- dotnet test tests/MeasurementHost.Tests --no-build --disable-build-
 
 ## 수집기 요청 관측 (단위 5)
 
-2026-12-25에 Windows 11 Pro 빌드 26300, C: NTFS에서 Node 22.14.0, Playwright Core 1.56.1과 Chromium headless shell 141.0.7390.37을 사용했다. 소스는 `65fb627`이며 각 자식은 소스가 깨끗하다고 보고했다. 수집기와 브라우저만 단독으로 순차 실행했고 정식 실행기는 실행하지 않았다. 각 workload(`wrappers`, `hud`, `inventory-24`, `inventory-100`), 세 군(`pass-off`, `pass-on`, `manual-optimized`), warmup 0과 1의 조합을 한 번씩 실행해 총 24회 관측했다. 예비 실행으로 `wrappers/pass-off/0`을 한 번 더 실행했다.
+2026-12-25에 Windows 11 Pro 빌드 26300, C: NTFS에서 Node 22.14.0, Playwright Core 1.56.1과 Chromium headless shell 141.0.7390.37을 사용했다. 소스는 `65fb627`이며 각 자식은 소스가 깨끗하다고 보고했다. 수집기와 브라우저를 순차 실행했으며 다른 측정 작업은 시작하지 않았다. 호스트의 다른 프로세스는 확인하지 않았고 정식 실행기는 실행하지 않았다. 각 workload(`wrappers`, `hud`, `inventory-24`, `inventory-100`), 세 군(`pass-off`, `pass-on`, `manual-optimized`), warmup 0과 1의 조합을 한 번씩 실행해 총 24회 관측했다. 예비 실행으로 `wrappers/pass-off/0`을 한 번 더 실행했다.
 
 명령은 `node --require <임시 trace.cjs> runtimes/threejs/gh51-browser-runner.mjs <browser> <playwright-core/index.mjs> - <group> <workload> <warmup>`이다. 임시 preload는 `node:http`의 `createServer`를 감싸 응답 종료 시 URL과 상태를 기록하고 `syncBuiltinESMExports`를 호출했다. Playwright는 저장소의 `tests/fixtures/measurement-host/js-reference/playwright-core-1.56.1.tgz`를 임시 디렉터리에 풀어 사용했다. 이 계측은 파일 요청 관측용이며 성능 비교가 아니다.
 
