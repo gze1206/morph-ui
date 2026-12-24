@@ -56,11 +56,26 @@ let decode (bytes: byte array) : Record option =
 let signingInput (bytes: byte array) : byte array =
     Array.append (System.Text.Encoding.ASCII.GetBytes signingDomain) bytes
 
+// P-256 group order n. A signature (r, s) and (r, n - s) verify alike, so only s <= n/2 is accepted.
+let private order = System.Numerics.BigInteger.Parse("0FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", System.Globalization.NumberStyles.HexNumber)
+let private halfOrder = order / System.Numerics.BigInteger(2)
+let private scalar (bytes: byte array) = System.Numerics.BigInteger(ReadOnlySpan<byte>(bytes), true, true)
+let private isLowS (signature: byte array) = scalar signature[32..] <= halfOrder
+
+/// Signs canonical bytes with a test key. The result is always the 64-byte r||s form with s <= n/2.
+let sign (key: System.Security.Cryptography.ECDsa) (bytes: byte array) : byte array =
+    let signature = key.SignData(signingInput bytes, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    if isLowS signature then signature
+    else
+        let high = (order - scalar signature[32..]).ToByteArray(true, true)
+        Array.concat [ signature[..31]; Array.zeroCreate (32 - high.Length); high ]
+
 let private verify (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
     try
         not (isNull key) && not (isNull signature) && signature.Length = 64
         && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
         && (decode bytes).IsSome
+        && isLowS signature
         && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
     with _ -> false
 

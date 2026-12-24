@@ -12,7 +12,7 @@ let private scalar (bytes: byte array) = System.Numerics.BigInteger(System.ReadO
 let private field (value: System.Numerics.BigInteger) =
     let bytes = value.ToByteArray(true, true)
     Array.append (Array.zeroCreate (32 - bytes.Length)) bytes
-let private signRecord (key: ECDsa) (bytes: byte array) = key.SignData(Array.append domain bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+let private signRecord (key: ECDsa) (bytes: byte array) = sign key bytes
 
 // GH-164 AC-9: the same record always has one versioned byte representation.
 [<Fact>]

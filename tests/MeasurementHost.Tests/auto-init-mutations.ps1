@@ -377,6 +377,9 @@ try {
         @{ Name = 'anchor-domain'; File = 'AnchorRecord.fs'; Old = 'key.VerifyData(signingInput bytes, signature'; New = 'key.VerifyData(bytes, signature' }
         @{ Name = 'anchor-domain-prefix'; File = 'AnchorRecord.fs'; Old = 'let signingDomain = "morph-ui.gh-164.anchor-record.v1\000"'; New = 'let signingDomain = "morph-ui.gh-164.anchor-checkpoint.v1\000"' }
         @{ Name = 'anchor-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", DecisionKind)'; New = '()' }
+        @{ Name = 'anchor-low-s'; File = 'AnchorRecord.fs'; Old = '&& isLowS signature'; New = '' }
+        @{ Name = 'anchor-sign-low-s'; File = 'AnchorRecord.fs'; Old = 'if isLowS signature then signature'; New = 'if true then signature' }
+        @{ Name = 'anchor-half-order'; File = 'AnchorRecord.fs'; Old = 'scalar signature[32..] <= halfOrder'; New = 'scalar signature[32..] <= order' }
         @{ Name = 'anchor-default'; File = 'AnchorRecord.fs'; Old = 'let refusing (_: byte array) (_: byte array) = false'; New = 'let refusing (_: byte array) (_: byte array) = true' }
         @{ Name = 'fixed-hash-alphabet'; File = 'FixedInputChecks.fs'; Old = '(s |> Seq.forall (fun c -> c >= ''0'' && c <= ''9'' || c >= ''a'' && c <= ''f''))'; New = 'true' }
         @{ Name = 'fixed-hash-length'; File = 'FixedInputChecks.fs'; Old = 's.Length = 64'; New = 'true' }
