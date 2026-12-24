@@ -14,6 +14,7 @@ let private field (value: System.Numerics.BigInteger) =
     Array.append (Array.zeroCreate (32 - bytes.Length)) bytes
 let private signRecord (key: ECDsa) (bytes: byte array) = sign key bytes
 
+// Reproduced failing output of the first eight red commits: docs/gh-164-anchor-record-red-evidence.md
 // GH-164 AC-9: the same record always has one versioned byte representation.
 [<Fact>]
 let ``anchor record has stable versioned encoding`` () =
