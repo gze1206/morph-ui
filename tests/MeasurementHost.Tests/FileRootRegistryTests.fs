@@ -42,6 +42,17 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: a directory without the provisioned initial record is not an empty registry.
+[<Fact>]
+let ``file root registry refuses missing initial record`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(dir) |> ignore
+    try
+        let anchor = Anchor()
+        let registry = Store(dir, anchor, (fun path -> observed path []), (fun _ _ _ -> Durable))
+        Assert.True(registry.Read().IsNone)
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: a lost confirmation cannot be reinterpreted as success by another instance.
 [<Fact>]
 let ``file root registry fences lost confirmation`` () =
