@@ -85,3 +85,78 @@ let verifyForKey (keyId: string) (key: System.Security.Cryptography.ECDsa) (byte
     | _ -> false
 
 let refusing (_: byte array) (_: byte array) = false
+
+/// Storage proof binds an observer's durable receipt to the log and service generation.
+type StorageProof = {
+    HostId: string
+    OperationId: string
+    ReceiptHash: string
+    Sequence: int64
+    PreviousHash: string
+    DecisionSequence: int64
+    PreviousProofHash: string
+    ServiceGeneration: int64
+    KeyId: string
+}
+
+let encodeStorageProof (proof: StorageProof) =
+    let strictUtf8 = System.Text.UTF8Encoding(false, true)
+    for value in [proof.HostId; proof.OperationId; proof.ReceiptHash; proof.PreviousHash; proof.PreviousProofHash; proof.KeyId] do
+        strictUtf8.GetByteCount(value) |> ignore
+    use stream = new MemoryStream()
+    use writer = new Utf8JsonWriter(stream)
+    writer.WriteStartObject()
+    writer.WriteNumber("version", 1)
+    writer.WriteString("kind", "storage-proof")
+    writer.WriteString("hostId", proof.HostId)
+    writer.WriteString("operationId", proof.OperationId)
+    writer.WriteString("receiptHash", proof.ReceiptHash)
+    writer.WriteNumber("sequence", proof.Sequence)
+    writer.WriteString("previousHash", proof.PreviousHash)
+    writer.WriteNumber("decisionSequence", proof.DecisionSequence)
+    writer.WriteString("previousProofHash", proof.PreviousProofHash)
+    writer.WriteNumber("serviceGeneration", proof.ServiceGeneration)
+    writer.WriteString("keyId", proof.KeyId)
+    writer.WriteEndObject()
+    writer.Flush()
+    stream.ToArray()
+
+let decodeStorageProof (bytes: byte array) : StorageProof option =
+    try
+        if isNull bytes || bytes.Length > 65536 then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = doc.RootElement
+        let proof = {
+            HostId = root.GetProperty("hostId").GetString()
+            OperationId = root.GetProperty("operationId").GetString()
+            ReceiptHash = root.GetProperty("receiptHash").GetString()
+            Sequence = root.GetProperty("sequence").GetInt64()
+            PreviousHash = root.GetProperty("previousHash").GetString()
+            DecisionSequence = root.GetProperty("decisionSequence").GetInt64()
+            PreviousProofHash = root.GetProperty("previousProofHash").GetString()
+            ServiceGeneration = root.GetProperty("serviceGeneration").GetInt64()
+            KeyId = root.GetProperty("keyId").GetString()
+        }
+        let hashValid (hash: string) =
+            not (isNull hash) && hash.Length = 64 && (hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+        if [proof.HostId; proof.OperationId; proof.KeyId] |> List.exists String.IsNullOrWhiteSpace then None
+        elif not (List.forall hashValid [proof.ReceiptHash; proof.PreviousHash; proof.PreviousProofHash]) then None
+        elif proof.Sequence < 0L || proof.DecisionSequence < 0L || proof.ServiceGeneration < 0L then None
+        elif encodeStorageProof proof <> bytes then None
+        else Some proof
+    with _ -> None
+
+let validateStorageProof bytes = (decodeStorageProof bytes).IsSome
+
+/// Checks the supplied test key, without deciding whether that key is trusted.
+let verifyStorageProofForKey (keyId: string) (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+    try
+        match decodeStorageProof bytes with
+        | Some proof when proof.KeyId = keyId ->
+            not (isNull key) && not (isNull signature) && signature.Length = 64
+            && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+            && isLowS signature
+            && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+        | _ -> false
+    with _ -> false
+

@@ -143,3 +143,23 @@ let ``storage proof accepts fixed canonical vector`` () =
     let methodInfo = typeof<Record>.DeclaringType.GetMethod("validateStorageProof")
     Assert.NotNull(methodInfo)
     Assert.True(unbox<bool> (methodInfo.Invoke(null, [| box (Encoding.UTF8.GetBytes vector) |])))
+
+// GH-164 AC-9: the storage proof signature binds every field and the record kind.
+[<Fact>]
+let ``storage proof signatures bind all fields`` () =
+    let proof: StorageProof = { HostId = "host"; OperationId = "op"; ReceiptHash = String.replicate 64 "a"; Sequence = 2L; PreviousHash = String.replicate 64 "b"; DecisionSequence = 1L; PreviousProofHash = String.replicate 64 "c"; ServiceGeneration = 1L; KeyId = "key" }
+    let bytes = encodeStorageProof proof
+    Assert.Equal("F44499701F14D52433BD51ED5C254526EE70FEF9C2EDB05817567266AC304554", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some proof, decodeStorageProof bytes)
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyStorageProofForKey "key" key bytes signature)
+    let altered = [ { proof with HostId = "other" }; { proof with OperationId = "other" }; { proof with ReceiptHash = String.replicate 64 "d" }; { proof with Sequence = 3L }; { proof with PreviousHash = String.replicate 64 "d" }; { proof with DecisionSequence = 2L }; { proof with PreviousProofHash = String.replicate 64 "d" }; { proof with ServiceGeneration = 2L }; { proof with KeyId = "other" } ]
+    for changed in altered do
+        Assert.False(verifyStorageProofForKey changed.KeyId key (encodeStorageProof changed) signature)
+    Assert.False(verifyStorageProofForKey "other" key bytes signature)
+    Assert.False(verifyStorageProofForKey "key" key bytes (Array.append signature [| 0uy |]))
+    let high = Array.append signature[..31] (field (order - scalar signature[32..]))
+    Assert.False(verifyStorageProofForKey "key" key bytes high)
+    for changed in [ Encoding.UTF8.GetString(bytes).Replace("storage-proof", "checkpoint"); Encoding.UTF8.GetString(bytes) + " "; Encoding.UTF8.GetString(bytes).Replace("\"keyId\":\"key\"", "\"keyId\":\"\"") ] do
+        Assert.Equal(None, decodeStorageProof (Encoding.UTF8.GetBytes changed))
