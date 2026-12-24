@@ -18,15 +18,23 @@ type private Anchor() =
     let mutable state = { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
     let mutable owner = None
     let mutable prepared = None
+    let mutable readFailurePending = false
     member val LoseConfirmation = false with get, set
+    member val RejectPrepare = false with get, set
+    member val ConfirmWithoutApply = false with get, set
+    member val FailReadAfterConfirm = false with get, set
+    member val ForcedOwner: Guid option option = None with get, set
     interface IRegistryAnchor with
-        member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
-        member _.Prepare op =
-            if state <> op.Expected || (owner.IsSome && owner <> Some op.Generation) then false
+        member this.Read() =
+            if readFailurePending then readFailurePending <- false; None
+            else Some { Head = state; Owner = defaultArg this.ForcedOwner owner; HasOperations = owner.IsSome }
+        member this.Prepare op =
+            if this.RejectPrepare || state <> op.Expected || (owner.IsSome && owner <> Some op.Generation) then false
             else owner <- Some op.Generation; prepared <- Some op; state <- { state with Pending = true }; true
         member this.Confirm op =
             if state <> { op.Expected with Pending = true } || prepared <> Some op then false
-            else state <- op.Next; prepared <- None; not this.LoseConfirmation
+            elif this.ConfirmWithoutApply then true
+            else state <- op.Next; prepared <- None; readFailurePending <- this.FailReadAfterConfirm; not this.LoseConfirmation
 
 // GH-164 AC-9: a registered root can be read and the same run cannot be registered twice.
 [<Fact>]
@@ -47,6 +55,122 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.Equal(1, registry.Read().Value.Length)
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a failed readback cannot be adopted by another registry instance.
+[<Fact>]
+let ``file root registry fences a lost readback`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let anchor = Anchor(FailReadAfterConfirm = true)
+        let observe path = observed path []
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let first = Store(storage, anchor, observe, publish)
+        Assert.False(first.Register("plan", "run", root))
+        let restarted = Store(storage, anchor, observe, publish)
+        Assert.True(restarted.Read().IsNone)
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: confirmation alone does not replace a readback of the anchored head.
+[<Fact>]
+let ``file root registry refuses unconfirmed readback`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let anchor = Anchor(ConfirmWithoutApply = true)
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        Assert.False(registry.Register("plan", "run", root))
+        Assert.True(registry.Read().IsNone)
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: an anchor with operation history requires its intact generation marker.
+[<Fact>]
+let ``file root registry refuses missing or changed generation marker`` () =
+    for damage in ["missing"; "changed"] do
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let anchor = Anchor()
+            let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+            let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+            Assert.True(registry.Register("plan", "run", root))
+            let marker = Directory.GetFiles(storage, ".registry-generation-*") |> Array.exactlyOne
+            if damage = "missing" then File.Delete(marker) else File.WriteAllBytes(marker, [| 2uy |])
+            Assert.True(registry.Read().IsNone, damage)
+        finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: refused preparation or uncertain writes leave a persistent fence.
+[<Fact>]
+let ``file root registry fences refused and uncertain publication`` () =
+    for fault in ["prepare"; "generation"; "operation"; "record"] do
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let anchor = Anchor(RejectPrepare = (fault = "prepare"))
+            let publish directory (name: string) (bytes: byte array) =
+                File.WriteAllBytes(Path.Combine(directory, name), bytes)
+                if (fault = "generation" && name.StartsWith(".registry-generation-")) ||
+                   (fault = "operation" && name.StartsWith(".registry-operation-")) ||
+                   (fault = "record" && name.EndsWith(".record")) then Uncertain else Durable
+            let observe path = observed path []
+            let registry = Store(storage, anchor, observe, publish)
+            Assert.False(registry.Register("plan", "run", root))
+            if fault = "prepare" then Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
+            Assert.True(registry.Read().IsNone, fault)
+            Assert.True(Store(storage, anchor, observe, publish).Read().IsNone, fault)
+        finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: the production factory defaults to a refusing anchor.
+[<Fact>]
+let ``file root registry refusing default does not publish`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let registry = refusing storage
+        Assert.True(registry.Read().IsNone)
+        Assert.False(registry.Register("plan", "run", root))
+        Assert.Single(Directory.GetFileSystemEntries(storage)) |> ignore
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a missing tail, extra pending file, or altered initial record fences the chain.
+[<Fact>]
+let ``file root registry refuses partial and missing files`` () =
+    for damage in ["tail"; "pending"; "genesis"; "head"] do
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let anchor = Anchor()
+            let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+            let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+            Assert.True(registry.Register("plan", "run", root))
+            match damage with
+            | "tail" -> File.Delete(Path.Combine(storage, "00000000000000000001.record"))
+            | "pending" -> File.WriteAllBytes(Path.Combine(storage, ".pending"), [| 1uy |])
+            | "genesis" -> File.WriteAllBytes(Path.Combine(storage, "00000000000000000000.record"), [| 1uy |])
+            | _ ->
+                let path = Path.Combine(storage, "00000000000000000001.record")
+                File.WriteAllText(path, File.ReadAllText(path).Replace("plan", "other"))
+            Assert.True(registry.Read().IsNone, damage)
+        finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: replacing a registered Windows directory changes its observed identity.
 [<Fact>]
@@ -170,14 +294,34 @@ let ``file root registry refuses overlapping roots`` () =
 [<Fact>]
 let ``file root registry refuses path escape`` () =
     let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
-    Directory.CreateDirectory(dir) |> ignore
+    let storage = Path.Combine(dir, "registry")
+    let inside = Path.Combine(dir, "inside")
+    let outside = Path.Combine(dir, "outside")
+    [storage; inside; outside] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
     try
         let anchor = Anchor()
         let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        seed dir
-        let registry = Store(dir, anchor, observe, publish)
-        Assert.False(registry.Register("plan", "run", Path.Combine("..", "outside")))
+        seed storage
+        let registry = Store(storage, anchor, observe, publish)
+        Assert.False(registry.Register("plan", "run", Path.Combine(inside, "..", "outside")))
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: the anchor's retained operation generation fences another process.
+[<Fact>]
+let ``file root registry refuses another generation`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let anchor = Anchor()
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        Assert.True(registry.Register("plan", "run", root))
+        anchor.ForcedOwner <- Some (Some (Guid.NewGuid()))
+        Assert.True(registry.Read().IsNone)
     finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: changing an earlier record must not be hidden by an unchanged tail.
