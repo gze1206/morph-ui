@@ -44,19 +44,25 @@ public sealed class JobChild
     }
 
     public static JobChild Start(string executable, string[] arguments, string workingDirectory, KeyValuePair<string, string>[] environment)
-        => StartCore(executable, arguments, workingDirectory, environment, false, false, null, false, false, false);
+        => StartCore(executable, arguments, workingDirectory, environment, false, false, null, false, false, false, false, null);
 
     internal static JobChild StartWithoutJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, false, false, false);
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, false, false, false, false, null);
 
     internal static JobChild StartWithInheritableJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, false, true, created, false, false, false);
+        => StartCore(executable, arguments, workingDirectory, environment, false, true, created, false, false, false, false, null);
 
     internal static JobChild StartWithCleanupFailureForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created, bool failTerminate, bool failWait, bool failScope)
-        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, failTerminate, failWait, failScope);
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, failTerminate, failWait, failScope, false, null);
+
+    internal static JobChild StartWithAssignedFailureForTest(string executable, string[] arguments, string workingDirectory,
+        KeyValuePair<string, string>[] environment, Action<int, SafeFileHandle> afterResume,
+        bool failJobTermination, bool failTerminate, bool failWait, bool failScope)
+        => StartCore(executable, arguments, workingDirectory, environment, false, false, null,
+            failTerminate, failWait, failScope, failJobTermination, afterResume);
 
     // Unconfirmed cleanup retains both handles until an explicit successful retry.
     public static int[] PendingProcessIds()
@@ -72,7 +78,7 @@ public sealed class JobChild
             if (items.Length == 0) return false;
             foreach (var item in items)
             {
-                if (!StopAndConfirm(item.Job, item.Process, false, false, false)) return false;
+                if (!StopAndConfirm(item.Job, item.Process, false, false, false, false)) return false;
                 pending.Remove(item);
                 item.Process.Dispose();
                 item.Job.Dispose();
@@ -81,11 +87,11 @@ public sealed class JobChild
         }
     }
 
-    static bool StopAndConfirm(SafeFileHandle job, SafeFileHandle process, bool failTerminate, bool failWait, bool failScope)
+    static bool StopAndConfirm(SafeFileHandle job, SafeFileHandle process, bool failTerminate, bool failWait, bool failScope, bool failJobTermination)
     {
         try
         {
-            bool jobTerminated = Native.TerminateJobObject(job, 1);
+            bool jobTerminated = false; // Red: omit Job termination to check the assigned-descendant test.
             bool processTerminated = !failTerminate && Native.TerminateProcess(process.DangerousGetHandle(), 1);
             uint wait = failWait ? uint.MaxValue : Native.WaitForSingleObject(process.DangerousGetHandle(), processTerminated ? 10000u : 0u);
             if (wait != Native.WAIT_OBJECT_0) return false;
@@ -101,7 +107,8 @@ public sealed class JobChild
 
     static JobChild StartCore(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, bool omitJobForTest, bool inheritableJobForTest, Action<int>? createdForTest,
-        bool failTerminateForTest, bool failWaitForTest, bool failScopeForTest)
+        bool failTerminateForTest, bool failWaitForTest, bool failScopeForTest, bool failJobTerminationForTest,
+        Action<int, SafeFileHandle>? afterResumeForTest)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
         lock (pendingGate)
@@ -179,6 +186,7 @@ public sealed class JobChild
             createdForTest?.Invoke(child.dwProcessId);
             Require(Native.IsProcessInJob(child.hProcess, job, out bool assigned) && assigned);
             Require(Native.ResumeThread(child.hThread) != uint.MaxValue);
+            afterResumeForTest?.Invoke(child.dwProcessId, job);
             Native.CloseHandle(child.hThread);
             child.hThread = IntPtr.Zero;
             outputWrite.Dispose(); outputWrite = null;
@@ -204,7 +212,7 @@ public sealed class JobChild
             }
             if (!transferred && processHandle is not null)
             {
-                if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest, failScopeForTest))
+                if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest, failScopeForTest, failJobTerminationForTest))
                 {
                     lock (pendingGate) pending.Add(new PendingCleanup(child.dwProcessId, job, processHandle));
                     retained = true;

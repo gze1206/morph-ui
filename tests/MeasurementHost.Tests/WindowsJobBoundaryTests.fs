@@ -37,6 +37,25 @@ type SecurityAttributes =
 [<DllImport("kernel32.dll", SetLastError = true)>]
 extern bool private CreatePipe(nativeint& read, nativeint& write, SecurityAttributes& attributes, int size)
 
+[<DllImport("kernel32.dll", EntryPoint = "IsProcessInJob", SetLastError = true)>]
+extern bool private IsInSpecificJob(nativeint processHandle, SafeFileHandle job, bool& inside)
+
+[<DllImport("kernel32.dll", EntryPoint = "QueryInformationJobObject", SetLastError = true)>]
+extern bool private QueryJob(SafeFileHandle job, int infoClass, nativeint buffer, int length, nativeint returned)
+
+[<DllImport("kernel32.dll", EntryPoint = "TerminateJobObject", SetLastError = true)>]
+extern bool private TerminateJobForCleanup(SafeFileHandle job, uint32 exitCode)
+
+let private jobProcessIds (job: SafeFileHandle) =
+    let size = 8 + 64 * IntPtr.Size
+    let buffer = Marshal.AllocHGlobal(size)
+    try
+        Assert.True(QueryJob(job, 3, buffer, size, 0n), "Job process query failed")
+        let count = Marshal.ReadInt32(buffer, 4)
+        Assert.InRange(count, 0, 64)
+        [| for index in 0 .. count - 1 -> int (Marshal.ReadIntPtr(buffer, 8 + index * IntPtr.Size)) |]
+    finally Marshal.FreeHGlobal(buffer)
+
 // GH-164 AC-9: an unrelated inheritable handle must not enter the child.
 [<Fact>]
 let ``windows job boundary excludes unrelated inheritable handles`` () =
@@ -149,6 +168,80 @@ let ``windows job launch retains unconfirmed child for recovery`` (failTerminate
                     use child = Diagnostics.Process.GetProcessById(pid)
                     if not child.HasExited then child.Kill(true); child.WaitForExit(10000) |> ignore
                 with :? ArgumentException -> ()
+
+// GH-164 AC-9: an assigned Job with a live descendant retains its handles until cleanup is confirmed.
+[<Theory>]
+[<InlineData(true, true, true, false)>]
+[<InlineData(false, false, false, true)>]
+let ``windows job assigned descendants remain recoverable after cleanup failure`` (failJob: bool) (failTerminate: bool) (failWait: bool) (failScope: bool) =
+    if OperatingSystem.IsWindows() then
+        let mutable pid = 0
+        let mutable observed = false
+        let mutable job: SafeFileHandle option = None
+        let mutable root: Diagnostics.Process option = None
+        let mutable descendant: Diagnostics.Process option = None
+        let executable = Path.Combine(Environment.SystemDirectory, "cmd.exe")
+        let environment = [| Collections.Generic.KeyValuePair("SystemRoot", Environment.GetEnvironmentVariable("SystemRoot")); Collections.Generic.KeyValuePair("PATH", Environment.SystemDirectory) |]
+        let stop (item: Diagnostics.Process option) =
+            item |> Option.iter (fun p ->
+                try
+                    if not p.HasExited then p.Kill(true)
+                    p.WaitForExit(10000) |> ignore
+                with :? InvalidOperationException -> ())
+        try
+            let afterResume = Action<int, SafeFileHandle>(fun value handle ->
+                pid <- value
+                job <- Some handle
+                root <- Some (Diagnostics.Process.GetProcessById(value))
+                let mutable inside = false
+                Assert.True(IsInSpecificJob(root.Value.Handle, handle, &inside))
+                Assert.True(inside, "root was not assigned to the target Job")
+                let timer = Diagnostics.Stopwatch.StartNew()
+                while descendant.IsNone && timer.ElapsedMilliseconds < 10000L do
+                    for candidateId in jobProcessIds handle do
+                        if candidateId <> value then
+                            try
+                                let candidate = Diagnostics.Process.GetProcessById(candidateId)
+                                if String.Equals(candidate.ProcessName, "PING", StringComparison.OrdinalIgnoreCase) && not candidate.HasExited then
+                                    let mutable inJob = false
+                                    if IsInSpecificJob(candidate.Handle, handle, &inJob) && inJob then descendant <- Some candidate
+                                    else candidate.Dispose()
+                                else candidate.Dispose()
+                            with :? ArgumentException -> ()
+                    if descendant.IsNone then Threading.Thread.Sleep(20)
+                Assert.True(descendant.IsSome, "live PING descendant was not found in the Job")
+                observed <- true
+                raise (InvalidOperationException("injected after Job assignment")))
+            Assert.ThrowsAny<Exception>(fun () ->
+                MeasurementHost.WindowsJobNative.JobChild.StartWithAssignedFailureForTest(executable, [| "/d"; "/c"; "ping -n 600 127.0.0.1 >nul" |], Environment.SystemDirectory, environment, afterResume, failJob, failTerminate, failWait, failScope) |> ignore) |> ignore
+            Assert.True(observed, "assigned Job and live descendant were not observed")
+            Assert.Contains(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
+            Assert.False(job.Value.IsClosed, "unconfirmed Job handle was closed")
+            if failJob then
+                Assert.False(root.Value.HasExited, "assigned root exited before recovery")
+                Assert.False(descendant.Value.HasExited, "assigned descendant exited before recovery")
+                Assert.Contains(descendant.Value.Id, jobProcessIds job.Value)
+            let timer = Diagnostics.Stopwatch.StartNew()
+            let mutable recovered = false
+            while not recovered && timer.ElapsedMilliseconds < 10000L do
+                recovered <- MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanup(pid)
+                if not recovered then Threading.Thread.Sleep(20)
+            Assert.True(recovered, "assigned Job cleanup did not complete")
+            Assert.DoesNotContain(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
+            Assert.True(job.Value.IsClosed, "confirmed Job handle was not released")
+            Assert.True(root.Value.WaitForExit(10000))
+            Assert.True(descendant.Value.WaitForExit(10000))
+        finally
+            job |> Option.iter (fun handle -> if not handle.IsClosed then TerminateJobForCleanup(handle, 1u) |> ignore)
+            stop root
+            stop descendant
+            if pid > 0 then
+                let timer = Diagnostics.Stopwatch.StartNew()
+                while Array.contains pid (MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds()) && timer.ElapsedMilliseconds < 10000L do
+                    MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanup(pid) |> ignore
+                    Threading.Thread.Sleep(20)
+            root |> Option.iter (fun p -> p.Dispose())
+            descendant |> Option.iter (fun p -> p.Dispose())
 
 // GH-164 AC-9: an inheritable Job handle is refused before a process is started.
 [<Fact>]
