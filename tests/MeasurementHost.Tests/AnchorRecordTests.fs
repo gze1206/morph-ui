@@ -61,3 +61,8 @@ let ``verification requires a trusted key identity`` () =
 [<Fact>]
 let ``default verifier refuses all records`` () =
     Assert.False(refusing [||] [||])
+
+[<Fact>]
+let ``previous hash must be a lowercase sha256`` () =
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
+    Assert.Equal(None, decode (encode record))
