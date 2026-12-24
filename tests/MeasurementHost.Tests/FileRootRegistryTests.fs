@@ -32,6 +32,24 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: the same or nested output root cannot be used for another run.
+[<Fact>]
+let ``file root registry refuses overlapping roots`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    let nested = Path.Combine(root, "nested")
+    [storage; nested] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    try
+        let anchor = Anchor()
+        let observe (path: string) = Some(path.ToLowerInvariant(), if path = nested then [root.ToLowerInvariant()] else [])
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, anchor, observe, publish)
+        Assert.True(registry.Register("plan", "first", root))
+        Assert.False(registry.Register("plan", "second", root))
+        Assert.False(registry.Register("plan", "third", nested))
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: path traversal is refused before an output root can be registered.
 [<Fact>]
 let ``file root registry refuses path escape`` () =
