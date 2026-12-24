@@ -31,3 +31,24 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.Equal(1, registry.Read().Value.Length)
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a restarted reader must compare the persisted root with its current identity.
+[<Fact>]
+let ``file root registry revalidates identity after restart`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    Directory.CreateDirectory(storage) |> ignore
+    Directory.CreateDirectory(root) |> ignore
+    try
+        let anchor = Anchor()
+        let mutable identity = "original"
+        let observe _ = Some (identity, [])
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let first = Store(storage, anchor, observe, publish)
+        Assert.True(first.Register("plan", "run", root))
+        let restarted = Store(storage, anchor, observe, publish)
+        Assert.Equal(1, restarted.Read().Value.Length)
+        identity <- "changed"
+        Assert.True(restarted.Read().IsNone)
+    finally Directory.Delete(dir, true)
