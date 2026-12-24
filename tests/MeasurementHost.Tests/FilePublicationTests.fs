@@ -102,3 +102,19 @@ let ``directory flush failures preserve the published destination as uncertain``
             Assert.Equal<string[]>([| "result" |], Directory.GetFiles(directory) |> Array.map Path.GetFileName)
             Assert.Equal(1, calls)
         finally Directory.Delete(directory, true)
+// GH-164 AC-9: the file store refuses an unresolved temporary publication.
+[<Fact>]
+let ``file attempt store refuses leftover temporary files`` () =
+    let storeType = Assembly.Load("MeasurementHost").GetType("MeasurementHost.FileAttemptStore")
+    Assert.True(not (isNull storeType), "file attempt store is missing")
+    let create = storeType.GetMethod("create")
+    Assert.True(not (isNull create), "file attempt store factory is missing")
+    let directory = Path.Combine(Path.GetTempPath(), "gh164-store-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(Path.Combine(directory, "cold")) |> ignore
+    try
+        File.WriteAllText(Path.Combine(directory, "cold", ".pending-incomplete"), "partial")
+        let store = create.Invoke(null, [| box directory; box "formal-1" |]) :?> MeasurementHost.FormalAttempt.IAttemptStore
+        let result = store.PublishMarker("cold", 0, [| 1uy |])
+        Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, result)
+        Assert.False(File.Exists(Path.Combine(directory, "cold", "0.start.json")))
+    finally Directory.Delete(directory, true)
