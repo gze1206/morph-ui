@@ -181,6 +181,27 @@ let ``windows job scope is released only once`` () =
             Assert.ThrowsAny<Exception>(fun () -> child.ReleaseScope()) |> ignore
         | result -> failwithf "Expected an isolated child, got %A" result
 
+// GH-164 AC-9: explicit all selects the opt-in mutation, while the default omits it.
+[<Fact>]
+let ``windows job mutation selection includes opt in for explicit all`` () =
+    if OperatingSystem.IsWindows() then
+        let repo = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."))
+        let script = Path.Combine(repo, "tests", "MeasurementHost.Tests", "auto-init-mutations.ps1")
+        let list args =
+            let info = Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true)
+            for arg in ["-NoProfile"; "-File"; script; "-ListJobMutations"] @ args do info.ArgumentList.Add(arg)
+            use proc = Diagnostics.Process.Start(info)
+            let output = proc.StandardOutput.ReadToEnd()
+            let error = proc.StandardError.ReadToEnd()
+            Assert.True(proc.WaitForExit(30000))
+            Assert.True(proc.ExitCode = 0, error)
+            output.Split([| '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries) |> Set.ofArray
+        let normal = list []
+        let all = list ["-OnlyJobMutation"; "all"]
+        Assert.DoesNotContain("job-duplicate-observation", normal)
+        Assert.Contains("job-duplicate-observation", all)
+        Assert.True(Set.isSubset normal all)
+
 // GH-164 AC-9: repeated completed real children close their pipe handles without waiting for GC.
 [<Fact>]
 let ``windows job repeated collection closes completed pipe handles`` () =

@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '', [string]$OnlyJobMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '', [string]$OnlyJobMutation = '', [switch]$ListJobMutations)
 $ErrorActionPreference = 'Stop'
 function Invoke-MutationTest([string]$project, [string]$filter) {
     # Windows PowerShell 5.1 turns redirected native stderr into nonterminating errors.
@@ -30,15 +30,24 @@ try {
         @{ Name = 'job-release-once'; Old = 'if (released) throw new InvalidOperationException("Scope already released");'; New = '// mutation: allow repeated release'; Filter = 'windows job scope is released only once'; Evidence = 'Assert.ThrowsAny\(\) Failure' }
         @{ Name = 'job-duplicate-observation'; Old = 'internal IntPtr JobHandleForTest => job.DangerousGetHandle();'; New = 'internal IntPtr JobHandleForTest => IntPtr.Zero;'; Filter = 'windows job child can duplicate owner job handle'; Evidence = 'Job handle duplication did not occur'; OptIn = $true }
     )
+    function Select-JobMutations([string]$selection) {
+        foreach ($mutation in $jobMutations) {
+            if ($mutation.OptIn -and $selection -ne $mutation.Name) { continue }
+            if ($selection -and $selection -ne 'all' -and $selection -ne $mutation.Name) { continue }
+            $mutation
+        }
+    }
+    if ($ListJobMutations) {
+        Select-JobMutations $OnlyJobMutation | ForEach-Object { Write-Output $_.Name }
+        return
+    }
     if ($OnlyJobMutation -or -not ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or $OnlyPublicationMutation)) {
         if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
             if ($OnlyJobMutation) { throw 'Job mutations require Windows' }
             Write-Host 'Windows Job mutations skipped on this platform'
         } else {
             $matched = $false
-            foreach ($mutation in $jobMutations) {
-                if ($mutation.OptIn -and $OnlyJobMutation -ne $mutation.Name) { continue }
-                if ($OnlyJobMutation -and $OnlyJobMutation -ne 'all' -and $OnlyJobMutation -ne $mutation.Name) { continue }
+            foreach ($mutation in (Select-JobMutations $OnlyJobMutation)) {
                 if ($mutation.OptIn -and $env:CI) { throw 'The duplication observation mutation cannot run in CI' }
                 $matched = $true
                 $path = Join-Path $jobSource 'JobChild.cs'
