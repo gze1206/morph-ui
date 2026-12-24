@@ -48,6 +48,22 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: first registration requires an empty existing output directory.
+[<Fact>]
+let ``file root registry refuses nonempty output`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    File.WriteAllText(Path.Combine(root, "existing"), "data")
+    try
+        let anchor = Anchor()
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        Assert.False(registry.Register("plan", "run", root))
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: a directory without the provisioned initial record is not an empty registry.
 [<Fact>]
 let ``file root registry refuses missing initial record`` () =
