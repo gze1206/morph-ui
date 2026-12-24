@@ -73,6 +73,31 @@ let ``file root registry uses the actual Windows publisher`` () =
             else Assert.True(registry.Read().IsNone)
         finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: a concurrent replacement must not reach the verified callback.
+[<Fact>]
+let ``file root registry blocks concurrent Windows path replacement`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-race-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        let moved = Path.Combine(dir, "moved")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let anchor = Anchor()
+            let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+            let registry = Store(storage, anchor, observeWindows, publish)
+            Assert.True(registry.Register("plan", "run", root))
+            let mutable replaced = false
+            registry.WithRoot("plan", "run", root, fun () ->
+                let attempt = System.Threading.Tasks.Task.Run(fun () ->
+                    try Directory.Move(root, moved); Directory.CreateDirectory(root) |> ignore; true
+                    with :? IOException | :? UnauthorizedAccessException -> false)
+                replaced <- attempt.GetAwaiter().GetResult()
+                true) |> ignore
+            Assert.False(replaced)
+        finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.
 [<Fact>]
 let ``file root registry refuses inconsistent anchor owner`` () =
