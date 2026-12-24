@@ -135,3 +135,11 @@ let ``oversized records are rejected`` () =
 let ``encoding rejects an unpaired surrogate`` () =
     let record = { HostId = System.String([| char 0xD800 |]); InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encode record |> ignore) |> ignore
+
+// GH-164 AC-9: storage proofs have a fixed canonical byte representation.
+[<Fact>]
+let ``storage proof accepts fixed canonical vector`` () =
+    let vector = "{\"version\":1,\"kind\":\"storage-proof\",\"hostId\":\"host\",\"operationId\":\"op\",\"receiptHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sequence\":2,\"previousHash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"decisionSequence\":1,\"previousProofHash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"serviceGeneration\":1,\"keyId\":\"key\"}"
+    let methodInfo = typeof<Record>.DeclaringType.GetMethod("validateStorageProof")
+    Assert.NotNull(methodInfo)
+    Assert.True(unbox<bool> (methodInfo.Invoke(null, [| box (Encoding.UTF8.GetBytes vector) |])))
