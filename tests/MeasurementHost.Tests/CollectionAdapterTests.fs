@@ -18,11 +18,16 @@ let private within (limit: int) (signal: Task) : Task = Task.WhenAny(signal, Tas
 type private ScriptStream(data: byte array, slow: bool, finish: unit -> Task, ended: unit -> unit) =
     inherit Stream()
     let mutable position = 0
+    let mutable disposals = 0
     let copy (buffer: byte array) offset count =
         let n = min count (data.Length - position)
         Array.blit data position buffer offset n
         position <- position + n
         n
+    member _.Disposals = disposals
+    override _.Dispose(disposing) =
+        if disposing then disposals <- disposals + 1
+        base.Dispose(disposing)
     override _.CanRead = true
     override _.CanSeek = false
     override _.CanWrite = false
@@ -56,6 +61,8 @@ type private FakeChild(script: Script, hold: Task) =
     let stdoutFinish () = if script.NeedsStderr then Task.WhenAll(finish (), within 30000 stderrDrained.Task) else finish ()
     let stdout = new ScriptStream(script.Stdout, script.Slow, stdoutFinish, ignore)
     let stderr = new ScriptStream(script.Stderr, script.Slow, finish, fun () -> stderrDrained.TrySetResult true |> ignore)
+    member _.StdoutDisposals = stdout.Disposals
+    member _.StderrDisposals = stderr.Disposals
     member val Terminations = 0 with get, set
     // Scope calls in order: "terminate" and "release".
     member val Calls: string list = [] with get, set
@@ -122,6 +129,25 @@ let private run method (overrides: (string * Script) list) =
     finally boundary.Release()
 let private summary (outcomes: Outcome list) = outcomes |> List.map (fun o -> o.Group, o.Status, o.TreeCleanup)
 let private terminations (boundary: FakeBoundary) = boundary.Children |> Seq.map (fun (g, c) -> g, c.Terminations) |> Seq.toList
+
+// GH-164 AC-9: completed drains release both streams; unfinished reads are not disposed.
+[<Fact>]
+let ``collection adapter disposes completed streams and abandons unfinished reads`` () =
+    for _ in 1 .. 5 do
+        let boundary, _ = run WindowsJob []
+        Assert.Equal(3, boundary.Children.Count)
+        for _, child in boundary.Children do
+            Assert.Equal(1, child.StdoutDisposals)
+            Assert.Equal(1, child.StderrDisposals)
+    let boundary = FakeBoundary(WindowsJob, scripted ["pass-on", { ok "pass-on" with Linger = true }])
+    try
+        let outcomes = collectWith 20 (boundary :> IIsolationBoundary) lookup request groups
+        Assert.True(Result.isOk outcomes)
+        Assert.Equal(1, boundary.Children.Count)
+        let _, child = boundary.Children[0]
+        Assert.Equal(0, child.StdoutDisposals)
+        Assert.Equal(0, child.StderrDisposals)
+    finally boundary.Release()
 
 // GH-164 AC-9: the child receives the fixed argument array and only the allowlisted environment.
 [<Fact>]
