@@ -6,6 +6,9 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
+| `tools/MeasurementHost/FileAttemptStore.fs` | MeasurementHost 어셈블리; .NET 테스트 | 실행별 시작 마커·표본·증거·중단 파일의 무교체 게시 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/FilePublicationTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 신뢰된 경로와 독점 잠금은 호출자 전제이며 정식 실행에는 연결하지 않음 |
+| `tools/MeasurementHost/FilePublication.fs` | MeasurementHost 어셈블리; .NET 테스트 | 임시 파일 flush와 무교체 이동, 디렉터리 flush 결과 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tools/MeasurementHost/FileAttemptStore.fs`; `tests/MeasurementHost.Tests/FilePublicationTests.fs` | 유지: 게시 기본 구성 요소이며 호스트 자격과 경로 신뢰는 검증하지 않음 |
+| `tests/MeasurementHost.Tests/FilePublicationTests.fs` | .NET 테스트 | 게시 충돌·불확실성·파일 저장소의 거부와 경로 검사 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1`; `tools/verify.mjs` | 유지: 정식 실행에 앞선 파일 게시 시험 |
 | `tools/MeasurementHost/FirstState.fs`의 부트스트랩 인계 대역 | .NET 테스트 | 예약과 CAS 확인 뒤 잠금 겹침, 복원 펜스 순서 | `tools/MeasurementHost/InitialChain.fs`; `tests/MeasurementHost.Tests/AnchorTests.fs`; `tools/verify.mjs` | 유지: 초기 사슬 시험과 연결하며 실제 플랫폼 연결은 별도 |
 | `tools/MeasurementHost/FirstState.fs`의 `RootRegistry` 대역 | .NET 테스트 | 출력 루트 레코드 사슬과 앵커 머리 CAS | `tests/MeasurementHost.Tests/AnchorTests.fs`; `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs` | 유지: 주입된 경로와 식별자만 검사하며 실제 등록은 비활성 |
 | `tools/MeasurementHost/InitialChain.fs` | .NET 테스트 | 초기 등록부·장벽 레코드와 두 기준 해시의 대역 CAS | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorTests.fs`; `tools/verify.mjs` | 유지: 메모리 대역이며 실제 서비스와 정식 실행은 비활성 |

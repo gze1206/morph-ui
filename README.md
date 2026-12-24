@@ -21,6 +21,8 @@ morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 �
 | [docs/](docs/) | 포맷·설계·측정 절차와 근거 |
 | [.github/](.github/) | CI와 저장소 작업 설정 |
 
+측정 호스트의 파일 저장소와 아직 연결하지 않은 정식 실행 경계는 [MeasurementHost 안내](tools/MeasurementHost/README.md)에 있다.
+
 ## 개발 도구와 지원 타깃
 
 `mise.toml`은 .NET SDK 11.0.100과 Node.js 22.14.0을 고정한다. 개발자는 `mise install`로 사용자 영역에 도구를 설치한다. 개발자는 `mise exec -- node tools/verify.mjs`로 검증한다. 검증 과정은 `global.json`과 CI의 도구 버전을 mise 설정과 비교한다. Windows에서는 mise의 PATH가 8191자를 넘으면 cmd.exe가 PATH를 무시할 수 있다. PATH가 길면 개발자는 현재 셸에서 필요한 경로만 남긴다. 개발자는 시스템 전역 PATH를 수정하지 않는다.
