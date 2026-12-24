@@ -176,3 +176,5 @@ runner 해시 시험은 실제 JS runner를 실행하되 브라우저를 대역�
 자동 초기화 시험 대역은 최초 상태 검사와 잠금 인계, 초기 사슬 게시 및 기준값 확인을 순서대로 연결한다. 검사 결과는 주입된 증거이며 실제 저장 범위의 완전성이나 내구성을 입증하지 않는다. 부분 상태와 중단은 자동 복구하지 않는다.
 
 공개 경로 검사의 사용자 명령은 `dotnet run --project tools/MeasurementHost -- public-check-files <파일>...`이다. 벤치마크 안내 문서는 이 경로를 사용한다. 기존 `tools/check-gh51-public.mjs`는 실제 JS 차등 기준과 과거 소비자용으로 유지한다. [차등 시험](../tests/gh-164-public-files.test.mjs)은 실제 JS CLI와 F# CLI의 파일·출력·종료 상태를 비교하며, 16 MiB 초과와 지원하지 않는 Unicode 입력의 거부를 확인한다. 절대 경로 입력은 저장소 기준 상대 경로로 출력하며, 저장소 밖 경로와 개인정보가 포함된 상대 경로는 거부한다. 오류 문구와 지원 범위는 다르다. 정식 실측과 `fsharpSeries` 등록은 계속 비활성이다.
+
+새 F# 예비 계획 생성 안내는 [측정 증거 안내](benchmarks/gh-51/README.md#새-f-예비-계획-생성)의 소비자다. [차등 시험](../tests/gh-164-pilot-generation-differential.test.mjs)은 실제 JS 계획 생성 함수와 F# 주입식 생성기의 웜 정책을 비교하며, 실제 브라우저 관측과 새 계열 승인을 대신하지 않는다. 기존 JS 생성기와 실행 절차는 유지한다.

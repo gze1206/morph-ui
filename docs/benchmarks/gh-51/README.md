@@ -74,6 +74,12 @@
 
 `node tools/summarize-gh51-run.mjs <plan.json> <run-id> <manifest.json>`의 매니페스트는 위 `files` 배열이다. 기대 해시는 실행 때 남긴 값을 적는다. 이 함수는 등록 인증을 다시 하지 않는다(증거의 `registration.authenticated`만 본다). 빠진 블록은 `formal`에서 누락으로 제외되며, 임계값 판정(`gh51CandidateDecision`)은 하지 않는다.
 
+## 새 F# 예비 계획 생성
+
+기존 JS 계열의 실행 기록을 재현하는 절차는 아래에 유지한다. 새 계열의 계획은 `dotnet run --project tools/MeasurementHost -- pilot-plan-create <요청.json> <새 계획.json>`으로 생성한다. 먼저 `dotnet build tools/MeasurementHost`와 `dotnet build tools/MeasurementBrowser`를 실행하고 깨끗한 체크아웃을 준비한다. 요청 JSON에는 `browserPath`, `collectorPath`, `nodePath`, `jsPlaywrightPath`, `seriesId`, `warmup`, `attempts`를 넣는다. 경로는 실행 환경의 실제 파일을 가리키며 수집기는 이 체크아웃의 `runtimes/threejs/gh51-browser-runner.mjs`여야 한다. 출력 파일은 새 경로여야 한다. 자세한 입력과 제한은 [호스트 안내](../../../tools/MeasurementHost/README.md)를 따른다.
+
+이 명령은 새 계열의 v2 계획을 만들며 기존 JS 계획과 바이트나 등록 계약이 같지 않다. 계획 생성은 실행 승인이나 등록이 아니다. `fsharpSeries`에는 실제 승인 항목이 없고 새 계열의 승인과 등록은 운영자 결정이 필요하다. 실제 정식 실행은 비활성 상태다. 실제 JS 생성기와 F# 생성기의 예열 정책 경계는 [차등 시험](../../../tests/gh-164-pilot-generation-differential.test.mjs)이 비교한다. 이 시험의 F# 입력은 주입된 관측값이며 실제 브라우저 관측이나 실행을 증명하지 않는다.
+
 ## 예비 블록 연결
 
 `node tools/run-gh51-pilot.mjs <plan.json> <freeze.json> <pilot-run-id> <block-index> <new-output.jsonl>`은 예비 실행 전용이다. 계획 원본은 `kind: "pilot"`, `cache: "cold"`, `target: {"engine":"threejs","workload":"wrappers","stage":"display"}`, 세 `groups`, 각 군의 `commands`(`file`, `args`), `metrics`(`name`, `unit: "ms"`)와 `timeoutMs`를 포함한다. run ID는 `pilot-`로 시작한다. 명령은 현재 Node 실행 파일로 `runtimes/threejs/gh51-browser-runner.mjs <browser> <playwright-core index.mjs> - <group>`을 실행하며 브라우저와 Playwright 경로가 모든 군에서 같아야 한다. 수집기 출력의 대상·군도 계획과 대조한다. `-`는 파일 대신 JSON을 표준 출력으로 전달한다. `cold`는 새 프로세스·브라우저로 시작한다는 뜻이며 OS 파일 캐시 초기화를 보장하지 않는다.
