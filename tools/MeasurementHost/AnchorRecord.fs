@@ -159,4 +159,3 @@ let verifyStorageProofForKey (keyId: string) (key: System.Security.Cryptography.
             && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
         | _ -> false
     with _ -> false
-
