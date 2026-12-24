@@ -7,6 +7,9 @@ open System.Text.Json
 type Record = { HostId: string; InstallId: string; OperationId: string; KeyId: string; Expected: string; Requested: string; Decision: string; Sequence: int64; PreviousHash: string; ServiceGeneration: int64 }
 
 let encode (record: Record) : byte array =
+    let strictUtf8 = System.Text.UTF8Encoding(false, true)
+    for value in [record.HostId; record.InstallId; record.OperationId; record.KeyId; record.Expected; record.Requested; record.Decision; record.PreviousHash] do
+        strictUtf8.GetByteCount(value) |> ignore
     use stream = new MemoryStream()
     use writer = new Utf8JsonWriter(stream)
     writer.WriteStartObject()

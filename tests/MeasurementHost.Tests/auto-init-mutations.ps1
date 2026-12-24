@@ -367,6 +367,7 @@ try {
     $publicationMutations = @(
         @{ Name = 'anchor-empty'; File = 'AnchorRecord.fs'; Old = 'List.exists String.IsNullOrWhiteSpace'; New = 'List.exists (fun _ -> false)' }
         @{ Name = 'anchor-size'; File = 'AnchorRecord.fs'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-utf8'; File = 'AnchorRecord.fs'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
         @{ Name = 'anchor-decision'; File = 'AnchorRecord.fs'; Old = 'record.Decision <> "applied" && record.Decision <> "not-applied"'; New = 'false' }
         @{ Name = 'anchor-sequence'; File = 'AnchorRecord.fs'; Old = 'record.Sequence < 0L || record.ServiceGeneration < 0L'; New = 'false' }
         @{ Name = 'anchor-hash'; File = 'AnchorRecord.fs'; Old = 'record.PreviousHash.Length <> 64 || not (record.PreviousHash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = 'false' }
