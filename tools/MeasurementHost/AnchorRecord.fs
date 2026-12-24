@@ -4,7 +4,7 @@ open System
 open System.IO
 open System.Text.Json
 
-type Record = { HostId: string; InstallId: string; OperationId: string; KeyId: string }
+type Record = { HostId: string; InstallId: string; OperationId: string; KeyId: string; Expected: string; Requested: string; Decision: string; Sequence: int64; PreviousHash: string; ServiceGeneration: int64 }
 
 let encode (record: Record) : byte array =
     use stream = new MemoryStream()
@@ -15,6 +15,12 @@ let encode (record: Record) : byte array =
     writer.WriteString("installId", record.InstallId)
     writer.WriteString("operationId", record.OperationId)
     writer.WriteString("keyId", record.KeyId)
+    writer.WriteString("expected", record.Expected)
+    writer.WriteString("requested", record.Requested)
+    writer.WriteString("decision", record.Decision)
+    writer.WriteNumber("sequence", record.Sequence)
+    writer.WriteString("previousHash", record.PreviousHash)
+    writer.WriteNumber("serviceGeneration", record.ServiceGeneration)
     writer.WriteEndObject()
     writer.Flush()
     stream.ToArray()
@@ -25,11 +31,13 @@ let decode (bytes: byte array) : Record option =
         use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
         let root = doc.RootElement
         let names = root.EnumerateObject() |> Seq.map _.Name |> Seq.toArray
-        if names <> [| "version"; "hostId"; "installId"; "operationId"; "keyId" |] then None
+        if names <> [| "version"; "hostId"; "installId"; "operationId"; "keyId"; "expected"; "requested"; "decision"; "sequence"; "previousHash"; "serviceGeneration" |] then None
         elif root.GetProperty("version").GetInt32() <> 1 then None
         else
-            let record = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); OperationId = root.GetProperty("operationId").GetString(); KeyId = root.GetProperty("keyId").GetString() }
-            if [record.HostId; record.InstallId; record.OperationId; record.KeyId] |> List.exists String.IsNullOrWhiteSpace then None
+            let record = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); OperationId = root.GetProperty("operationId").GetString(); KeyId = root.GetProperty("keyId").GetString(); Expected = root.GetProperty("expected").GetString(); Requested = root.GetProperty("requested").GetString(); Decision = root.GetProperty("decision").GetString(); Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); ServiceGeneration = root.GetProperty("serviceGeneration").GetInt64() }
+            if [record.HostId; record.InstallId; record.OperationId; record.KeyId; record.Expected; record.Requested; record.PreviousHash] |> List.exists String.IsNullOrWhiteSpace then None
+            elif record.Decision <> "applied" && record.Decision <> "not-applied" then None
+            elif record.Sequence < 0L || record.ServiceGeneration < 0L then None
             elif encode record <> bytes then None
             else Some record
     with _ -> None

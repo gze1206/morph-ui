@@ -9,17 +9,17 @@ open MeasurementHost.AnchorRecord
 // GH-164 AC-9: the same record always has one versioned byte representation.
 [<Fact>]
 let ``anchor record has stable versioned encoding`` () =
-    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key" }
-    let expected = "{\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\"}"
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
+    let expected = "{\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"hash\",\"serviceGeneration\":1}"
     Assert.Equal(expected, Encoding.UTF8.GetString(encode record))
 
 // GH-164 AC-9: only complete, versioned canonical bytes are accepted.
 [<Fact>]
 let ``anchor record round trips and rejects malformed input`` () =
-    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key" }
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
     let bytes = encode record
     Assert.Equal(Some record, decode bytes)
-    for bad in [ "{"; "{}"; "{\"version\":2,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\"}"; "{\"version\":1,\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\"}" ] do
+    for bad in [ "{"; "{}"; "{\"version\":2,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"hash\",\"serviceGeneration\":1}"; "{\"version\":1,\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"hash\",\"serviceGeneration\":1}" ] do
         Assert.Equal(None, decode (Encoding.UTF8.GetBytes bad))
     Assert.Equal(None, decode bytes[0..bytes.Length-2])
 
@@ -28,7 +28,7 @@ let ``anchor record round trips and rejects malformed input`` () =
 let ``signature rejects changed bytes missing signature and wrong key`` () =
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key" }
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
     let bytes = encode record
     let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
     Assert.True(verify key bytes signature)
