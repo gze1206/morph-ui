@@ -34,7 +34,8 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     let bytes = File.ReadAllBytes(Path.Combine(directory, name sequence))
                     previous <- hash bytes
                     roots.Add(JsonSerializer.Deserialize<Root>(bytes))
-                if head.Hash = previous then Some (List.ofSeq roots) else None
+                let identitiesMatch = roots |> Seq.forall (fun root -> observe root.Path = Some(root.Identity, root.Ancestors))
+                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots) else None
             | _ -> None
         with _ -> None
     member _.Read() : Root list option = lock gate read
