@@ -56,6 +56,18 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.
+[<Fact>]
+let ``file root registry refuses inconsistent anchor owner`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(dir) |> ignore
+    seed dir
+    try
+        let anchor = Anchor(ForcedOwner = Some (Some (Guid.NewGuid())))
+        let registry = Store(dir, anchor, (fun path -> observed path []), (fun _ _ _ -> Durable))
+        Assert.True(registry.Read().IsNone)
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: a registered root is used only while its observed handles remain held.
 [<Fact>]
 let ``file root registry holds the root during a verified callback`` () =
