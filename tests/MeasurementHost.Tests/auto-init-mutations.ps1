@@ -379,7 +379,7 @@ try {
         @{ Name = 'fixed-external-empty'; File = 'FixedInputChecks.fs'; Old = 'external.Length = 0'; New = 'false' }
         @{ Name = 'fixed-input-hash'; File = 'FixedInputChecks.fs'; Old = ')) || not (hashText hash) then'; New = ')) || false then' }
         @{ Name = 'fixed-input-parts'; File = 'FixedInputChecks.fs'; Old = '(path.Split(''/'') |> Array.exists (fun part -> part = "" || part = "." || part = ".."))'; New = 'false' }
-        @{ Name = 'fixed-input-separators'; File = 'FixedInputChecks.fs'; Old = 'path.Contains(''\'') || path.Contains('':'') || path.Contains(''\000'')'; New = 'false' }
+        @{ Name = 'fixed-input-separators'; File = 'FixedInputChecks.fs'; Old = 'path.Contains(''\\'') || path.Contains('':'') || path.Contains(''\000'')'; New = 'false' }
         @{ Name = 'fixed-external-absolute'; File = 'FixedInputChecks.fs'; Old = 'not (Path.IsPathFullyQualified path)'; New = 'false' }
         @{ Name = 'fixed-external-hash'; File = 'FixedInputChecks.fs'; Old = '|| not (hashText hash) then invalidArg "external"'; New = '|| false then invalidArg "external"' }
         @{ Name = 'fixed-duplicate'; File = 'FixedInputChecks.fs'; Old = 'if not (unique.Add path) then'; New = 'if (unique.Add path |> ignore; false) then' }
