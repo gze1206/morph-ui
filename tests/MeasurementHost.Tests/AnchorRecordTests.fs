@@ -74,3 +74,8 @@ let ``previous hash must be a lowercase sha256`` () =
 let ``oversized records are rejected`` () =
     let record = { HostId = String.replicate 65536 "a"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
     Assert.Equal(None, decode (encode record))
+
+[<Fact>]
+let ``encoding rejects an unpaired surrogate`` () =
+    let record = { HostId = System.String([| char 0xD800 |]); InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encode record |> ignore) |> ignore
