@@ -22,6 +22,9 @@ extern uint32 private shortPath(string path, StringBuilder output, uint32 length
 let private observed identity ancestors =
     Some { Identity = identity; Ancestors = ancestors; Lease = { new IDisposable with member _.Dispose() = () } }
 
+let private fakeContentsProtection (_: string) =
+    Some { new IDisposable with member _.Dispose() = () }
+
 type private Anchor() =
     let mutable state = { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
     let mutable owner = None
@@ -56,12 +59,52 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         let storage = Path.Combine(dir, "registry")
         Directory.CreateDirectory(storage) |> ignore
         seed storage
-        let registry = Store(storage, anchor, observe, publish)
+        let registry = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         let root = Path.Combine(dir, "output")
         Directory.CreateDirectory(root) |> ignore
         Assert.True(registry.Register("plan", "run", root))
         Assert.Equal(1, registry.Read().Value.Length)
         Assert.False(registry.Register("plan", "run", root))
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a supplied contents-protection lease remains held until confirmation and readback.
+[<Fact>]
+let ``file root registry retains contents protection through registration`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-protection-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let mutable held = false
+        let mutable disposed = false
+        let protect path =
+            Assert.Equal(root, path)
+            held <- true
+            Some { new IDisposable with member _.Dispose() = held <- false; disposed <- true }
+        let publish directory name (bytes: byte array) =
+            Assert.True(held)
+            File.WriteAllBytes(Path.Combine(directory, name), bytes)
+            Durable
+        let registry = Store(storage, Anchor(), (fun path -> observed path []), publish, protectContents = protect)
+        Assert.True(registry.Register("plan", "run", root))
+        Assert.False(held)
+        Assert.True(disposed)
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a missing lease cannot authorize registration.
+[<Fact>]
+let ``file root registry refuses null contents protection lease`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-null-protection-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, Anchor(), (fun path -> observed path []), publish, protectContents = (fun _ -> Some null))
+        Assert.False(registry.Register("plan", "run", root))
+        Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
     finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: the production observer and publisher register a complete chain on this host.
@@ -75,7 +118,7 @@ let ``file root registry uses the actual Windows publisher`` () =
         seed storage
         try
             let anchor = Anchor()
-            let registry = create dir storage anchor
+            let registry = createWithProtection dir storage anchor fakeContentsProtection
             Assert.True(registry.Register("plan", "run", root))
             let roots = registry.Read().Value
             Assert.Single(roots) |> ignore
@@ -124,7 +167,7 @@ let ``file root registry blocks concurrent Windows path replacement`` () =
         try
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-            let registry = Store(storage, anchor, observeWindows, publish)
+            let registry = Store(storage, anchor, observeWindows, publish, protectContents = fakeContentsProtection)
             Assert.True(registry.Register("plan", "run", root))
             let mutable replaced = false
             let mutable parentMoved = false
@@ -163,7 +206,7 @@ let ``file root registry refuses an already open Windows delete handle`` () =
             Assert.False(oldHandle.IsInvalid)
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-            let registry = Store(storage, anchor, observeWindows, publish)
+            let registry = Store(storage, anchor, observeWindows, publish, protectContents = fakeContentsProtection)
             Assert.False(registry.Register("plan", "run", root))
             Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
         finally Directory.Delete(dir, true)
@@ -181,7 +224,7 @@ let ``file root registry refuses ambiguous Windows path forms`` () =
             try
                 let anchor = Anchor()
                 let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-                let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir)
+                let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir, protectContents = fakeContentsProtection)
                 Assert.False(registry.Register("plan", "run", root + suffix))
                 Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
             finally Directory.Delete(dir, true)
@@ -214,7 +257,7 @@ let ``file root registry rejects Windows links and aliases`` () =
             try
                 let anchor = Anchor()
                 let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-                let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir)
+                let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir, protectContents = fakeContentsProtection)
                 Assert.False(registry.Register("plan", "junction", Path.Combine(junction, "leaf")))
                 if symlinkCreated then Assert.False(registry.Register("plan", "symbolic", Path.Combine(symbolic, "leaf")))
                 let buffer = StringBuilder(32768)
@@ -222,7 +265,7 @@ let ``file root registry rejects Windows links and aliases`` () =
                 Assert.True(length > 0u && length < uint32 buffer.Capacity)
                 let alias = buffer.ToString()
                 if not (String.Equals(alias, leaf, StringComparison.OrdinalIgnoreCase)) then
-                    let shortRegistry = Store(shortStorage, Anchor(), observeWindows, publish, repositoryRoot = dir)
+                    let shortRegistry = Store(shortStorage, Anchor(), observeWindows, publish, repositoryRoot = dir, protectContents = fakeContentsProtection)
                     Assert.False(shortRegistry.Register("plan", "short", alias))
                 Assert.True(registry.Register("plan", "registered", leaf))
                 Assert.True(registry.WithRoot("plan", "registered", leaf.ToUpperInvariant(), fun () -> true))
@@ -241,7 +284,7 @@ let ``file root registry refuses UNC and drive relative Windows paths`` () =
             Directory.CreateDirectory(dir) |> ignore
             seed dir
             try
-                let registry = Store(dir, Anchor(), observeWindows, (fun _ _ _ -> Durable), repositoryRoot = dir)
+                let registry = Store(dir, Anchor(), observeWindows, (fun _ _ _ -> Durable), repositoryRoot = dir, protectContents = fakeContentsProtection)
                 Assert.False(registry.Register("plan", "run", path))
                 Assert.False(File.Exists(Path.Combine(dir, "00000000000000000001.record")))
             finally Directory.Delete(dir, true)
@@ -317,8 +360,9 @@ let ``file root registry fences process termination`` () =
                 "            if phase = \"after-confirm\" then freeze()"
                 "            true"
                 "let m = typeof<Head>.Assembly.GetType(\"MeasurementHost.FileRootRegistry\")"
-                "let create = m.GetMethod(\"create\", BindingFlags.Static ||| BindingFlags.NonPublic)"
-                "let store = unbox<Store> (create.Invoke(null, [| box repository; box storage; box (Anchor() :> IRegistryAnchor) |]))"
+                "let create = m.GetMethod(\"createWithProtection\", BindingFlags.Static ||| BindingFlags.NonPublic)"
+                "let protection (_: string) = Some { new IDisposable with member _.Dispose() = () }"
+                "let store = unbox<Store> (create.Invoke(null, [| box repository; box storage; box (Anchor() :> IRegistryAnchor); box protection |]))"
                 "if phase = \"verify\" then printfn \"RESULT %s\" (if store.Read().IsNone then \"refused\" else \"accepted\")"
                 "else"
                 "    if not (store.Register(\"plan\", \"run\", output)) then failwith \"registration failed\""
@@ -369,7 +413,7 @@ let ``file root registry refuses inconsistent anchor owner`` () =
     seed dir
     try
         let anchor = Anchor(ForcedOwner = Some (Some (Guid.NewGuid())))
-        let registry = Store(dir, anchor, (fun path -> observed path []), (fun _ _ _ -> Durable))
+        let registry = Store(dir, anchor, (fun path -> observed path []), (fun _ _ _ -> Durable), protectContents = fakeContentsProtection)
         Assert.True(registry.Read().IsNone)
     finally Directory.Delete(dir, true)
 
@@ -388,7 +432,7 @@ let ``file root registry holds the root during a verified callback`` () =
             held <- held + 1
             Some { Identity = path; Ancestors = []; Lease = { new IDisposable with member _.Dispose() = held <- held - 1 } }
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, observe, publish, repositoryRoot = dir)
+        let registry = Store(storage, anchor, observe, publish, repositoryRoot = dir, protectContents = fakeContentsProtection)
         Assert.True(registry.Register("plan", "run", root))
         Assert.Equal(0, held)
         Assert.True(registry.WithRoot("plan", "run", "output", fun () -> held > 0))
@@ -408,7 +452,7 @@ let ``file root registry resolves relative paths from repository root`` () =
     try
         let anchor = Anchor()
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, (fun path -> observed path []), publish, repositoryRoot = dir)
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish, repositoryRoot = dir, protectContents = fakeContentsProtection)
         Assert.True(registry.Register("plan", "run", "output"))
         Assert.Equal(root, registry.Read().Value.Head.Path)
     finally Directory.Delete(dir, true)
@@ -425,9 +469,9 @@ let ``file root registry fences a lost readback`` () =
         let anchor = Anchor(FailReadAfterConfirm = true)
         let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let first = Store(storage, anchor, observe, publish)
+        let first = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.False(first.Register("plan", "run", root))
-        let restarted = Store(storage, anchor, observe, publish)
+        let restarted = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.True(restarted.Read().IsNone)
     finally Directory.Delete(dir, true)
 
@@ -442,7 +486,7 @@ let ``file root registry refuses unconfirmed readback`` () =
     try
         let anchor = Anchor(ConfirmWithoutApply = true)
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish, protectContents = fakeContentsProtection)
         Assert.False(registry.Register("plan", "run", root))
         Assert.True(registry.Read().IsNone)
     finally Directory.Delete(dir, true)
@@ -459,7 +503,7 @@ let ``file root registry refuses missing or changed generation marker`` () =
         try
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-            let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+            let registry = Store(storage, anchor, (fun path -> observed path []), publish, protectContents = fakeContentsProtection)
             Assert.True(registry.Register("plan", "run", root))
             let marker = Directory.GetFiles(storage, ".registry-generation-*") |> Array.exactlyOne
             if damage = "missing" then File.Delete(marker) else File.WriteAllBytes(marker, [| 2uy |])
@@ -483,11 +527,11 @@ let ``file root registry fences refused and uncertain publication`` () =
                    (fault = "operation" && name.StartsWith(".registry-operation-")) ||
                    (fault = "record" && name.EndsWith(".record")) then Uncertain else Durable
             let observe path = observed path []
-            let registry = Store(storage, anchor, observe, publish)
+            let registry = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
             Assert.False(registry.Register("plan", "run", root))
             if fault = "prepare" then Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
             Assert.True(registry.Read().IsNone, fault)
-            Assert.True(Store(storage, anchor, observe, publish).Read().IsNone, fault)
+            Assert.True(Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection).Read().IsNone, fault)
         finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: the production factory defaults to a refusing anchor.
@@ -517,7 +561,7 @@ let ``file root registry refuses partial and missing files`` () =
         try
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-            let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+            let registry = Store(storage, anchor, (fun path -> observed path []), publish, protectContents = fakeContentsProtection)
             Assert.True(registry.Register("plan", "run", root))
             match damage with
             | "tail" -> File.Delete(Path.Combine(storage, "00000000000000000001.record"))
@@ -545,7 +589,7 @@ let ``file root registry refuses replaced Windows directory`` () =
         try
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-            let registry = Store(storage, anchor, observeWindows, publish)
+            let registry = Store(storage, anchor, observeWindows, publish, protectContents = fakeContentsProtection)
             Assert.True(registry.Register("plan", "run", root))
             Directory.Move(root, Path.Combine(dir, "original"))
             Directory.CreateDirectory(root) |> ignore
@@ -563,7 +607,7 @@ let ``file root registry refuses empty identifiers`` () =
     try
         let anchor = Anchor()
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish, protectContents = fakeContentsProtection)
         Assert.False(registry.Register("", "run", root))
         Assert.False(registry.Register("plan", " ", root))
     finally Directory.Delete(dir, true)
@@ -580,7 +624,7 @@ let ``file root registry refuses nonempty output`` () =
     try
         let anchor = Anchor()
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish, protectContents = fakeContentsProtection)
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
@@ -591,7 +635,7 @@ let ``file root registry refuses missing initial record`` () =
     Directory.CreateDirectory(dir) |> ignore
     try
         let anchor = Anchor()
-        let registry = Store(dir, anchor, (fun path -> observed path []), (fun _ _ _ -> Durable))
+        let registry = Store(dir, anchor, (fun path -> observed path []), (fun _ _ _ -> Durable), protectContents = fakeContentsProtection)
         Assert.True(registry.Read().IsNone)
     finally Directory.Delete(dir, true)
 
@@ -607,9 +651,9 @@ let ``file root registry fences lost confirmation`` () =
         let anchor = Anchor(LoseConfirmation = true)
         let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let first = Store(storage, anchor, observe, publish)
+        let first = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.False(first.Register("plan", "run", root))
-        let restarted = Store(storage, anchor, observe, publish)
+        let restarted = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.True(restarted.Read().IsNone)
         Assert.False(restarted.Register("another", "run", root))
     finally Directory.Delete(dir, true)
@@ -626,7 +670,7 @@ let ``file root registry observes actual Windows directories`` () =
         try
             let anchor = Anchor()
             let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-            let registry = Store(storage, anchor, observeWindows, publish)
+            let registry = Store(storage, anchor, observeWindows, publish, protectContents = fakeContentsProtection)
             Assert.True(registry.Register("plan", "run", root))
             Assert.Equal(1, registry.Read().Value.Length)
         finally Directory.Delete(dir, true)
@@ -644,7 +688,7 @@ let ``file root registry refuses overlapping roots`` () =
         let anchor = Anchor()
         let observe (path: string) = observed (path.ToLowerInvariant()) (if path = nested then [root.ToLowerInvariant()] else [])
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, observe, publish)
+        let registry = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.True(registry.Register("plan", "first", root))
         Assert.False(registry.Register("plan", "second", root))
         Assert.False(File.Exists(Path.Combine(storage, "00000000000000000002.record")))
@@ -665,7 +709,7 @@ let ``file root registry refuses path escape`` () =
         let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         seed storage
-        let registry = Store(storage, anchor, observe, publish)
+        let registry = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.False(registry.Register("plan", "run", Path.Combine(inside, "..", "outside")))
     finally Directory.Delete(dir, true)
 
@@ -680,7 +724,7 @@ let ``file root registry refuses another generation`` () =
     try
         let anchor = Anchor()
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, (fun path -> observed path []), publish)
+        let registry = Store(storage, anchor, (fun path -> observed path []), publish, protectContents = fakeContentsProtection)
         Assert.True(registry.Register("plan", "run", root))
         anchor.ForcedOwner <- Some (Some (Guid.NewGuid()))
         Assert.True(registry.Read().IsNone)
@@ -699,7 +743,7 @@ let ``file root registry refuses modified earlier record`` () =
         let anchor = Anchor()
         let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(storage, anchor, observe, publish)
+        let registry = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.True(registry.Register("plan1", "run1", root1))
         Assert.True(registry.Register("plan2", "run2", root2))
         let first = Path.Combine(storage, "00000000000000000001.record")
@@ -721,9 +765,9 @@ let ``file root registry revalidates identity after restart`` () =
         let mutable identity = "original"
         let observe _ = observed identity []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let first = Store(storage, anchor, observe, publish)
+        let first = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.True(first.Register("plan", "run", root))
-        let restarted = Store(storage, anchor, observe, publish)
+        let restarted = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection)
         Assert.Equal(1, restarted.Read().Value.Length)
         identity <- "changed"
         Assert.True(restarted.Read().IsNone)

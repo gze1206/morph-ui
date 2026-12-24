@@ -75,10 +75,11 @@ let internal observeWindows (path: string) : Observation option =
                 Some { Identity = ids[ids.Count - 1]; Ancestors = ids |> Seq.take (ids.Count - 1) |> Seq.toList; Lease = { new IDisposable with member _.Dispose() = dispose() } }
     with _ -> dispose(); None
 
-type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string) =
+type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string, ?protectContents: string -> IDisposable option) =
     static let generation = Guid.NewGuid()
     static let failedDirectories = ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase)
     let gate = obj()
+    let protectContents = defaultArg protectContents (fun _ -> None)
     let generationName = ".registry-generation-" + generation.ToString("N")
     let mutable blocked = false
     let directoryKey = Path.GetFullPath(directory)
@@ -179,30 +180,40 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 | Some view, Some observation ->
                     let head = view.Head
                     use heldRoot = observation.Lease
-                    let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors; CreatedUtcTicks = DateTime.UtcNow.Ticks }
-                    let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
-                    let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
-                    let next = { head with Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
-                    let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = head; Next = next }
-                    if not (rootValid root) || bytes.Length > 16384 || head.Sequence = Int64.MaxValue || (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
-                    else
-                        let operationName = ".registry-operation-" + operation.Id.ToString("N")
-                        if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then block(); false
-                        elif publish directory operationName [| 1uy |] <> Durable then block(); false
-                        elif not (anchor.Prepare(operation)) then block(); false
-                        elif publish directory (name next.Sequence) bytes <> Durable then block(); false
-                        elif not (anchor.Confirm(operation)) then block(); false
+                    match protectContents full with
+                    | None -> false
+                    | Some protection when not (isNull protection) ->
+                        use heldContents = protection
+                        let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors; CreatedUtcTicks = DateTime.UtcNow.Ticks }
+                        let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
+                        let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
+                        let next = { head with Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
+                        let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = head; Next = next }
+                        if not (rootValid root) || bytes.Length > 16384 || head.Sequence = Int64.MaxValue || (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
                         else
-                            match read (Some operationName) with
-                            | Some (_, verified) ->
-                                use heldVerified = verified
-                                File.Delete(Path.Combine(directory, operationName))
-                                true
-                            | None -> block(); false
+                            let operationName = ".registry-operation-" + operation.Id.ToString("N")
+                            if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then block(); false
+                            elif publish directory operationName [| 1uy |] <> Durable then block(); false
+                            elif not (anchor.Prepare(operation)) then block(); false
+                            elif publish directory (name next.Sequence) bytes <> Durable then block(); false
+                            elif not (anchor.Confirm(operation)) then block(); false
+                            else
+                                match read (Some operationName) with
+                                | Some (_, verified) ->
+                                    use heldVerified = verified
+                                    File.Delete(Path.Combine(directory, operationName))
+                                    true
+                                | None -> block(); false
+                    | Some _ -> false
                 | _ -> false
             | _ -> false
         with _ -> block(); false)
 
+// A contents protection provider must exclude all other writers until its lease is disposed.
+// No verified provider is implemented; the default factory refuses registration.
 // Callers must hold the host-wide lock and protect the registry directory and its parents.
 let internal create repositoryRoot directory anchor = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot)
 let internal refusing repositoryRoot directory = create repositoryRoot directory (RefusingAnchor())
+
+// Injection point for a future verified protection provider and test doubles.
+let internal createWithProtection repositoryRoot directory anchor protection = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot, protectContents = protection)

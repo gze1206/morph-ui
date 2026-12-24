@@ -387,7 +387,9 @@ try {
         @{ Name = 'registry-identity'; File = 'FileRootRegistry.fs'; Old = 'observation.Identity = root.Identity && observation.Ancestors = root.Ancestors'; New = 'true' }
         @{ Name = 'registry-windows-share'; File = 'FileRootRegistry.fs'; Old = 'openDirectory(current, 0x80000000u, 1u'; New = 'openDirectory(current, 0x80u, 3u' }
         @{ Name = 'registry-shortname'; File = 'FileRootRegistry.fs'; Old = ' && String.Equals(buffer.ToString().TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.OrdinalIgnoreCase)'; New = '' }
-        @{ Name = 'registry-real-publisher'; File = 'FileRootRegistry.fs'; Old = 'Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot)'; New = 'Store(directory, anchor, observeWindows, (fun _ _ _ -> Failed), repositoryRoot = repositoryRoot)' }
+        @{ Name = 'registry-real-publisher'; File = 'FileRootRegistry.fs'; Old = 'Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot, protectContents = protection)'; New = 'Store(directory, anchor, observeWindows, (fun _ _ _ -> Failed), repositoryRoot = repositoryRoot, protectContents = protection)' }
+        @{ Name = 'registry-content-protection'; File = 'FileRootRegistry.fs'; Old = 'match protectContents full with'; New = 'match Some { new IDisposable with member _.Dispose() = () } with' }
+        @{ Name = 'registry-null-protection'; File = 'FileRootRegistry.fs'; Old = '| Some protection when not (isNull protection) ->'; New = '| Some protection ->' }
         @{ Name = 'registry-overlap'; File = 'FileRootRegistry.fs'; Old = ' || (roots |> List.exists (overlaps root))'; New = '' }
         @{ Name = 'registry-identifiers'; File = 'FileRootRegistry.fs'; Old = 'textValid root.Plan && textValid root.Run && '; New = '' }
         @{ Name = 'registry-empty-root'; File = 'FileRootRegistry.fs'; Old = ' || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty)'; New = '' }
