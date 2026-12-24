@@ -185,14 +185,24 @@ public sealed class JobChild
     public bool TerminateScope()
     {
         if (!Native.TerminateJobObject(job, 1)) return false;
+        return ConfirmEmpty(() =>
+        {
+            if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
+                Marshal.SizeOf<Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), IntPtr.Zero)) return null;
+            return info.ActiveProcesses;
+        }, 10000);
+    }
+
+    internal static bool ConfirmEmpty(Func<uint?> query, int timeoutMs)
+    {
         var timer = Stopwatch.StartNew();
         do
         {
-            if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
-                Marshal.SizeOf<Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), IntPtr.Zero)) return false;
-            if (info.ActiveProcesses == 0) return true;
-            Thread.Sleep(20);
-        } while (timer.ElapsedMilliseconds < 10000);
+            var active = query();
+            if (!active.HasValue) return true;
+            if (active.Value == 0) return true;
+            if (timer.ElapsedMilliseconds < timeoutMs) Thread.Sleep(20);
+        } while (timer.ElapsedMilliseconds < timeoutMs);
         return false;
     }
 

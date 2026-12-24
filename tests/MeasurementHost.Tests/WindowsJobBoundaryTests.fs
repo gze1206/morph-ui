@@ -122,3 +122,11 @@ let ``windows job boundary refuses inheritable job handle`` () =
             Assert.Equal(0, pid)
         finally
             launched |> Option.iter (fun child -> child.TerminateScope() |> ignore; child.ReleaseScope())
+
+// GH-164 AC-9: only a successful empty-scope query can confirm cleanup.
+[<Fact>]
+let ``windows job cleanup requires successful empty scope query`` () =
+    let query value = Func<Nullable<uint32>>(fun () -> value)
+    Assert.False(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable()), 0))
+    Assert.False(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable(1u)), 0))
+    Assert.True(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable(0u)), 0))
