@@ -20,6 +20,7 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
     let mutable owner = None
     let mutable prepared: Operation option = None
     member _.State = state
+    member val Fault = "" with get, set
     interface IBarrierAnchor with
         member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
         member _.Prepare(operation) =
@@ -29,12 +30,14 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
                 prepared <- Some operation
                 state <- { state with Pending = true }
                 true
-        member _.Confirm(operation) =
+        member this.Confirm(operation) =
             if not state.Pending || prepared <> Some operation then false
             else
+                if this.Fault = "before" then failwith "stopped before confirmation"
                 state <- { state with Sequence = operation.Record.Sequence; Hash = recordHash operation.Record; Pending = false }
                 prepared <- None
-                true
+                if this.Fault = "after" then failwith "stopped after confirmation"
+                this.Fault <> "lost"
 
 // GH-164 AC-9: confirmation must be bound to the exact prepared transition.
 [<Fact>]
@@ -121,6 +124,18 @@ let ``confirmed resolution remains fenced across two process restarts`` () =
         Assert.Equal(None, firstRestart.Inspect())
         let secondRestart = Store(dir, anchor, publish) :> IBarrierLedger
         Assert.Equal(None, secondRestart.Inspect()))
+
+// GH-164 AC-9: interruption at either side of confirmation and a lost response stay fenced.
+[<Fact>]
+let ``confirmation interruption and lost response stay fenced`` () =
+    for fault in [ "before"; "after"; "lost" ] do
+        fixture (fun dir anchor ledger ->
+            Assert.Equal(Durable, ledger.Publish(Active sample))
+            anchor.Fault <- fault
+            Assert.Equal(Uncertain, ledger.Publish(Resolved(sample.Token, IsolationEnded)))
+            for _ in 1 .. 2 do
+                let restarted = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
+                Assert.True(restarted.Inspect().IsNone, fault))
 
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]
