@@ -162,6 +162,21 @@ let ``file ledger rejects invalid transitions and chain heads`` () =
         let a = first previous
         [ a; { Sequence = 2L; PreviousHash = recordHash a; Event = Active sample } ]) 2L false
 
+// GH-164 AC-9: a destination created after inspection is not replaced by the real publisher.
+[<Fact>]
+let ``destination collision preserves original and fences the ledger`` () =
+    fixture (fun dir anchor _ ->
+        let original = [| 11uy; 22uy; 33uy |]
+        let mutable destination = ""
+        let collision directory name data =
+            destination <- Path.Combine(directory, name)
+            File.WriteAllBytes(destination, original)
+            MeasurementHost.FilePublication.Publish directory name data
+        let ledger = Store(dir, anchor, collision) :> IBarrierLedger
+        Assert.Equal(Uncertain, ledger.Publish(Active sample))
+        Assert.Equal<byte>(original, File.ReadAllBytes(destination))
+        Assert.Equal(None, ledger.Inspect()))
+
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]
 let ``file publication and refusing anchor remain fail closed`` () =
