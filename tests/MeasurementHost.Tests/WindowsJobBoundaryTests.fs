@@ -107,3 +107,18 @@ let ``windows job assignment failure terminates suspended child`` () =
                     use child = Diagnostics.Process.GetProcessById(pid)
                     if not child.HasExited then child.Kill(true); child.WaitForExit(10000) |> ignore
                 with :? ArgumentException -> ()
+
+// GH-164 AC-9: an inheritable Job handle is refused before a process is started.
+[<Fact>]
+let ``windows job boundary refuses inheritable job handle`` () =
+    if OperatingSystem.IsWindows() then
+        let mutable pid = 0
+        let mutable launched: MeasurementHost.WindowsJobNative.JobChild option = None
+        let observer = Action<int>(fun value -> pid <- value)
+        try
+            Assert.ThrowsAny<Exception>(fun () ->
+                let child = MeasurementHost.WindowsJobNative.JobChild.StartWithInheritableJobForTest(Path.Combine(Environment.SystemDirectory, "cmd.exe"), [| "/d"; "/c"; "ping -n 5 127.0.0.1 >nul" |], Environment.SystemDirectory, [||], observer)
+                launched <- Some child) |> ignore
+            Assert.Equal(0, pid)
+        finally
+            launched |> Option.iter (fun child -> child.TerminateScope() |> ignore; child.ReleaseScope())

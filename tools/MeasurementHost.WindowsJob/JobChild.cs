@@ -40,14 +40,18 @@ public sealed class JobChild
     }
 
     public static JobChild Start(string executable, string[] arguments, string workingDirectory, KeyValuePair<string, string>[] environment)
-        => StartCore(executable, arguments, workingDirectory, environment, false, null);
+        => StartCore(executable, arguments, workingDirectory, environment, false, false, null);
 
     internal static JobChild StartWithoutJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, true, created);
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created);
+
+    internal static JobChild StartWithInheritableJobForTest(string executable, string[] arguments, string workingDirectory,
+        KeyValuePair<string, string>[] environment, Action<int> created)
+        => StartCore(executable, arguments, workingDirectory, environment, false, true, created);
 
     static JobChild StartCore(string executable, string[] arguments, string workingDirectory,
-        KeyValuePair<string, string>[] environment, bool omitJobForTest, Action<int>? createdForTest)
+        KeyValuePair<string, string>[] environment, bool omitJobForTest, bool inheritableJobForTest, Action<int>? createdForTest)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
         if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) ||
@@ -63,7 +67,16 @@ public sealed class JobChild
 
         var env = string.Concat(environment.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => p.Key + "=" + p.Value + "\0")) + "\0";
         if (environment.Length == 0) env += "\0";
-        var job = Native.CreateJobObjectW(IntPtr.Zero, null);
+        IntPtr jobSecurity = IntPtr.Zero;
+        if (inheritableJobForTest)
+        {
+            var security = new Native.SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<Native.SECURITY_ATTRIBUTES>(), bInheritHandle = 1 };
+            jobSecurity = Marshal.AllocHGlobal(Marshal.SizeOf<Native.SECURITY_ATTRIBUTES>());
+            Marshal.StructureToPtr(security, jobSecurity, false);
+        }
+        SafeFileHandle job;
+        try { job = Native.CreateJobObjectW(jobSecurity, null); }
+        finally { if (jobSecurity != IntPtr.Zero) Marshal.FreeHGlobal(jobSecurity); }
         if (job.IsInvalid) { job.Dispose(); throw new Win32Exception(); }
         SafeFileHandle? outputRead = null, outputWrite = null, errorRead = null, errorWrite = null, input = null;
         SafeFileHandle? processHandle = null;
@@ -73,7 +86,7 @@ public sealed class JobChild
         Native.PROCESS_INFORMATION child = default;
         try
         {
-            Require(Native.GetHandleInformation(job, out uint handleFlags) && (handleFlags & 1) == 0);
+            Require(Native.GetHandleInformation(job, out uint handleFlags));
             var limits = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
             limits.Basic.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             Require(Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, ref limits, Marshal.SizeOf(limits)));
