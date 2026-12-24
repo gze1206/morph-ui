@@ -17,3 +17,5 @@ let encode (record: Record) : byte array =
     writer.WriteEndObject()
     writer.Flush()
     stream.ToArray()
+
+let decode (_: byte array) : Record option = None
