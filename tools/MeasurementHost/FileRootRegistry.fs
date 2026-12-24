@@ -67,6 +67,15 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     let mutable blocked = false
     let name sequence = sprintf "%020d.record" sequence
     let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+    let textValid (value: string) =
+        not (String.IsNullOrWhiteSpace value) && value = value.Trim() && value.Length <= 256 &&
+        (try UTF8Encoding(false, true).GetByteCount(value) |> ignore; true with :? EncoderFallbackException -> false)
+    let rootValid (root: Root) =
+        not (isNull (box root)) && textValid root.Plan && textValid root.Run && textValid root.Identity &&
+        not (String.IsNullOrWhiteSpace root.Path) && Path.IsPathFullyQualified(root.Path) &&
+        String.Equals(root.Path, Path.GetFullPath(root.Path), StringComparison.OrdinalIgnoreCase) &&
+        not (isNull (box root.Ancestors)) && List.forall textValid root.Ancestors &&
+        (Set.ofList root.Ancestors |> Set.count) = root.Ancestors.Length && not (List.contains root.Identity root.Ancestors) && root.CreatedUtcTicks > 0L
     let overlaps (a: Root) (b: Root) =
         (a.Plan = b.Plan && a.Run = b.Run) || a.Identity = b.Identity ||
         List.contains a.Identity b.Ancestors || List.contains b.Identity a.Ancestors ||
@@ -87,15 +96,18 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 let mutable previous = head.InitialHash
                 let roots = ResizeArray<Root>()
                 let entries = Directory.GetFileSystemEntries(directory)
+                for path in entries do
+                    if File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint) <> enum 0 then failwith "invalid entry"
                 let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
                 if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
                 if markers.Length = 1 && File.ReadAllBytes(markers[0]) <> [| 1uy |] then failwith "invalid marker"
                 if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then failwith "unexpected files"
                 for sequence in 1L .. head.Sequence do
-                    let bytes = File.ReadAllBytes(Path.Combine(directory, name sequence))
-                    if bytes.Length > 16384 then failwith "record too large"
+                    let recordPath = Path.Combine(directory, name sequence)
+                    if FileInfo(recordPath).Length > 16384L then failwith "record too large"
+                    let bytes = File.ReadAllBytes(recordPath)
                     let record = JsonSerializer.Deserialize<Stored>(bytes)
-                    if record.Sequence <> sequence || record.PreviousHash <> previous || JsonSerializer.SerializeToUtf8Bytes(record) <> bytes then failwith "invalid record"
+                    if record.Sequence <> sequence || record.PreviousHash <> previous || JsonSerializer.SerializeToUtf8Bytes(record) <> bytes || not (rootValid record.Root) || (roots |> Seq.exists (overlaps record.Root)) then failwith "invalid record"
                     previous <- hash bytes
                     roots.Add(record.Root)
                 let identitiesMatch = roots |> Seq.forall (fun root ->
@@ -126,7 +138,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
                     let next = { head with Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
                     let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = head; Next = next }
-                    if (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
+                    if not (rootValid root) || head.Sequence = Int64.MaxValue || (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
                     else
                         let operationName = ".registry-operation-" + operation.Id.ToString("N")
                         if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then blocked <- true; false
