@@ -48,6 +48,25 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: replacing a registered Windows directory changes its observed identity.
+[<Fact>]
+let ``file root registry refuses replaced Windows directory`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let anchor = Anchor()
+            let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+            let registry = Store(storage, anchor, observeWindows, publish)
+            Assert.True(registry.Register("plan", "run", root))
+            Directory.Move(root, Path.Combine(dir, "original"))
+            Directory.CreateDirectory(root) |> ignore
+            Assert.True(registry.Read().IsNone)
+        finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: empty registration identifiers are not valid registry records.
 [<Fact>]
 let ``file root registry refuses empty identifiers`` () =
