@@ -32,6 +32,22 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: Windows registrations use identities obtained from actual directory handles.
+[<Fact>]
+let ``file root registry observes actual Windows directories`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        try
+            let anchor = Anchor()
+            let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+            let registry = Store(storage, anchor, observeWindows, publish)
+            Assert.True(registry.Register("plan", "run", root))
+            Assert.Equal(1, registry.Read().Value.Length)
+        finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: the same or nested output root cannot be used for another run.
 [<Fact>]
 let ``file root registry refuses overlapping roots`` () =

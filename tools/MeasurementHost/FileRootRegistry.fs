@@ -21,6 +21,8 @@ type RefusingAnchor() =
         member _.Prepare(_) = false
         member _.Confirm(_) = false
 
+let internal observeWindows (_: string) : (string * string list) option = None
+
 type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> (string * string list) option, publish: string -> string -> byte array -> Publication) =
     let gate = obj()
     let name sequence = sprintf "%020d.record" sequence
