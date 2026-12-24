@@ -49,6 +49,19 @@ let ``anchor refuses confirmation of an unprepared record`` () =
     let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = initial; Record = first }
     Assert.True(anchor.Prepare(operation))
     Assert.False(anchor.Confirm({ operation with Record = other }))
+    Assert.False(anchor.Confirm({ operation with Id = Guid.NewGuid() }))
+    Assert.False(anchor.Confirm({ operation with Generation = Guid.NewGuid() }))
+    Assert.False(anchor.Confirm({ operation with Expected = { initial with Hash = String.replicate 64 "b" } }))
+    Assert.True(anchor.Confirm(operation))
+
+// GH-164 AC-9: preparation binds the next record to the current head and a fresh operation ID.
+[<Fact>]
+let ``anchor refuses malformed preparation`` () =
+    let initial = { InitialSequence = 0L; InitialHash = String.replicate 64 "a"; Sequence = 0L; Hash = String.replicate 64 "a"; Pending = false }
+    let anchor = InMemoryBarrierAnchorDouble(initial) :> IBarrierAnchor
+    let record = { Sequence = 1L; PreviousHash = String.replicate 64 "f"; Event = Resolved("first", NotStarted) }
+    let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = initial; Record = record }
+    Assert.False(anchor.Prepare(operation))
 
 let private sample = { Token = "token"; PlanId = "plan"; RunId = "run"; Series = "cold"; Attempt = 0; Group = "group"; Isolation = "job" }
 let private fixture (test: string -> InMemoryBarrierAnchorDouble -> IBarrierLedger -> unit) =
@@ -161,6 +174,9 @@ let ``file ledger rejects invalid transitions and chain heads`` () =
     inspectChain (fun previous ->
         let a = first previous
         [ a; { Sequence = 2L; PreviousHash = recordHash a; Event = Active sample } ]) 2L false
+    inspectChain (fun previous ->
+        let a = { Sequence = 1L; PreviousHash = previous; Event = Resolved(sample.Token, NotStarted) }
+        [ a; { Sequence = 2L; PreviousHash = recordHash a; Event = Active sample } ]) 2L false
 
 // GH-164 AC-9: a destination created after inspection is not replaced by the real publisher.
 [<Fact>]
@@ -168,12 +184,15 @@ let ``destination collision preserves original and fences the ledger`` () =
     fixture (fun dir anchor _ ->
         let original = [| 11uy; 22uy; 33uy |]
         let mutable destination = ""
+        let mutable publication = Failed
         let collision directory name data =
             destination <- Path.Combine(directory, name)
             File.WriteAllBytes(destination, original)
-            MeasurementHost.FilePublication.Publish directory name data
+            publication <- MeasurementHost.FilePublication.Publish directory name data
+            publication
         let ledger = Store(dir, anchor, collision) :> IBarrierLedger
         Assert.Equal(Uncertain, ledger.Publish(Active sample))
+        Assert.Equal(Uncertain, publication)
         Assert.Equal<byte>(original, File.ReadAllBytes(destination))
         Assert.Equal(None, ledger.Inspect()))
 
@@ -186,7 +205,10 @@ let ``anchor preparation and confirmation refusal stop publication`` () =
             Assert.Equal(Uncertain, ledger.Publish(Active sample))
             Assert.Equal(None, ledger.Inspect())
             let destination = Path.Combine(dir, "00000000000000000001.record")
-            Assert.Equal((fault = "reject"), File.Exists(destination)))
+            Assert.Equal((fault = "reject"), File.Exists(destination))
+            for _ in 1 .. 2 do
+                let restarted = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
+                Assert.Equal(None, restarted.Inspect()))
 
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]

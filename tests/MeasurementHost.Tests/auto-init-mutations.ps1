@@ -362,6 +362,14 @@ try {
         @{ Name = 'store-stop-case'; File = 'FileAttemptStore.fs'; Old = 'StringComparison.OrdinalIgnoreCase'; New = 'StringComparison.Ordinal' }
         @{ Name = 'barrier-name'; File = 'FileBarrierLedger.fs'; Old = 'if Path.GetFileName(path) <> name record.Sequence then'; New = 'if false then' }
         @{ Name = 'barrier-uncertain'; File = 'FileBarrierLedger.fs'; Old = '| _ -> blocked <- true; Uncertain'; New = '| _ -> blocked <- true; Durable' }
+        @{ Name = 'barrier-resolved-without-active'; File = 'CleanupBarrier.fs'; Old = '| _, Resolved(token, _) when active.Contains token ->'; New = '| _, Resolved(token, _) ->' }
+        @{ Name = 'barrier-duplicate-token'; File = 'CleanupBarrier.fs'; Old = '| _, Active item when not (seen.Contains item.Token) ->'; New = '| _, Active item ->' }
+        @{ Name = 'barrier-sequence'; File = 'CleanupBarrier.fs'; Old = 'record.Sequence <> int64 index || '; New = '' }
+        @{ Name = 'barrier-previous-hash'; File = 'CleanupBarrier.fs'; Old = 'record.PreviousHash <> previous || '; New = '' }
+        @{ Name = 'barrier-anchor-head'; File = 'CleanupBarrier.fs'; Old = ' || a.Hash <> previous'; New = '' }
+        @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'elif not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'elif not (anchor.Prepare(operation)) then blocked <- true; Durable' }
+        @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
+        @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
         @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
         @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
