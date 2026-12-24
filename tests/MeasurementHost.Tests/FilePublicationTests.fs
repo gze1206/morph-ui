@@ -284,7 +284,8 @@ let ``fresh file store preserves preexisting destination on collision`` () =
 type FileStoreCrashFactAttribute() as this =
     inherit FactAttribute()
     do
-        if not (OperatingSystem.IsWindows()) || Environment.GetEnvironmentVariable("GH164_FILE_STORE_CRASH_EXPERIMENT") <> "1" || not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"))) then
+        let ci = not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")))
+        if not (MeasurementHost.PlatformProbe.ShouldRunPublishLockExperiment(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("GH164_FILE_STORE_CRASH_EXPERIMENT") = "1", ci)) then
             this.Skip <- "file store crash experiment requires Windows, explicit opt-in and a non-CI environment"
 
 // GH-164 AC-9: terminate a separate publisher at an acknowledged point, then inspect only after exit is confirmed.
@@ -298,9 +299,9 @@ let ``publisher termination preserves complete visible file and fences restart``
     let dotnetRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."))
     let dotnet = Path.Combine(dotnetRoot, "dotnet.exe")
     let fsi = Path.Combine(dotnetRoot, "sdk", "11.0.100", "FSharp", "fsi.dll")
-    Assert.True(File.Exists(fsi))
     let mutable cleanable = true
     try
+        Assert.True(File.Exists(fsi))
         for point in [ "before-move"; "after-move" ] do
             let script = Path.Combine(root, point + ".fsx")
             let destination = Path.Combine(cold, "0.start.json")
