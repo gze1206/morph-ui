@@ -130,3 +130,131 @@ let ``windows job cleanup requires successful empty scope query`` () =
     Assert.False(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable()), 0))
     Assert.False(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable(1u)), 0))
     Assert.True(MeasurementHost.WindowsJobNative.JobChild.ConfirmEmpty(query (Nullable(0u)), 0))
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type WindowsJobBoundaryExperimentAttribute() as this =
+    inherit FactAttribute()
+    do
+        if not (OperatingSystem.IsWindows()) || Environment.GetEnvironmentVariable("GH164_WINDOWS_JOB_BOUNDARY_EXPERIMENT") <> "1" || not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"))) then
+            this.Skip <- "Explicit non-CI Windows Job boundary experiment only"
+
+[<DllImport("kernel32.dll")>]
+extern nativeint private GetCurrentProcess()
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private IsProcessInJob(nativeint processHandle, nativeint job, bool& inside)
+
+// GH-164 AC-9: a real boundary's only Job holder is killed while child and descendant are alive.
+[<WindowsJobBoundaryExperiment>]
+let ``windows job boundary ends descendants when its owner is killed`` () =
+    let mutable inside = true
+    Assert.True(IsProcessInJob(GetCurrentProcess(), 0n, &inside))
+    Assert.False(inside, "experiment observer must be outside every Job")
+    let root = Path.Combine(Path.GetTempPath(), "gh164-job-boundary-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    let mutable parent: Diagnostics.Process option = None
+    let mutable child: Diagnostics.Process option = None
+    let mutable descendant: Diagnostics.Process option = None
+    let stop (item: Diagnostics.Process option) =
+        item |> Option.iter (fun p ->
+            try if not p.HasExited then p.Kill(true); p.WaitForExit(10000) |> ignore
+            with :? InvalidOperationException -> ())
+    try
+        let powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")
+        let script = "$i=New-Object System.Diagnostics.ProcessStartInfo; $i.FileName=[IO.Path]::Combine($env:SystemRoot,'System32','PING.EXE'); $i.Arguments='-n 600 127.0.0.1'; $i.UseShellExecute=$false; $i.RedirectStandardOutput=$true; $i.RedirectStandardError=$true; $p=[Diagnostics.Process]::Start($i); [Console]::WriteLine('READY '+$PID+' '+$p.Id); [Console]::Out.Flush(); Start-Sleep -Seconds 600"
+        let encoded = Convert.ToBase64String(Text.Encoding.Unicode.GetBytes(script))
+        let fsiScript = Path.Combine(root, "parent.fsx")
+        let host = typeof<MeasurementHost.WindowsJobBoundary.Boundary>.Assembly.Location
+        let native = typeof<MeasurementHost.WindowsJobNative.JobChild>.Assembly.Location
+        let literal (value: string) = "@\"" + value.Replace("\"", "\"\"") + "\""
+        let fsi = String.concat "\n" [
+            sprintf "#r %s" (literal native)
+            sprintf "#r %s" (literal host)
+            "open System"
+            "open System.IO"
+            "open MeasurementHost.CollectionAdapter"
+            "let b = MeasurementHost.WindowsJobBoundary.Boundary() :> IIsolationBoundary"
+            sprintf "let spec = { Executable = %s; Arguments = [\"-NoProfile\"; \"-NonInteractive\"; \"-EncodedCommand\"; %s]; WorkingDirectory = %s; Environment = [\"SystemRoot\", %s] }" (literal powershell) (literal encoded) (literal Environment.SystemDirectory) (literal (Environment.GetEnvironmentVariable("SystemRoot")))
+            "match b.Launch spec with"
+            "| Started child ->"
+            "    let reader = new StreamReader(child.Stdout)"
+            "    let line = reader.ReadLineAsync()"
+            "    if not (line.Wait(60000)) || isNull line.Result then failwith \"child did not report\""
+            "    Console.WriteLine(line.Result); Console.Out.Flush()"
+            "    Threading.Thread.Sleep(Threading.Timeout.Infinite)"
+            "    GC.KeepAlive(child)"
+            "| other -> failwithf \"boundary launch failed: %A\" other" ]
+        File.WriteAllText(fsiScript, fsi)
+        let runtime = RuntimeEnvironment.GetRuntimeDirectory()
+        let dotnetRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."))
+        let executable = Path.Combine(dotnetRoot, "dotnet.exe")
+        let versionInfo = Diagnostics.ProcessStartInfo(executable, "--version", UseShellExecute = false, RedirectStandardOutput = true)
+        use version = Diagnostics.Process.Start(versionInfo)
+        let sdkVersion = version.StandardOutput.ReadToEnd().Trim()
+        Assert.True(version.WaitForExit(30000))
+        let fsiDll = Path.Combine(dotnetRoot, "sdk", sdkVersion, "FSharp", "fsi.dll")
+        let info = Diagnostics.ProcessStartInfo(executable, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true)
+        for arg in ["exec"; fsiDll; "--exec"; fsiScript] do info.ArgumentList.Add(arg)
+        let p = Diagnostics.Process.Start(info)
+        parent <- Some p
+        let error = p.StandardError.ReadToEndAsync()
+        let ready = p.StandardOutput.ReadLineAsync()
+        Assert.True(ready.Wait(90000), "boundary parent did not report")
+        if isNull ready.Result then failwithf "boundary parent failed: %s" error.Result
+        let parts = ready.Result.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        Assert.Equal("READY", parts[0])
+        child <- Some (Diagnostics.Process.GetProcessById(Int32.Parse(parts[1])))
+        descendant <- Some (Diagnostics.Process.GetProcessById(Int32.Parse(parts[2])))
+        Assert.False(child.Value.HasExited)
+        Assert.False(descendant.Value.HasExited)
+        p.Kill(false)
+        Assert.True(p.WaitForExit(30000))
+        Assert.True(child.Value.WaitForExit(5000), "Job child survived owner termination")
+        Assert.True(descendant.Value.WaitForExit(5000), "Job descendant survived owner termination")
+    finally
+        stop parent
+        stop child
+        stop descendant
+        parent |> Option.iter (fun p -> p.Dispose())
+        child |> Option.iter (fun p -> p.Dispose())
+        descendant |> Option.iter (fun p -> p.Dispose())
+        Directory.Delete(root, true)
+
+// GH-164 AC-9: an isolated child cannot use CREATE_BREAKAWAY_FROM_JOB.
+[<WindowsJobBoundaryExperiment>]
+let ``windows job boundary rejects breakaway`` () =
+    let mutable inside = true
+    Assert.True(IsProcessInJob(GetCurrentProcess(), 0n, &inside))
+    Assert.False(inside, "experiment observer must be outside every Job")
+    let source = """
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class BreakawayProbe {
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct SI { public int cb; public IntPtr a,b,c; public int d,e,f,g,h,i,j; public uint flags; public short show,reserved; public IntPtr extra,input,output,error; }
+ [StructLayout(LayoutKind.Sequential)] struct PI { public IntPtr process,thread; public int pid,tid; }
+ [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref SI si, out PI pi);
+ [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint code);
+ [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ public static int Run(string exe) { SI si=new SI(); si.cb=Marshal.SizeOf(typeof(SI)); PI pi; bool ok=CreateProcessW(exe,new StringBuilder("\""+exe+"\" /d /c exit 0"),IntPtr.Zero,IntPtr.Zero,false,0x09000004,IntPtr.Zero,null,ref si,out pi); if (!ok) return Marshal.GetLastWin32Error(); TerminateProcess(pi.process,1); WaitForSingleObject(pi.process,10000); CloseHandle(pi.thread); CloseHandle(pi.process); return 0; }
+}
+"""
+    let script = "Add-Type -TypeDefinition @'\n" + source + "\n'@; [Console]::WriteLine('BREAKAWAY '+[BreakawayProbe]::Run([IO.Path]::Combine($env:SystemRoot,'System32','cmd.exe')))"
+    let encoded = Convert.ToBase64String(Text.Encoding.Unicode.GetBytes(script))
+    let boundary = MeasurementHost.WindowsJobBoundary.Boundary() :> IIsolationBoundary
+    let environment = [ for name in ["SystemRoot"; "TEMP"; "TMP"] do let value = Environment.GetEnvironmentVariable(name) in if not (isNull value) then name, value ]
+    let spec = { Executable = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"); Arguments = ["-NoProfile"; "-NonInteractive"; "-EncodedCommand"; encoded]; WorkingDirectory = Environment.SystemDirectory; Environment = environment }
+    match boundary.Launch spec with
+    | Started child ->
+        try
+            use output = new StreamReader(child.Stdout)
+            use error = new StreamReader(child.Stderr)
+            Assert.True(child.WaitForExit(60000), "breakaway probe timed out")
+            let stdout = output.ReadToEnd()
+            let stderr = error.ReadToEnd()
+            Assert.True(stdout.Contains("BREAKAWAY 5"), sprintf "unexpected breakaway result: %s %s" stdout stderr)
+            Assert.Equal(Confirmed, child.TerminateScope())
+        finally
+            child.TerminateScope() |> ignore
+            child.ReleaseScope()
+    | result -> failwithf "Expected an isolated child, got %A" result
