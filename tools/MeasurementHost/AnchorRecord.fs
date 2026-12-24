@@ -53,4 +53,4 @@ let verifyForKey (keyId: string) (key: System.Security.Cryptography.ECDsa) (byte
     | Some record when record.KeyId = keyId -> verify key bytes signature
     | _ -> false
 
-let refusing (_: byte array) (_: byte array) = true
+let refusing (_: byte array) (_: byte array) = false
