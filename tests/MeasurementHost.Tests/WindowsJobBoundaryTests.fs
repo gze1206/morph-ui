@@ -111,16 +111,17 @@ let ``windows job assignment failure terminates suspended child`` () =
 
 // GH-164 AC-9: failed termination or wait keeps the process available for later recovery.
 [<Theory>]
-[<InlineData(true, false)>]
-[<InlineData(false, true)>]
-let ``windows job launch retains unconfirmed child for recovery`` (failTerminate: bool) (failWait: bool) =
+[<InlineData(true, false, false)>]
+[<InlineData(false, true, false)>]
+[<InlineData(false, false, true)>]
+let ``windows job launch retains unconfirmed child for recovery`` (failTerminate: bool) (failWait: bool) (failScope: bool) =
     if OperatingSystem.IsWindows() then
         let mutable pid = 0
         let executable = Path.Combine(Environment.SystemDirectory, "cmd.exe")
         try
             let observer = Action<int>(fun value -> pid <- value)
             Assert.ThrowsAny<Exception>(fun () ->
-                MeasurementHost.WindowsJobNative.JobChild.StartWithCleanupFailureForTest(executable, [| "/d"; "/c"; "ping -n 30 127.0.0.1 >nul" |], Environment.SystemDirectory, [||], observer, failTerminate, failWait) |> ignore) |> ignore
+                MeasurementHost.WindowsJobNative.JobChild.StartWithCleanupFailureForTest(executable, [| "/d"; "/c"; "ping -n 30 127.0.0.1 >nul" |], Environment.SystemDirectory, [||], observer, failTerminate, failWait, failScope) |> ignore) |> ignore
             Assert.True(pid > 0)
             Assert.Contains(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
             let mutable unexpected: MeasurementHost.WindowsJobNative.JobChild option = None
@@ -129,7 +130,12 @@ let ``windows job launch retains unconfirmed child for recovery`` (failTerminate
                     let started = MeasurementHost.WindowsJobNative.JobChild.Start(executable, [||], Environment.SystemDirectory, [||])
                     unexpected <- Some started)) |> ignore
             finally unexpected |> Option.iter (fun child -> child.TerminateScope() |> ignore; child.ReleaseScope())
-            Assert.True(MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanup(pid))
+            let timer = Diagnostics.Stopwatch.StartNew()
+            let mutable recovered = false
+            while not recovered && timer.ElapsedMilliseconds < 10000L do
+                recovered <- MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanup(pid)
+                if not recovered then Threading.Thread.Sleep(20)
+            Assert.True(recovered)
             Assert.DoesNotContain(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
             let alive =
                 try

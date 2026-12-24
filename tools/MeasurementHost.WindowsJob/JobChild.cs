@@ -44,19 +44,19 @@ public sealed class JobChild
     }
 
     public static JobChild Start(string executable, string[] arguments, string workingDirectory, KeyValuePair<string, string>[] environment)
-        => StartCore(executable, arguments, workingDirectory, environment, false, false, null, false, false);
+        => StartCore(executable, arguments, workingDirectory, environment, false, false, null, false, false, false);
 
     internal static JobChild StartWithoutJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, false, false);
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, false, false, false);
 
     internal static JobChild StartWithInheritableJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, false, true, created, false, false);
+        => StartCore(executable, arguments, workingDirectory, environment, false, true, created, false, false, false);
 
     internal static JobChild StartWithCleanupFailureForTest(string executable, string[] arguments, string workingDirectory,
-        KeyValuePair<string, string>[] environment, Action<int> created, bool failTerminate, bool failWait)
-        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, failTerminate, failWait);
+        KeyValuePair<string, string>[] environment, Action<int> created, bool failTerminate, bool failWait, bool failScope)
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, failTerminate, failWait, failScope);
 
     // Unconfirmed cleanup retains both handles until an explicit successful retry.
     public static int[] PendingProcessIds()
@@ -72,7 +72,7 @@ public sealed class JobChild
             if (items.Length == 0) return false;
             foreach (var item in items)
             {
-                if (!StopAndConfirm(item.Job, item.Process, false, false)) return false;
+                if (!StopAndConfirm(item.Job, item.Process, false, false, false)) return false;
                 pending.Remove(item);
                 item.Process.Dispose();
                 item.Job.Dispose();
@@ -81,7 +81,7 @@ public sealed class JobChild
         }
     }
 
-    static bool StopAndConfirm(SafeFileHandle job, SafeFileHandle process, bool failTerminate, bool failWait)
+    static bool StopAndConfirm(SafeFileHandle job, SafeFileHandle process, bool failTerminate, bool failWait, bool failScope)
     {
         try
         {
@@ -91,7 +91,7 @@ public sealed class JobChild
             if (wait != Native.WAIT_OBJECT_0) return false;
             return ConfirmEmpty(() =>
             {
-                if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
+                if (failScope || !Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
                     Marshal.SizeOf<Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), IntPtr.Zero)) return null;
                 return info.ActiveProcesses;
             }, jobTerminated ? 10000 : 0);
@@ -101,7 +101,7 @@ public sealed class JobChild
 
     static JobChild StartCore(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, bool omitJobForTest, bool inheritableJobForTest, Action<int>? createdForTest,
-        bool failTerminateForTest, bool failWaitForTest)
+        bool failTerminateForTest, bool failWaitForTest, bool failScopeForTest)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
         lock (pendingGate)
@@ -204,7 +204,7 @@ public sealed class JobChild
             }
             if (!transferred && processHandle is not null)
             {
-                if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest))
+                if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest, failScopeForTest))
                 {
                     lock (pendingGate) pending.Add(new PendingCleanup(child.dwProcessId, job, processHandle));
                     retained = true;
