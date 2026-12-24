@@ -209,7 +209,7 @@ public sealed class JobChild
 
     public void ReleaseScope()
     {
-        // Red: remove the repeated-release guard.
+        if (released) throw new InvalidOperationException("Scope already released");
         released = true;
         try { job.Dispose(); } finally { process.Dispose(); }
     }
