@@ -365,6 +365,9 @@ try {
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
+        @{ Name = 'anchor-proof-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "storage-proof")'; New = 'writer.WriteString("kind", "checkpoint")' }
+        @{ Name = 'anchor-proof-canonical'; File = 'AnchorRecord.fs'; Old = 'encodeStorageProof proof <> bytes'; New = 'false' }
+        @{ Name = 'anchor-proof-key'; File = 'AnchorRecord.fs'; Old = 'proof.KeyId = keyId'; New = 'true' }
         @{ Name = 'anchor-empty'; File = 'AnchorRecord.fs'; Old = 'List.exists String.IsNullOrWhiteSpace'; New = 'List.exists (fun _ -> false)' }
         @{ Name = 'anchor-size'; File = 'AnchorRecord.fs'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
         @{ Name = 'anchor-utf8'; File = 'AnchorRecord.fs'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
