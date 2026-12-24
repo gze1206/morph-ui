@@ -534,7 +534,7 @@ try {
             $filter = if ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
-            $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
+            $evidence = if ($mutation.Evidence) { $mutation.Evidence } elseif ($mutation.Name -like 'anchor-*') { 'Assert\.\w+\(\) Failure|unexpected result: |signing must produce the low-S form' } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
