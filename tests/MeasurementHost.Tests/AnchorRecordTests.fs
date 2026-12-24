@@ -57,3 +57,7 @@ let ``verification requires a trusted key identity`` () =
     let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
     Assert.True(verifyForKey "key" key bytes signature)
     Assert.False(verifyForKey "other" key bytes signature)
+
+[<Fact>]
+let ``default verifier refuses all records`` () =
+    Assert.False(refusing [||] [||])

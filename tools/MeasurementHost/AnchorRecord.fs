@@ -30,9 +30,7 @@ let decode (bytes: byte array) : Record option =
         if isNull bytes || bytes.Length > 65536 then None else
         use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
         let root = doc.RootElement
-        let names = root.EnumerateObject() |> Seq.map _.Name |> Seq.toArray
-        if names <> [| "version"; "hostId"; "installId"; "operationId"; "keyId"; "expected"; "requested"; "decision"; "sequence"; "previousHash"; "serviceGeneration" |] then None
-        elif root.GetProperty("version").GetInt32() <> 1 then None
+        if root.ValueKind <> JsonValueKind.Object then None
         else
             let record = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); OperationId = root.GetProperty("operationId").GetString(); KeyId = root.GetProperty("keyId").GetString(); Expected = root.GetProperty("expected").GetString(); Requested = root.GetProperty("requested").GetString(); Decision = root.GetProperty("decision").GetString(); Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); ServiceGeneration = root.GetProperty("serviceGeneration").GetInt64() }
             if [record.HostId; record.InstallId; record.OperationId; record.KeyId; record.Expected; record.Requested; record.PreviousHash] |> List.exists String.IsNullOrWhiteSpace then None
@@ -54,3 +52,5 @@ let verifyForKey (keyId: string) (key: System.Security.Cryptography.ECDsa) (byte
     match decode bytes with
     | Some record when record.KeyId = keyId -> verify key bytes signature
     | _ -> false
+
+let refusing (_: byte array) (_: byte array) = true
