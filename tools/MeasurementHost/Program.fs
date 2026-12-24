@@ -2058,17 +2058,32 @@ let private publicCheck input =
 let private publicCheckFiles (files: string array) =
     Console.OutputEncoding <- UTF8Encoding(false)
     if files.Length = 0 then invalidArg "files" "At least one file is required"
+    let rec findRoot (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "files" "Repository root not found"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+        else findRoot directory.Parent
+    let root = findRoot (DirectoryInfo(Directory.GetCurrentDirectory()))
     let home = Environment.GetEnvironmentVariable(if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME")
     let home = if isNull home then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else home
     let user = Environment.UserName
+    let makeInput content =
+        JsonDocument.Parse("{\"text\":" + quote content + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote user + "}}", JsonDocumentOptions(MaxDepth = 8192))
+    let paths = files |> Array.map (fun file ->
+        let full = Path.GetFullPath file
+        let relative = Path.GetRelativePath(root, full)
+        if Path.IsPathRooted relative || relative = ".." || relative.StartsWith(".." + string Path.DirectorySeparatorChar, StringComparison.Ordinal) then invalidArg "file" "Outside repository"
+        if relative |> Seq.exists (fun c -> Char.IsControl c || c = '\u2028' || c = '\u2029') then invalidArg "file" "Unsupported path"
+        use pathInput = makeInput relative
+        if publicFindingCount pathInput.RootElement > 0 then invalidArg "file" "Private path"
+        full, relative)
     let mutable failed = false
-    for file in files do
-        let content = Encoding.UTF8.GetString(readBounded file rawLimit)
-        use doc = JsonDocument.Parse("{\"text\":" + quote content + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote user + "}}", JsonDocumentOptions(MaxDepth = 8192))
+    for full, relative in paths do
+        let content = Encoding.UTF8.GetString(readBounded full rawLimit)
+        use doc = makeInput content
         let count = publicFindingCount doc.RootElement
         if count > 0 then
             failed <- true
-            Console.Write($"{file}: {count} private path finding(s)\n")
+            Console.Write($"{relative}: {count} private path finding(s)\n")
     if failed then 1
     else
         Console.Write($"{files.Length} file(s) checked: no private paths\n")
@@ -3513,10 +3528,10 @@ let run args =
         | :? Collections.Generic.KeyNotFoundException -> reraise()
         | :? FormatException -> reraise()
         | _ -> invalidArg "input" "Unsupported input"
-    | [| "public-check-files"; files |] ->
-        publicCheckFiles [| files |]
     | args when args.Length > 1 && args[0] = "public-check-files" ->
-        publicCheckFiles args[1..]
+        try publicCheckFiles args[1..] with
+        | RawError _ -> reraise()
+        | _ -> invalidArg "files" "Invalid files"
     | [| "public-check" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

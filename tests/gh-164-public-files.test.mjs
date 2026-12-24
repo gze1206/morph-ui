@@ -15,7 +15,7 @@ const rejected=(result,error)=>{assert.equal(result.error,undefined);assert.equa
 test('GH-164 AC-2 supported relative inputs match JS stdout stderr and exit',()=>{
   const dir=mkdtempSync(join(root,'public-check-test-'));
   try {
-    const texts=['public data','/home/someone/secret',String.raw`C:\\Users\\someone\\private`,String.raw`C:\u005cUsers\u005csomeone`, '%2Fhome%2Fsomeone%2Ffile',JSON.stringify({value:Buffer.from('/home/someone/private').toString('base64')}), JSON.stringify({value:Buffer.from('C:\\Users\\someone\\private','utf16le').toString('base64')}),'/home/a /Users/b C:\\Users\\c','%E0%A4%A', 'public 한글'];
+    const texts=['public data','/home/someone/secret',String.raw`C:\\Users\\someone\\private`,String.raw`C:\u005cUsers\u005csomeone`, '%2Fhome%2Fsomeone%2Ffile',JSON.stringify({value:Buffer.from('/home/someone/private').toString('base64')}), JSON.stringify({value:Buffer.from('C:\\Users\\someone\\private','utf16le').toString('base64')}),'/home/a /Users/b C:\\Users\\c','%E0%A4%A', '\ufeffpublic', 'public 한글'];
     const files=texts.map((text,i)=>{const file=join(dir,`${i}.txt`);writeFileSync(file,text);return relative(root,file);});
     for(const file of files) compare([file]);
     compare([files[0],files[1],files[5]]);
@@ -42,9 +42,10 @@ test('GH-164 AC-2 differing input errors are explicit and private',()=>{
   try {
     const none=js(); assert.equal(none.status,1);assert.equal(none.stdout,'');assert.match(none.stderr,/Usage: node tools\/check-gh51-public/);rejected(fs(),'invalid-operation');
     const missing=relative(root,join(dir,'missing')); const jsmissing=js(missing);assert.equal(jsmissing.status,1);assert.equal(jsmissing.stdout,'');assert.match(jsmissing.stderr,/ENOENT/);rejected(fs(missing),'invalid-raw-file');
-    const target=join(outside,'private.txt');writeFileSync(target,'/home/someone/private');const legacy=js(target);assert.equal(legacy.status,1);assert.match(legacy.stdout,/private path finding/);rejected(fs(target),'invalid-input');
-    const unsupported=relative(root,join(dir,'unicode'));writeFileSync(join(root,unsupported),'public İ');const jsUnicode=js(unsupported);assert.equal(jsUnicode.status,0);assert.equal(jsUnicode.stderr,'');rejected(fs(unsupported),'invalid-input');
-    const large=relative(root,join(dir,'large'));writeFileSync(join(root,large),Buffer.alloc(16*1024*1024+1,32));rejected(fs(large),'raw-too-large');
+    const target=join(outside,'private.txt');writeFileSync(target,'/home/someone/private');const legacy=js(target);assert.equal(legacy.status,1);assert.match(legacy.stdout,/private path finding/);rejected(fs(target),'invalid-input');rejected(fs(relative(root,target)),'invalid-input');
+    const unsupported=relative(root,join(dir,'unicode'));for(const text of ['public İ',String.raw`public \u0130`,'%C4%B0',JSON.stringify({x:Buffer.from('public İ data').toString('base64')})]){writeFileSync(join(root,unsupported),text);const jsUnicode=js(unsupported);assert.equal(jsUnicode.status,0);assert.equal(jsUnicode.stdout,'1 file(s) checked: no private paths\n');assert.equal(jsUnicode.stderr,'');rejected(fs(unsupported),'invalid-input');}
+    const large=relative(root,join(dir,'large'));writeFileSync(join(root,large),Buffer.alloc(16*1024*1024,32));compare([large]);writeFileSync(join(root,large),Buffer.alloc(16*1024*1024+1,32));const jsLarge=js(large);assert.equal(jsLarge.status,0);assert.equal(jsLarge.stdout,'1 file(s) checked: no private paths\n');assert.equal(jsLarge.stderr,'');rejected(fs(large),'raw-too-large');
+    const separator=join(dir,'bad\u2028name');writeFileSync(separator,'/home/someone/private');rejected(fs(separator),'invalid-input');
     if(process.platform!=='win32'){const control=join(dir,'bad\nname');writeFileSync(control,'/home/someone/private');rejected(fs(control),'invalid-input');}
   } finally {rmSync(dir,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});}
 });

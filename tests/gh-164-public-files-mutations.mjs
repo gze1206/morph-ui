@@ -7,7 +7,11 @@ const root=resolve('.'), scratch=mkdtempSync(join(tmpdir(),'morph-public-mutatio
 const mutations=[
   ['finding-output', 'if count > 0 then\n            failed <- true', 'if false then\n            failed <- true'],
   ['finding-exit', 'if failed then 1\n    else', 'if false then 1\n    else'],
-  ['file-size', 'readBounded file rawLimit', 'readBounded file (rawLimit + 1)'],
+  ['file-size', 'readBounded full rawLimit', 'readBounded full (rawLimit + 1)'],
+  ['relative-output', '{relative}: {count} private path finding(s)', '{full}: {count} private path finding(s)'],
+  ['outside-root', 'if Path.IsPathRooted relative || relative = ".." || relative.StartsWith(".." + string Path.DirectorySeparatorChar, StringComparison.Ordinal) then', 'if false then'],
+  ['private-name', 'if publicFindingCount pathInput.RootElement > 0 then invalidArg', 'if false then invalidArg'],
+  ['control-path', "if relative |> Seq.exists (fun c -> Char.IsControl c || c = '\\u2028' || c = '\\u2029') then", 'if false then'],
   ['unicode-guard', "if value.Contains('\\u0130') then invalidArg", "if false then invalidArg"]
 ];
 try {
