@@ -2,37 +2,49 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {tmpdir, userInfo} from 'node:os';
+import {join, relative, resolve} from 'node:path';
 
-// GH-164 AC-2: compare the actual JS CLI and F# file consumer.
-test('GH-164 AC-2 public file CLI matches the actual JS reference', () => {
-  const dir=mkdtempSync(join(tmpdir(),'morph-public-'));
+const root=resolve('.'), dll=process.env.MORPH_PUBLIC_DLL || 'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll';
+const js=(...files)=>spawnSync(process.execPath,['tools/check-gh51-public.mjs',...files],{cwd:root,encoding:'utf8',timeout:30000});
+const fs=(...files)=>spawnSync('dotnet',[dll,'public-check-files',...files],{cwd:root,encoding:'utf8',timeout:30000});
+const compare=(files)=>{const a=js(...files),b=fs(...files);assert.equal(b.error,undefined);assert.equal(b.status,a.status);assert.equal(b.stdout,a.stdout);assert.equal(b.stderr,a.stderr);};
+const rejected=(result,error)=>{assert.equal(result.error,undefined);assert.equal(result.status,1);assert.equal(result.stdout,'');assert.equal(result.stderr,error+'\n');};
+
+// GH-164 AC-2: compare the real JS CLI, including escaping, encodings and multiple files.
+test('GH-164 AC-2 supported relative inputs match JS stdout stderr and exit',()=>{
+  const dir=mkdtempSync(join(root,'public-check-test-'));
   try {
-    const safe=join(dir,'safe.txt'), privateFile=join(dir,'private.txt');
-    writeFileSync(safe,'public data');
-    writeFileSync(privateFile,'/home/someone/secret');
-    const encoded=join(dir,'encoded.txt');
-    writeFileSync(encoded, JSON.stringify({x:Buffer.from('/home/someone/private').toString('base64'), path:'C:\\Users\\another\\x'}));
-    for(const files of [[safe],[safe,privateFile],[encoded],[privateFile,encoded]]) {
-      const js=spawnSync(process.execPath,['tools/check-gh51-public.mjs',...files],{encoding:'utf8'});
-      const fs=spawnSync('dotnet',[process.env.MORPH_PUBLIC_DLL || 'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','public-check-files',...files],{encoding:'utf8'});
-      assert.equal(fs.status,js.status,fs.stderr);
-      assert.equal(fs.stdout,js.stdout);
-    }
-  } finally { rmSync(dir,{recursive:true,force:true}); }
+    const texts=['public data','/home/someone/secret',String.raw`C:\\Users\\someone\\private`,String.raw`C:\u005cUsers\u005csomeone`, '%2Fhome%2Fsomeone%2Ffile',JSON.stringify({value:Buffer.from('/home/someone/private').toString('base64')}), JSON.stringify({value:Buffer.from('C:\\Users\\someone\\private','utf16le').toString('base64')}),'/home/a /Users/b C:\\Users\\c','%E0%A4%A', 'public 한글'];
+    const files=texts.map((text,i)=>{const file=join(dir,`${i}.txt`);writeFileSync(file,text);return relative(root,file);});
+    for(const file of files) compare([file]);
+    compare([files[0],files[1],files[5]]);
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
-// GH-164 AC-2: inputs outside the file CLI contract must fail closed.
-test('GH-164 AC-2 public file CLI rejects unsupported and missing inputs', () => {
-  const dir=mkdtempSync(join(tmpdir(),'morph-public-'));
-  const run=(...files)=>spawnSync('dotnet',[process.env.MORPH_PUBLIC_DLL || 'tools/MeasurementHost/bin/Debug/net11.0/MeasurementHost.dll','public-check-files',...files],{encoding:'utf8'});
+test('GH-164 AC-2 absolute paths never expose the user profile',()=>{
+  const dir=mkdtempSync(join(root,'public-check-test-'));
   try {
-    assert.notEqual(run().status,0);
-    assert.notEqual(run(join(dir,'missing')).status,0);
-    const unsupported=join(dir,'unsupported'); writeFileSync(unsupported,'public İ');
-    assert.notEqual(run(unsupported).status,0);
-    const large=join(dir,'large'); writeFileSync(large,Buffer.alloc(16*1024*1024+1,32));
-    assert.notEqual(run(large).status,0);
-  } finally { rmSync(dir,{recursive:true,force:true}); }
+    const path=join(dir,'private.txt');writeFileSync(path,'/home/someone/private');
+    const reference=js(relative(root,path)), actual=fs(path);
+    assert.equal(actual.status,reference.status);assert.equal(actual.stdout,reference.stdout);assert.equal(actual.stderr,reference.stderr);
+    assert.ok(!actual.stdout.includes(root));assert.ok(!actual.stderr.includes(root));
+    const name=userInfo().username;
+    if(name.length>1 && !/[\\/:*?"<>|]/.test(name)){
+      const privateName=join(dir,name);writeFileSync(privateName,'/home/someone/private');
+      rejected(fs(privateName),'invalid-input');
+    }
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('GH-164 AC-2 differing input errors are explicit and private',()=>{
+  const dir=mkdtempSync(join(root,'public-check-test-')), outside=mkdtempSync(join(tmpdir(),'public-check-outside-'));
+  try {
+    const none=js(); assert.equal(none.status,1);assert.equal(none.stdout,'');assert.match(none.stderr,/Usage: node tools\/check-gh51-public/);rejected(fs(),'invalid-operation');
+    const missing=relative(root,join(dir,'missing')); const jsmissing=js(missing);assert.equal(jsmissing.status,1);assert.equal(jsmissing.stdout,'');assert.match(jsmissing.stderr,/ENOENT/);rejected(fs(missing),'invalid-raw-file');
+    const target=join(outside,'private.txt');writeFileSync(target,'/home/someone/private');const legacy=js(target);assert.equal(legacy.status,1);assert.match(legacy.stdout,/private path finding/);rejected(fs(target),'invalid-input');
+    const unsupported=relative(root,join(dir,'unicode'));writeFileSync(join(root,unsupported),'public İ');const jsUnicode=js(unsupported);assert.equal(jsUnicode.status,0);assert.equal(jsUnicode.stderr,'');rejected(fs(unsupported),'invalid-input');
+    const large=relative(root,join(dir,'large'));writeFileSync(join(root,large),Buffer.alloc(16*1024*1024+1,32));rejected(fs(large),'raw-too-large');
+    if(process.platform!=='win32'){const control=join(dir,'bad\nname');writeFileSync(control,'/home/someone/private');rejected(fs(control),'invalid-input');}
+  } finally {rmSync(dir,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});}
 });
