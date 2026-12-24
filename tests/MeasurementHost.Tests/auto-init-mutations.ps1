@@ -339,6 +339,30 @@ try {
         @{ Name = 'pub-adapter-stderr'; File = 'CollectionAdapter.fs'; Old = '| Some out, Some err -> Complete(out, err)'; New = '| Some out, _ -> Complete(out, [||])' },
         @{ Name = 'pub-adapter-raw'; File = 'CollectionAdapter.fs'; Old = 'with Streams = raw }'; New = 'with Streams = NoStreams }' },
         @{ Name = 'pub-evidence-private-cleanup'; File = 'FormalEvidence.fs'; Old = 'elif List.contains Private results then Private'; New = 'elif List.contains Private results then (if cleanupUnconfirmed then Hold else Private)' }
+        @{ Name = 'store-run-id'; File = 'FileAttemptStore.fs'; Old = 'validRun runId &&'; New = 'true &&' }
+        @{ Name = 'store-run-prefix'; File = 'FileAttemptStore.fs'; Old = 'runId.StartsWith("formal-", StringComparison.Ordinal)'; New = 'true' }
+        @{ Name = 'store-run-null'; File = 'FileAttemptStore.fs'; Old = 'not (String.IsNullOrWhiteSpace runId)'; New = 'true'; Evidence = 'Assert\.Null\(\) Failure' }
+        @{ Name = 'store-run-length'; File = 'FileAttemptStore.fs'; Old = 'runId.Length <= 128'; New = 'true' }
+        @{ Name = 'store-run-colon'; File = 'FileAttemptStore.fs'; Old = "runId.Contains(':') || "; New = '' }
+        @{ Name = 'store-run-backslash'; File = 'FileAttemptStore.fs'; Old = "runId.Contains('\\') || "; New = '' }
+        @{ Name = 'store-run-slash'; File = 'FileAttemptStore.fs'; Old = " || runId.Contains('/')"; New = '' }
+        @{ Name = 'store-blocked'; File = 'FileAttemptStore.fs'; Old = 'not blocked &&'; New = 'true &&' }
+        @{ Name = 'store-pending'; File = 'FileAttemptStore.fs'; Old = '(Directory.EnumerateFileSystemEntries(dir, ".pending-*") |> Seq.isEmpty)'; New = 'true' }
+        @{ Name = 'store-directory'; File = 'FileAttemptStore.fs'; Old = 'Directory.Exists(dir) &&'; New = 'true ||' }
+        @{ Name = 'store-attempt-cache'; File = 'FileAttemptStore.fs'; Old = '(cache = "cold" || cache = "warm")'; New = 'true' }
+        @{ Name = 'store-attempt-low'; File = 'FileAttemptStore.fs'; Old = 'attempt >= 0 &&'; New = 'true &&' }
+        @{ Name = 'store-attempt-high'; File = 'FileAttemptStore.fs'; Old = 'attempt <= 9999'; New = 'true' }
+        @{ Name = 'store-root'; File = 'FileAttemptStore.fs'; Old = 'String.IsNullOrWhiteSpace root || not (validAttempt cache number)'; New = 'not (validAttempt cache number)'; Evidence = 'Assert\.Null\(\) Failure' }
+        @{ Name = 'store-identity'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId ||'; New = 'false ||' }
+        @{ Name = 'store-fence'; File = 'FileAttemptStore.fs'; Old = 'if result <> Durable then blocked <- true'; New = '()' }
+        @{ Name = 'store-write-ready'; File = 'FileAttemptStore.fs'; Old = 'if not (ready ()) then Failed'; New = 'if false then Failed' }
+        @{ Name = 'store-stop-ready'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId || not (ready ())'; New = 'requested <> runId' }
+        @{ Name = 'store-publish-exception'; File = 'FileAttemptStore.fs'; Old = 'try publish directory name bytes with _ -> Uncertain'; New = 'try publish directory name bytes with _ -> Failed' }
+        @{ Name = 'store-stop-exists'; File = 'FileAttemptStore.fs'; Old = 'String.Equals(Path.GetFileName(path), "run.stopped.json", StringComparison.OrdinalIgnoreCase)'; New = 'false' }
+        @{ Name = 'store-stop-case'; File = 'FileAttemptStore.fs'; Old = 'StringComparison.OrdinalIgnoreCase'; New = 'StringComparison.Ordinal' }
+        @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
+        @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
+        @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
@@ -347,7 +371,8 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' --nologo 2>&1 | Out-String
+            $filter = if ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter $filter --nologo 2>&1 | Out-String
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"

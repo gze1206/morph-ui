@@ -12,7 +12,7 @@ open MeasurementHost.CollectionAdapter
 // Runner coordination for one formal attempt (platform unit 5, first part). The host cleanup barrier, the attempt start
 // marker and the collection adapter are joined in the approved order:
 // barrier resolved -> start marker durable -> per group: active durable -> launch -> confirmed cleanup -> resolved durable.
-// Only in-memory doubles implement the ledger and the store. The defaults refuse, so no formal attempt can start.
+// The ledger is an in-memory double; the separate file store is not wired. The defaults refuse, so no formal attempt can start.
 // Collector output parsing, the privacy check, samples, evidence and stop records are joined in FormalRun.
 
 // Durable: published without replacement, flushed, and for the barrier the anchor advance was confirmed.

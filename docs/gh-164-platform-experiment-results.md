@@ -134,6 +134,15 @@ mise exec -- dotnet test tests/MeasurementHost.Tests --no-build --disable-build-
 
 코디네이터는 1번을 권장 기본값으로 골랐다. 운영자는 이 선택을 뒤집을 수 있다. 어느 경우든 정리 장벽의 `active`는 남아 다음 시작을 막고, 정리 확인은 운영자 복구 절차로만 한다. 메모리 시험 대역의 격리 경계 계약에는 이 기본값을 반영했다. Windows Job 경계는 `RunnerOnlyKillOnClose`를 밝혀야 하고, 실행기는 시작한 자식마다 범위 종료 뒤 핸들을 한 번 놓는다(`tools/MeasurementHost/CollectionAdapter.fs`, `FormalAttempt.fs`). 정리 미확인 군의 핸들도 그 군이 끝날 때 놓는다. 운영자 조사까지 핸들을 들고 있는 안은 고르지 않았으며, 이 선택도 운영자 확인 대상이다. 실제 Job 보조기 연결은 운영자가 이 결정을 확인한 뒤에 한다.
 
+## 실행 저장소 게시 중 종료
+
+2026-12-24에 Windows 10.0.26300.0, NTFS 임시 디렉터리, .NET SDK 11.0.100 및 런타임 11.0.0인 한 호스트에서 `GH164_FILE_STORE_CRASH_EXPERIMENT=1`로 `dotnet test tests/MeasurementHost.Tests --filter "FullyQualifiedName~publisher termination preserves complete visible file and fences restart"`를 실행했다. CI에서는 실행하지 않는다. 각 지점마다 별도 F# 프로세스가 동기화 신호를 낸 뒤 부모가 종료하고 프로세스 종료를 확인했다. 최종 실행에서 지점별 한 번씩 관찰했다.
+
+- 임시 파일 flush 뒤 이동 직전: 목적지 없음, 의도 파일과 임시 파일이 남음, 새 저장소가 진행을 거부함.
+- 무교체 이동 뒤 목적지 디렉터리 flush 직전: 목적지 바이트가 입력 세 바이트와 일치, 의도 파일이 남음, 새 저장소가 진행을 거부함.
+
+이 실험은 강제 종료의 두 시점만 확인한다. 전원 차단, 파일 시스템과 OS의 다른 조합, 의도 파일 삭제·응답 유실의 모든 경계, 별도 비관리자 계정의 경로 교체와 승인된 복구 절차는 측정하지 않았다. 디스크 부족과 접근 거부는 실제 디스크 소진이나 권한 변경이 아니라 쓰기·flush에서 예외를 주입한 시험이다.
+
 ## 미측정
 
 - 별도 비관리자·비권한 계정의 ACL, 파일·상위 디렉터리 교체와 링크 공격, 열린 파일 ID 및 WSL의 Windows 측 접근 경계. 별도 계정 자격과 교체·식별자 fixture를 준비하지 않았다.
