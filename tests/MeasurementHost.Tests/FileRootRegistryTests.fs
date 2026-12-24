@@ -3,6 +3,7 @@ module MeasurementHost.FileRootRegistryTests
 open System
 open System.IO
 open System.Runtime.InteropServices
+open System.Text
 open Microsoft.Win32.SafeHandles
 open Xunit
 open MeasurementHost.FormalAttempt
@@ -15,6 +16,8 @@ let private seed directory = File.WriteAllBytes(Path.Combine(directory, "0000000
 
 [<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern SafeFileHandle private openForDelete(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
+[<DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern uint32 private shortPath(string path, StringBuilder output, uint32 length)
 
 let private observed identity ancestors =
     Some { Identity = identity; Ancestors = ancestors; Lease = { new IDisposable with member _.Dispose() = () } }
@@ -152,6 +155,63 @@ let ``file root registry refuses ambiguous Windows path forms`` () =
                 let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir)
                 Assert.False(registry.Register("plan", "run", root + suffix))
                 Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
+            finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: actual Windows traversal rejects junctions, links and short aliases.
+[<Fact>]
+let ``file root registry rejects Windows links and aliases`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-alias-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let target = Path.Combine(dir, "long-directory-name-for-output")
+        let leaf = Path.Combine(target, "leaf")
+        let junction = Path.Combine(dir, "junction")
+        let symbolic = Path.Combine(dir, "symbolic")
+        [storage; leaf] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let start = Diagnostics.ProcessStartInfo("cmd.exe")
+            start.UseShellExecute <- false
+            start.CreateNoWindow <- true
+            for arg in ["/c"; "mklink"; "/J"; junction; target] do start.ArgumentList.Add(arg)
+            use process = Diagnostics.Process.Start(start)
+            Assert.True(process.WaitForExit(30000))
+            Assert.Equal(0, process.ExitCode)
+            let symlinkCreated =
+                try Directory.CreateSymbolicLink(symbolic, target) |> ignore; true
+                with :? IOException | :? UnauthorizedAccessException -> false
+            try
+                let anchor = Anchor()
+                let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+                let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir)
+                Assert.False(registry.Register("plan", "junction", Path.Combine(junction, "leaf")))
+                if symlinkCreated then Assert.False(registry.Register("plan", "symbolic", Path.Combine(symbolic, "leaf")))
+                let buffer = StringBuilder(32768)
+                let length = shortPath(leaf, buffer, uint32 buffer.Capacity)
+                Assert.True(length > 0u && length < uint32 buffer.Capacity)
+                let alias = buffer.ToString()
+                if not (String.Equals(alias, leaf, StringComparison.OrdinalIgnoreCase)) then
+                    Assert.False(registry.Register("plan", "short", alias))
+                Assert.True(registry.Register("plan", "registered", leaf))
+                Assert.True(registry.WithRoot("plan", "registered", leaf.ToUpperInvariant(), fun () -> true))
+                Assert.False(registry.Register("plan", "case-alias", leaf.ToUpperInvariant()))
+            finally
+                if symlinkCreated then Directory.Delete(symbolic)
+                if Directory.Exists(junction) then Directory.Delete(junction)
+        finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: UNC and drive-relative inputs do not reach the Windows root observer.
+[<Fact>]
+let ``file root registry refuses UNC and drive relative Windows paths`` () =
+    if OperatingSystem.IsWindows() then
+        for path in [ @"\\invalid-host\share\output"; "C:relative" ] do
+            let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-root-" + Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(dir) |> ignore
+            seed dir
+            try
+                let registry = Store(dir, Anchor(), observeWindows, (fun _ _ _ -> Durable), repositoryRoot = dir)
+                Assert.False(registry.Register("plan", "run", path))
+                Assert.False(File.Exists(Path.Combine(dir, "00000000000000000001.record")))
             finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.
