@@ -139,7 +139,19 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         match read None with
         | Some (roots, lease) -> use held = lease in Some roots
         | None -> None)
-    member _.WithRoot(plan: string, run: string, path: string, action: unit -> bool) = false
+    member _.WithRoot(plan: string, run: string, path: string, action: unit -> bool) = lock gate (fun () ->
+        try
+            let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
+            if not validPath || isNull (box action) then false
+            else
+                let full = resolvePath path
+                match read None with
+                | Some (roots, lease) ->
+                    use held = lease
+                    if roots |> List.exists (fun root -> root.Plan = plan && root.Run = run && String.Equals(root.Path, full, StringComparison.OrdinalIgnoreCase)) then action()
+                    else false
+                | None -> false
+        with _ -> block(); false)
     member _.Register(plan: string, run: string, path: string) = lock gate (fun () ->
         try
             let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
