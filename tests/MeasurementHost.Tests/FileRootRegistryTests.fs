@@ -32,6 +32,26 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: changing an earlier record must not be hidden by an unchanged tail.
+[<Fact>]
+let ``file root registry refuses modified earlier record`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root1 = Path.Combine(dir, "output1")
+    let root2 = Path.Combine(dir, "output2")
+    [storage; root1; root2] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    try
+        let anchor = Anchor()
+        let observe path = Some(path, [])
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, anchor, observe, publish)
+        Assert.True(registry.Register("plan1", "run1", root1))
+        Assert.True(registry.Register("plan2", "run2", root2))
+        let first = Path.Combine(storage, "00000000000000000001.record")
+        File.WriteAllText(first, File.ReadAllText(first).Replace("plan1", "planX"))
+        Assert.True(registry.Read().IsNone)
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: a restarted reader must compare the persisted root with its current identity.
 [<Fact>]
 let ``file root registry revalidates identity after restart`` () =
