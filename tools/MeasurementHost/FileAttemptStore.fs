@@ -32,7 +32,7 @@ type Store internal (root: string, runId: string, publish: string -> string -> b
                 if result <> Durable then blocked <- true
                 result)
     let attempt cache number suffix bytes =
-        if not (validAttempt cache number) then Failed
+        if String.IsNullOrWhiteSpace root || not (validAttempt cache number) then Failed
         else write (Path.Combine(root, cache)) (string number + suffix) bytes
     interface IAttemptStore with
         member _.PublishMarker(cache, number, bytes) = attempt cache number ".start.json" bytes

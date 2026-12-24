@@ -136,14 +136,14 @@ let ``file store publishes without replacement and refuses invalid identities`` 
         Assert.Equal(MeasurementHost.FormalAttempt.Failed, results.PublishSamples("cold", 10000, [| 1uy |]))
         Assert.True(stops.Recorded("formal-other"))
         Assert.False(stops.Recorded("formal-1"))
+        let invalid = MeasurementHost.FileAttemptStore.create root "../formal-1" :> MeasurementHost.FormalRun.IStopStore
+        Assert.True(invalid.Recorded("../formal-1"))
         let first = marker.PublishMarker("cold", 0, [| 1uy |])
         Assert.True(first = MeasurementHost.FormalAttempt.Durable || first = MeasurementHost.FormalAttempt.Uncertain)
         Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(Path.Combine(root, "cold", "0.start.json")))
         Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, marker.PublishMarker("cold", 0, [| 2uy |]))
         Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(Path.Combine(root, "cold", "0.start.json")))
         Assert.True(stops.Recorded("formal-1"))
-        let invalid = MeasurementHost.FileAttemptStore.create root "../formal-1" :> MeasurementHost.FormalRun.IStopStore
-        Assert.True(invalid.Recorded("../formal-1"))
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: uncertainty or an exception fences subsequent publications in this store instance.
@@ -165,4 +165,47 @@ let ``file store fences uncertain publication`` () =
             Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, marker.PublishMarker("warm", 0, [| 1uy |]))
             Assert.True(stops.Recorded("formal-1"))
             Assert.Equal(1, calls)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: the three interfaces select the contracted paths and pass through uncertainty.
+[<Fact>]
+let ``file store selects contracted paths`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-store-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        let mutable paths = []
+        let publish dir name _ = paths <- paths @ [ Path.Combine(dir, name) ]; MeasurementHost.FormalAttempt.Durable
+        let store = MeasurementHost.FileAttemptStore.Store(root, "formal-1", publish)
+        let marker = store :> MeasurementHost.FormalAttempt.IAttemptStore
+        let results = store :> MeasurementHost.FormalRun.IResultStore
+        let stops = store :> MeasurementHost.FormalRun.IStopStore
+        Assert.Equal(MeasurementHost.FormalAttempt.Durable, marker.PublishMarker("cold", 0, [| 1uy |]))
+        Assert.Equal(MeasurementHost.FormalAttempt.Durable, results.PublishSamples("warm", 1, [| 2uy |]))
+        Assert.Equal(MeasurementHost.FormalAttempt.Durable, results.PublishEvidence("warm", 1, [| 3uy |]))
+        Assert.Equal(MeasurementHost.FormalAttempt.Durable, stops.PublishStop([| 4uy |]))
+        Assert.Equal<string list>([ Path.Combine(root, "cold", "0.start.json"); Path.Combine(root, "warm", "1.samples.json"); Path.Combine(root, "warm", "1.evidence.json"); Path.Combine(root, "run.stopped.json") ], paths)
+        File.WriteAllText(Path.Combine(root, "run.stopped.json"), "stop")
+        Assert.True(stops.Recorded("formal-1"))
+        let emptyRoot = MeasurementHost.FileAttemptStore.create null "formal-1" :> MeasurementHost.FormalAttempt.IAttemptStore
+        Assert.Equal(MeasurementHost.FormalAttempt.Failed, emptyRoot.PublishMarker("cold", 0, [| 1uy |]))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: missing directories and pending files in any publication directory fail closed.
+[<Fact>]
+let ``file store refuses missing or pending directories`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-store-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        let store = MeasurementHost.FileAttemptStore.create root "formal-1"
+        let marker = store :> MeasurementHost.FormalAttempt.IAttemptStore
+        let stops = store :> MeasurementHost.FormalRun.IStopStore
+        for dir in [ root; Path.Combine(root, "cold"); Path.Combine(root, "warm") ] do
+            let pending = Path.Combine(dir, ".pending-test")
+            File.WriteAllText(pending, "partial")
+            Assert.True(stops.Recorded("formal-1"))
+            Assert.Equal(MeasurementHost.FormalAttempt.Failed, marker.PublishMarker("cold", 0, [| 1uy |]))
+            File.Delete(pending)
+        Directory.Delete(Path.Combine(root, "warm"))
+        Assert.True(stops.Recorded("formal-1"))
+        Assert.Equal(MeasurementHost.FormalAttempt.Failed, marker.PublishMarker("cold", 0, [| 1uy |]))
     finally Directory.Delete(root, true)

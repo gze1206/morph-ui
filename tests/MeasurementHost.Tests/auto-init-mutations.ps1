@@ -339,6 +339,15 @@ try {
         @{ Name = 'pub-adapter-stderr'; File = 'CollectionAdapter.fs'; Old = '| Some out, Some err -> Complete(out, err)'; New = '| Some out, _ -> Complete(out, [||])' },
         @{ Name = 'pub-adapter-raw'; File = 'CollectionAdapter.fs'; Old = 'with Streams = raw }'; New = 'with Streams = NoStreams }' },
         @{ Name = 'pub-evidence-private-cleanup'; File = 'FormalEvidence.fs'; Old = 'elif List.contains Private results then Private'; New = 'elif List.contains Private results then (if cleanupUnconfirmed then Hold else Private)' }
+        @{ Name = 'store-run-id'; File = 'FileAttemptStore.fs'; Old = 'validRun runId &&'; New = 'true &&' }
+        @{ Name = 'store-blocked'; File = 'FileAttemptStore.fs'; Old = 'not blocked &&'; New = 'true &&' }
+        @{ Name = 'store-pending'; File = 'FileAttemptStore.fs'; Old = '(Directory.EnumerateFileSystemEntries(dir, ".pending-*") |> Seq.isEmpty)'; New = 'true' }
+        @{ Name = 'store-directory'; File = 'FileAttemptStore.fs'; Old = 'Directory.Exists(dir) &&'; New = 'true ||' }
+        @{ Name = 'store-attempt-cache'; File = 'FileAttemptStore.fs'; Old = '(cache = "cold" || cache = "warm")'; New = 'true' }
+        @{ Name = 'store-attempt-low'; File = 'FileAttemptStore.fs'; Old = 'attempt >= 0 &&'; New = 'true &&' }
+        @{ Name = 'store-attempt-high'; File = 'FileAttemptStore.fs'; Old = 'attempt <= 9999'; New = 'true' }
+        @{ Name = 'store-identity'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId ||'; New = 'false ||' }
+        @{ Name = 'store-fence'; File = 'FileAttemptStore.fs'; Old = 'if result <> Durable then blocked <- true'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
@@ -347,7 +356,8 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' --nologo 2>&1 | Out-String
+            $filter = if ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter $filter --nologo 2>&1 | Out-String
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
