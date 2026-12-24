@@ -180,6 +180,8 @@ try {
         } finally { [IO.File]::WriteAllText($path, $original) }
     }
     $adapterMutations = @(
+        @{ Name = 'adapter-workload-allowlist'; Old = 'List.contains r.Workload ["wrappers"; "hud"; "inventory-24"; "inventory-100"]'; New = 'true' },
+        @{ Name = 'adapter-warmup-upper-bound'; Old = 'r.Warmup <= 1000'; New = 'true' },
         @{ Name = 'adapter-environment-allowlist'; Old = 'allowedEnvironment |> List.choose'; New = '(allowedEnvironment @ ["NODE_OPTIONS"; "SECRET_TOKEN"]) |> List.choose' },
         @{ Name = 'adapter-stdin-marker'; Old = 'r.Playwright; "-"; group'; New = 'r.Playwright; group' },
         @{ Name = 'adapter-timeout'; Old = 'if remaining <= 0 then forced <- Some "timeout"'; New = 'if remaining <= 0 then exited <- true' },

@@ -92,7 +92,7 @@ let private isWord (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim
 let internal validRequest (r: Request) (order: string list) (lookup: string -> string) =
     not (obj.ReferenceEquals(lookup, null)) &&
     isPath r.Node && isPath r.Collector && isPath r.Browser && isPath r.Playwright && isPath r.WorkingDirectory &&
-    isWord r.Workload && r.Warmup >= 0 && r.TimeoutMs >= 1 && r.TimeoutMs <= 120000 &&
+    List.contains r.Workload ["wrappers"; "hud"; "inventory-24"; "inventory-100"] && r.Warmup >= 0 && r.Warmup <= 1000 && r.TimeoutMs >= 1 && r.TimeoutMs <= 120000 &&
     (match permutation order 0 with Ok _ -> true | Error _ -> false) && List.forall (fun g -> not (String.IsNullOrEmpty g) && not (g.Contains '\000')) order
 
 // Only allowlisted variables are inherited; everything else is left empty.
