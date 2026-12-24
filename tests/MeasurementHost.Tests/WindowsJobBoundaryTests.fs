@@ -13,6 +13,7 @@ let ``windows job boundary is available without activating the default`` () =
     let boundaryType = typeof<IIsolationBoundary>.Assembly.GetType("MeasurementHost.WindowsJobBoundary+Boundary")
     Assert.NotNull(boundaryType)
     let boundary = Activator.CreateInstance(boundaryType) :?> IIsolationBoundary
+    Assert.Equal(UnspecifiedJobHandle, boundary.JobHandle)
     if OperatingSystem.IsWindows() then
         let executable = Path.Combine(Environment.SystemDirectory, "cmd.exe")
         let spec = { Executable = executable; Arguments = ["/d"; "/c"; "echo isolation-ok"]; WorkingDirectory = Environment.SystemDirectory; Environment = [] }
