@@ -83,7 +83,7 @@ public sealed class JobChild
             if (items.Length == 0) return false;
             foreach (var item in items)
             {
-                // Red: omit retry confirmation to verify the retained-handle test.
+                if (!StopAndConfirm(item.Job, item.Process, failTerminate, failWait, failScope, failJobTermination)) return false;
                 pending.Remove(item);
                 item.Process.Dispose();
                 item.Job.Dispose();
