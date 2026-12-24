@@ -317,6 +317,7 @@ let ``file root registry fences process termination`` () =
             seed storage
             let stateFile = Path.Combine(caseDir, "head.json")
             let ownerFile = Path.Combine(caseDir, "owner.txt")
+            let preparedFile = Path.Combine(caseDir, "prepared.json")
             let initial = { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
             File.WriteAllText(stateFile, System.Text.Json.JsonSerializer.Serialize(initial))
             let script = Path.Combine(caseDir, "child.fsx")
@@ -393,6 +394,39 @@ let ``file root registry fences process termination`` () =
                     if not child.HasExited then child.Kill(true)
                     if not (child.WaitForExit(30000)) then cleanable <- false
                 with _ -> cleanable <- false; reraise()
+            let persisted = System.Text.Json.JsonSerializer.Deserialize<Head>(File.ReadAllText(stateFile))
+            let recordFile = Path.Combine(storage, "00000000000000000001.record")
+            let markerFiles () = Directory.GetFiles(storage, ".registry-operation-*")
+            let generationFiles () = Directory.GetFiles(storage, ".registry-generation-*")
+            Assert.Single(generationFiles()) |> ignore
+            Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(generationFiles()[0]))
+            let prepared = point <> "before-prepare"
+            Assert.Equal(prepared, File.Exists(ownerFile))
+            Assert.Equal(prepared, File.Exists(preparedFile))
+            let hasRecord = point = "before-confirm" || point = "after-confirm" || point = "after-success"
+            Assert.Equal(hasRecord, File.Exists(recordFile))
+            Assert.Equal((if point = "after-success" then 0 else 1), markerFiles().Length)
+            if point = "before-prepare" then Assert.Equal(initial, persisted)
+            else
+                let operation = System.Text.Json.JsonSerializer.Deserialize<Operation>(File.ReadAllText(preparedFile))
+                Assert.Equal(operation.Generation, Guid.Parse(File.ReadAllText(ownerFile)))
+                Assert.Equal(initial, operation.Expected)
+                let expectedHead = if point = "after-confirm" || point = "after-success" then operation.Next else { operation.Expected with Pending = true }
+                Assert.Equal(expectedHead, persisted)
+                if hasRecord then
+                    let bytes = File.ReadAllBytes(recordFile)
+                    let record = System.Text.Json.JsonSerializer.Deserialize<Stored>(bytes)
+                    Assert.Equal(1L, record.Sequence)
+                    Assert.Equal(initial.Hash, record.PreviousHash)
+                    Assert.Equal(bytes, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(record))
+                    Assert.Equal(operation.Next.Hash, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant())
+            for marker in markerFiles() do Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(marker))
+            let snapshot () =
+                [ stateFile; ownerFile; preparedFile ] @ (Directory.GetFiles(storage) |> Array.toList)
+                |> List.filter File.Exists
+                |> List.map (fun path -> path, File.ReadAllBytes(path))
+                |> Map.ofList
+            let beforeRestart = snapshot()
             use restarted = start "verify"
             let restartedOut = restarted.StandardOutput.ReadToEndAsync()
             let restartedErr = restarted.StandardError.ReadToEndAsync()
@@ -402,6 +436,7 @@ let ``file root registry fences process termination`` () =
                 failwith "registry restart did not exit"
             Assert.True(restarted.ExitCode = 0, restartedErr.GetAwaiter().GetResult())
             Assert.Contains("RESULT refused", restartedOut.GetAwaiter().GetResult())
+            Assert.Equal<Map<string, byte array>>(beforeRestart, snapshot())
     finally
         if cleanable then Directory.Delete(root, true)
 
