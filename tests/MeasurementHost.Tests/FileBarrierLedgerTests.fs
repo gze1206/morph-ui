@@ -36,7 +36,7 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
                 state <- { state with Pending = true }
                 this.Fault <> "prepare"
         member this.Confirm(operation) =
-            if this.Fault = "reject" || not state.Pending || prepared <> Some operation then false
+            if this.Fault = "reject" || state <> { operation.Expected with Pending = true } || prepared <> Some operation then false
             else
                 if this.Fault = "before" then failwith "stopped before confirmation"
                 state <- { state with Sequence = operation.Record.Sequence; Hash = recordHash operation.Record; Pending = false }
