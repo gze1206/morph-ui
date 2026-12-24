@@ -7,6 +7,11 @@ open Xunit
 open MeasurementHost.AnchorRecord
 
 let private domain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-record.v1\000"
+let private order = System.Numerics.BigInteger.Parse("0FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", System.Globalization.NumberStyles.HexNumber)
+let private scalar (bytes: byte array) = System.Numerics.BigInteger(System.ReadOnlySpan<byte>(bytes), true, true)
+let private field (value: System.Numerics.BigInteger) =
+    let bytes = value.ToByteArray(true, true)
+    Array.append (Array.zeroCreate (32 - bytes.Length)) bytes
 let private signRecord (key: ECDsa) (bytes: byte array) = key.SignData(Array.append domain bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
 
 // GH-164 AC-9: the same record always has one versioned byte representation.
@@ -80,6 +85,26 @@ let ``signature is bound to its domain and record kind`` () =
         Assert.NotEqual<byte array>(bytes, changed)
         Assert.Equal(None, decode changed)
         Assert.False(verifyForKey "key" key changed (signRecord key changed))
+
+// GH-164 AC-9: one record has one accepted signature encoding: 64-byte r||s with 1 <= s <= n/2.
+[<Fact>]
+let ``signature accepts only the low-S fixed-length form`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    let input = Array.append domain bytes
+    for _ in 1..32 do
+        let signature = signRecord key bytes
+        Assert.Equal(64, signature.Length)
+        Assert.True(scalar signature[32..] <= order / System.Numerics.BigInteger(2), "signing must produce the low-S form")
+        Assert.True(verifyForKey "key" key bytes signature)
+        let high = Array.append signature[..31] (field (order - scalar signature[32..]))
+        Assert.True(key.VerifyData(input, high, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(verifyForKey "key" key bytes high)
+    let signature = signRecord key bytes
+    let der = key.SignData(input, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
+    for bad in [ der; signature[..62]; Array.append signature [| 0uy |]; Array.append signature[..31] (Array.zeroCreate 32); Array.append (Array.zeroCreate 32) signature[32..]; Array.append (field order) signature[32..]; Array.append signature[..31] (field order) ] do
+        Assert.False(verifyForKey "key" key bytes bad)
 
 [<Fact>]
 let ``default verifier refuses all records`` () =
