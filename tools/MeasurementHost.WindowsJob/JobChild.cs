@@ -135,7 +135,7 @@ public sealed class JobChild
             if (child.hProcess != IntPtr.Zero)
             {
                 Native.TerminateJobObject(job, 1);
-                // Red: omit termination of a child outside the job.
+                Native.TerminateProcess(child.hProcess, 1);
                 Native.WaitForSingleObject(child.hProcess, 10000);
                 Native.CloseHandle(child.hProcess);
             }
