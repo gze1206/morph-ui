@@ -35,11 +35,11 @@ let ``signature rejects changed bytes missing signature and wrong key`` () =
     let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
     let bytes = encode record
     let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
-    Assert.True(verify key bytes signature)
-    Assert.False(verify wrongKey bytes signature)
-    Assert.False(verify key bytes [||])
+    Assert.True(verifyForKey "key" key bytes signature)
+    Assert.False(verifyForKey "key" wrongKey bytes signature)
+    Assert.False(verifyForKey "key" key bytes [||])
     let altered = encode { record with OperationId = "other" }
-    Assert.False(verify key altered signature)
+    Assert.False(verifyForKey "key" key altered signature)
 
 // GH-164 AC-9: a decision must bind the values and log position, not only identifiers.
 [<Fact>]
