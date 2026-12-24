@@ -21,6 +21,7 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
     let mutable prepared: Operation option = None
     let mutable usedIds = Set.empty
     member _.State = state
+    member _.ForceState(value: Anchor) = state <- value
     member val Fault = "" with get, set
     interface IBarrierAnchor with
         member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
@@ -72,6 +73,18 @@ let ``anchor refuses malformed preparation`` () =
     let head = (anchor.Read() |> Option.get).Head
     let reused = { correct with Expected = head; Record = { record with Sequence = 2L; PreviousHash = head.Hash } }
     Assert.False(anchor.Prepare(reused))
+
+// GH-164 AC-9: a changed current head prevents confirmation even for the prepared operation.
+[<Fact>]
+let ``anchor refuses confirmation after the head changes`` () =
+    let initial = { InitialSequence = 0L; InitialHash = String.replicate 64 "a"; Sequence = 0L; Hash = String.replicate 64 "a"; Pending = false }
+    let double = InMemoryBarrierAnchorDouble(initial)
+    let anchor = double :> IBarrierAnchor
+    let record = { Sequence = 1L; PreviousHash = initial.Hash; Event = Resolved("first", NotStarted) }
+    let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = initial; Record = record }
+    Assert.True(anchor.Prepare(operation))
+    double.ForceState({ initial with Pending = true; Hash = String.replicate 64 "b" })
+    Assert.False(anchor.Confirm(operation))
 
 let private sample = { Token = "token"; PlanId = "plan"; RunId = "run"; Series = "cold"; Attempt = 0; Group = "group"; Isolation = "job" }
 let private fixture (test: string -> InMemoryBarrierAnchorDouble -> IBarrierLedger -> unit) =
