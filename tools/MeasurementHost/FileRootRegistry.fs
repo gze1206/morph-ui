@@ -31,6 +31,10 @@ type RefusingAnchor() =
 
 type internal Observation = { Identity: string; Ancestors: string list; Lease: IDisposable }
 
+let private pathTextValid (path: string) =
+    not (String.IsNullOrWhiteSpace path) &&
+    not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".." || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))))
+
 [<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern SafeFileHandle private openDirectory(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
 [<DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)>]
@@ -41,7 +45,7 @@ let internal observeWindows (path: string) : Observation option =
     let dispose () = for handle in Seq.rev handles do handle.Dispose()
     try
         let full = Path.GetFullPath(path)
-        if not (OperatingSystem.IsWindows()) || full.Length < 3 || not (Char.IsAsciiLetter full[0]) || full[1] <> ':' || full[2] <> '\\' then None
+        if not (pathTextValid path) || not (OperatingSystem.IsWindows()) || full.Length < 3 || not (Char.IsAsciiLetter full[0]) || full[1] <> ':' || full[2] <> '\\' then None
         else
             let parts = full.Substring(3).Split('\\', StringSplitOptions.RemoveEmptyEntries)
             if parts |> Array.exists (fun p -> p = "." || p = ".." || p.EndsWith(".") || p.EndsWith(" ") || p.Contains(':')) then None
@@ -141,7 +145,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         | None -> None)
     member _.WithRoot(plan: string, run: string, path: string, action: unit -> bool) = lock gate (fun () ->
         try
-            let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
+            let validPath = pathTextValid path
             if not validPath || isNull (box action) then false
             else
                 let full = resolvePath path
@@ -154,7 +158,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         with _ -> block(); false)
     member _.Register(plan: string, run: string, path: string) = lock gate (fun () ->
         try
-            let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
+            let validPath = pathTextValid path
             match read None with
             | Some (roots, lease) ->
                 use held = lease

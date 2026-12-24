@@ -389,7 +389,8 @@ try {
         @{ Name = 'registry-overlap'; File = 'FileRootRegistry.fs'; Old = ' || (roots |> List.exists (overlaps root))'; New = '' }
         @{ Name = 'registry-identifiers'; File = 'FileRootRegistry.fs'; Old = 'textValid root.Plan && textValid root.Run && '; New = '' }
         @{ Name = 'registry-empty-root'; File = 'FileRootRegistry.fs'; Old = ' || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty)'; New = '' }
-        @{ Name = 'registry-path-escape'; File = 'FileRootRegistry.fs'; Old = 'not (path.Split([| ''/''; ''\\'' |]) |> Array.exists (fun part -> part = ".."))'; New = 'true' }
+        @{ Name = 'registry-path-escape'; File = 'FileRootRegistry.fs'; Old = 'not (path.Split([| ''/''; ''\\'' |]) |> Array.exists (fun part -> part = ".." || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))))'; New = 'true' }
+        @{ Name = 'registry-path-ambiguous'; File = 'FileRootRegistry.fs'; Old = ' || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))'; New = '' }
         @{ Name = 'registry-relative-root'; File = 'FileRootRegistry.fs'; Old = 'Path.GetFullPath(path, root)'; New = 'Path.GetFullPath(path)' }
         @{ Name = 'registry-use-identity'; File = 'FileRootRegistry.fs'; Old = 'root.Plan = plan && root.Run = run && '; New = '' }
         @{ Name = 'registry-prepare'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Prepare(operation)) then block(); false'; New = 'elif (anchor.Prepare(operation) |> ignore; false) then block(); false' }
