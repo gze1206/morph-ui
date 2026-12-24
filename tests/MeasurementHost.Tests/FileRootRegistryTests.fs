@@ -136,6 +136,24 @@ let ``file root registry refuses an already open Windows delete handle`` () =
             Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
         finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: the registry refuses Windows paths whose spelling can normalize to another name.
+[<Fact>]
+let ``file root registry refuses ambiguous Windows path forms`` () =
+    if OperatingSystem.IsWindows() then
+        for suffix in ["."; " "] do
+            let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-form-" + Guid.NewGuid().ToString("N"))
+            let storage = Path.Combine(dir, "registry")
+            let root = Path.Combine(dir, "output")
+            [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+            seed storage
+            try
+                let anchor = Anchor()
+                let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+                let registry = Store(storage, anchor, observeWindows, publish, repositoryRoot = dir)
+                Assert.False(registry.Register("plan", "run", root + suffix))
+                Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
+            finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.
 [<Fact>]
 let ``file root registry refuses inconsistent anchor owner`` () =
