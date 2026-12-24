@@ -56,6 +56,23 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: the production publisher either confirms a complete chain or leaves it fenced.
+[<Fact>]
+let ``file root registry uses the actual Windows publisher`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            let anchor = Anchor()
+            let registry = create dir storage anchor
+            if registry.Register("plan", "run", root) then
+                Assert.Equal(1, registry.Read().Value.Length)
+            else Assert.True(registry.Read().IsNone)
+        finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.
 [<Fact>]
 let ``file root registry refuses inconsistent anchor owner`` () =

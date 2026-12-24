@@ -370,18 +370,37 @@ try {
         @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
+        @{ Name = 'registry-owner'; File = 'FileRootRegistry.fs'; Old = '(not view.HasOperations || view.Owner = Some generation)'; New = 'true' }
+        @{ Name = 'registry-owner-consistency'; File = 'FileRootRegistry.fs'; Old = 'view.HasOperations = view.Owner.IsSome && '; New = '' }
+        @{ Name = 'registry-marker-presence'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length <> (if view.HasOperations then 1 else 0) then'; New = 'if false then'; Evidence = 'missing' }
+        @{ Name = 'registry-marker-content'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then'; New = 'if false then'; Evidence = 'changed' }
+        @{ Name = 'registry-entry-count'; File = 'FileRootRegistry.fs'; Old = 'if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then'; New = 'if false then'; Evidence = 'pending' }
+        @{ Name = 'registry-initial-record'; File = 'FileRootRegistry.fs'; Old = 'if FileInfo(genesisPath).Length <> int64 genesisBytes.Length || File.ReadAllBytes(genesisPath) <> genesisBytes then'; New = 'if false then'; Evidence = 'genesis' }
+        @{ Name = 'registry-previous-hash'; File = 'FileRootRegistry.fs'; Old = 'record.PreviousHash <> previous || '; New = '' }
+        @{ Name = 'registry-anchor-head'; File = 'FileRootRegistry.fs'; Old = 'head.Hash = previous && identitiesMatch'; New = 'identitiesMatch'; Evidence = 'head' }
+        @{ Name = 'registry-identity'; File = 'FileRootRegistry.fs'; Old = 'observation.Identity = root.Identity && observation.Ancestors = root.Ancestors'; New = 'true' }
+        @{ Name = 'registry-overlap'; File = 'FileRootRegistry.fs'; Old = ' || (roots |> List.exists (overlaps root))'; New = '' }
+        @{ Name = 'registry-identifiers'; File = 'FileRootRegistry.fs'; Old = 'textValid root.Plan && textValid root.Run && '; New = '' }
+        @{ Name = 'registry-empty-root'; File = 'FileRootRegistry.fs'; Old = ' || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty)'; New = '' }
+        @{ Name = 'registry-path-escape'; File = 'FileRootRegistry.fs'; Old = 'not (path.Split([| ''/''; ''\\'' |]) |> Array.exists (fun part -> part = ".."))'; New = 'true' }
+        @{ Name = 'registry-relative-root'; File = 'FileRootRegistry.fs'; Old = 'Path.GetFullPath(path, root)'; New = 'Path.GetFullPath(path)' }
+        @{ Name = 'registry-use-identity'; File = 'FileRootRegistry.fs'; Old = 'root.Plan = plan && root.Run = run && '; New = '' }
+        @{ Name = 'registry-prepare'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Prepare(operation)) then block(); false'; New = 'elif (anchor.Prepare(operation) |> ignore; false) then block(); false' }
+        @{ Name = 'registry-confirm'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Confirm(operation)) then block(); false'; New = 'elif (anchor.Confirm(operation) |> ignore; false) then block(); false' }
+        @{ Name = 'registry-readback'; File = 'FileRootRegistry.fs'; Old = '| None -> block(); false'; New = '| None -> block(); true' }
+        @{ Name = 'registry-uncertain'; File = 'FileRootRegistry.fs'; Old = 'elif publish directory (name next.Sequence) bytes <> Durable then'; New = 'elif publish directory (name next.Sequence) bytes = Failed then' }
         @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
         @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*'))) { continue }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $filter = if ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter $filter --nologo 2>&1 | Out-String
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
