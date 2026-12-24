@@ -355,6 +355,10 @@ try {
         @{ Name = 'store-root'; File = 'FileAttemptStore.fs'; Old = 'String.IsNullOrWhiteSpace root || not (validAttempt cache number)'; New = 'not (validAttempt cache number)'; Evidence = 'System.ArgumentNullException' }
         @{ Name = 'store-identity'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId ||'; New = 'false ||' }
         @{ Name = 'store-fence'; File = 'FileAttemptStore.fs'; Old = 'if result <> Durable then blocked <- true'; New = '()' }
+        @{ Name = 'store-write-ready'; File = 'FileAttemptStore.fs'; Old = 'if not (ready ()) then Failed'; New = 'if false then Failed' }
+        @{ Name = 'store-stop-ready'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId || not (ready ())'; New = 'requested <> runId' }
+        @{ Name = 'store-publish-exception'; File = 'FileAttemptStore.fs'; Old = 'try publish directory name bytes with _ -> Uncertain'; New = 'try publish directory name bytes with _ -> Failed' }
+        @{ Name = 'store-stop-exists'; File = 'FileAttemptStore.fs'; Old = 'String.Equals(Path.GetFileName(path), "run.stopped.json", StringComparison.OrdinalIgnoreCase)'; New = 'false' }
     )
     foreach ($mutation in $publicationMutations) {
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
