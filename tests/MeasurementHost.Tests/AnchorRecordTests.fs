@@ -95,7 +95,8 @@ let ``signature is bound to its domain and record kind`` () =
         Assert.Equal(None, decode changed)
         Assert.False(verifyForKey "key" key changed (signRecord key changed))
 
-// GH-164 AC-9: one record has one accepted signature encoding: 64-byte r||s with 1 <= s <= n/2.
+// GH-164 AC-9: each equivalent (r, s) / (r, n-s) pair has one accepted representation: 64-byte r||s with 1 <= s <= n/2.
+// Randomized ECDSA can still produce several valid low-S signatures for the same record.
 [<Fact>]
 let ``signature accepts only the low-S fixed-length form`` () =
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
