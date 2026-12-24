@@ -95,6 +95,18 @@ let ``uncertain resolution remains blocked after reopening`` () =
         let reopened = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
         Assert.Equal(None, reopened.Inspect()))
 
+// GH-164 AC-9: a completed transition from a previous process is unresolved after restart.
+[<Fact>]
+let ``confirmed resolution remains fenced across two process restarts`` () =
+    fixture (fun dir anchor ledger ->
+        Assert.Equal(Durable, ledger.Publish(Active sample))
+        Assert.Equal(Durable, ledger.Publish(Resolved(sample.Token, IsolationEnded)))
+        let publish _ _ _ = Durable
+        let firstRestart = Store(dir, anchor, publish) :> IBarrierLedger
+        Assert.Equal(None, firstRestart.Inspect())
+        let secondRestart = Store(dir, anchor, publish) :> IBarrierLedger
+        Assert.Equal(None, secondRestart.Inspect()))
+
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]
 let ``file publication and refusing anchor remain fail closed`` () =
