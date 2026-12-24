@@ -392,7 +392,7 @@ try {
         @{ Name = 'registry-identifiers'; File = 'FileRootRegistry.fs'; Old = 'textValid root.Plan && textValid root.Run && '; New = '' }
         @{ Name = 'registry-empty-root'; File = 'FileRootRegistry.fs'; Old = ' || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty)'; New = '' }
         @{ Name = 'registry-path-escape'; File = 'FileRootRegistry.fs'; Old = 'not (path.Split([| ''/''; ''\\'' |]) |> Array.exists (fun part -> part = ".." || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))))'; New = 'true' }
-        @{ Name = 'registry-path-ambiguous'; File = 'FileRootRegistry.fs'; Old = ' || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))'; New = '' }
+        @{ Name = 'registry-path-ambiguous'; File = 'FileRootRegistry.fs'; Old = ' || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))'; New = ''; Old2 = "not (longSpellingMatches (absolute.Replace('/', '\\')))"; New2 = 'false' }
         @{ Name = 'registry-relative-root'; File = 'FileRootRegistry.fs'; Old = 'Path.GetFullPath(path, repositoryRoot.Value)'; New = 'Path.GetFullPath(path)' }
         @{ Name = 'registry-use-identity'; File = 'FileRootRegistry.fs'; Old = 'root.Plan = plan && root.Run = run && '; New = '' }
         @{ Name = 'registry-prepare'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Prepare(operation)) then block(); false'; New = 'elif (anchor.Prepare(operation) |> ignore; false) then block(); false' }
@@ -411,7 +411,12 @@ try {
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
-            [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+            $modified = $original.Replace($mutation.Old, $mutation.New)
+            if ($mutation.Old2) {
+                if (-not $modified.Contains($mutation.Old2)) { throw "Secondary mutation did not match: $($mutation.Name)" }
+                $modified = $modified.Replace($mutation.Old2, $mutation.New2)
+            }
+            [IO.File]::WriteAllText($path, $modified)
             $filter = if ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
