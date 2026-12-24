@@ -19,14 +19,18 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
     let mutable state = initial
     let mutable owner = None
     let mutable prepared: Operation option = None
+    let mutable usedIds = Set.empty
     member _.State = state
     member val Fault = "" with get, set
     interface IBarrierAnchor with
         member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
         member this.Prepare(operation) =
-            if state <> operation.Expected || state.Pending || prepared.IsSome || (owner.IsSome && owner <> Some operation.Generation) then false
+            if state <> operation.Expected || state.Pending || prepared.IsSome || (owner.IsSome && owner <> Some operation.Generation) ||
+               operation.Generation = Guid.Empty || operation.Id = Guid.Empty || usedIds.Contains operation.Id ||
+               state.Sequence = Int64.MaxValue || operation.Record.Sequence <> state.Sequence + 1L || operation.Record.PreviousHash <> state.Hash then false
             else
                 owner <- Some operation.Generation
+                usedIds <- usedIds.Add operation.Id
                 prepared <- Some operation
                 state <- { state with Pending = true }
                 this.Fault <> "prepare"
@@ -62,6 +66,12 @@ let ``anchor refuses malformed preparation`` () =
     let record = { Sequence = 1L; PreviousHash = String.replicate 64 "f"; Event = Resolved("first", NotStarted) }
     let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = initial; Record = record }
     Assert.False(anchor.Prepare(operation))
+    let correct = { operation with Record = { record with PreviousHash = initial.Hash } }
+    Assert.True(anchor.Prepare(correct))
+    Assert.True(anchor.Confirm(correct))
+    let head = (anchor.Read() |> Option.get).Head
+    let reused = { correct with Expected = head; Record = { record with Sequence = 2L; PreviousHash = head.Hash } }
+    Assert.False(anchor.Prepare(reused))
 
 let private sample = { Token = "token"; PlanId = "plan"; RunId = "run"; Series = "cold"; Attempt = 0; Group = "group"; Isolation = "job" }
 let private fixture (test: string -> InMemoryBarrierAnchorDouble -> IBarrierLedger -> unit) =
