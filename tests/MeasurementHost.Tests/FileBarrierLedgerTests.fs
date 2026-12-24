@@ -27,6 +27,16 @@ type MemoryBarrierAnchor(initial: Anchor) =
             if not state.Pending then false
             else state <- { state with Sequence = record.Sequence; Hash = recordHash record; Pending = false }; true
 
+// GH-164 AC-9: confirmation must be bound to the exact prepared transition.
+[<Fact>]
+let ``anchor refuses confirmation of an unprepared record`` () =
+    let initial = { InitialSequence = 0L; InitialHash = String.replicate 64 "a"; Sequence = 0L; Hash = String.replicate 64 "a"; Pending = false }
+    let anchor = MemoryBarrierAnchor(initial) :> IBarrierAnchor
+    let first = { Sequence = 1L; PreviousHash = initial.Hash; Event = Resolved("first", NotStarted) }
+    let other = { first with Event = Resolved("other", NotStarted) }
+    Assert.True(anchor.Prepare(initial, first))
+    Assert.False(anchor.Confirm(other))
+
 let private sample = { Token = "token"; PlanId = "plan"; RunId = "run"; Series = "cold"; Attempt = 0; Group = "group"; Isolation = "job" }
 let private fixture (test: string -> MemoryBarrierAnchor -> IBarrierLedger -> unit) =
     let dir = Path.Combine(Path.GetTempPath(), "gh164-barrier-" + Guid.NewGuid().ToString("N"))
