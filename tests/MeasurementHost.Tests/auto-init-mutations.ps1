@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '', [string]$OnlyJobMutation = '')
 $ErrorActionPreference = 'Stop'
 function Invoke-MutationTest([string]$project, [string]$filter) {
     # Windows PowerShell 5.1 turns redirected native stderr into nonterminating errors.
@@ -11,12 +11,55 @@ $scratch = [IO.Path]::GetFullPath($scratch)
 if (-not $scratch.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid temporary path' }
 try {
     $source = Join-Path $scratch 'tools/MeasurementHost'
+    $jobSource = Join-Path $scratch 'tools/MeasurementHost.WindowsJob'
     $test = Join-Path $scratch 'tests/MeasurementHost.Tests'
-    New-Item -ItemType Directory -Force -Path $source, $test | Out-Null
+    New-Item -ItemType Directory -Force -Path $source, $jobSource, $test | Out-Null
     Copy-Item (Join-Path $root 'tools/MeasurementHost/*.fs') $source
     Copy-Item (Join-Path $root 'tools/MeasurementHost/*.fsproj') $source
+    Copy-Item (Join-Path $root 'tools/MeasurementHost.WindowsJob/*.cs') $jobSource
+    Copy-Item (Join-Path $root 'tools/MeasurementHost.WindowsJob/*.csproj') $jobSource
     Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/*.fs') $test
     Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/*.fsproj') $test
+    $jobMutations = @(
+        @{ Name = 'job-handle-list'; Old = 'Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, 3 * IntPtr.Size, IntPtr.Zero, IntPtr.Zero));'; New = '// mutation: omit handle list'; Filter = 'excludes unrelated inheritable handles'; Evidence = 'unrelated pipe write handle was inherited' }
+        @{ Name = 'job-environment'; Old = 'envBlock, workingDirectory, ref startup, out child);'; New = 'IntPtr.Zero, workingDirectory, ref startup, out child);'; Filter = 'passes only supplied environment'; Evidence = 'Assert\.Contains\(\) Failure' }
+        @{ Name = 'job-unassigned-termination'; Old = 'Native.TerminateProcess(child.hProcess, 1);'; New = '// mutation: do not terminate unassigned child'; Filter = 'assignment failure terminates suspended child'; Evidence = 'unassigned suspended child remains alive' }
+        @{ Name = 'job-inheritable'; Old = 'Native.GetHandleInformation(job, out uint handleFlags) && (handleFlags & 1) == 0'; New = 'Native.GetHandleInformation(job, out uint handleFlags)'; Filter = 'refuses inheritable job handle'; Evidence = 'Assert.ThrowsAny\(\) Failure' }
+        @{ Name = 'job-query-error'; Old = 'if (!active.HasValue) return false;'; New = 'if (!active.HasValue) return true;'; Filter = 'cleanup requires successful empty scope query'; Evidence = 'Assert.False\(\) Failure' }
+        @{ Name = 'job-active-count'; Old = 'if (active.Value == 0) return true;'; New = 'if (true) return true;'; Filter = 'cleanup requires successful empty scope query'; Evidence = 'Assert.False\(\) Failure' }
+        @{ Name = 'job-release-once'; Old = 'if (released) throw new InvalidOperationException("Scope already released");'; New = '// mutation: allow repeated release'; Filter = 'windows job scope is released only once'; Evidence = 'Assert.ThrowsAny\(\) Failure' }
+        @{ Name = 'job-duplicate-observation'; Old = 'internal IntPtr JobHandleForTest => job.DangerousGetHandle();'; New = 'internal IntPtr JobHandleForTest => IntPtr.Zero;'; Filter = 'windows job child can duplicate owner job handle'; Evidence = 'Job handle duplication did not occur'; OptIn = $true }
+    )
+    if ($OnlyJobMutation -or -not ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or $OnlyPublicationMutation)) {
+        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+            if ($OnlyJobMutation) { throw 'Job mutations require Windows' }
+            Write-Host 'Windows Job mutations skipped on this platform'
+        } else {
+            $matched = $false
+            foreach ($mutation in $jobMutations) {
+                if ($mutation.OptIn -and $OnlyJobMutation -ne $mutation.Name) { continue }
+                if ($OnlyJobMutation -and $OnlyJobMutation -ne 'all' -and $OnlyJobMutation -ne $mutation.Name) { continue }
+                if ($mutation.OptIn -and $env:CI) { throw 'The duplication observation mutation cannot run in CI' }
+                $matched = $true
+                $path = Join-Path $jobSource 'JobChild.cs'
+                $original = [IO.File]::ReadAllText($path)
+                if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+                $previousDuplication = $env:GH164_JOB_DUPLICATION_DECISION
+                try {
+                    if ($mutation.OptIn) { $env:GH164_JOB_DUPLICATION_DECISION = '1' }
+                    [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+                    $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') "FullyQualifiedName~$($mutation.Filter)"
+                    if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $mutation.Evidence) { throw "Mutation was not rejected with expected evidence: $($mutation.Name)`n$output" }
+                    Write-Host "Mutation rejected: $($mutation.Name)"
+                } finally {
+                    [IO.File]::WriteAllText($path, $original)
+                    if ($mutation.OptIn) { $env:GH164_JOB_DUPLICATION_DECISION = $previousDuplication }
+                }
+            }
+            if (-not $matched) { throw "Unknown Job mutation: $OnlyJobMutation" }
+        }
+    }
+    if ($OnlyJobMutation) { return }
     $mutations = @(
         @{ File = 'FirstState.fs'; Old = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld'; New = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.AccessHeld'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.False\(\) Failure' },
         @{ File = 'InitialChain.fs'; Old = 'state.InitialRegistry.IsNone && state.InitialBarrier.IsNone'; New = 'state.InitialBarrier.IsNone'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.True\(\) Failure' },

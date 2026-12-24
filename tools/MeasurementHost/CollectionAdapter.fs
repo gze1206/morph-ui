@@ -5,7 +5,7 @@ open System.IO
 open FormalRunner
 
 // Isolation boundary and collection adapter contract for one formal attempt (platform unit 4).
-// Only in-memory doubles implement IIsolationBoundary; the default boundary refuses every launch.
+// The default boundary refuses every launch; the separately constructed Windows Job boundary is not wired to the runner.
 
 type Method = WindowsJob | ProcessTree
 let methodName = function WindowsJob -> "windows-job" | ProcessTree -> "process-tree"
@@ -74,7 +74,7 @@ type Outcome = { Group: string; Status: string; TreeCleanup: string; Stdout: byt
 let allowedEnvironment = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
 let streamLimit = 1048576
 
-// No real isolation boundary is wired: host-specific Job, process-group, environment and TOCTOU experiments must pass first.
+// No real isolation boundary is wired: host qualification, remaining isolation decisions and input checks must pass first.
 type private RefusingBoundary(method: Method) =
     interface IIsolationBoundary with
         member _.Method = method
