@@ -91,7 +91,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                     let target = { state with Sequence = record.Sequence; Hash = recordHash record }
                     let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = state; Record = record }
                     if inspect (Some target) (records @ [record]) |> Option.isNone then Failed
-                    elif not (anchor.Prepare(operation)) then blocked <- true; Durable
+                    elif not (anchor.Prepare(operation)) then blocked <- true; Uncertain
                     else
                         match publish directory (name record.Sequence) (bytes record) with
                         | Durable when anchor.Confirm(operation) ->
