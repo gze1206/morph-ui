@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 
+// GH-164 AC-9: the platform proposal distinguishes the implemented Job boundary from formal activation.
+test('GH-164 AC-9 platform proposal reflects the Windows Job boundary', () => {
+  const text = readFileSync('docs/gh-164-formal-platform-proposal.md', 'utf8');
+  assert.match(text, /실제 Windows Job 경계는 별도로 구현했다/);
+  assert.match(text, /정식 실행기에는 연결하지 않았다/);
+  assert.doesNotMatch(text, /기본 경계는 모든 시작을 거부하며 실제 Job 보조기, 프로세스 그룹, 환경 전달과 입력 교체 실험은 수행하지 않았다/);
+  assert.doesNotMatch(text, /운영자 조사까지 들고 있는 안과의 선택은 운영자 확인이 필요하다/);
+});
+
 // GH-164 AC-1: the partial inventory covers tracked candidates and labels page code correctly.
 test('GH-164 AC-1 lists tracked candidates and identifies page artifacts', () => {
   const paths = execFileSync('git', ['ls-files', 'tools', 'tests', 'runtimes/threejs'], {encoding: 'utf8'}).trim().split(/\r?\n/)

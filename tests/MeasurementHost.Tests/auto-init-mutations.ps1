@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '')
+param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '', [string]$OnlyJobMutation = '', [switch]$ListJobMutations)
 $ErrorActionPreference = 'Stop'
 function Invoke-MutationTest([string]$project, [string]$filter) {
     # Windows PowerShell 5.1 turns redirected native stderr into nonterminating errors.
@@ -11,12 +11,80 @@ $scratch = [IO.Path]::GetFullPath($scratch)
 if (-not $scratch.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid temporary path' }
 try {
     $source = Join-Path $scratch 'tools/MeasurementHost'
+    $jobSource = Join-Path $scratch 'tools/MeasurementHost.WindowsJob'
     $test = Join-Path $scratch 'tests/MeasurementHost.Tests'
-    New-Item -ItemType Directory -Force -Path $source, $test | Out-Null
+    New-Item -ItemType Directory -Force -Path $source, $jobSource, $test | Out-Null
     Copy-Item (Join-Path $root 'tools/MeasurementHost/*.fs') $source
     Copy-Item (Join-Path $root 'tools/MeasurementHost/*.fsproj') $source
+    Copy-Item (Join-Path $root 'tools/MeasurementHost.WindowsJob/*.cs') $jobSource
+    Copy-Item (Join-Path $root 'tools/MeasurementHost.WindowsJob/*.csproj') $jobSource
     Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/*.fs') $test
     Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/*.fsproj') $test
+    Copy-Item (Join-Path $root 'tests/MeasurementHost.Tests/auto-init-mutations.ps1') $test
+    $jobMutations = @(
+        @{ Name = 'job-handle-list'; Old = 'Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, 3 * IntPtr.Size, IntPtr.Zero, IntPtr.Zero));'; New = '// mutation: omit handle list'; Filter = 'excludes unrelated inheritable handles'; Evidence = 'unrelated pipe write handle was inherited' }
+        @{ Name = 'job-environment'; Old = 'envBlock, workingDirectory, ref startup, out child);'; New = 'IntPtr.Zero, workingDirectory, ref startup, out child);'; Filter = 'passes only supplied environment'; Evidence = 'Assert\.Contains\(\) Failure' }
+        @{ Name = 'job-unassigned-termination'; Old = 'bool processTerminated = !failTerminate && Native.TerminateProcess(process.DangerousGetHandle(), 1);'; New = 'bool processTerminated = false;'; Filter = 'assignment failure terminates suspended child'; Evidence = 'unassigned suspended child remains alive' }
+        @{ Name = 'job-inheritable'; Old = 'Native.GetHandleInformation(job, out uint handleFlags) && (handleFlags & 1) == 0'; New = 'Native.GetHandleInformation(job, out uint handleFlags)'; Filter = 'refuses inheritable job handle'; Evidence = 'Assert.ThrowsAny\(\) Failure' }
+        @{ Name = 'job-query-error'; Old = 'if (!active.HasValue) return false;'; New = 'if (!active.HasValue) return true;'; Filter = 'cleanup requires successful empty scope query'; Evidence = 'Assert.False\(\) Failure' }
+        @{ Name = 'job-active-count'; Old = 'if (active.Value == 0) return true;'; New = 'if (true) return true;'; Filter = 'cleanup requires successful empty scope query'; Evidence = 'Assert.False\(\) Failure' }
+        @{ Name = 'job-release-once'; Old = 'if (released) throw new InvalidOperationException("Scope already released");'; New = '// mutation: allow repeated release'; Filter = 'windows job scope is released only once'; Evidence = 'Assert.ThrowsAny\(\) Failure' }
+        @{ Name = 'job-duplicate-observation'; Old = 'internal IntPtr JobHandleForTest => job.DangerousGetHandle();'; New = 'internal IntPtr JobHandleForTest => IntPtr.Zero;'; Filter = 'windows job child can duplicate owner job handle'; Evidence = 'Job handle duplication did not occur'; OptIn = $true }
+        @{ Name = 'job-retain-failure'; Old = 'if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest, failScopeForTest, failJobTerminationForTest))'; New = 'if (false)'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-terminate-failure'; Old = 'bool processTerminated = !failTerminate && Native.TerminateProcess(process.DangerousGetHandle(), 1);'; New = 'bool processTerminated = Native.TerminateProcess(process.DangerousGetHandle(), 1);'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-wait-confirm'; Old = 'if (wait != Native.WAIT_OBJECT_0) return false;'; New = 'if (false) return false;'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-scope-confirm'; Old = 'if (failScope || !Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,'; New = 'if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-block-pending'; Old = 'if (pending.Count != 0) throw new InvalidOperationException("Unconfirmed child cleanup requires recovery");'; New = 'if (false) throw new InvalidOperationException("Unconfirmed child cleanup requires recovery");'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.Throws\(\) Failure' }
+        @{ Name = 'job-retry-confirm'; Old = 'if (!StopAndConfirm(item.Job, item.Process, failTerminate, failWait, failScope, failJobTermination)) return false;'; New = 'if (false) return false;'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.False\(\) Failure' }
+        @{ Name = 'job-retry-remove'; Old = 'pending.Remove(item);'; New = '// mutation: retain completed entry'; Filter = 'launch retains unconfirmed child for recovery'; Evidence = 'Assert.DoesNotContain\(\) Failure' }
+        @{ Name = 'job-stream-dispose'; File = 'CollectionAdapter.fs'; Source = 'adapter'; Old = 'if task.IsCompleted then (try stream.Dispose(); true with _ -> false) else true'; New = 'true'; Filter = 'disposes completed streams and abandons unfinished reads'; Evidence = 'Assert.Equal\(\) Failure' }
+        @{ Name = 'job-stream-pending'; File = 'CollectionAdapter.fs'; Source = 'adapter'; Old = 'if task.IsCompleted then (try stream.Dispose(); true with _ -> false) else true'; New = '(try stream.Dispose(); true with _ -> false)'; Filter = 'disposes completed streams and abandons unfinished reads'; Evidence = 'Assert.Equal\(\) Failure' }
+        @{ Name = 'job-stream-error'; File = 'CollectionAdapter.fs'; Source = 'adapter'; Old = 'scope = Confirmed && drained && released && disposed'; New = 'scope = Confirmed && drained && released'; Filter = 'disposes completed streams and abandons unfinished reads'; Evidence = 'Assert.Equal\(\) Failure' }
+        @{ Name = 'job-selection-all'; File = 'auto-init-mutations.ps1'; Source = 'test'; Old = '$mutation.OptIn -and $selection -ne ''all'' -and $selection -ne $mutation.Name'; New = '$mutation.OptIn -and $selection -ne $mutation.Name'; Filter = 'mutation selection includes opt in for explicit all'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-assigned-scope-termination'; Old = 'bool jobTerminated = !failJobTermination && Native.TerminateJobObject(job, 1);'; New = 'bool jobTerminated = false;'; Filter = 'assigned descendants remain recoverable after cleanup failure'; Evidence = 'assigned Job (cleanup did not complete|termination did not end root)' }
+        @{ Name = 'job-assigned-scope-verification'; Old = 'if (failScope || !Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,'; New = 'if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,'; Filter = 'assigned descendants remain recoverable after cleanup failure'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-assigned-retention'; Old = 'if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest, failScopeForTest, failJobTerminationForTest))'; New = 'if (false)'; Filter = 'assigned descendants remain recoverable after cleanup failure'; Evidence = 'Assert.Contains\(\) Failure' }
+        @{ Name = 'job-assigned-retry-confirm'; Old = 'if (!StopAndConfirm(item.Job, item.Process, failTerminate, failWait, failScope, failJobTermination)) return false;'; New = 'if (false) return false;'; Filter = 'assigned descendants remain recoverable after cleanup failure'; Evidence = 'unconfirmed retry released assigned Job' }
+    )
+    function Select-JobMutations([string]$selection) {
+        foreach ($mutation in $jobMutations) {
+            if ($mutation.OptIn -and $selection -ne 'all' -and $selection -ne $mutation.Name) { continue }
+            if ($selection -and $selection -ne 'all' -and $selection -ne $mutation.Name) { continue }
+            $mutation
+        }
+    }
+    if ($ListJobMutations) {
+        Select-JobMutations $OnlyJobMutation | ForEach-Object { Write-Output $_.Name }
+        return
+    }
+    if ($OnlyJobMutation -or -not ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or $OnlyPublicationMutation)) {
+        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+            if ($OnlyJobMutation) { throw 'Job mutations require Windows' }
+            Write-Host 'Windows Job mutations skipped on this platform'
+        } else {
+            $matched = $false
+            foreach ($mutation in (Select-JobMutations $OnlyJobMutation)) {
+                if ($mutation.OptIn -and $env:CI) { throw 'The duplication observation mutation cannot run in CI' }
+                $matched = $true
+                $path = if ($mutation.Source -eq 'adapter') { Join-Path $source $mutation.File } elseif ($mutation.Source -eq 'test') { Join-Path $test $mutation.File } else { Join-Path $jobSource 'JobChild.cs' }
+                $original = [IO.File]::ReadAllText($path)
+                if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+                $previousDuplication = $env:GH164_JOB_DUPLICATION_DECISION
+                try {
+                    if ($mutation.OptIn) { $env:GH164_JOB_DUPLICATION_DECISION = '1' }
+                    [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
+                    $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') "FullyQualifiedName~$($mutation.Filter)"
+                    if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $mutation.Evidence) { throw "Mutation was not rejected with expected evidence: $($mutation.Name)`n$output" }
+                    Write-Host "Mutation rejected: $($mutation.Name)"
+                } finally {
+                    [IO.File]::WriteAllText($path, $original)
+                    if ($mutation.OptIn) { $env:GH164_JOB_DUPLICATION_DECISION = $previousDuplication }
+                }
+            }
+            if (-not $matched) { throw "Unknown Job mutation: $OnlyJobMutation" }
+        }
+    }
+    if ($OnlyJobMutation) { return }
     $mutations = @(
         @{ File = 'FirstState.fs'; Old = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.NoLoss && inspection.AccessHeld'; New = 'inspection.CompleteScopes && inspection.NoPriorInstall && inspection.AccessHeld'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.False\(\) Failure' },
         @{ File = 'InitialChain.fs'; Old = 'state.InitialRegistry.IsNone && state.InitialBarrier.IsNone'; New = 'state.InitialBarrier.IsNone'; Filter = 'automatic initialization activates once'; Evidence = 'Assert\.True\(\) Failure' },

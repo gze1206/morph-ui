@@ -5,7 +5,7 @@ open System.IO
 open FormalRunner
 
 // Isolation boundary and collection adapter contract for one formal attempt (platform unit 4).
-// Only in-memory doubles implement IIsolationBoundary; the default boundary refuses every launch.
+// The default boundary refuses every launch; the separately constructed Windows Job boundary is not wired to the runner.
 
 type Method = WindowsJob | ProcessTree
 let methodName = function WindowsJob -> "windows-job" | ProcessTree -> "process-tree"
@@ -26,8 +26,8 @@ type JobHandle = RunnerOnlyKillOnClose | UnspecifiedJobHandle
 
 // A started child whose isolation scope (Windows Job, Linux session and process group) was assigned at creation,
 // before the child could run (for a Job: created suspended, assigned, then resumed).
-// Ownership: the runner owns the scope handle and the adapter releases it through ReleaseScope. The adapter never
-// disposes the streams; after a drain timeout the read tasks and streams are abandoned.
+// Ownership: the runner owns the scope handle and the adapter releases it through ReleaseScope. The adapter disposes
+// each completed read's stream; unfinished reads and their streams are abandoned after the drain timeout.
 type IChild =
     abstract Stdout: Stream
     abstract Stderr: Stream
@@ -74,7 +74,7 @@ type Outcome = { Group: string; Status: string; TreeCleanup: string; Stdout: byt
 let allowedEnvironment = ["ComSpec"; "HOMEDRIVE"; "HOMEPATH"; "LOGONSERVER"; "NUMBER_OF_PROCESSORS"; "OS"; "PATH"; "PATHEXT"; "SystemDrive"; "SystemRoot"; "TEMP"; "TMP"; "USERPROFILE"; "HOME"; "TMPDIR"; "LANG"; "DISPLAY"; "XAUTHORITY"]
 let streamLimit = 1048576
 
-// No real isolation boundary is wired: host-specific Job, process-group, environment and TOCTOU experiments must pass first.
+// No real isolation boundary is wired: host qualification, remaining isolation decisions and input checks must pass first.
 type private RefusingBoundary(method: Method) =
     interface IIsolationBoundary with
         member _.Method = method
@@ -124,11 +124,17 @@ let private outcome group status cleanup stdout = { Group = group; Status = stat
 
 let private runChild (child: IChild) group timeoutMs (drainMs: int) =
     let mutable streams = None
+    let mutable tracked = []
     let mutable forced = None
     let mutable exitCode = None
     // Monitoring failures (stream access, waiting, the exit code) end in the same scope termination and release below.
     let monitor () =
-        let stdout, stderr = read child.Stdout, read child.Stderr
+        let startRead (stream: Stream) =
+            let task = read stream
+            tracked <- (stream, task) :: tracked
+            task
+        let stdout = startRead child.Stdout
+        let stderr = startRead child.Stderr
         streams <- Some(stdout, stderr)
         let over (t: Threading.Tasks.Task<byte array option>) = t.IsCompletedSuccessfully && t.Result.IsNone
         let clock = Diagnostics.Stopwatch.StartNew()
@@ -145,13 +151,17 @@ let private runChild (child: IChild) group timeoutMs (drainMs: int) =
     let monitored = try monitor () with _ -> false
     // Every started child has its whole isolation scope terminated and confirmed, including after a normal exit.
     let scope = try child.TerminateScope() with _ -> Unverified
-    let drained =
-        match streams with
-        | Some(stdout, stderr) -> (try Threading.Tasks.Task.WaitAll([| stdout :> Threading.Tasks.Task; stderr |], drainMs) with _ -> false)
-        | None -> false
+    let waited =
+        if List.isEmpty tracked then false
+        else (try Threading.Tasks.Task.WaitAll(tracked |> List.map (fun (_, task) -> task :> Threading.Tasks.Task) |> List.toArray, drainMs) with _ -> false)
+    let drained = streams.IsSome && waited
+    let disposed =
+        tracked
+        |> List.map (fun (stream, task) -> if task.IsCompleted then (try stream.Dispose(); true with _ -> false) else true)
+        |> List.forall id
     // The runner's scope handle is released once, after the scope was terminated. Releasing never confirms cleanup.
     let released = try child.ReleaseScope(); true with _ -> false
-    let confirmed = scope = Confirmed && drained && released
+    let confirmed = scope = Confirmed && drained && released && disposed
     let complete (t: Threading.Tasks.Task<byte array option>) = if t.IsCompletedSuccessfully then t.Result else None
     let raw =
         match streams with

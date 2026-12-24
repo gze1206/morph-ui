@@ -15,14 +15,20 @@ let private within (limit: int) (signal: Task) : Task = Task.WhenAny(signal, Tas
 
 // Scripted stream: returns its bytes, then completes end of stream when `finish` completes.
 // No read blocks a thread: buffered bytes complete synchronously, delays and end-of-stream waits are continuations.
-type private ScriptStream(data: byte array, slow: bool, finish: unit -> Task, ended: unit -> unit) =
+type private ScriptStream(data: byte array, slow: bool, finish: unit -> Task, ended: unit -> unit, disposeFails: bool) =
     inherit Stream()
     let mutable position = 0
+    let mutable disposals = 0
     let copy (buffer: byte array) offset count =
         let n = min count (data.Length - position)
         Array.blit data position buffer offset n
         position <- position + n
         n
+    member _.Disposals = disposals
+    override _.Dispose(disposing) =
+        if disposing then disposals <- disposals + 1
+        if disposing && disposeFails then failwith "stream disposal failed"
+        base.Dispose(disposing)
     override _.CanRead = true
     override _.CanSeek = false
     override _.CanWrite = false
@@ -40,7 +46,7 @@ type private ScriptStream(data: byte array, slow: bool, finish: unit -> Task, en
 
 type private Script = {
     Launch: string; Stdout: byte array; Stderr: byte array; Exit: int
-    Hang: bool; Linger: bool; Slow: bool; NeedsStderr: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool; ExitFails: bool; ReleaseFails: bool }
+    Hang: bool; Linger: bool; Slow: bool; NeedsStderr: bool; Cleanup: ScopeCleanup; TerminateFails: bool; WaitFails: bool; ExitFails: bool; ReleaseFails: bool; DisposeFails: bool; StderrAccessFails: bool }
 
 let private signal () = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
 
@@ -54,14 +60,16 @@ type private FakeChild(script: Script, hold: Task) =
         Task.WhenAll [| if script.Hang then within 30000 terminated.Task
                         if script.Linger then within 10000 hold |]
     let stdoutFinish () = if script.NeedsStderr then Task.WhenAll(finish (), within 30000 stderrDrained.Task) else finish ()
-    let stdout = new ScriptStream(script.Stdout, script.Slow, stdoutFinish, ignore)
-    let stderr = new ScriptStream(script.Stderr, script.Slow, finish, fun () -> stderrDrained.TrySetResult true |> ignore)
+    let stdout = new ScriptStream(script.Stdout, script.Slow, stdoutFinish, ignore, script.DisposeFails)
+    let stderr = new ScriptStream(script.Stderr, script.Slow, finish, (fun () -> stderrDrained.TrySetResult true |> ignore), script.DisposeFails)
+    member _.StdoutDisposals = stdout.Disposals
+    member _.StderrDisposals = stderr.Disposals
     member val Terminations = 0 with get, set
     // Scope calls in order: "terminate" and "release".
     member val Calls: string list = [] with get, set
     interface IChild with
         member _.Stdout = stdout :> Stream
-        member _.Stderr = stderr :> Stream
+        member _.Stderr = if script.StderrAccessFails then failwith "stderr unavailable" else stderr :> Stream
         member _.WaitForExit milliseconds =
             if script.WaitFails then failwith "wait failed"
             if script.Hang then terminated.Task.Wait(milliseconds)
@@ -107,7 +115,7 @@ let private request = {
     Node = rooted "node"; Collector = rooted "collector.mjs"; Browser = rooted "browser"; Playwright = rooted "index.mjs"
     Workload = "wrappers"; Warmup = 3; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 2000 }
 let private output group = utf8 ("{\"group\":\"" + group + "\"}\n")
-let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; NeedsStderr = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false; ExitFails = false; ReleaseFails = false }
+let private ok group = { Launch = "start"; Stdout = output group; Stderr = utf8 "diagnostic"; Exit = 0; Hang = false; Linger = false; Slow = false; NeedsStderr = false; Cleanup = Confirmed; TerminateFails = false; WaitFails = false; ExitFails = false; ReleaseFails = false; DisposeFails = false; StderrAccessFails = false }
 let private scripted (overrides: (string * Script) list) = groups |> List.map (fun g -> g, ok g) |> Map.ofList |> fun m -> List.fold (fun (m: Map<_, _>) (g, s) -> m.Add(g, s)) m overrides
 let private environment = dict ["PATH", "/bin"; "TEMP", "/tmp-dir"; "SECRET_TOKEN", "hidden"; "NODE_OPTIONS", "--require evil.js"; "LANG", "C.UTF-8"]
 let private lookup (key: string) = match environment.TryGetValue key with | true, v -> v | _ -> null
@@ -122,6 +130,36 @@ let private run method (overrides: (string * Script) list) =
     finally boundary.Release()
 let private summary (outcomes: Outcome list) = outcomes |> List.map (fun o -> o.Group, o.Status, o.TreeCleanup)
 let private terminations (boundary: FakeBoundary) = boundary.Children |> Seq.map (fun (g, c) -> g, c.Terminations) |> Seq.toList
+
+// GH-164 AC-9: completed drains release both streams; unfinished reads are not disposed.
+[<Fact>]
+let ``collection adapter disposes completed streams and abandons unfinished reads`` () =
+    for _ in 1 .. 5 do
+        let boundary, _ = run WindowsJob []
+        Assert.Equal(3, boundary.Children.Count)
+        for _, child in boundary.Children do
+            Assert.Equal(1, child.StdoutDisposals)
+            Assert.Equal(1, child.StderrDisposals)
+    let boundary = FakeBoundary(WindowsJob, scripted ["pass-on", { ok "pass-on" with Linger = true }])
+    try
+        let outcomes = collectWith 20 (boundary :> IIsolationBoundary) lookup request groups
+        Assert.True(Result.isOk outcomes)
+        Assert.Equal(1, boundary.Children.Count)
+        let _, child = boundary.Children[0]
+        Assert.Equal(0, child.StdoutDisposals)
+        Assert.Equal(0, child.StderrDisposals)
+    finally boundary.Release()
+    let failed, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with DisposeFails = true }]
+    Assert.Equal("unverified", outcomes.Head.TreeCleanup)
+    Assert.Equal(1, failed.Children.Count)
+    let _, child = failed.Children[0]
+    Assert.Equal(1, child.StdoutDisposals)
+    Assert.Equal(1, child.StderrDisposals)
+    let partial, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with StderrAccessFails = true }]
+    Assert.Equal("runner-error", outcomes.Head.Status)
+    let _, child = partial.Children[0]
+    Assert.Equal(1, child.StdoutDisposals)
+    Assert.Equal(0, child.StderrDisposals)
 
 // GH-164 AC-9: the child receives the fixed argument array and only the allowlisted environment.
 [<Fact>]

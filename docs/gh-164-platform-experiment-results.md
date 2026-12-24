@@ -95,6 +95,16 @@ Debian의 홈 디렉터리에 같은 파일을 복사한 뒤 위에서 설명한
 
 ## Windows Job 부모 종료 관측
 
+### 단위 4 재실행과 복제 관측
+
+2026-12-24 UTC에 Windows 11 Pro 빌드 26300, .NET SDK 11.0.100과 런타임 11.0.0인 호스트에서 관측했다. 작업자는 `Win32_Process.Create`로 별도 PowerShell 실행기를 만들었다. 실행기의 `IsProcessInJob` 조회는 성공했고 결과는 `false`였다. 작업자는 실험 중 다른 작업을 시작하지 않았다. 백그라운드 프로세스 전체의 부하는 측정하지 않았다. 실험은 명시적 환경 변수가 없거나 CI이면 건너뛴다.
+
+기존 부모 종료 실험은 `GH164_WINDOWS_JOB_EXPERIMENT=1`로 세 시나리오를 한 번씩 실행했다. 세 시나리오의 부모와 대조군은 어떤 Job에도 속하지 않았다. `KILL_ON_JOB_CLOSE`가 없을 때 Job의 세 프로세스는 5000 ms에 살아 있었다. 플래그가 있고 관찰자 핸들이 없을 때 세 프로세스의 종료 관측은 각각 0 ms였다. 관찰자가 핸들을 보유한 경우 세 프로세스는 5000 ms에 살아 있었다. 관찰자가 핸들을 닫은 뒤 `cmd`, `conhost`, `PING`의 종료 관측은 각각 2 ms, 3 ms, 3 ms였다. 대조군은 각 관측 창의 5000 ms에 살아 있었다. 가짜 장벽은 시나리오마다 새 시작 네 번을 거부했다. 시험은 각 시나리오에서 실험 전에는 없던 `PING`이 남지 않았음을 확인했다.
+
+새 경계의 강제 종료와 이탈 실험은 `GH164_WINDOWS_JOB_BOUNDARY_EXPERIMENT=1`로 각각 한 번 실행했다. 명령은 `dotnet test tests/MeasurementHost.Tests --no-build --filter 'FullyQualifiedName~windows job boundary rejects breakaway|FullyQualifiedName~windows job boundary ends descendants when its owner is killed'`다. 테스트 프로세스도 어떤 Job에도 속하지 않는지 검사한다. 소유자 강제 종료 시험은 자식과 손자가 살아 있는 것을 확인했다. 시험은 소유자를 종료한 뒤 각 프로세스의 종료를 5000 ms 이내에 확인했다. 이탈 시험에서 자식의 `CREATE_BREAKAWAY_FROM_JOB` 요청은 오류 5로 거부됐다. `BREAKAWAY_OK`를 의도적으로 켠 별도 변이 시험에서는 이탈 생성이 성공했고 시험이 실패했다. 시험은 생성한 프로세스와 임시 디렉터리를 정리했다.
+
+별도 복제 시험은 실행기의 Job 핸들 값을 시험용 파일로 같은 계정의 자식에게 전달했다. 자식은 `OpenProcess(PROCESS_DUP_HANDLE)`과 `DuplicateHandle`로 핸들을 복제했다. 시험 출력은 `Job handle duplication was allowed: DUPLICATED`였다. 자식은 복제 핸들을 닫았다. 시험은 자식과 임시 디렉터리를 정리했다. 시험은 `GH164_JOB_DUPLICATION_DECISION=1`일 때만 실행하며 복제 성공을 확인한다. 운영자는 2026-12-25에 복제 가능성을 위험으로 명시하는 방안을 선택했다. 이 결정은 프로세스 DACL이나 토큰을 바꾸지 않는다. 다른 계정, 토큰, 프로세스 DACL과 핸들 값을 자식에게 전달하지 않은 경우는 측정하지 않았다.
+
 2026-12-19와 2026-12-20에 Windows 11 Pro 10.0.26300 64비트, SDK 11.0.100, 런타임 .NET 11.0.0에서 다음 명령을 PowerShell로 실행했다. 실행자는 같은 시간에 다른 무거운 작업을 돌리지 않았다고 기록했으며, 이는 측정값이 아니다. 실험은 `GH164_WINDOWS_JOB_EXPERIMENT=1`일 때만 실행되고, 변수가 없으면 건너뛴다. 따라서 CI와 기본 검증에서는 돌지 않는다.
 
 ```powershell
@@ -132,7 +142,7 @@ mise exec -- dotnet test tests/MeasurementHost.Tests --no-build --disable-build-
 | 2. `KILL_ON_JOB_CLOSE`를 끄고 부모 종료 뒤 자손을 따로 정리한다 | 플래그가 없으면 부모가 죽은 뒤 5000 ms 동안 Job 프로세스가 살아 있었다 | 남은 자손을 찾아 끝내는 절차와 그 확인 방법. 5000 ms 뒤의 상태 |
 | 3. 별도 감시 프로세스가 Job 핸들을 보유한다 | 보유자가 핸들을 닫으면 Job 프로세스가 3~8 ms 안에 끝났다 | 감시 프로세스 자신이 죽는 경우, 감시자와 실행기가 함께 죽는 경우, 감시자의 신뢰 경계 |
 
-코디네이터는 1번을 권장 기본값으로 골랐다. 운영자는 이 선택을 뒤집을 수 있다. 어느 경우든 정리 장벽의 `active`는 남아 다음 시작을 막고, 정리 확인은 운영자 복구 절차로만 한다. 메모리 시험 대역의 격리 경계 계약에는 이 기본값을 반영했다. Windows Job 경계는 `RunnerOnlyKillOnClose`를 밝혀야 하고, 실행기는 시작한 자식마다 범위 종료 뒤 핸들을 한 번 놓는다(`tools/MeasurementHost/CollectionAdapter.fs`, `FormalAttempt.fs`). 정리 미확인 군의 핸들도 그 군이 끝날 때 놓는다. 운영자 조사까지 핸들을 들고 있는 안은 고르지 않았으며, 이 선택도 운영자 확인 대상이다. 실제 Job 보조기 연결은 운영자가 이 결정을 확인한 뒤에 한다.
+운영자는 [결정 13](gh-164-anchor-trust-contract.md#운영자-결정-2026-12-24)으로 1번을 선택했다. 정리 장벽의 `active`는 정리 확인 전까지 남는다. Windows Job 경계는 `RunnerOnlyKillOnClose`를 밝힌다. 실행기는 자식의 범위를 종료한 뒤 핸들을 한 번 놓는다(`tools/MeasurementHost/CollectionAdapter.fs`, `FormalAttempt.fs`). 정리 미확인 군의 핸들도 그 군이 끝날 때 놓는다. 운영자는 조사까지 핸들을 보유하는 안을 고르지 않았다. 실제 Windows Job 경계는 별도로 구현했다. 정식 실행기는 실제 경계를 사용하지 않는다.
 
 ## 실행 저장소 게시 중 종료
 

@@ -34,7 +34,7 @@
 | 파일 게시 | `tools/MeasurementHost/FilePublication.fs` | Windows와 Linux의 무교체 게시와 flush 기본 연산이 있다. 실행기에는 연결되지 않았다. Windows·Linux 밖에서는 `Failed`를 반환한다. |
 | 잠금 | `tools/MeasurementHost/FormalLock.fs` | 실험용 획득만 있다. `acquireFormal`은 항상 거부한다. 호스트 증거 비교 `matchesHostEvidence`는 주입된 값만 비교한다. |
 | Windows 경로·ACL 관측 | `tools/MeasurementHost/WindowsPathObservation.fs`, `tools/MeasurementHost/WindowsAclVerification.fs`, `tools/MeasurementHost/RootObservation.fs` | 열린 핸들의 파일 식별자와 DACL을 읽는 진단 관측이다. 호스트 정책 결정이 아니다. |
-| 격리·수집 어댑터 | `tools/MeasurementHost/CollectionAdapter.fs` | 계약과 거부 기본 경계만 있다. 실제 Windows Job 경계와 Linux 프로세스 그룹 경계는 없다. |
+| 격리·수집 어댑터 | `tools/MeasurementHost/CollectionAdapter.fs`, `tools/MeasurementHost/WindowsJobBoundary.fs`, `tools/MeasurementHost.WindowsJob/` | 기본 경계는 거부한다. Windows Job 경계는 별도 생성할 수 있으나 정식 실행기에 연결하지 않았다. 같은 계정 자식의 Job 핸들 복제 가능성은 운영자가 수용한 위험이다. Linux 프로세스 그룹 경계는 없다. |
 | 실행기 조율 | `tools/MeasurementHost/FormalAttempt.fs`, `tools/MeasurementHost/FormalRun.fs` | 장벽, 시작 마커, 군별 `active`·`resolved`, 수집, 비공개 검사, 중단·표본·증거 게시를 메모리 대역으로 잇는다. 기본 원장과 저장소는 거부한다. |
 | 운영자 중단 | `tools/MeasurementHost/OperatorAbort.fs` | `gh164-formal-stop-v2` 기록의 엄격한 판독과 시험용 권한 검사가 있다. 실제 서명 키와 명령은 없다. |
 
