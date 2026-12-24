@@ -25,6 +25,12 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     let gate = obj()
     let name sequence = sprintf "%020d.record" sequence
     let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+    let overlaps (a: Root) (b: Root) =
+        (a.Plan = b.Plan && a.Run = b.Run) || a.Identity = b.Identity ||
+        List.contains a.Identity b.Ancestors || List.contains b.Identity a.Ancestors ||
+        String.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) ||
+        a.Path.StartsWith(b.Path.TrimEnd(Path.DirectorySeparatorChar) + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+        b.Path.StartsWith(a.Path.TrimEnd(Path.DirectorySeparatorChar) + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
     let read () =
         try
             match anchor.Read() with
@@ -49,12 +55,12 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         try
             let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
             match read(), anchor.Read(), (if validPath then observe path else None) with
-            | Some roots, Some head, Some (identity, ancestors) when not (roots |> List.exists (fun r -> r.Plan = plan && r.Run = run)) ->
+            | Some roots, Some head, Some (identity, ancestors) ->
                 let root = { Plan = plan; Run = run; Path = Path.GetFullPath(path); Identity = identity; Ancestors = ancestors }
                 let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
                 let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
                 let next = { Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
                 let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = head; Next = next }
-                anchor.Prepare(operation) && publish directory (name next.Sequence) bytes = Durable && anchor.Confirm(operation)
+                not (roots |> List.exists (overlaps root)) && anchor.Prepare(operation) && publish directory (name next.Sequence) bytes = Durable && anchor.Confirm(operation)
             | _ -> false
         with _ -> false)
