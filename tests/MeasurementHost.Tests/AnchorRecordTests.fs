@@ -1,6 +1,7 @@
 module MeasurementHost.AnchorRecordTests
 
 open System.Text
+open System.Security.Cryptography
 open Xunit
 open MeasurementHost.AnchorRecord
 
@@ -20,3 +21,17 @@ let ``anchor record round trips and rejects malformed input`` () =
     for bad in [ "{"; "{}"; "{\"version\":2,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\"}"; "{\"version\":1,\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\"}" ] do
         Assert.Equal(None, decode (Encoding.UTF8.GetBytes bad))
     Assert.Equal(None, decode bytes[0..bytes.Length-2])
+
+// GH-164 AC-9: signatures bind every canonical byte to the supplied key.
+[<Fact>]
+let ``signature rejects changed bytes missing signature and wrong key`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key" }
+    let bytes = encode record
+    let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    Assert.True(verify key bytes signature)
+    Assert.False(verify wrongKey bytes signature)
+    Assert.False(verify key bytes [||])
+    let altered = encode { record with OperationId = "other" }
+    Assert.False(verify key altered signature)

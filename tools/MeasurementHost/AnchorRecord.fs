@@ -33,3 +33,5 @@ let decode (bytes: byte array) : Record option =
             elif encode record <> bytes then None
             else Some record
     with _ -> None
+
+let verify (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
