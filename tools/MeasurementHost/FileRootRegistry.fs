@@ -70,6 +70,12 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     let directoryKey = Path.GetFullPath(directory)
     let block () = blocked <- true; failedDirectories.TryAdd(directoryKey, 0uy) |> ignore
     let name sequence = sprintf "%020d.record" sequence
+    let resolvePath (path: string) =
+        if Path.IsPathFullyQualified(path) then Path.GetFullPath(path)
+        else
+            match repositoryRoot with
+            | Some root when Path.IsPathFullyQualified(root) && not (Path.IsPathRooted(path)) -> Path.GetFullPath(path, root)
+            | _ -> invalidArg "path" "a relative path requires an absolute repository root"
     let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
     let textValid (value: string) =
         not (String.IsNullOrWhiteSpace value) && value = value.Trim() && value.Length <= 256 &&
@@ -136,7 +142,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
             match read None with
             | Some (roots, lease) ->
                 use held = lease
-                let full = Path.GetFullPath(path)
+                let full = resolvePath path
                 match anchor.Read(), (if validPath then observe full else None) with
                 | Some view, Some observation ->
                     let head = view.Head
@@ -166,5 +172,5 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         with _ -> block(); false)
 
 // Callers must hold the host-wide lock and protect the registry directory and its parents.
-let internal create directory anchor = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish)
-let internal refusing directory = create directory (RefusingAnchor())
+let internal create repositoryRoot directory anchor = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot)
+let internal refusing repositoryRoot directory = create repositoryRoot directory (RefusingAnchor())

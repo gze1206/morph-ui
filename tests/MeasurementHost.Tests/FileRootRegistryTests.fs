@@ -158,7 +158,7 @@ let ``file root registry refusing default does not publish`` () =
     [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
     seed storage
     try
-        let registry = refusing storage
+        let registry = refusing dir storage
         Assert.True(registry.Read().IsNone)
         Assert.False(registry.Register("plan", "run", root))
         Assert.Single(Directory.GetFileSystemEntries(storage)) |> ignore
