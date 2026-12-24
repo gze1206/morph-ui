@@ -23,15 +23,15 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
     member val Fault = "" with get, set
     interface IBarrierAnchor with
         member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
-        member _.Prepare(operation) =
+        member this.Prepare(operation) =
             if state <> operation.Expected || state.Pending || prepared.IsSome || (owner.IsSome && owner <> Some operation.Generation) then false
             else
                 owner <- Some operation.Generation
                 prepared <- Some operation
                 state <- { state with Pending = true }
-                true
+                this.Fault <> "prepare"
         member this.Confirm(operation) =
-            if not state.Pending || prepared <> Some operation then false
+            if this.Fault = "reject" || not state.Pending || prepared <> Some operation then false
             else
                 if this.Fault = "before" then failwith "stopped before confirmation"
                 state <- { state with Sequence = operation.Record.Sequence; Hash = recordHash operation.Record; Pending = false }
@@ -176,6 +176,17 @@ let ``destination collision preserves original and fences the ledger`` () =
         Assert.Equal(Uncertain, ledger.Publish(Active sample))
         Assert.Equal<byte>(original, File.ReadAllBytes(destination))
         Assert.Equal(None, ledger.Inspect()))
+
+// GH-164 AC-9: refused preparation and confirmation do not produce durable success.
+[<Fact>]
+let ``anchor preparation and confirmation refusal stop publication`` () =
+    for fault in [ "prepare"; "reject" ] do
+        fixture (fun dir anchor ledger ->
+            anchor.Fault <- fault
+            Assert.Equal(Uncertain, ledger.Publish(Active sample))
+            Assert.Equal(None, ledger.Inspect())
+            let destination = Path.Combine(dir, "00000000000000000001.record")
+            Assert.Equal((fault = "reject"), File.Exists(destination)))
 
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]
