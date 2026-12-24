@@ -180,6 +180,8 @@ try {
         } finally { [IO.File]::WriteAllText($path, $original) }
     }
     $adapterMutations = @(
+        @{ Name = 'adapter-workload-allowlist'; Old = 'List.contains r.Workload ["wrappers"; "hud"; "inventory-24"; "inventory-100"]'; New = 'true' },
+        @{ Name = 'adapter-warmup-upper-bound'; Old = 'r.Warmup <= 1000'; New = 'true' },
         @{ Name = 'adapter-environment-allowlist'; Old = 'allowedEnvironment |> List.choose'; New = '(allowedEnvironment @ ["NODE_OPTIONS"; "SECRET_TOKEN"]) |> List.choose' },
         @{ Name = 'adapter-stdin-marker'; Old = 'r.Playwright; "-"; group'; New = 'r.Playwright; group' },
         @{ Name = 'adapter-timeout'; Old = 'if remaining <= 0 then forced <- Some "timeout"'; New = 'if remaining <= 0 then exited <- true' },
@@ -363,6 +365,29 @@ try {
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
+        @{ Name = 'fixed-hash-alphabet'; File = 'FixedInputChecks.fs'; Old = '(s |> Seq.forall (fun c -> c >= ''0'' && c <= ''9'' || c >= ''a'' && c <= ''f''))'; New = 'true' }
+        @{ Name = 'fixed-hash-length'; File = 'FixedInputChecks.fs'; Old = 's.Length = 64'; New = 'true' }
+        @{ Name = 'fixed-windows-case'; File = 'FixedInputChecks.fs'; Old = 'if OperatingSystem.IsWindows() then StringComparer.OrdinalIgnoreCase else StringComparer.Ordinal'; New = 'StringComparer.Ordinal' }
+        @{ Name = 'fixed-link'; File = 'FixedInputChecks.fs'; Old = '(File.GetAttributes(current) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes> 0'; New = 'false' }
+        @{ Name = 'fixed-isolation'; File = 'FixedInputChecks.fs'; Old = 'member _.IsolationAfter() = "unverified"'; New = 'member _.IsolationAfter() = "unchanged"' }
+        @{ Name = 'fixed-source-head'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'true && not hidden && status.Length = 0' }
+        @{ Name = 'fixed-source-hidden'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'head = commit && true && status.Length = 0' }
+        @{ Name = 'fixed-source-status'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'head = commit && not hidden && true' }
+        @{ Name = 'fixed-source-check'; File = 'FixedInputChecks.fs'; Old = 'if sourceClean checkedRoot commit then "clean" else "dirty"'; New = '"clean"' }
+        @{ Name = 'fixed-input-check'; File = 'FixedInputChecks.fs'; Old = 'if checkFiles inputPaths then "unchanged" else "changed"'; New = '"unchanged"' }
+        @{ Name = 'fixed-external-check'; File = 'FixedInputChecks.fs'; Old = 'if checkFiles externalPaths then "unchanged" else "changed"'; New = '"unchanged"' }
+        @{ Name = 'fixed-hash-comparison'; File = 'FixedInputChecks.fs'; Old = 'actual = expected'; New = 'true' }
+        @{ Name = 'fixed-read-error'; File = 'FixedInputChecks.fs'; Old = 'with _ -> false)'; New = 'with _ -> true)' }
+        @{ Name = 'fixed-root'; File = 'FixedInputChecks.fs'; Old = 'not (Path.IsPathFullyQualified root)'; New = 'false' }
+        @{ Name = 'fixed-commit'; File = 'FixedInputChecks.fs'; Old = 'if not isCommit || isNull inputs'; New = 'if false || isNull inputs' }
+        @{ Name = 'fixed-input-empty'; File = 'FixedInputChecks.fs'; Old = 'inputs.Length = 0'; New = 'false' }
+        @{ Name = 'fixed-external-empty'; File = 'FixedInputChecks.fs'; Old = 'external.Length = 0'; New = 'false' }
+        @{ Name = 'fixed-input-hash'; File = 'FixedInputChecks.fs'; Old = ')) || not (hashText hash) then'; New = ')) || false then' }
+        @{ Name = 'fixed-input-parts'; File = 'FixedInputChecks.fs'; Old = '(path.Split(''/'') |> Array.exists (fun part -> part = "" || part = "." || part = ".."))'; New = 'false' }
+        @{ Name = 'fixed-input-separators'; File = 'FixedInputChecks.fs'; Old = 'path.Contains(''\\'') || path.Contains('':'') || path.Contains(''\000'')'; New = 'false' }
+        @{ Name = 'fixed-external-absolute'; File = 'FixedInputChecks.fs'; Old = 'not (Path.IsPathFullyQualified path)'; New = 'false' }
+        @{ Name = 'fixed-external-hash'; File = 'FixedInputChecks.fs'; Old = '|| not (hashText hash) then invalidArg "external"'; New = '|| false then invalidArg "external"' }
+        @{ Name = 'fixed-duplicate'; File = 'FixedInputChecks.fs'; Old = 'if not (unique.Add path) then'; New = 'if (unique.Add path |> ignore; false) then' }
         @{ Name = 'pub-target-group'; File = 'FormalPublication.fs'; Old = 'textIs group (member'' "group" data) &&'; New = 'true &&' },
         @{ Name = 'pub-target-metrics'; File = 'FormalPublication.fs'; Old = '(match values with Some v -> v.ValueKind = JsonValueKind.Object | None -> false)'; New = 'values.IsSome' },
         @{ Name = 'pub-last-key'; File = 'FormalPublication.fs'; Old = '|> Seq.tryLast'; New = '|> Seq.tryHead' },
@@ -478,7 +503,7 @@ try {
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*'))) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*') -and -not ($OnlyPublicationMutation -eq 'fixed-all' -and $mutation.Name -like 'fixed-*'))) { continue }
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
         $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)
@@ -490,7 +515,7 @@ try {
                 $modified = $modified.Replace($mutation.Old2, $mutation.New2)
             }
             [IO.File]::WriteAllText($path, $modified)
-            $filter = if ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }

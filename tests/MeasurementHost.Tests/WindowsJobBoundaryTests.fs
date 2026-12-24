@@ -328,7 +328,7 @@ let ``windows job repeated collection closes completed pipe handles`` () =
                         Started child
                     | other -> other }
         let root name = Path.Combine(Path.GetTempPath(), name)
-        let request = { Node = root "node"; Collector = root "collector"; Browser = root "browser"; Playwright = root "playwright"; Workload = "fixture"; Warmup = 0; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 10000 }
+        let request = { Node = root "node"; Collector = root "collector"; Browser = root "browser"; Playwright = root "playwright"; Workload = "wrappers"; Warmup = 0; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 10000 }
         for _ in 1 .. 5 do
             let result = collectWith 5000 boundary (fun _ -> null) request ["pass-on"; "manual-optimized"; "pass-off"]
             match result with

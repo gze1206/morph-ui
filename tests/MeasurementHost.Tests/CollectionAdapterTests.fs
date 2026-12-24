@@ -349,3 +349,13 @@ let ``collection adapter keeps complete raw streams for the privacy check`` () =
     Assert.Equal<Streams list>([ Unfinished; Unfinished; Complete(output "pass-off", utf8 "diagnostic") ], outcomes |> List.map (fun o -> o.Streams))
     let _, outcomes = run WindowsJob ["pass-on", { ok "pass-on" with Launch = "spawn-error" }; "manual-optimized", { ok "manual-optimized" with Launch = "lost" }]
     Assert.Equal<Streams list>([ NoStreams; NoStreams ], outcomes |> List.take 2 |> List.map (fun o -> o.Streams))
+
+// GH-164 AC-9: invalid collector inputs are rejected before a process is launched.
+[<Fact>]
+let ``collector rejects unregistered workloads and out of range warmup`` () =
+    for invalid in [{ request with Workload = "unknown" }; { request with Warmup = 1001 }] do
+        let boundary = FakeBoundary(WindowsJob, scripted [])
+        try
+            Assert.True(Result.isError (collectWith drainMs boundary lookup invalid groups))
+            Assert.Empty(boundary.Specs)
+        finally boundary.Release()
