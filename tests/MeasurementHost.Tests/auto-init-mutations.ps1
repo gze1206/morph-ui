@@ -385,13 +385,14 @@ try {
         @{ Name = 'registry-anchor-head'; File = 'FileRootRegistry.fs'; Old = 'head.Hash = previous && identitiesMatch'; New = 'identitiesMatch'; Evidence = 'head' }
         @{ Name = 'registry-identity'; File = 'FileRootRegistry.fs'; Old = 'observation.Identity = root.Identity && observation.Ancestors = root.Ancestors'; New = 'true' }
         @{ Name = 'registry-windows-share'; File = 'FileRootRegistry.fs'; Old = 'openDirectory(current, 0x80000000u, 1u'; New = 'openDirectory(current, 0x80u, 3u' }
+        @{ Name = 'registry-shortname'; File = 'FileRootRegistry.fs'; Old = ' && String.Equals(buffer.ToString().TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.OrdinalIgnoreCase)'; New = '' }
         @{ Name = 'registry-real-publisher'; File = 'FileRootRegistry.fs'; Old = 'Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot)'; New = 'Store(directory, anchor, observeWindows, (fun _ _ _ -> Failed), repositoryRoot = repositoryRoot)' }
         @{ Name = 'registry-overlap'; File = 'FileRootRegistry.fs'; Old = ' || (roots |> List.exists (overlaps root))'; New = '' }
         @{ Name = 'registry-identifiers'; File = 'FileRootRegistry.fs'; Old = 'textValid root.Plan && textValid root.Run && '; New = '' }
         @{ Name = 'registry-empty-root'; File = 'FileRootRegistry.fs'; Old = ' || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty)'; New = '' }
         @{ Name = 'registry-path-escape'; File = 'FileRootRegistry.fs'; Old = 'not (path.Split([| ''/''; ''\\'' |]) |> Array.exists (fun part -> part = ".." || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))))'; New = 'true' }
         @{ Name = 'registry-path-ambiguous'; File = 'FileRootRegistry.fs'; Old = ' || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))'; New = '' }
-        @{ Name = 'registry-relative-root'; File = 'FileRootRegistry.fs'; Old = 'Path.GetFullPath(path, root)'; New = 'Path.GetFullPath(path)' }
+        @{ Name = 'registry-relative-root'; File = 'FileRootRegistry.fs'; Old = 'Path.GetFullPath(path, repositoryRoot.Value)'; New = 'Path.GetFullPath(path)' }
         @{ Name = 'registry-use-identity'; File = 'FileRootRegistry.fs'; Old = 'root.Plan = plan && root.Run = run && '; New = '' }
         @{ Name = 'registry-prepare'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Prepare(operation)) then block(); false'; New = 'elif (anchor.Prepare(operation) |> ignore; false) then block(); false' }
         @{ Name = 'registry-confirm'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Confirm(operation)) then block(); false'; New = 'elif (anchor.Confirm(operation) |> ignore; false) then block(); false' }

@@ -39,6 +39,13 @@ let private pathTextValid (path: string) =
 extern SafeFileHandle private openDirectory(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
 [<DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern uint32 private finalPath(SafeFileHandle handle, StringBuilder path, uint32 length, uint32 flags)
+[<DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern uint32 private longPath(string path, StringBuilder result, uint32 length)
+
+let private longSpellingMatches (path: string) =
+    let buffer = StringBuilder(32768)
+    let length = longPath(path, buffer, uint32 buffer.Capacity)
+    length > 0u && length < uint32 buffer.Capacity && String.Equals(buffer.ToString().TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
 
 let internal observeWindows (path: string) : Observation option =
     let handles = ResizeArray<SafeFileHandle>()
@@ -57,6 +64,7 @@ let internal observeWindows (path: string) : Observation option =
                     if handle.IsInvalid then handle.Dispose(); failwith "directory open failed"
                     handles.Add(handle)
                     let identity = RootObservation.observe handle |> Option.defaultWith (fun () -> failwith "identity unavailable")
+                    if not (longSpellingMatches current) then failwith "short path alias"
                     let buffer = StringBuilder(32768)
                     let length = finalPath(handle, buffer, uint32 buffer.Capacity, 0u)
                     if length = 0u || length >= uint32 buffer.Capacity then failwith "final path unavailable"
@@ -77,11 +85,15 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     let block () = blocked <- true; failedDirectories.TryAdd(directoryKey, 0uy) |> ignore
     let name sequence = sprintf "%020d.record" sequence
     let resolvePath (path: string) =
+        let absolute =
+            if Path.IsPathFullyQualified(path) then path
+            else
+                match repositoryRoot with
+                | Some root when Path.IsPathFullyQualified(root) && not (Path.IsPathRooted(path)) -> Path.Combine(Path.GetFullPath(root), path)
+                | _ -> invalidArg "path" "a relative path requires an absolute repository root"
+        if OperatingSystem.IsWindows() && (absolute.Length < 3 || not (Char.IsAsciiLetter absolute[0]) || absolute[1] <> ':' || (absolute[2] <> '\\' && absolute[2] <> '/') || not (longSpellingMatches (absolute.Replace('/', '\\')))) then invalidArg "path" "ambiguous Windows path"
         if Path.IsPathFullyQualified(path) then Path.GetFullPath(path)
-        else
-            match repositoryRoot with
-            | Some root when Path.IsPathFullyQualified(root) && not (Path.IsPathRooted(path)) -> Path.GetFullPath(path, root)
-            | _ -> invalidArg "path" "a relative path requires an absolute repository root"
+        else Path.GetFullPath(path, repositoryRoot.Value)
     let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
     let textValid (value: string) =
         not (String.IsNullOrWhiteSpace value) && value = value.Trim() && value.Length <= 256 &&

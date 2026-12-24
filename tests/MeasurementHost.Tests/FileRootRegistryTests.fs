@@ -163,12 +163,14 @@ let ``file root registry rejects Windows links and aliases`` () =
     if OperatingSystem.IsWindows() then
         let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-alias-" + Guid.NewGuid().ToString("N"))
         let storage = Path.Combine(dir, "registry")
+        let shortStorage = Path.Combine(dir, "registry-short")
         let target = Path.Combine(dir, "long-directory-name-for-output")
         let leaf = Path.Combine(target, "leaf")
         let junction = Path.Combine(dir, "junction")
         let symbolic = Path.Combine(dir, "symbolic")
-        [storage; leaf] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        [storage; shortStorage; leaf] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
         seed storage
+        seed shortStorage
         try
             let start = Diagnostics.ProcessStartInfo("cmd.exe")
             start.UseShellExecute <- false
@@ -191,7 +193,8 @@ let ``file root registry rejects Windows links and aliases`` () =
                 Assert.True(length > 0u && length < uint32 buffer.Capacity)
                 let alias = buffer.ToString()
                 if not (String.Equals(alias, leaf, StringComparison.OrdinalIgnoreCase)) then
-                    Assert.False(registry.Register("plan", "short", alias))
+                    let shortRegistry = Store(shortStorage, Anchor(), observeWindows, publish, repositoryRoot = dir)
+                    Assert.False(shortRegistry.Register("plan", "short", alias))
                 Assert.True(registry.Register("plan", "registered", leaf))
                 Assert.True(registry.WithRoot("plan", "registered", leaf.ToUpperInvariant(), fun () -> true))
                 Assert.False(registry.Register("plan", "case-alias", leaf.ToUpperInvariant()))
