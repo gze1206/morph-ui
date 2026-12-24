@@ -28,7 +28,8 @@ let private flushDirectory directory =
     else false
 
 // An experimental filesystem primitive. It does not validate a host, a directory handle, ACLs, or an anchor.
-// A failed move or directory flush is uncertain; any temporary file still present is retained.
+// A failed move or destination directory flush is uncertain; a failed intent flush precedes publication.
+// Any intent or temporary file still present is retained.
 let internal publishWithIo (writeFile: FileStream -> byte array -> unit) (flushFile: FileStream -> unit) (syncDirectory: string -> bool) (directory: string) (name: string) (bytes: byte array) : Publication =
     let validName =
         not (String.IsNullOrWhiteSpace name) && name <> "." && name <> ".." &&
