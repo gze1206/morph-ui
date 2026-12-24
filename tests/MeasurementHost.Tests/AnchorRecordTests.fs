@@ -40,6 +40,8 @@ let ``signature rejects changed bytes missing signature and wrong key`` () =
     Assert.False(verifyForKey "key" key bytes [||])
     let altered = encode { record with OperationId = "other" }
     Assert.False(verifyForKey "key" key altered signature)
+    for altered in [ { record with HostId = "other" }; { record with InstallId = "other" }; { record with KeyId = "other" }; { record with Expected = "other" }; { record with Requested = "other" }; { record with Decision = "not-applied" }; { record with Sequence = 2L }; { record with PreviousHash = String.replicate 64 "b" }; { record with ServiceGeneration = 2L } ] do
+        Assert.False(verifyForKey altered.KeyId key (encode altered) signature)
 
 // GH-164 AC-9: a decision must bind the values and log position, not only identifiers.
 [<Fact>]
@@ -65,4 +67,10 @@ let ``default verifier refuses all records`` () =
 [<Fact>]
 let ``previous hash must be a lowercase sha256`` () =
     let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
+    Assert.Equal(None, decode (encode record))
+    Assert.Equal(None, decode (encode { record with PreviousHash = String.replicate 64 "A" }))
+
+[<Fact>]
+let ``oversized records are rejected`` () =
+    let record = { HostId = String.replicate 65536 "a"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
     Assert.Equal(None, decode (encode record))
