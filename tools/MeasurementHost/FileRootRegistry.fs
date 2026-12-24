@@ -10,7 +10,7 @@ open Microsoft.Win32.SafeHandles
 open MeasurementHost.RootObservation
 open MeasurementHost.FormalAttempt
 
-type Root = { Plan: string; Run: string; Path: string; Identity: string; Ancestors: string list }
+type Root = { Plan: string; Run: string; Path: string; Identity: string; Ancestors: string list; CreatedUtcTicks: int64 }
 type Stored = { Sequence: int64; PreviousHash: string; Root: Root }
 type Head = { Host: string; Install: string; InitialHash: string; Sequence: int64; Hash: string; Pending: bool }
 type AnchorView = { Head: Head; Owner: Guid option; HasOperations: bool }
@@ -121,12 +121,12 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 | Some view, Some observation ->
                     let head = view.Head
                     use heldRoot = observation.Lease
-                    let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors }
+                    let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors; CreatedUtcTicks = DateTime.UtcNow.Ticks }
                     let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
                     let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
                     let next = { head with Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
                     let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = head; Next = next }
-                    if roots |> List.exists (overlaps root) then false
+                    if (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
                     else
                         let operationName = ".registry-operation-" + operation.Id.ToString("N")
                         if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then blocked <- true; false

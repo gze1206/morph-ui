@@ -118,7 +118,7 @@ let ``file root registry refuses overlapping roots`` () =
     let storage = Path.Combine(dir, "registry")
     let root = Path.Combine(dir, "output")
     let nested = Path.Combine(root, "nested")
-    [storage; nested] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
     seed storage
     try
         let anchor = Anchor()
@@ -126,6 +126,7 @@ let ``file root registry refuses overlapping roots`` () =
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let registry = Store(storage, anchor, observe, publish)
         Assert.True(registry.Register("plan", "first", root))
+        Directory.CreateDirectory(nested) |> ignore
         Assert.False(registry.Register("plan", "second", root))
         Assert.False(registry.Register("plan", "third", nested))
     finally Directory.Delete(dir, true)
