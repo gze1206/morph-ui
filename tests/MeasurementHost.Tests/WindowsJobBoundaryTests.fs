@@ -83,3 +83,27 @@ let ``windows job boundary passes only supplied environment`` () =
                 finally child.ReleaseScope()
             | result -> failwithf "Expected an isolated child, got %A" result
         finally Environment.SetEnvironmentVariable("GH164_SECRET_TEST", prior)
+
+// GH-164 AC-9: a child created outside the intended job is killed before returning failure.
+[<Fact>]
+let ``windows job assignment failure terminates suspended child`` () =
+    if OperatingSystem.IsWindows() then
+        let mutable pid = 0
+        let executable = Path.Combine(Environment.SystemDirectory, "cmd.exe")
+        try
+            let observer = Action<int>(fun value -> pid <- value)
+            Assert.ThrowsAny<Exception>(fun () ->
+                MeasurementHost.WindowsJobNative.JobChild.StartWithoutJobForTest(executable, [| "/d"; "/c"; "ping -n 30 127.0.0.1 >nul" |], Environment.SystemDirectory, [||], observer) |> ignore) |> ignore
+            Assert.True(pid > 0)
+            let stillRunning =
+                try
+                    use child = Diagnostics.Process.GetProcessById(pid)
+                    not (child.WaitForExit(1000))
+                with :? ArgumentException -> false
+            Assert.False(stillRunning, "unassigned suspended child remains alive")
+        finally
+            if pid > 0 then
+                try
+                    use child = Diagnostics.Process.GetProcessById(pid)
+                    if not child.HasExited then child.Kill(true); child.WaitForExit(10000) |> ignore
+                with :? ArgumentException -> ()

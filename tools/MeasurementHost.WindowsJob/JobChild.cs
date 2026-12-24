@@ -40,6 +40,14 @@ public sealed class JobChild
     }
 
     public static JobChild Start(string executable, string[] arguments, string workingDirectory, KeyValuePair<string, string>[] environment)
+        => StartCore(executable, arguments, workingDirectory, environment, false, null);
+
+    internal static JobChild StartWithoutJobForTest(string executable, string[] arguments, string workingDirectory,
+        KeyValuePair<string, string>[] environment, Action<int> created)
+        => StartCore(executable, arguments, workingDirectory, environment, true, created);
+
+    static JobChild StartCore(string executable, string[] arguments, string workingDirectory,
+        KeyValuePair<string, string>[] environment, bool omitJobForTest, Action<int>? createdForTest)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
         if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) ||
@@ -87,7 +95,8 @@ public sealed class JobChild
             Marshal.WriteIntPtr(handles, 0, input.DangerousGetHandle());
             Marshal.WriteIntPtr(handles, IntPtr.Size, outputWrite.DangerousGetHandle());
             Marshal.WriteIntPtr(handles, 2 * IntPtr.Size, errorWrite.DangerousGetHandle());
-            Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs, IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
+            if (!omitJobForTest)
+                Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs, IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
             Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, 3 * IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
             var startup = new Native.STARTUPINFOEX { lpAttributeList = attributes };
             startup.StartupInfo.cb = Marshal.SizeOf<Native.STARTUPINFOEX>();
@@ -102,6 +111,7 @@ public sealed class JobChild
                 Native.EXTENDED_STARTUPINFO_PRESENT | Native.CREATE_NO_WINDOW | 0x4u | 0x400u,
                 envBlock, workingDirectory, ref startup, out child);
             Require(created);
+            createdForTest?.Invoke(child.dwProcessId);
             Require(Native.IsProcessInJob(child.hProcess, job, out bool assigned) && assigned);
             Require(Native.ResumeThread(child.hThread) != uint.MaxValue);
             Native.CloseHandle(child.hThread);
@@ -125,7 +135,7 @@ public sealed class JobChild
             if (child.hProcess != IntPtr.Zero)
             {
                 Native.TerminateJobObject(job, 1);
-                Native.TerminateProcess(child.hProcess, 1);
+                // Red: omit termination of a child outside the job.
                 Native.WaitForSingleObject(child.hProcess, 10000);
                 Native.CloseHandle(child.hProcess);
             }
