@@ -14,7 +14,7 @@ public sealed class JobChild
     bool released;
     public Stream Stdout { get; }
     public Stream Stderr { get; }
-    internal IntPtr JobHandleForTest => job.DangerousGetHandle();
+    internal IntPtr JobHandleForTest => IntPtr.Zero;
 
     JobChild(SafeFileHandle job, SafeFileHandle process, Stream stdout, Stream stderr)
         => (this.job, this.process, Stdout, Stderr) = (job, process, stdout, stderr);
