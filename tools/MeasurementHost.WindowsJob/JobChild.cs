@@ -91,9 +91,9 @@ public sealed class JobChild
     {
         try
         {
-            bool jobTerminated = false; // Red: omit Job termination to check the assigned-descendant test.
+            bool jobTerminated = !failJobTermination && Native.TerminateJobObject(job, 1);
             bool processTerminated = !failTerminate && Native.TerminateProcess(process.DangerousGetHandle(), 1);
-            uint wait = failWait ? uint.MaxValue : Native.WaitForSingleObject(process.DangerousGetHandle(), processTerminated ? 10000u : 0u);
+            uint wait = failWait ? uint.MaxValue : Native.WaitForSingleObject(process.DangerousGetHandle(), (processTerminated || failScope) ? 10000u : 0u);
             if (wait != Native.WAIT_OBJECT_0) return false;
             return ConfirmEmpty(() =>
             {

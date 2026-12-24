@@ -172,6 +172,7 @@ let ``windows job launch retains unconfirmed child for recovery`` (failTerminate
 // GH-164 AC-9: an assigned Job with a live descendant retains its handles until cleanup is confirmed.
 [<Theory>]
 [<InlineData(true, true, true, false)>]
+[<InlineData(false, true, true, false)>]
 [<InlineData(false, false, false, true)>]
 let ``windows job assigned descendants remain recoverable after cleanup failure`` (failJob: bool) (failTerminate: bool) (failWait: bool) (failScope: bool) =
     if OperatingSystem.IsWindows() then
@@ -202,7 +203,7 @@ let ``windows job assigned descendants remain recoverable after cleanup failure`
                         if candidateId <> value then
                             try
                                 let candidate = Diagnostics.Process.GetProcessById(candidateId)
-                                if String.Equals(candidate.ProcessName, "PING", StringComparison.OrdinalIgnoreCase) && not candidate.HasExited then
+                                if descendant.IsNone && String.Equals(candidate.ProcessName, "PING", StringComparison.OrdinalIgnoreCase) && not candidate.HasExited then
                                     let mutable inJob = false
                                     if IsInSpecificJob(candidate.Handle, handle, &inJob) && inJob then descendant <- Some candidate
                                     else candidate.Dispose()
@@ -221,6 +222,9 @@ let ``windows job assigned descendants remain recoverable after cleanup failure`
                 Assert.False(root.Value.HasExited, "assigned root exited before recovery")
                 Assert.False(descendant.Value.HasExited, "assigned descendant exited before recovery")
                 Assert.Contains(descendant.Value.Id, jobProcessIds job.Value)
+            elif failTerminate && failWait then
+                Assert.True(root.Value.WaitForExit(5000), "assigned Job termination did not end root")
+                Assert.True(descendant.Value.WaitForExit(5000), "assigned Job termination did not end descendant")
             let timer = Diagnostics.Stopwatch.StartNew()
             let mutable recovered = false
             while not recovered && timer.ElapsedMilliseconds < 10000L do
