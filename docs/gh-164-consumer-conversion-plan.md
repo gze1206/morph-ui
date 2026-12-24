@@ -18,7 +18,11 @@
 4. 정식 실행 소비자는 현재 구현 경계와 실제 관측 범위를 문서에 유지한다. 동등성 증거가 없는 기능은 거부하거나 JS를 유지한다. 플랫폼 실험을 전체 플랫폼 보증으로 확대하지 않는다.
 5. 전환과 차등 증거를 갖춘 파일을 하나씩 삭제한다. 공유 기능과 브라우저 계측은 모든 소비자를 보존할 수 있을 때만 별도로 판단한다.
 
-각 파일의 삭제 PR은 공통으로 다음을 충족한다. 실제 JS 원본과 전이 의존성을 해시 검증한 보관물에서 복원한다. 같은 고정·경계·변형 입력으로 실제 JS와 F#의 출력 바이트, 종료 코드, 오류와 파일·프로세스 부작용을 비교한다. 차등 시험은 삭제 후에도 `tools/verify.mjs`에서 실행한다. 파일별 소비자, 과거 계획 출처와 산출물, 지원 제한, 복구 절차를 확인한다. `fsharpSeries`의 실제 항목은 계획·플랫폼·구현 해시와 승인 근거가 충족될 때만 등록한다. 각 파일은 아래 추가 시험과 전제도 충족해야 한다. 시험이 아직 없거나 부분 구현이면 삭제하지 않는다.
+각 파일의 삭제 PR은 공통으로 다음을 충족한다. 삭제 대상의 모든 정적·동적 import, CLI, 시험, 문서, CI, `artifactPaths`와 출처 해시 소비자를 조사한다. 삭제 PR은 각 소비자를 대체 경로로 전환하거나 소비 동작을 보존한 근거와 검증 결과를 기록한다. 미전환 소비자가 있거나 보존 근거가 없으면 원래 경로와 바이트를 유지한다. `gh51-browser-runner.mjs`의 동적 페이지 모듈, `gh51-runner-support.mjs`와 `phase2-benchmark.mjs` 의존성 및 artifact 경로에도 이 조건을 적용한다. 이는 [실행 흐름](gh-164-measurement-flow.md#동적-호출과-입력-경계)의 AC-11과 [종료 명세의 삭제 전제](gh-164-js-retirement-proposal.md#삭제-전제-표)를 따른다.
+
+`tools/MeasurementHost/Program.fs`는 과거 계획의 JS 출처 검사에 `tools/gh51-warm-pilot.mjs`, `tools/summarize-gh51-warm-pilot.mjs`, `tools/gh51-summary.mjs`, `tools/gh51-public.mjs`, `tools/phase2-benchmark.mjs`를 사용한다. 다섯 파일 중 어느 파일이든 삭제하기 전에 출처 검사 소비자를 보관 원본으로 전환하거나 동등하게 보존한다. 삭제 PR은 같은 과거 계획과 원본 해시로 삭제 전후 출처 검사 성공을 비교한다. 삭제 PR은 원본 또는 해시를 변조한 입력의 거부도 삭제 전후 비교한다. 검사 소비자가 전환되지 않았거나 두 결과의 동등성이 입증되지 않으면 다섯 파일의 해당 경로와 바이트를 유지한다.
+
+실제 JS 원본과 전이 의존성을 해시 검증한 보관물에서 복원한다. 같은 고정·경계·변형 입력으로 실제 JS와 F#의 출력 바이트, 종료 코드, 오류와 파일·프로세스 부작용을 비교한다. 차등 시험은 삭제 후에도 `tools/verify.mjs`에서 실행한다. 파일별 소비자, 과거 계획 출처와 산출물, 지원 제한, 복구 절차를 확인한다. `fsharpSeries`의 실제 항목은 계획·플랫폼·구현 해시와 승인 근거가 충족될 때만 등록한다. 각 파일은 아래 추가 시험과 전제도 충족해야 한다. 시험이 아직 없거나 부분 구현이면 삭제하지 않는다.
 
 ## 파일별 소비자, 대체와 추가 전제
 
@@ -130,7 +134,64 @@ Get-FileHash -Algorithm SHA256 gh-164-legacy-history-3702aa3.bundle, tests/fixtu
 gh release create gh-164-legacy-js-3702aa3 --target 3702aa3fdf2aae74905d73554753d5b7808a6a1a --title 'GH-164 legacy JS originals' --notes-file release-notes.md gh-164-legacy-history-3702aa3.bundle tests/fixtures/measurement-host/js-reference/ec20b5d.tar.gz tests/fixtures/measurement-host/js-reference/manifest.json tests/fixtures/measurement-host/js-reference/playwright-core-1.56.1.tgz
 ```
 
-발행 뒤 코디네이터는 별도 디렉터리에 네 자산을 내려받아 SHA-256을 다시 확인한다. 코디네이터는 bundle에서 새 저장소를 복원하고 각 과거 계획의 소스 커밋과 필요한 파일을 확인한다. 코디네이터는 기존 오프라인 복원 시험과 실제 JS 차등 시험을 실행한다. bundle과 패키지는 Node 실행 파일, 브라우저, 운영체제 또는 과거 실행 환경을 보장하지 않는다. 다운로드·복원·시험과 발행은 아직 수행하지 않았다.
+발행 뒤 코디네이터는 Node 22.14.0, .NET SDK 11.0.100, Git, GitHub CLI와 gzip을 지원하는 `tar`를 준비한다. 다음 PowerShell 절차는 비어 있는 새 작업 디렉터리를 사용한다. Release 본문에 게시한 bundle SHA-256을 입력한다. 해시가 하나라도 다르면 중단한다. Git 복원 경로는 `$restoreRoot/repo`, TAR 추출 경로는 `$restoreRoot/extracted`다. 저장소 밖에서 별도 복원하므로 현재 작업 트리를 덮어쓰지 않는다.
+
+```powershell
+$restoreRoot = Join-Path $env:TEMP 'gh164-release-restore'
+if (Test-Path -LiteralPath $restoreRoot) { throw '새 복원 디렉터리가 필요하다' }
+New-Item -ItemType Directory -Path $restoreRoot | Out-Null
+$assets = Join-Path $restoreRoot 'assets'
+New-Item -ItemType Directory -Path $assets | Out-Null
+gh release download gh-164-legacy-js-3702aa3 -R gze1206/morph-ui --dir $assets
+if ($LASTEXITCODE -ne 0) { throw 'Release 다운로드 실패' }
+$bundleHash = (Read-Host 'Release 본문의 bundle SHA-256').Trim().ToLowerInvariant()
+if ($bundleHash -notmatch '^[0-9a-f]{64}$') { throw 'bundle SHA-256 형식 오류' }
+$expected = @{
+  'gh-164-legacy-history-3702aa3.bundle' = $bundleHash
+  'ec20b5d.tar.gz' = '01d2b809f828fe42908319ed1445e799b7d0ea38376cf9f12918309b4b31d7ae'
+  'manifest.json' = 'c5ae3cd7dd5938cdc73500f40b74c230d5f98bd0699c775ea961ca0ac43dd03a'
+  'playwright-core-1.56.1.tgz' = 'fa648e5442796d4160c68dcfc3914ed5224f147852264993e6376e29f0228238'
+}
+foreach ($name in $expected.Keys) {
+  $file = Join-Path $assets $name
+  if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "자산 없음: $name" }
+  if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name]) { throw "SHA-256 불일치: $name" }
+}
+$repo = Join-Path $restoreRoot 'repo'
+git init $repo
+if ($LASTEXITCODE -ne 0) { throw '저장소 초기화 실패' }
+$bundle = Join-Path $assets 'gh-164-legacy-history-3702aa3.bundle'
+git -C $repo bundle verify $bundle
+if ($LASTEXITCODE -ne 0) { throw 'bundle 검증 실패' }
+git -C $repo fetch $bundle refs/remotes/origin/main:refs/remotes/legacy/main
+if ($LASTEXITCODE -ne 0) { throw 'bundle 참조 복원 실패' }
+git -C $repo checkout --detach 3702aa3fdf2aae74905d73554753d5b7808a6a1a
+if ($LASTEXITCODE -ne 0) { throw '기준 커밋 복원 실패' }
+if ((git -C $repo rev-parse HEAD) -ne '3702aa3fdf2aae74905d73554753d5b7808a6a1a') { throw 'HEAD 불일치' }
+foreach ($commit in @('ec20b5d7cb738023378ae888cb223276e56ba537', '37a1066b6370ac944d7b8a482f2626010870683e', '086dcdaa7bbfb9362ba10ab1268cd2548f5f8820')) {
+  git -C $repo cat-file -e "$commit^{commit}"
+  if ($LASTEXITCODE -ne 0) { throw "과거 커밋 없음: $commit" }
+}
+$reference = Join-Path $repo 'tests/fixtures/measurement-host/js-reference'
+foreach ($name in @('ec20b5d.tar.gz', 'manifest.json', 'playwright-core-1.56.1.tgz')) {
+  if ((Get-FileHash -LiteralPath (Join-Path $reference $name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name]) { throw "복원 저장소 자산 불일치: $name" }
+}
+$extract = Join-Path $restoreRoot 'extracted'
+New-Item -ItemType Directory -Path $extract | Out-Null
+Push-Location $repo
+try {
+  node --input-type=module -e 'import {restoreReference} from "./tools/gh164-offline-reference.mjs"; const m=restoreReference(process.argv[1], process.argv[2]); console.log(`restored ${m.files.length} files`)' $extract $assets
+  if ($LASTEXITCODE -ne 0) { throw 'TAR 및 패키지 복원 실패' }
+  node tools/gh164-verify-reference-source.mjs
+  if ($LASTEXITCODE -ne 0) { throw '과거 Git 원본 비교 실패' }
+  dotnet build tools/MeasurementHost/MeasurementHost.fsproj
+  if ($LASTEXITCODE -ne 0) { throw 'F# 호스트 빌드 실패' }
+  node --test tests/gh-164-offline-reference.test.mjs
+  if ($LASTEXITCODE -ne 0) { throw '오프라인 차등 시험 실패' }
+} finally { Pop-Location }
+```
+
+성공 조건은 네 해시 일치, `bundle verify` 성공, 기준 HEAD와 세 과거 커밋 확인, `restored 694 files`, `verified 694 files against ec20b5d7cb738023378ae888cb223276e56ba537` 및 빌드와 오프라인 시험 종료 코드 0이다. 복원기는 694개 파일 각각의 크기·해시를 확인한다. 복원기는 Playwright 패키지를 `extracted/node_modules/playwright-core`에 푼다. 오프라인 시험은 다운로드 자산과 해시가 일치하는 복원 저장소의 자산을 사용한다. 이 검사는 모든 과거 커밋의 모든 전이 의존성과 실제 브라우저 실행을 입증하지 않는다. 파일별 삭제 PR은 해당 계획의 소스 커밋과 의존성도 별도로 확인한다. bundle과 패키지는 Node 실행 파일, 브라우저, 운영체제 또는 과거 실행 환경을 보장하지 않는다. Release 다운로드와 발행은 아직 수행하지 않았다.
 
 ## 언어 통계
 
