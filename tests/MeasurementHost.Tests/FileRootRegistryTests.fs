@@ -56,6 +56,30 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: a registered root is used only while its observed handles remain held.
+[<Fact>]
+let ``file root registry holds the root during a verified callback`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    seed storage
+    try
+        let anchor = Anchor()
+        let mutable held = 0
+        let observe path =
+            held <- held + 1
+            Some { Identity = path; Ancestors = []; Lease = { new IDisposable with member _.Dispose() = held <- held - 1 } }
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(storage, anchor, observe, publish, repositoryRoot = dir)
+        Assert.True(registry.Register("plan", "run", root))
+        Assert.Equal(0, held)
+        Assert.True(registry.WithRoot("plan", "run", "output", fun () -> held > 0))
+        Assert.Equal(0, held)
+        Assert.False(registry.WithRoot("other", "run", root, fun () -> true))
+        Assert.False(registry.WithRoot("plan", "run", Path.Combine(dir, "other"), fun () -> true))
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: relative output paths resolve from the supplied repository root.
 [<Fact>]
 let ``file root registry resolves relative paths from repository root`` () =
@@ -181,7 +205,11 @@ let ``file root registry refuses partial and missing files`` () =
             match damage with
             | "tail" -> File.Delete(Path.Combine(storage, "00000000000000000001.record"))
             | "pending" -> File.WriteAllBytes(Path.Combine(storage, ".pending"), [| 1uy |])
-            | "genesis" -> File.WriteAllBytes(Path.Combine(storage, "00000000000000000000.record"), [| 1uy |])
+            | "genesis" ->
+                let path = Path.Combine(storage, "00000000000000000000.record")
+                let bytes = File.ReadAllBytes(path)
+                bytes[0] <- bytes[0] ^^^ 1uy
+                File.WriteAllBytes(path, bytes)
             | _ ->
                 let path = Path.Combine(storage, "00000000000000000001.record")
                 File.WriteAllText(path, File.ReadAllText(path).Replace("plan", "other"))

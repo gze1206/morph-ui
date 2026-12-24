@@ -16,6 +16,8 @@ type Stored = { Sequence: int64; PreviousHash: string; Root: Root }
 type Head = { Host: string; Install: string; InitialHash: string; Sequence: int64; Hash: string; Pending: bool }
 type AnchorView = { Head: Head; Owner: Guid option; HasOperations: bool }
 type Operation = { Generation: Guid; Id: Guid; Expected: Head; Next: Head }
+// An implementation must retain operation generations and bind confirmation to the exact prepared transition.
+// Confirmation requires the protected anchor protocol's final completion evidence; the service is not implemented here.
 type IRegistryAnchor =
     abstract Read: unit -> AnchorView option
     abstract Prepare: Operation -> bool
@@ -108,13 +110,14 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     if File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint) <> enum 0 then failwith "invalid entry"
                 let activeMarkers = allEntries |> Array.filter (fun path -> activeOperation = Some (Path.GetFileName path))
                 if activeMarkers.Length <> (if activeOperation.IsSome then 1 else 0) then failwith "operation marker missing"
-                if activeMarkers.Length = 1 && File.ReadAllBytes(activeMarkers[0]) <> [| 1uy |] then failwith "invalid operation marker"
+                if activeMarkers.Length = 1 && (FileInfo(activeMarkers[0]).Length <> 1L || File.ReadAllBytes(activeMarkers[0]) <> [| 1uy |]) then failwith "invalid operation marker"
                 let entries = allEntries |> Array.filter (fun path -> activeOperation <> Some (Path.GetFileName path))
                 let genesisBytes = MeasurementHost.FileBarrierLedger.bytes genesis
-                if File.ReadAllBytes(Path.Combine(directory, name 0L)) <> genesisBytes then failwith "invalid initial record"
+                let genesisPath = Path.Combine(directory, name 0L)
+                if FileInfo(genesisPath).Length <> int64 genesisBytes.Length || File.ReadAllBytes(genesisPath) <> genesisBytes then failwith "invalid initial record"
                 let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
                 if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
-                if markers.Length = 1 && File.ReadAllBytes(markers[0]) <> [| 1uy |] then failwith "invalid marker"
+                if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then failwith "invalid marker"
                 if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then failwith "unexpected files"
                 for sequence in 1L .. head.Sequence do
                     let recordPath = Path.Combine(directory, name sequence)
@@ -136,6 +139,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         match read None with
         | Some (roots, lease) -> use held = lease in Some roots
         | None -> None)
+    member _.WithRoot(plan: string, run: string, path: string, action: unit -> bool) = false
     member _.Register(plan: string, run: string, path: string) = lock gate (fun () ->
         try
             let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
