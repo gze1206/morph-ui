@@ -1983,7 +1983,7 @@ let private offlinePlan (input: JsonElement) =
 
 // GH-174: read the actual warm block and process evidence files.
 // GH-174: fail closed for Unicode case folding outside the verified ASCII domain.
-let private publicCheck (input: JsonElement) =
+let private publicFindingCount (input: JsonElement) =
     let textValue = field input "text"
     let privacy = field input "privacy"
     if textValue.ValueKind <> JsonValueKind.String || privacy.ValueKind <> JsonValueKind.Object then invalidArg "input" "Expected text and privacy"
@@ -2018,15 +2018,16 @@ let private publicCheck (input: JsonElement) =
                 let bytes = [| for i in 0 .. 3 .. m.Value.Length - 3 -> Convert.ToByte(m.Value.Substring(i + 1, 2), 16) |]
                 UTF8Encoding(false, true).GetString(bytes)
             with :? DecoderFallbackException -> m.Value))
-    let mutable found = false
+    let mutable count = 0
     let scan value =
         let variants = [| value; decodeUnicode value; decodePercent value; decodePercent (decodeUnicode value); decodeUnicode (decodePercent value) |] |> Array.distinct
         for variant in variants do
             requireSupported variant
             let folded = variant.Replace("\\\\", "\\").Replace('/', '\\').ToLowerInvariant()
-            if (homeFolded.Length > 0 && folded.Contains(homeFolded, StringComparison.Ordinal)) ||
-               (segment |> Option.exists (fun r -> r.IsMatch folded)) ||
-               (name |> Option.exists (fun r -> r.IsMatch folded)) || directory.IsMatch folded then found <- true
+            if homeFolded.Length > 0 && folded.Contains(homeFolded, StringComparison.Ordinal) then count <- count + 1
+            if segment |> Option.exists (fun r -> r.IsMatch folded) then count <- count + 1
+            if name |> Option.exists (fun r -> r.IsMatch folded) then count <- count + 1
+            count <- count + directory.Matches(folded).Count
     let text = jsText textValue
     requireSupported text
     scan text
@@ -2049,7 +2050,44 @@ let private publicCheck (input: JsonElement) =
             if bytes.Length % 2 = 0 then
                 let chars = Array.init (bytes.Length / 2) (fun i -> char (int bytes[2*i] ||| (int bytes[2*i+1] <<< 8)))
                 scan (String chars)
-    "{\"safe\":" + (if found then "false" else "true") + "}\n"
+    count
+
+let private publicCheck input =
+    "{\"safe\":" + (if publicFindingCount input > 0 then "false" else "true") + "}\n"
+
+let private publicCheckFiles (files: string array) =
+    Console.OutputEncoding <- UTF8Encoding(false)
+    if files.Length = 0 then invalidArg "files" "At least one file is required"
+    let rec findRoot (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "files" "Repository root not found"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+        else findRoot directory.Parent
+    let root = findRoot (DirectoryInfo(Directory.GetCurrentDirectory()))
+    let home = Environment.GetEnvironmentVariable(if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME")
+    let home = if isNull home then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else home
+    let user = Environment.UserName
+    let makeInput content =
+        JsonDocument.Parse("{\"text\":" + quote content + ",\"privacy\":{\"home\":" + quote home + ",\"user\":" + quote user + "}}", JsonDocumentOptions(MaxDepth = 8192))
+    let paths = files |> Array.map (fun file ->
+        let full = Path.GetFullPath file
+        let relative = Path.GetRelativePath(root, full)
+        if Path.IsPathRooted relative || relative = ".." || relative.StartsWith(".." + string Path.DirectorySeparatorChar, StringComparison.Ordinal) then invalidArg "file" "Outside repository"
+        if relative |> Seq.exists (fun c -> Char.IsControl c || c = '\u2028' || c = '\u2029') then invalidArg "file" "Unsupported path"
+        use pathInput = makeInput relative
+        if publicFindingCount pathInput.RootElement > 0 then invalidArg "file" "Private path"
+        full, relative)
+    let mutable failed = false
+    for full, relative in paths do
+        let content = Encoding.UTF8.GetString(readBounded full rawLimit)
+        use doc = makeInput content
+        let count = publicFindingCount doc.RootElement
+        if count > 0 then
+            failed <- true
+            Console.Write($"{relative}: {count} private path finding(s)\n")
+    if failed then 1
+    else
+        Console.Write($"{files.Length} file(s) checked: no private paths\n")
+        0
 
 
 // GH-164: formal v1 is validated independently of registration and execution.
@@ -3490,6 +3528,10 @@ let run args =
         | :? Collections.Generic.KeyNotFoundException -> reraise()
         | :? FormatException -> reraise()
         | _ -> invalidArg "input" "Unsupported input"
+    | args when args.Length > 1 && args[0] = "public-check-files" ->
+        try publicCheckFiles args[1..] with
+        | RawError _ -> reraise()
+        | _ -> invalidArg "files" "Invalid files"
     | [| "public-check" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement

@@ -121,7 +121,7 @@
 - 블록(`publicCheck: true`, `run-gh51-pilot.mjs`는 늘 켠다): 증거와 표본을 쓰기 직전에 검사하고, 찾으면 아무 파일도 쓰지 않는다. 증거에는 `publicCheck`가 남는다.
 - 요약 CLI: 찾으면 출력하지 않는다.
 
-`run-gh51-pilot.mjs`는 Windows에서 `TEMP`·`TMP`가 사용자 프로필 밖일 때만 시작한다. Edge와 Playwright가 임시 프로필을 여기에 만들고, 그 경로가 오류 출력에 섞이기 때문이다. 사용자 이름이 없는 경로(`/root`, macOS의 `/private/var/folders/…`)와 그 밖의 인코딩은 찾지 못한다. 그래서 커밋 전에는 `check-gh51-public.mjs`로 다시 검사하고 내용을 확인한다.
+`run-gh51-pilot.mjs`는 Windows에서 `TEMP`·`TMP`가 사용자 프로필 밖일 때만 시작한다. Edge와 Playwright가 임시 프로필을 여기에 만들고, 그 경로가 오류 출력에 섞이기 때문이다. 사용자 이름이 없는 경로(`/root`, macOS의 `/private/var/folders/…`)와 그 밖의 인코딩은 찾지 못한다. 그래서 커밋 전에는 `dotnet run --project tools/MeasurementHost -- public-check-files <파일>...`로 다시 검사하고 내용을 확인한다.
 
 Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`)로 실행한다. 다음 군은 앞 군의 Job이 비었음을 확인한 뒤에 시작한다. 보조기가 배출을 확인하지 못한 경우(`unverified`)에만 뒤 군을 실행하지 않는다. 배출이 확인된 실패·타임아웃 뒤에는 남은 프로세스가 없으므로 블록을 계속한다. 첫 군을 시작하기 전에 모든 군의 명령을 보조기 규칙으로 검사한다. 증거 파일의 `isolation`에는 다음을 남긴다.
 
@@ -153,7 +153,7 @@ Windows에서는 군마다 아래의 Job 격리 보조기(`runGh51PilotJobBlock`
 3. 계획 파일을 P의 자식 커밋 C(`docs/benchmarks/gh-51/pilot-<날짜>.json`)로 새 브랜치에 올리고 PR을 연다. 계획은 자기 커밋 해시를 담을 수 없으므로 소스는 P, 등록 blob은 C다.
 4. 그 PR에 `계획 ID: <ID>` 한 줄과 `계획: <C의 blob 링크>` 한 줄로 댓글을 단다. 댓글은 저장소 권한이 있는 계정(`author_association`이 `OWNER`·`MEMBER`·`COLLABORATOR`)으로 단다. 봇이나 다른 계정의 댓글은 인증에서 거부된다. 댓글의 `created_at`으로 `freeze.json`(`planId`, `commit: C`, `planUrl`, `recordUrl`, `timestamp`)을 만든다. 이 단계와 다음 단계는 코디네이터에게 알린 뒤에 한다.
 5. `TEMP`·`TMP`를 `C:\gh51\tmp`로, PATH 맨 앞을 `C:\gh51\dotnet`으로 둔 셸의 `C:\gh51\src`에서 블록 0~5를 차례로 `node tools/run-gh51-pilot.mjs <계획> <freeze.json> pilot-<id> <블록> C:\gh51\out\<run-id>\block-<블록>.jsonl`로 실행한다. 블록마다 군을 시작하기 전에 등록을 인증하고, 소스·입력·외부 파일·환경을 확인한다.
-6. `tools/summarize-gh51-run.mjs`로 요약한다. 블록 파일·프로세스 증거·요약을 `tools/check-gh51-public.mjs`로 검사한 뒤 같은 PR에 증거로 커밋한다. 검사에 걸리면 커밋하지 않는다.
+6. `tools/summarize-gh51-run.mjs`로 요약한다. 블록 파일·프로세스 증거·요약을 `dotnet run --project tools/MeasurementHost -- public-check-files <파일>...`로 검사한 뒤 같은 PR에 증거로 커밋한다. 검사에 걸리면 커밋하지 않는다.
 
 ## 예열 예비 실행
 

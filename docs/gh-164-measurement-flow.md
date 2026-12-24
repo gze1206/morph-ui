@@ -88,7 +88,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 | `tests/gh30-capture.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `docs/evidence/gh-30/README.md` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
 | `tests/gh30-common-parse.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | 저장소 밖 직접 실행(미열거) | 유지: 단계 4까지 기존 회귀 테스트 사용 |
 | `tests/phase2-benchmark.test.mjs` | Node 테스트 | 테스트 결과와 임시 fixture | `tools/verify.mjs` | 유지: 단계 4까지 기존 회귀 테스트 사용 |
-| `tools/check-gh51-public.mjs` | Node CLI | 공개 경로 검사 결과 | 저장소 밖 CLI 호출자(미열거) | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
+| `tools/check-gh51-public.mjs` | Node CLI | 공개 경로 검사 결과 | `tests/gh-164-public-files.test.mjs` (실제 JS 비교); 저장소 밖 CLI 호출자(미열거) | 유지: 보관 원본 비교 전환 및 삭제 전제 미충족 |
 | `tools/gh-28-binding-benchmark.mjs` | Node CLI | 바인딩 표본 JSON | `tests/gh-28-benchmark.test.mjs`; `docs/benchmarks/gh-28/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh-29-sharing-benchmark.mjs` | Node CLI | 공유 표본 JSON | `docs/benchmarks/gh-29/` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
 | `tools/gh51-formal-summary.mjs` | Node 호스트 라이브러리 | 정식 요약과 결정 객체 | `tools/summarize-gh51-formal.mjs`; `tests/gh-51-formal-summary.test.mjs`; `tests/measurement-host-formal-runner-differential.test.mjs`; `tests/measurement-host-formal-series.test.mjs`; `tests/measurement-host-formal-report.test.mjs`; `tests/measurement-host-formal-consumer.test.mjs`; `tests/gh-190-formal-matrix.test.mjs` | 유지: 호스트 이식 및 해당 동등성 검증 전 보존 |
@@ -174,3 +174,5 @@ runner 해시 시험은 실제 JS runner를 실행하되 브라우저를 대역�
 루트 등록의 메모리 시험 대역은 준비된 기준값을 사용해 레코드 사슬과 앵커 머리 CAS를 검증한다. 실제 출력 루트 확인과 자동 초기화는 이 대역에 연결하지 않는다.
 
 자동 초기화 시험 대역은 최초 상태 검사와 잠금 인계, 초기 사슬 게시 및 기준값 확인을 순서대로 연결한다. 검사 결과는 주입된 증거이며 실제 저장 범위의 완전성이나 내구성을 입증하지 않는다. 부분 상태와 중단은 자동 복구하지 않는다.
+
+공개 경로 검사의 사용자 명령은 `dotnet run --project tools/MeasurementHost -- public-check-files <파일>...`이다. 벤치마크 안내 문서는 이 경로를 사용한다. 기존 `tools/check-gh51-public.mjs`는 실제 JS 차등 기준과 과거 소비자용으로 유지한다. [차등 시험](../tests/gh-164-public-files.test.mjs)은 실제 JS CLI와 F# CLI의 파일·출력·종료 상태를 비교하며, 16 MiB 초과와 지원하지 않는 Unicode 입력의 거부를 확인한다. 절대 경로 입력은 저장소 기준 상대 경로로 출력하며, 저장소 밖 경로와 개인정보가 포함된 상대 경로는 거부한다. 오류 문구와 지원 범위는 다르다. 정식 실측과 `fsharpSeries` 등록은 계속 비활성이다.
