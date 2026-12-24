@@ -36,6 +36,7 @@ let decode (bytes: byte array) : Record option =
             if [record.HostId; record.InstallId; record.OperationId; record.KeyId; record.Expected; record.Requested; record.PreviousHash] |> List.exists String.IsNullOrWhiteSpace then None
             elif record.Decision <> "applied" && record.Decision <> "not-applied" then None
             elif record.Sequence < 0L || record.ServiceGeneration < 0L then None
+            elif record.PreviousHash.Length <> 64 || not (record.PreviousHash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) then None
             elif encode record <> bytes then None
             else Some record
     with _ -> None
