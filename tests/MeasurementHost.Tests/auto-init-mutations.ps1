@@ -341,7 +341,7 @@ try {
         @{ Name = 'pub-evidence-private-cleanup'; File = 'FormalEvidence.fs'; Old = 'elif List.contains Private results then Private'; New = 'elif List.contains Private results then (if cleanupUnconfirmed then Hold else Private)' }
         @{ Name = 'store-run-id'; File = 'FileAttemptStore.fs'; Old = 'validRun runId &&'; New = 'true &&' }
         @{ Name = 'store-run-prefix'; File = 'FileAttemptStore.fs'; Old = 'runId.StartsWith("formal-", StringComparison.Ordinal)'; New = 'true' }
-        @{ Name = 'store-run-null'; File = 'FileAttemptStore.fs'; Old = 'not (String.IsNullOrWhiteSpace runId)'; New = 'true'; Evidence = 'System.NullReferenceException' }
+        @{ Name = 'store-run-null'; File = 'FileAttemptStore.fs'; Old = 'not (String.IsNullOrWhiteSpace runId)'; New = 'true'; Evidence = 'Assert\.Null\(\) Failure' }
         @{ Name = 'store-run-length'; File = 'FileAttemptStore.fs'; Old = 'runId.Length <= 128'; New = 'true' }
         @{ Name = 'store-run-colon'; File = 'FileAttemptStore.fs'; Old = "runId.Contains(':') || "; New = '' }
         @{ Name = 'store-run-backslash'; File = 'FileAttemptStore.fs'; Old = "runId.Contains('\\') || "; New = '' }
@@ -352,13 +352,17 @@ try {
         @{ Name = 'store-attempt-cache'; File = 'FileAttemptStore.fs'; Old = '(cache = "cold" || cache = "warm")'; New = 'true' }
         @{ Name = 'store-attempt-low'; File = 'FileAttemptStore.fs'; Old = 'attempt >= 0 &&'; New = 'true &&' }
         @{ Name = 'store-attempt-high'; File = 'FileAttemptStore.fs'; Old = 'attempt <= 9999'; New = 'true' }
-        @{ Name = 'store-root'; File = 'FileAttemptStore.fs'; Old = 'String.IsNullOrWhiteSpace root || not (validAttempt cache number)'; New = 'not (validAttempt cache number)'; Evidence = 'System.ArgumentNullException' }
+        @{ Name = 'store-root'; File = 'FileAttemptStore.fs'; Old = 'String.IsNullOrWhiteSpace root || not (validAttempt cache number)'; New = 'not (validAttempt cache number)'; Evidence = 'Assert\.Null\(\) Failure' }
         @{ Name = 'store-identity'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId ||'; New = 'false ||' }
         @{ Name = 'store-fence'; File = 'FileAttemptStore.fs'; Old = 'if result <> Durable then blocked <- true'; New = '()' }
         @{ Name = 'store-write-ready'; File = 'FileAttemptStore.fs'; Old = 'if not (ready ()) then Failed'; New = 'if false then Failed' }
         @{ Name = 'store-stop-ready'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId || not (ready ())'; New = 'requested <> runId' }
         @{ Name = 'store-publish-exception'; File = 'FileAttemptStore.fs'; Old = 'try publish directory name bytes with _ -> Uncertain'; New = 'try publish directory name bytes with _ -> Failed' }
         @{ Name = 'store-stop-exists'; File = 'FileAttemptStore.fs'; Old = 'String.Equals(Path.GetFileName(path), "run.stopped.json", StringComparison.OrdinalIgnoreCase)'; New = 'false' }
+        @{ Name = 'store-stop-case'; File = 'FileAttemptStore.fs'; Old = 'StringComparison.OrdinalIgnoreCase'; New = 'StringComparison.Ordinal' }
+        @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
+        @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
+        @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
