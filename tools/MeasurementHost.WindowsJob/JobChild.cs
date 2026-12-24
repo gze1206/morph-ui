@@ -86,7 +86,7 @@ public sealed class JobChild
         Native.PROCESS_INFORMATION child = default;
         try
         {
-            Require(Native.GetHandleInformation(job, out uint handleFlags));
+            Require(Native.GetHandleInformation(job, out uint handleFlags) && (handleFlags & 1) == 0);
             var limits = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
             limits.Basic.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             Require(Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, ref limits, Marshal.SizeOf(limits)));
