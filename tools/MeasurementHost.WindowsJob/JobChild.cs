@@ -9,6 +9,9 @@ namespace MeasurementHost.WindowsJobNative;
 // This class is not connected to the formal runner. The caller owns the returned job.
 public sealed class JobChild
 {
+    sealed record PendingCleanup(int Pid, SafeFileHandle Job, SafeFileHandle Process);
+    static readonly object pendingGate = new();
+    static readonly List<PendingCleanup> pending = [];
     readonly SafeFileHandle job;
     readonly SafeFileHandle process;
     bool released;
@@ -55,14 +58,54 @@ public sealed class JobChild
         KeyValuePair<string, string>[] environment, Action<int> created, bool failTerminate, bool failWait)
         => StartCore(executable, arguments, workingDirectory, environment, true, false, created, failTerminate, failWait);
 
-    public static int[] PendingProcessIds() => [];
-    public static bool RetryPendingCleanup(int pid) => false;
+    // Unconfirmed cleanup retains both handles until an explicit successful retry.
+    public static int[] PendingProcessIds()
+    {
+        lock (pendingGate) return pending.Select(item => item.Pid).Distinct().ToArray();
+    }
+
+    public static bool RetryPendingCleanup(int pid)
+    {
+        lock (pendingGate)
+        {
+            var items = pending.Where(item => item.Pid == pid).ToArray();
+            if (items.Length == 0) return false;
+            foreach (var item in items)
+            {
+                if (!StopAndConfirm(item.Job, item.Process, false, false)) return false;
+                pending.Remove(item);
+                item.Process.Dispose();
+                item.Job.Dispose();
+            }
+            return true;
+        }
+    }
+
+    static bool StopAndConfirm(SafeFileHandle job, SafeFileHandle process, bool failTerminate, bool failWait)
+    {
+        try
+        {
+            bool jobTerminated = Native.TerminateJobObject(job, 1);
+            bool processTerminated = !failTerminate && Native.TerminateProcess(process.DangerousGetHandle(), 1);
+            uint wait = failWait ? uint.MaxValue : Native.WaitForSingleObject(process.DangerousGetHandle(), processTerminated ? 10000u : 0u);
+            if (wait != Native.WAIT_OBJECT_0) return false;
+            return ConfirmEmpty(() =>
+            {
+                if (!Native.QueryInformationJobObject(job, Native.JobObjectBasicAccountingInformation, out Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
+                    Marshal.SizeOf<Native.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), IntPtr.Zero)) return null;
+                return info.ActiveProcesses;
+            }, jobTerminated ? 10000 : 0);
+        }
+        catch { return false; }
+    }
 
     static JobChild StartCore(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, bool omitJobForTest, bool inheritableJobForTest, Action<int>? createdForTest,
         bool failTerminateForTest, bool failWaitForTest)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
+        lock (pendingGate)
+            if (pending.Count != 0) throw new InvalidOperationException("Unconfirmed child cleanup requires recovery");
         if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) ||
             !executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || executable.Contains('\0') ||
             string.IsNullOrWhiteSpace(workingDirectory) || !Path.IsPathFullyQualified(workingDirectory) || workingDirectory.Contains('\0') ||
@@ -91,7 +134,7 @@ public sealed class JobChild
         SafeFileHandle? processHandle = null;
         FileStream? stdout = null, stderr = null;
         IntPtr attributes = IntPtr.Zero, jobs = IntPtr.Zero, handles = IntPtr.Zero, envBlock = IntPtr.Zero;
-        bool attributesReady = false, transferred = false, created = false;
+        bool attributesReady = false, transferred = false, created = false, retained = false;
         Native.PROCESS_INFORMATION child = default;
         try
         {
@@ -154,12 +197,19 @@ public sealed class JobChild
         finally
         {
             if (child.hThread != IntPtr.Zero) Native.CloseHandle(child.hThread);
-            if (child.hProcess != IntPtr.Zero)
+            if (!transferred && child.hProcess != IntPtr.Zero)
             {
-                Native.TerminateJobObject(job, 1);
-                if (!failTerminateForTest) Native.TerminateProcess(child.hProcess, 1);
-                if (!failWaitForTest && !failTerminateForTest) Native.WaitForSingleObject(child.hProcess, 10000);
-                Native.CloseHandle(child.hProcess);
+                processHandle = new SafeFileHandle(child.hProcess, true);
+                child.hProcess = IntPtr.Zero;
+            }
+            if (!transferred && processHandle is not null)
+            {
+                if (!StopAndConfirm(job, processHandle, failTerminateForTest, failWaitForTest))
+                {
+                    lock (pendingGate) pending.Add(new PendingCleanup(child.dwProcessId, job, processHandle));
+                    retained = true;
+                }
+                else processHandle.Dispose();
             }
             if (attributesReady) Native.DeleteProcThreadAttributeList(attributes);
             if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
@@ -169,8 +219,7 @@ public sealed class JobChild
             outputRead?.Dispose(); outputWrite?.Dispose(); errorRead?.Dispose(); errorWrite?.Dispose(); input?.Dispose();
             if (!transferred)
             {
-                job.Dispose();
-                processHandle?.Dispose();
+                if (!retained) job.Dispose();
                 stdout?.Dispose();
                 stderr?.Dispose();
             }

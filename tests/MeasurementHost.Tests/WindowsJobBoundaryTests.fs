@@ -123,6 +123,12 @@ let ``windows job launch retains unconfirmed child for recovery`` (failTerminate
                 MeasurementHost.WindowsJobNative.JobChild.StartWithCleanupFailureForTest(executable, [| "/d"; "/c"; "ping -n 30 127.0.0.1 >nul" |], Environment.SystemDirectory, [||], observer, failTerminate, failWait) |> ignore) |> ignore
             Assert.True(pid > 0)
             Assert.Contains(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
+            let mutable unexpected: MeasurementHost.WindowsJobNative.JobChild option = None
+            try
+                Assert.Throws<InvalidOperationException>(Action(fun () ->
+                    let started = MeasurementHost.WindowsJobNative.JobChild.Start(executable, [||], Environment.SystemDirectory, [||])
+                    unexpected <- Some started)) |> ignore
+            finally unexpected |> Option.iter (fun child -> child.TerminateScope() |> ignore; child.ReleaseScope())
             Assert.True(MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanup(pid))
             Assert.DoesNotContain(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
             let alive =
