@@ -2,6 +2,7 @@ module MeasurementHost.AnchorRecordTests
 
 open System.Text
 open System.Security.Cryptography
+open Microsoft.FSharp.Reflection
 open Xunit
 open MeasurementHost.AnchorRecord
 
@@ -35,3 +36,10 @@ let ``signature rejects changed bytes missing signature and wrong key`` () =
     Assert.False(verify key bytes [||])
     let altered = encode { record with OperationId = "other" }
     Assert.False(verify key altered signature)
+
+// GH-164 AC-9: a decision must bind the values and log position, not only identifiers.
+[<Fact>]
+let ``decision record includes its complete decision and log position`` () =
+    let fields = FSharpType.GetRecordFields(typeof<Record>) |> Array.map _.Name |> Set.ofArray
+    for name in ["Expected"; "Requested"; "Decision"; "Sequence"; "PreviousHash"; "ServiceGeneration"] do
+        Assert.Contains(name, fields)
