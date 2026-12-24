@@ -115,7 +115,10 @@ let ``file ledger detects deletion rollback and duplicate records`` () =
 [<Fact>]
 let ``uncertain publication cannot resolve after reopening`` () =
     fixture (fun dir anchor _ ->
-        let uncertain = Store(dir, anchor, fun _ _ _ -> Uncertain) :> IBarrierLedger
+        let publish directory (name: string) (data: byte array) =
+            if name.StartsWith(".barrier-generation-") then File.WriteAllBytes(Path.Combine(directory, name), data); Durable
+            else Uncertain
+        let uncertain = Store(dir, anchor, publish) :> IBarrierLedger
         Assert.Equal(Uncertain, uncertain.Publish(Active sample))
         Assert.Equal(None, uncertain.Inspect())
         let reopened = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
@@ -145,6 +148,7 @@ let ``confirmed resolution remains fenced across two process restarts`` () =
         let publish _ _ _ = Durable
         let firstRestart = Store(dir, anchor, publish) :> IBarrierLedger
         Assert.Equal(None, firstRestart.Inspect())
+        for marker in Directory.GetFiles(dir, ".barrier-generation-*") do File.Delete(marker)
         let secondRestart = Store(dir, anchor, publish) :> IBarrierLedger
         Assert.Equal(None, secondRestart.Inspect()))
 
@@ -195,11 +199,15 @@ let ``destination collision preserves original and fences the ledger`` () =
         let original = [| 11uy; 22uy; 33uy |]
         let mutable destination = ""
         let mutable publication = Failed
-        let collision directory name data =
-            destination <- Path.Combine(directory, name)
-            File.WriteAllBytes(destination, original)
-            publication <- MeasurementHost.FilePublication.Publish directory name data
-            publication
+        let collision directory (name: string) (data: byte array) =
+            if name.StartsWith(".barrier-generation-") then
+                File.WriteAllBytes(Path.Combine(directory, name), data)
+                Durable
+            else
+                destination <- Path.Combine(directory, name)
+                File.WriteAllBytes(destination, original)
+                publication <- MeasurementHost.FilePublication.Publish directory name data
+                publication
         let ledger = Store(dir, anchor, collision) :> IBarrierLedger
         Assert.Equal(Uncertain, ledger.Publish(Active sample))
         Assert.Equal(Uncertain, publication)

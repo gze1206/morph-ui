@@ -59,6 +59,8 @@ let private name sequence = sprintf "%020d.record" sequence
 type Store internal (directory: string, anchor: IBarrierAnchor, publish: string -> string -> byte array -> Publication) =
     let gate = obj()
     let generation = Guid.NewGuid()
+    let generationName = ".barrier-generation-" + generation.ToString("N")
+    let mutable marked = false
     let mutable blocked = false
     let read () =
         try
@@ -69,12 +71,19 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                 | Some view when not view.HasOperations || view.Owner = Some generation ->
                     let state = view.Head
                     let paths = Directory.GetFileSystemEntries(directory)
+                    let mutable markerSeen = false
                     let records =
-                        paths |> Array.map (fun path ->
+                        paths |> Array.choose (fun path ->
                             if (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 then failwith "invalid entry"
-                            let record = decode (File.ReadAllBytes(path))
-                            if Path.GetFileName(path) <> name record.Sequence then failwith "invalid name"
-                            record) |> Array.sortBy (fun r -> r.Sequence) |> Array.toList
+                            if Path.GetFileName(path) = generationName then
+                                if File.ReadAllBytes(path) <> [| 1uy |] then failwith "invalid generation marker"
+                                markerSeen <- true
+                                None
+                            else
+                                let record = decode (File.ReadAllBytes(path))
+                                if Path.GetFileName(path) <> name record.Sequence then failwith "invalid name"
+                                Some record) |> Array.sortBy (fun r -> r.Sequence) |> Array.toList
+                    if markerSeen <> marked then failwith "generation marker mismatch"
                     match inspect (Some state) records with
                     | None -> None
                     | Some result -> Some(state, records, result)
@@ -91,14 +100,17 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                     let target = { state with Sequence = record.Sequence; Hash = recordHash record }
                     let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = state; Record = record }
                     if inspect (Some target) (records @ [record]) |> Option.isNone then Failed
-                    elif not (anchor.Prepare(operation)) then blocked <- true; Uncertain
+                    elif not marked && publish directory generationName [| 1uy |] <> Durable then blocked <- true; Uncertain
                     else
-                        match publish directory (name record.Sequence) (bytes record) with
-                        | Durable when anchor.Confirm(operation) ->
-                            match read() with
-                            | Some(after, _, _) when after = target -> Durable
+                        marked <- true
+                        if not (anchor.Prepare(operation)) then blocked <- true; Uncertain
+                        else
+                            match publish directory (name record.Sequence) (bytes record) with
+                            | Durable when anchor.Confirm(operation) ->
+                                match read() with
+                                | Some(after, _, _) when after = target -> Durable
+                                | _ -> blocked <- true; Uncertain
                             | _ -> blocked <- true; Uncertain
-                        | _ -> blocked <- true; Uncertain
                 | _ -> Failed
             with _ -> blocked <- true; Uncertain)
 

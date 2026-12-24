@@ -367,7 +367,7 @@ try {
         @{ Name = 'barrier-sequence'; File = 'CleanupBarrier.fs'; Old = 'record.Sequence <> int64 index || '; New = '' }
         @{ Name = 'barrier-previous-hash'; File = 'CleanupBarrier.fs'; Old = 'record.PreviousHash <> previous || '; New = '' }
         @{ Name = 'barrier-anchor-head'; File = 'CleanupBarrier.fs'; Old = ' || a.Hash <> previous'; New = '' }
-        @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'elif not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'elif not (anchor.Prepare(operation)) then blocked <- true; Durable' }
+        @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
         @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
