@@ -49,3 +49,5 @@ let verify (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signat
         && (decode bytes).IsSome
         && key.VerifyData(bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
     with _ -> false
+
+let verifyForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false

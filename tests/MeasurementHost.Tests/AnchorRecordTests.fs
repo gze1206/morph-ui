@@ -12,6 +12,7 @@ let ``anchor record has stable versioned encoding`` () =
     let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
     let expected = "{\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"hash\",\"serviceGeneration\":1}"
     Assert.Equal(expected, Encoding.UTF8.GetString(encode record))
+    Assert.Equal("A4024A3CF4C10F609F523C83E1E98913591B56C787D93D35A62820346E82E476", System.Convert.ToHexString(SHA256.HashData(encode record)))
 
 // GH-164 AC-9: only complete, versioned canonical bytes are accepted.
 [<Fact>]
@@ -22,6 +23,9 @@ let ``anchor record round trips and rejects malformed input`` () =
     for bad in [ "{"; "{}"; "{\"version\":2,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"hash\",\"serviceGeneration\":1}"; "{\"version\":1,\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"hash\",\"serviceGeneration\":1}" ] do
         Assert.Equal(None, decode (Encoding.UTF8.GetBytes bad))
     Assert.Equal(None, decode bytes[0..bytes.Length-2])
+    let text = Encoding.UTF8.GetString bytes
+    for bad in [ text.Replace("\"keyId\":\"key\"", "\"keyId\":\"\""); text.Replace("\"decision\":\"applied\"", "\"decision\":\"other\""); text.Replace("\"sequence\":1", "\"sequence\":-1"); text + " "; text.Replace("\"version\":1", "\"version\":1,\"extra\":0") ] do
+        Assert.Equal(None, decode (Encoding.UTF8.GetBytes bad))
 
 // GH-164 AC-9: signatures bind every canonical byte to the supplied key.
 [<Fact>]
@@ -43,3 +47,13 @@ let ``decision record includes its complete decision and log position`` () =
     let fields = FSharpType.GetRecordFields(typeof<Record>) |> Array.map _.Name |> Set.ofArray
     for name in ["Expected"; "Requested"; "Decision"; "Sequence"; "PreviousHash"; "ServiceGeneration"] do
         Assert.Contains(name, fields)
+
+// GH-164 AC-9: the trusted key identity must be bound to the record.
+[<Fact>]
+let ``verification requires a trusted key identity`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
+    let bytes = encode record
+    let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    Assert.True(verifyForKey "key" key bytes signature)
+    Assert.False(verifyForKey "other" key bytes signature)
