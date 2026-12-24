@@ -2,6 +2,8 @@ module MeasurementHost.WindowsJobBoundaryTests
 
 open System
 open System.IO
+open System.Runtime.InteropServices
+open Microsoft.Win32.SafeHandles
 open Xunit
 open MeasurementHost.CollectionAdapter
 
@@ -24,3 +26,38 @@ let ``windows job boundary is available without activating the default`` () =
             finally child.ReleaseScope()
         | result -> failwithf "Expected a Job-isolated child, got %A" result
     Assert.Equal(UnspecifiedJobHandle, (defaultBoundary ()).JobHandle)
+
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type SecurityAttributes =
+    val mutable Length: int
+    val mutable Descriptor: nativeint
+    val mutable Inherit: int
+
+[<DllImport("kernel32.dll", SetLastError = true)>]
+extern bool private CreatePipe(nativeint& read, nativeint& write, SecurityAttributes& attributes, int size)
+
+// GH-164 AC-9: an unrelated inheritable handle must not enter the child.
+[<Fact>]
+let ``windows job boundary excludes unrelated inheritable handles`` () =
+    if OperatingSystem.IsWindows() then
+        let mutable attrs = SecurityAttributes()
+        attrs.Length <- Marshal.SizeOf<SecurityAttributes>()
+        attrs.Inherit <- 1
+        let mutable readHandle = 0n
+        let mutable writeHandle = 0n
+        Assert.True(CreatePipe(&readHandle, &writeHandle, &attrs, 0))
+        use reader = new FileStream(new SafeFileHandle(readHandle, true), FileAccess.Read)
+        use writer = new SafeFileHandle(writeHandle, true)
+        let boundary = MeasurementHost.WindowsJobBoundary.Boundary() :> IIsolationBoundary
+        let spec = { Executable = Path.Combine(Environment.SystemDirectory, "cmd.exe"); Arguments = ["/d"; "/c"; "ping -n 5 127.0.0.1 >nul"]; WorkingDirectory = Environment.SystemDirectory; Environment = ["SystemRoot", Environment.GetEnvironmentVariable("SystemRoot")] }
+        match boundary.Launch spec with
+        | Started child ->
+            try
+                writer.Dispose()
+                let pending = reader.ReadAsync(Array.zeroCreate<byte> 1, 0, 1)
+                Assert.True(pending.Wait(2000), "unrelated pipe write handle was inherited")
+                Assert.Equal(0, pending.Result)
+            finally
+                child.TerminateScope() |> ignore
+                child.ReleaseScope()
+        | result -> failwithf "Expected an isolated child, got %A" result

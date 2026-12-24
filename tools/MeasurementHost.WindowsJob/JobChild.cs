@@ -88,7 +88,7 @@ public sealed class JobChild
             Marshal.WriteIntPtr(handles, IntPtr.Size, outputWrite.DangerousGetHandle());
             Marshal.WriteIntPtr(handles, 2 * IntPtr.Size, errorWrite.DangerousGetHandle());
             Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs, IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
-            Require(Native.UpdateProcThreadAttribute(attributes, 0, Native.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, 3 * IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
+            // Red: omit the handle-list attribute to verify the inheritance test.
             var startup = new Native.STARTUPINFOEX { lpAttributeList = attributes };
             startup.StartupInfo.cb = Marshal.SizeOf<Native.STARTUPINFOEX>();
             startup.StartupInfo.dwFlags = Native.STARTF_USESTDHANDLES;
