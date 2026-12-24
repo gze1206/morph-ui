@@ -72,4 +72,3 @@ static class Native
     [DllImport("kernel32", SetLastError = true)] public static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32", SetLastError = true)] public static extern bool GetHandleInformation(SafeHandle handle, out uint flags);
 }
-
