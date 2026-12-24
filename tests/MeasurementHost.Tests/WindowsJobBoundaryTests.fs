@@ -181,6 +181,37 @@ let ``windows job scope is released only once`` () =
             Assert.ThrowsAny<Exception>(fun () -> child.ReleaseScope()) |> ignore
         | result -> failwithf "Expected an isolated child, got %A" result
 
+// GH-164 AC-9: repeated completed real children close their pipe handles without waiting for GC.
+[<Fact>]
+let ``windows job repeated collection closes completed pipe handles`` () =
+    if OperatingSystem.IsWindows() then
+        let actual = MeasurementHost.WindowsJobBoundary.Boundary() :> IIsolationBoundary
+        let observed = ResizeArray<SafeFileHandle * SafeFileHandle>()
+        let childSpec = { Executable = Path.Combine(Environment.SystemDirectory, "cmd.exe"); Arguments = ["/d"; "/c"; "echo ok"]; WorkingDirectory = Environment.SystemDirectory; Environment = [] }
+        let boundary =
+            { new IIsolationBoundary with
+                member _.Method = WindowsJob
+                member _.JobHandle = RunnerOnlyKillOnClose
+                member _.Launch _ =
+                    match actual.Launch childSpec with
+                    | Started child ->
+                        let stdout = (child.Stdout :?> FileStream).SafeFileHandle
+                        let stderr = (child.Stderr :?> FileStream).SafeFileHandle
+                        observed.Add(stdout, stderr)
+                        Started child
+                    | other -> other }
+        let root name = Path.Combine(Path.GetTempPath(), name)
+        let request = { Node = root "node"; Collector = root "collector"; Browser = root "browser"; Playwright = root "playwright"; Workload = "fixture"; Warmup = 0; WorkingDirectory = Path.GetTempPath(); TimeoutMs = 10000 }
+        for _ in 1 .. 5 do
+            let result = collectWith 5000 boundary (fun _ -> null) request ["pass-on"; "manual-optimized"; "pass-off"]
+            match result with
+            | Ok outcomes -> Assert.True(outcomes |> List.forall (fun item -> item.TreeCleanup = "confirmed"))
+            | Error error -> failwithf "collection failed: %A" error
+        Assert.Equal(15, observed.Count)
+        for stdout, stderr in observed do
+            Assert.True(stdout.IsClosed)
+            Assert.True(stderr.IsClosed)
+
 [<AttributeUsage(AttributeTargets.Method)>]
 type JobDuplicationExperimentAttribute() as this =
     inherit FactAttribute()
