@@ -13,6 +13,11 @@ let private field (value: System.Numerics.BigInteger) =
     let bytes = value.ToByteArray(true, true)
     Array.append (Array.zeroCreate (32 - bytes.Length)) bytes
 let private signRecord (key: ECDsa) (bytes: byte array) = sign key bytes
+// Signs an arbitrary input in the low-S form, so only the input differs from an accepted signature.
+let private signLowS (key: ECDsa) (input: byte array) =
+    let signature = key.SignData(input, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    let s = scalar signature[32..]
+    if s <= order / System.Numerics.BigInteger(2) then signature else Array.append signature[..31] (field (order - s))
 
 // Reproduced failing output of the first eight red commits: docs/gh-164-anchor-record-red-evidence.md
 // GH-164 AC-9: the same record always has one versioned byte representation.
@@ -77,9 +82,12 @@ let ``signature is bound to its domain and record kind`` () =
     let bytes = encode record
     Assert.Equal("2E1142C1C3E608657232173D3809C4CB7BEBD85A8FD445764F23E1D323E91D06", System.Convert.ToHexString(SHA256.HashData(Array.append domain bytes)))
     Assert.True(verifyForKey "key" key bytes (signRecord key bytes))
-    Assert.False(verifyForKey "key" key bytes (key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)))
     let otherDomain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-checkpoint.v1\000"
-    Assert.False(verifyForKey "key" key bytes (key.SignData(Array.append otherDomain bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)))
+    for input in [ bytes; Array.append otherDomain bytes ] do
+        let signature = signLowS key input
+        Assert.True(scalar signature[32..] <= order / System.Numerics.BigInteger(2))
+        Assert.True(key.VerifyData(input, signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(verifyForKey "key" key bytes signature)
     let text = Encoding.UTF8.GetString bytes
     for changed in [ text.Replace("\"kind\":\"decision\"", "\"kind\":\"checkpoint\""); text.Replace("\"kind\":\"decision\"", "\"kind\":\"Decision\""); text.Replace("\"kind\":\"decision\",", "") ] do
         let changed = Encoding.UTF8.GetBytes changed
