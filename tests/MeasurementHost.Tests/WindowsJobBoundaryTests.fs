@@ -218,6 +218,9 @@ let ``windows job assigned descendants remain recoverable after cleanup failure`
             Assert.True(observed, "assigned Job and live descendant were not observed")
             Assert.Contains(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
             Assert.False(job.Value.IsClosed, "unconfirmed Job handle was closed")
+            Assert.False(MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanupForTest(pid, failJob, failTerminate, failWait, failScope), "unconfirmed retry released assigned Job")
+            Assert.Contains(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
+            Assert.False(job.Value.IsClosed, "unconfirmed retry closed the Job handle")
             if failJob then
                 Assert.False(root.Value.HasExited, "assigned root exited before recovery")
                 Assert.False(descendant.Value.HasExited, "assigned descendant exited before recovery")

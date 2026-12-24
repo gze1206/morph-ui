@@ -70,7 +70,12 @@ public sealed class JobChild
         lock (pendingGate) return pending.Select(item => item.Pid).Distinct().ToArray();
     }
 
-    public static bool RetryPendingCleanup(int pid)
+    public static bool RetryPendingCleanup(int pid) => RetryPendingCleanupCore(pid, false, false, false, false);
+
+    internal static bool RetryPendingCleanupForTest(int pid, bool failJobTermination, bool failTerminate, bool failWait, bool failScope)
+        => RetryPendingCleanupCore(pid, failJobTermination, failTerminate, failWait, failScope);
+
+    static bool RetryPendingCleanupCore(int pid, bool failJobTermination, bool failTerminate, bool failWait, bool failScope)
     {
         lock (pendingGate)
         {
@@ -78,7 +83,7 @@ public sealed class JobChild
             if (items.Length == 0) return false;
             foreach (var item in items)
             {
-                if (!StopAndConfirm(item.Job, item.Process, false, false, false, false)) return false;
+                // Red: omit retry confirmation to verify the retained-handle test.
                 pending.Remove(item);
                 item.Process.Dispose();
                 item.Job.Dispose();
