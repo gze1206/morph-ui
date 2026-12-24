@@ -69,7 +69,7 @@ if (hasSdk) {
   run('Measurement host offline JS reference', process.execPath, ['--test', 'tests/gh-164-offline-reference.test.mjs'], 240000);
   run('Measurement host historical source', process.execPath, ['--test', 'tests/gh-164-historical-source.test.mjs'], 180000);
 } else {
-  record('Measurement host publish, lock, experiment guards, barrier, anchor, first-state, bootstrap, initial-chain, auto-init, root-registry, recovery, operator-abort, collection-adapter, formal-attempt, formal-run, formal-publication and platform tests', 'SKIP', sdkRequired);
+  record('Measurement host publish, file attempt store, lock, experiment guards, barrier, anchor, first-state, bootstrap, initial-chain, auto-init, root-registry, recovery, operator-abort, collection-adapter, formal-attempt, formal-run, formal-publication and platform tests', 'SKIP', sdkRequired);
   record('Measurement host approval fixture independence', 'SKIP', sdkRequired);
   record('Measurement host offline JS reference', 'SKIP', sdkRequired);
   record('Measurement host historical source', 'SKIP', sdkRequired);
