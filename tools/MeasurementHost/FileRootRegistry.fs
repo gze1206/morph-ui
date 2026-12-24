@@ -112,7 +112,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     roots.Add(record.Root)
                 let identitiesMatch = roots |> Seq.forall (fun root ->
                     match observe root.Path with
-                    | Some observation -> leases.Add observation.Lease; true
+                    | Some observation -> leases.Add observation.Lease; observation.Identity = root.Identity && observation.Ancestors = root.Ancestors
                     | None -> false)
                 if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots, { new IDisposable with member _.Dispose() = dispose() })
                 else dispose(); None
