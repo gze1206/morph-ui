@@ -13,9 +13,10 @@ open MeasurementHost.FormalAttempt
 type Root = { Plan: string; Run: string; Path: string; Identity: string; Ancestors: string list }
 type Stored = { Sequence: int64; PreviousHash: string; Root: Root }
 type Head = { Sequence: int64; Hash: string; Pending: bool }
+type AnchorView = { Head: Head; Owner: Guid option; HasOperations: bool }
 type Operation = { Generation: Guid; Id: Guid; Expected: Head; Next: Head }
 type IRegistryAnchor =
-    abstract Read: unit -> Head option
+    abstract Read: unit -> AnchorView option
     abstract Prepare: Operation -> bool
     abstract Confirm: Operation -> bool
 
@@ -60,7 +61,10 @@ let internal observeWindows (path: string) : Observation option =
     with _ -> dispose(); None
 
 type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication) =
+    static let generation = Guid.NewGuid()
     let gate = obj()
+    let generationName = ".registry-generation-" + generation.ToString("N")
+    let mutable blocked = false
     let name sequence = sprintf "%020d.record" sequence
     let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
     let overlaps (a: Root) (b: Root) =
@@ -74,11 +78,15 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         let dispose () = for lease in Seq.rev leases do lease.Dispose()
         try
             match anchor.Read() with
-            | Some head when not head.Pending && head.Sequence >= 0L ->
+            | Some view when not blocked && (not view.HasOperations || view.Owner = Some generation) && not view.Head.Pending && view.Head.Sequence >= 0L ->
+                let head = view.Head
                 let mutable previous = String.replicate 64 "0"
                 let roots = ResizeArray<Root>()
                 let entries = Directory.GetFileSystemEntries(directory)
-                if int64 entries.Length <> head.Sequence then failwith "unexpected files"
+                let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
+                if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
+                if markers.Length = 1 && File.ReadAllBytes(markers[0]) <> [| 1uy |] then failwith "invalid marker"
+                if int64 (entries.Length - markers.Length) <> head.Sequence then failwith "unexpected files"
                 for sequence in 1L .. head.Sequence do
                     let bytes = File.ReadAllBytes(Path.Combine(directory, name sequence))
                     if bytes.Length > 16384 then failwith "record too large"
@@ -106,17 +114,30 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 use held = lease
                 let full = Path.GetFullPath(path)
                 match anchor.Read(), (if validPath then observe full else None) with
-                | Some head, Some observation ->
+                | Some view, Some observation ->
+                    let head = view.Head
                     use heldRoot = observation.Lease
                     let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors }
                     let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
                     let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
                     let next = { Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
-                    let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = head; Next = next }
-                    not (roots |> List.exists (overlaps root)) && anchor.Prepare(operation) && publish directory (name next.Sequence) bytes = Durable && anchor.Confirm(operation)
+                    let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = head; Next = next }
+                    if roots |> List.exists (overlaps root) then false
+                    else
+                        let operationName = ".registry-operation-" + operation.Id.ToString("N")
+                        if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then blocked <- true; false
+                        elif publish directory operationName [| 1uy |] <> Durable then blocked <- true; false
+                        elif not (anchor.Prepare(operation)) then blocked <- true; false
+                        elif publish directory (name next.Sequence) bytes <> Durable then blocked <- true; false
+                        elif not (anchor.Confirm(operation)) then blocked <- true; false
+                        else
+                            File.Delete(Path.Combine(directory, operationName))
+                            match read() with
+                            | Some (_, verified) -> verified.Dispose(); true
+                            | None -> blocked <- true; false
                 | _ -> false
             | _ -> false
-        with _ -> false)
+        with _ -> blocked <- true; false)
 
 // Callers must hold the host-wide lock and protect the registry directory and its parents.
 let internal create directory anchor = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish)

@@ -11,11 +11,17 @@ let private observed identity ancestors =
 
 type private Anchor() =
     let mutable state = { Sequence = 0L; Hash = String.replicate 64 "0"; Pending = false }
+    let mutable owner = None
+    let mutable prepared = None
     member val LoseConfirmation = false with get, set
     interface IRegistryAnchor with
-        member _.Read() = Some state
-        member _.Prepare op = if state <> op.Expected then false else state <- { state with Pending = true }; true
-        member this.Confirm op = if state <> { op.Expected with Pending = true } then false else state <- op.Next; not this.LoseConfirmation
+        member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
+        member _.Prepare op =
+            if state <> op.Expected || (owner.IsSome && owner <> Some op.Generation) then false
+            else owner <- Some op.Generation; prepared <- Some op; state <- { state with Pending = true }; true
+        member this.Confirm op =
+            if state <> { op.Expected with Pending = true } || prepared <> Some op then false
+            else state <- op.Next; prepared <- None; not this.LoseConfirmation
 
 // GH-164 AC-9: a registered root can be read and the same run cannot be registered twice.
 [<Fact>]
