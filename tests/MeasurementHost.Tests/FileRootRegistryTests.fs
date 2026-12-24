@@ -61,7 +61,7 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
-// GH-164 AC-9: the production publisher either confirms a complete chain or leaves it fenced.
+// GH-164 AC-9: the production observer and publisher register a complete chain on this host.
 [<Fact>]
 let ``file root registry uses the actual Windows publisher`` () =
     if OperatingSystem.IsWindows() then
@@ -73,9 +73,10 @@ let ``file root registry uses the actual Windows publisher`` () =
         try
             let anchor = Anchor()
             let registry = create dir storage anchor
-            if registry.Register("plan", "run", root) then
-                Assert.Equal(1, registry.Read().Value.Length)
-            else Assert.True(registry.Read().IsNone)
+            Assert.True(registry.Register("plan", "run", root))
+            let roots = registry.Read().Value
+            Assert.Single(roots) |> ignore
+            Assert.Equal(root, roots.Head.Path)
         finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: a concurrent replacement must not reach the verified callback.

@@ -188,5 +188,5 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         with _ -> block(); false)
 
 // Callers must hold the host-wide lock and protect the registry directory and its parents.
-let internal create repositoryRoot directory anchor = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot)
+let internal create repositoryRoot directory anchor = Store(directory, anchor, observeWindows, (fun _ _ _ -> Failed), repositoryRoot = repositoryRoot)
 let internal refusing repositoryRoot directory = create repositoryRoot directory (RefusingAnchor())
