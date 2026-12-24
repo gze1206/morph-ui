@@ -97,4 +97,3 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
             with _ -> blocked <- true; Uncertain)
 
 let create directory anchor = Store(directory, anchor, MeasurementHost.FilePublication.Publish) :> IBarrierLedger
-

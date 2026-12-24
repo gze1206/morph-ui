@@ -102,5 +102,3 @@ let ``file publication and refusing anchor remain fail closed`` () =
         let refused = create dir (RefusingAnchor())
         Assert.Equal(None, refused.Inspect())
         Assert.Equal(Failed, refused.Publish(Active sample)))
-
-
