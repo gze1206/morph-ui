@@ -210,3 +210,62 @@ let ``file store refuses missing or pending directories`` () =
         Assert.True(stops.Recorded("formal-1"))
         Assert.Equal(MeasurementHost.FormalAttempt.Failed, marker.PublishMarker("cold", 0, [| 1uy |]))
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: uncertainty after the move must still fence a fresh store after restart.
+[<Fact>]
+let ``file store refuses restart after uncertain directory flush`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-restart-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        let dir = Path.Combine(root, "cold")
+        let destination = Path.Combine(dir, "0.start.json")
+        let result = MeasurementHost.FilePublication.publishWith (fun file -> file.Flush(true)) (fun _ -> not (File.Exists(destination))) dir "0.start.json" [| 1uy; 2uy |]
+        Assert.Equal(MeasurementHost.FormalAttempt.Uncertain, result)
+        Assert.Equal<byte>([| 1uy; 2uy |], File.ReadAllBytes(destination))
+        let store = MeasurementHost.FileAttemptStore.create root "formal-1"
+        Assert.True((store :> MeasurementHost.FormalRun.IStopStore).Recorded("formal-1"))
+        Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, (store :> MeasurementHost.FormalAttempt.IAttemptStore).PublishMarker("warm", 0, [| 3uy |]))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: invalid input is a fail-closed result, not an exception.
+[<Fact>]
+let ``file store null inputs return refusal without side effects`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-null-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        let store = MeasurementHost.FileAttemptStore.create root null :> MeasurementHost.FormalRun.IStopStore
+        let error = Record.Exception(Action(fun () -> Assert.True(store.Recorded(null))))
+        Assert.Null(error)
+        let empty = MeasurementHost.FileAttemptStore.create null "formal-1" :> MeasurementHost.FormalAttempt.IAttemptStore
+        let error = Record.Exception(Action(fun () -> Assert.Equal(MeasurementHost.FormalAttempt.Failed, empty.PublishMarker("cold", 0, [| 1uy |]))))
+        Assert.Null(error)
+        Assert.Empty(Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a stop filename variant is conservatively considered present on every platform.
+[<Fact>]
+let ``file store detects differently cased stop file`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-stop-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        File.WriteAllText(Path.Combine(root, "RUN.STOPPED.JSON"), "stop")
+        let store = MeasurementHost.FileAttemptStore.create root "formal-1" :> MeasurementHost.FormalRun.IStopStore
+        Assert.True(store.Recorded("formal-1"))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: exercise an existing destination with a fresh store, regardless of platform flush behavior.
+[<Fact>]
+let ``fresh file store preserves preexisting destination on collision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-collision-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        let dir = Path.Combine(root, "cold")
+        let destination = Path.Combine(dir, "0.start.json")
+        File.WriteAllBytes(destination, [| 7uy |])
+        let marker = MeasurementHost.FileAttemptStore.create root "formal-1" :> MeasurementHost.FormalAttempt.IAttemptStore
+        Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, marker.PublishMarker("cold", 0, [| 8uy |]))
+        Assert.Equal<byte>([| 7uy |], File.ReadAllBytes(destination))
+        Assert.NotEmpty(Directory.GetFiles(dir, ".pending-*"))
+        let restarted = MeasurementHost.FileAttemptStore.create root "formal-1" :> MeasurementHost.FormalRun.IStopStore
+        Assert.True(restarted.Recorded("formal-1"))
+    finally Directory.Delete(root, true)
