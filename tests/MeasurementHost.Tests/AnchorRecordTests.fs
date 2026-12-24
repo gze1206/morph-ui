@@ -163,3 +163,31 @@ let ``storage proof signatures bind all fields`` () =
     Assert.False(verifyStorageProofForKey "key" key bytes high)
     for changed in [ Encoding.UTF8.GetString(bytes).Replace("storage-proof", "checkpoint"); Encoding.UTF8.GetString(bytes) + " "; Encoding.UTF8.GetString(bytes).Replace("\"keyId\":\"key\"", "\"keyId\":\"\"") ] do
         Assert.Equal(None, decodeStorageProof (Encoding.UTF8.GetBytes changed))
+
+// GH-164 AC-9: checkpoints use one canonical representation and bind the signed log head.
+[<Fact>]
+let ``checkpoint canonical vector and signatures reject invalid inputs`` () =
+    let vector = "{\"version\":1,\"kind\":\"checkpoint\",\"sequence\":42,\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"keyId\":\"observer\"}"
+    let bytes = Encoding.UTF8.GetBytes vector
+    let validate = typeof<Record>.DeclaringType.GetMethod("validateCheckpoint")
+    let verify = typeof<Record>.DeclaringType.GetMethod("verifyCheckpointForKey")
+    Assert.NotNull(validate)
+    Assert.NotNull(verify)
+    let valid input = unbox<bool> (validate.Invoke(null, [| box input |]))
+    let verifyWith id key input signature = unbox<bool> (verify.Invoke(null, [| box id; box key; box input; box signature |]))
+    Assert.True(valid bytes)
+    for bad in [ "{"; "{}"; vector.Replace("\"version\":1", "\"version\":2"); vector.Replace("\"version\":1", "\"version\":1,\"version\":1"); vector.Replace("\"version\":1", "\"version\":1,\"extra\":0"); vector.Replace("\"kind\":\"checkpoint\"", "\"kind\":\"decision\""); vector.Replace("\"sequence\":42", "\"sequence\":-1"); vector.Replace("\"keyId\":\"observer\"", "\"keyId\":\"\""); vector.Replace(String.replicate 64 "a", String.replicate 64 "A"); vector + " " ] do
+        Assert.False(valid (Encoding.UTF8.GetBytes bad))
+    Assert.False(valid (Array.zeroCreate 65537))
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyWith "observer" key bytes signature)
+    Assert.False(verifyWith "other" key bytes signature)
+    Assert.False(verifyWith "observer" wrongKey bytes signature)
+    for changed in [ vector.Replace("\"sequence\":42", "\"sequence\":43"); vector.Replace(String.replicate 64 "a", String.replicate 64 "b"); vector.Replace("\"observer\"", "\"other\"") ] do
+        Assert.False(verifyWith (if changed.Contains("\"other\"") then "other" else "observer") key (Encoding.UTF8.GetBytes changed) signature)
+    Assert.False(verifyWith "observer" key bytes signature[..62])
+    Assert.False(verifyWith "observer" key bytes (Array.append signature [| 0uy |]))
+    Assert.False(verifyWith "observer" key bytes (Array.append signature[..31] (field (order - scalar signature[32..]))))
+    Assert.False(verifyWith "observer" key bytes (signLowS key bytes))
