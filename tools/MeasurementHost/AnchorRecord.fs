@@ -34,4 +34,10 @@ let decode (bytes: byte array) : Record option =
             else Some record
     with _ -> None
 
-let verify (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
+let verify (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+    try
+        not (isNull key) && not (isNull signature) && signature.Length = 64
+        && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+        && (decode bytes).IsSome
+        && key.VerifyData(bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    with _ -> false
