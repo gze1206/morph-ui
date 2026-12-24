@@ -6,13 +6,16 @@ open Microsoft.FSharp.Reflection
 open Xunit
 open MeasurementHost.AnchorRecord
 
+let private domain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-record.v1\000"
+let private signRecord (key: ECDsa) (bytes: byte array) = key.SignData(Array.append domain bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+
 // GH-164 AC-9: the same record always has one versioned byte representation.
 [<Fact>]
 let ``anchor record has stable versioned encoding`` () =
     let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
-    let expected = "{\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"serviceGeneration\":1}"
+    let expected = "{\"version\":1,\"kind\":\"decision\",\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"serviceGeneration\":1}"
     Assert.Equal(expected, Encoding.UTF8.GetString(encode record))
-    Assert.Equal("9E168925E8124DD45BEEB689916F606E9EB3B7B7F948EED4A671934FEA0A3856", System.Convert.ToHexString(SHA256.HashData(encode record)))
+    Assert.Equal("7609FF3C17C1B6A76C314628E03A9F7815901F65A2B2472A612888FAA07BC991", System.Convert.ToHexString(SHA256.HashData(encode record)))
 
 // GH-164 AC-9: only complete, versioned canonical bytes are accepted.
 [<Fact>]
@@ -34,7 +37,7 @@ let ``signature rejects changed bytes missing signature and wrong key`` () =
     use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
     let bytes = encode record
-    let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    let signature = signRecord key bytes
     Assert.True(verifyForKey "key" key bytes signature)
     Assert.False(verifyForKey "key" wrongKey bytes signature)
     Assert.False(verifyForKey "key" key bytes [||])
@@ -56,9 +59,27 @@ let ``verification requires a trusted key identity`` () =
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
     let bytes = encode record
-    let signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    let signature = signRecord key bytes
     Assert.True(verifyForKey "key" key bytes signature)
     Assert.False(verifyForKey "other" key bytes signature)
+
+// GH-164 AC-9: a signature is bound to the anchor-record domain and the decision kind.
+[<Fact>]
+let ``signature is bound to its domain and record kind`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    Assert.Equal("2E1142C1C3E608657232173D3809C4CB7BEBD85A8FD445764F23E1D323E91D06", System.Convert.ToHexString(SHA256.HashData(Array.append domain bytes)))
+    Assert.True(verifyForKey "key" key bytes (signRecord key bytes))
+    Assert.False(verifyForKey "key" key bytes (key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)))
+    let otherDomain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-checkpoint.v1\000"
+    Assert.False(verifyForKey "key" key bytes (key.SignData(Array.append otherDomain bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)))
+    let text = Encoding.UTF8.GetString bytes
+    for changed in [ text.Replace("\"kind\":\"decision\"", "\"kind\":\"checkpoint\""); text.Replace("\"kind\":\"decision\"", "\"kind\":\"Decision\""); text.Replace("\"kind\":\"decision\",", "") ] do
+        let changed = Encoding.UTF8.GetBytes changed
+        Assert.NotEqual<byte array>(bytes, changed)
+        Assert.Equal(None, decode changed)
+        Assert.False(verifyForKey "key" key changed (signRecord key changed))
 
 [<Fact>]
 let ``default verifier refuses all records`` () =
