@@ -2,6 +2,8 @@ module MeasurementHost.FileRootRegistryTests
 
 open System
 open System.IO
+open System.Runtime.InteropServices
+open Microsoft.Win32.SafeHandles
 open Xunit
 open MeasurementHost.FormalAttempt
 open MeasurementHost.FileRootRegistry
@@ -10,6 +12,9 @@ open MeasurementHost.CleanupBarrier
 let private genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, "host", "install") }
 let private initialHash = recordHash genesis
 let private seed directory = File.WriteAllBytes(Path.Combine(directory, "00000000000000000000.record"), MeasurementHost.FileBarrierLedger.bytes genesis)
+
+[<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle private openForDelete(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
 
 let private observed identity ancestors =
     Some { Identity = identity; Ancestors = ancestors; Lease = { new IDisposable with member _.Dispose() = () } }
@@ -89,13 +94,45 @@ let ``file root registry blocks concurrent Windows path replacement`` () =
             let registry = Store(storage, anchor, observeWindows, publish)
             Assert.True(registry.Register("plan", "run", root))
             let mutable replaced = false
-            registry.WithRoot("plan", "run", root, fun () ->
+            let mutable parentMoved = false
+            let mutable invoked = false
+            let used = registry.WithRoot("plan", "run", root, fun () ->
+                invoked <- true
                 let attempt = System.Threading.Tasks.Task.Run(fun () ->
                     try Directory.Move(root, moved); Directory.CreateDirectory(root) |> ignore; true
                     with :? IOException | :? UnauthorizedAccessException -> false)
                 replaced <- attempt.GetAwaiter().GetResult()
-                true) |> ignore
+                let parentAttempt = System.Threading.Tasks.Task.Run(fun () ->
+                    try Directory.Move(dir, dir + "-moved"); Directory.Move(dir + "-moved", dir); true
+                    with :? IOException | :? UnauthorizedAccessException -> false)
+                parentMoved <- parentAttempt.GetAwaiter().GetResult()
+                File.WriteAllText(Path.Combine(root, "output.txt"), "output")
+                true)
+            Assert.True(invoked)
+            Assert.True(used)
             Assert.False(replaced)
+            Assert.False(parentMoved)
+        finally
+            if Directory.Exists(dir + "-moved") && not (Directory.Exists(dir)) then Directory.Move(dir + "-moved", dir)
+            Directory.Delete(dir, true)
+
+// GH-164 AC-9: a pre-existing delete handle prevents acquiring a protected observation.
+[<Fact>]
+let ``file root registry refuses an already open Windows delete handle`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-share-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        try
+            use oldHandle = openForDelete(root, 0x10000u, 7u, 0n, 3u, 0x02200000u, 0n)
+            Assert.False(oldHandle.IsInvalid)
+            let anchor = Anchor()
+            let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+            let registry = Store(storage, anchor, observeWindows, publish)
+            Assert.False(registry.Register("plan", "run", root))
+            Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
         finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.

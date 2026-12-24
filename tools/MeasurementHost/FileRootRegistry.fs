@@ -49,7 +49,7 @@ let internal observeWindows (path: string) : Observation option =
                 let paths = Array.scan (fun parent part -> Path.Combine(parent, part)) (full.Substring(0, 3)) parts
                 let ids = ResizeArray<string>()
                 for current in paths do
-                    let handle = openDirectory(current, 0x80u, 3u, 0n, 3u, 0x02200000u, 0n)
+                    let handle = openDirectory(current, 0x80000000u, 1u, 0n, 3u, 0x02200000u, 0n)
                     if handle.IsInvalid then handle.Dispose(); failwith "directory open failed"
                     handles.Add(handle)
                     let identity = RootObservation.observe handle |> Option.defaultWith (fun () -> failwith "identity unavailable")
