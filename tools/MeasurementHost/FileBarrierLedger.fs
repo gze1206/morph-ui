@@ -6,16 +6,18 @@ open System.Text
 open MeasurementHost.CleanupBarrier
 open MeasurementHost.FormalAttempt
 
-// Future service clients must persist the pending transition until confirmation or authorized recovery.
+// The service must retain every operation and its process generation until authorized recovery.
+type AnchorView = { Head: Anchor; Owner: Guid option; HasOperations: bool }
+type Operation = { Generation: Guid; Id: Guid; Expected: Anchor; Record: Record }
 type IBarrierAnchor =
-    abstract Read: unit -> Anchor option
-    abstract Prepare: expected: Anchor * next: Record -> bool
-    abstract Confirm: next: Record -> bool
+    abstract Read: unit -> AnchorView option
+    abstract Prepare: Operation -> bool
+    abstract Confirm: Operation -> bool
 
 type RefusingAnchor() =
     interface IBarrierAnchor with
         member _.Read() = None
-        member _.Prepare(_, _) = false
+        member _.Prepare(_) = false
         member _.Confirm(_) = false
 
 let internal bytes (record: Record) =
@@ -56,6 +58,7 @@ let private name sequence = sprintf "%020d.record" sequence
 // Exclusive host lock, protected directory identity and access control are caller prerequisites.
 type Store internal (directory: string, anchor: IBarrierAnchor, publish: string -> string -> byte array -> Publication) =
     let gate = obj()
+    let generation = Guid.NewGuid()
     let mutable blocked = false
     let read () =
         try
@@ -63,7 +66,8 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
             else
                 match anchor.Read() with
                 | None -> None
-                | Some state ->
+                | Some view when not view.HasOperations || view.Owner = Some generation ->
+                    let state = view.Head
                     let paths = Directory.GetFileSystemEntries(directory)
                     let records =
                         paths |> Array.map (fun path ->
@@ -74,6 +78,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                     match inspect (Some state) records with
                     | None -> None
                     | Some result -> Some(state, records, result)
+                | _ -> None
         with _ -> None
     interface IBarrierLedger with
         member _.Inspect() = lock gate (fun () -> read() |> Option.map (fun (_, _, result) -> result))
@@ -84,11 +89,12 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                 | Some(state, records, _) when state.Sequence < Int64.MaxValue ->
                     let record = { Sequence = state.Sequence + 1L; PreviousHash = state.Hash; Event = event }
                     let target = { state with Sequence = record.Sequence; Hash = recordHash record }
+                    let operation = { Generation = generation; Id = Guid.NewGuid(); Expected = state; Record = record }
                     if inspect (Some target) (records @ [record]) |> Option.isNone then Failed
-                    elif not (anchor.Prepare(state, record)) then blocked <- true; Uncertain
+                    elif not (anchor.Prepare(operation)) then blocked <- true; Uncertain
                     else
                         match publish directory (name record.Sequence) (bytes record) with
-                        | Durable when anchor.Confirm(record) ->
+                        | Durable when anchor.Confirm(operation) ->
                             match read() with
                             | Some(after, _, _) when after = target -> Durable
                             | _ -> blocked <- true; Uncertain

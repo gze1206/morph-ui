@@ -15,37 +15,47 @@ open MeasurementHost.CleanupBarrier
 open MeasurementHost.FormalAttempt
 open MeasurementHost.FileBarrierLedger
 
-type MemoryBarrierAnchor(initial: Anchor) =
+type InMemoryBarrierAnchorDouble(initial: Anchor) =
     let mutable state = initial
+    let mutable owner = None
+    let mutable prepared: Operation option = None
     member _.State = state
     interface IBarrierAnchor with
-        member _.Read() = Some state
-        member _.Prepare(expected, _) =
-            if state <> expected || state.Pending then false
-            else state <- { state with Pending = true }; true
-        member _.Confirm(record) =
-            if not state.Pending then false
-            else state <- { state with Sequence = record.Sequence; Hash = recordHash record; Pending = false }; true
+        member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
+        member _.Prepare(operation) =
+            if state <> operation.Expected || state.Pending || prepared.IsSome || (owner.IsSome && owner <> Some operation.Generation) then false
+            else
+                owner <- Some operation.Generation
+                prepared <- Some operation
+                state <- { state with Pending = true }
+                true
+        member _.Confirm(operation) =
+            if not state.Pending || prepared <> Some operation then false
+            else
+                state <- { state with Sequence = operation.Record.Sequence; Hash = recordHash operation.Record; Pending = false }
+                prepared <- None
+                true
 
 // GH-164 AC-9: confirmation must be bound to the exact prepared transition.
 [<Fact>]
 let ``anchor refuses confirmation of an unprepared record`` () =
     let initial = { InitialSequence = 0L; InitialHash = String.replicate 64 "a"; Sequence = 0L; Hash = String.replicate 64 "a"; Pending = false }
-    let anchor = MemoryBarrierAnchor(initial) :> IBarrierAnchor
+    let anchor = InMemoryBarrierAnchorDouble(initial) :> IBarrierAnchor
     let first = { Sequence = 1L; PreviousHash = initial.Hash; Event = Resolved("first", NotStarted) }
     let other = { first with Event = Resolved("other", NotStarted) }
-    Assert.True(anchor.Prepare(initial, first))
-    Assert.False(anchor.Confirm(other))
+    let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = initial; Record = first }
+    Assert.True(anchor.Prepare(operation))
+    Assert.False(anchor.Confirm({ operation with Record = other }))
 
 let private sample = { Token = "token"; PlanId = "plan"; RunId = "run"; Series = "cold"; Attempt = 0; Group = "group"; Isolation = "job" }
-let private fixture (test: string -> MemoryBarrierAnchor -> IBarrierLedger -> unit) =
+let private fixture (test: string -> InMemoryBarrierAnchorDouble -> IBarrierLedger -> unit) =
     let dir = Path.Combine(Path.GetTempPath(), "gh164-barrier-" + Guid.NewGuid().ToString("N"))
     Directory.CreateDirectory(dir) |> ignore
     try
         let genesis = { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
         File.WriteAllBytes(Path.Combine(dir, "00000000000000000000.record"), bytes genesis)
         let hash = recordHash genesis
-        let anchor = MemoryBarrierAnchor({ InitialSequence = 0L; InitialHash = hash; Sequence = 0L; Hash = hash; Pending = false })
+        let anchor = InMemoryBarrierAnchorDouble({ InitialSequence = 0L; InitialHash = hash; Sequence = 0L; Hash = hash; Pending = false })
         let publish directory name (data: byte array) = File.WriteAllBytes(Path.Combine(directory, name), data); Durable
         let ledger = Store(dir, anchor, publish) :> IBarrierLedger
         test dir anchor ledger
@@ -88,10 +98,15 @@ let ``uncertain publication cannot resolve after reopening`` () =
 
 [<Fact>]
 let ``uncertain resolution remains blocked after reopening`` () =
-    fixture (fun dir anchor ledger ->
+    fixture (fun dir anchor _ ->
+        let mutable fail = false
+        let publish directory name (data: byte array) =
+            if fail then Uncertain
+            else File.WriteAllBytes(Path.Combine(directory, name), data); Durable
+        let ledger = Store(dir, anchor, publish) :> IBarrierLedger
         Assert.Equal(Durable, ledger.Publish(Active sample))
-        let uncertain = Store(dir, anchor, fun _ _ _ -> Uncertain) :> IBarrierLedger
-        Assert.Equal(Uncertain, uncertain.Publish(Resolved(sample.Token, IsolationEnded)))
+        fail <- true
+        Assert.Equal(Uncertain, ledger.Publish(Resolved(sample.Token, IsolationEnded)))
         let reopened = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
         Assert.Equal(None, reopened.Inspect()))
 
