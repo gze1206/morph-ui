@@ -365,6 +365,8 @@ try {
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
+        @{ Name = 'fixed-link'; File = 'FixedInputChecks.fs'; Old = '(File.GetAttributes(current) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes> 0'; New = 'false' }
+        @{ Name = 'fixed-isolation'; File = 'FixedInputChecks.fs'; Old = 'member _.IsolationAfter() = "unverified"'; New = 'member _.IsolationAfter() = "unchanged"' }
         @{ Name = 'fixed-source-head'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'true && not hidden && status.Length = 0' }
         @{ Name = 'fixed-source-hidden'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'head = commit && true && status.Length = 0' }
         @{ Name = 'fixed-source-status'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'head = commit && not hidden && true' }

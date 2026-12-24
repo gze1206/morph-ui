@@ -97,3 +97,34 @@ let ``fixed pins reject malformed and duplicate paths`` () =
     reject root commit [|("input", hash)|] [|("relative", hash)|]
     reject root commit [|("input", hash)|] [|(Path.Combine(root, "morph-external"), "invalid")|]
     reject root commit [|("input", hash)|] [|(Path.Combine(root, "input"), hash)|]
+
+// GH-164 AC-9: a link in a pinned path cannot be accepted by the recheck.
+[<Fact>]
+let ``fixed input paths reject directory links`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-link-" + Guid.NewGuid().ToString("N"))
+    let real = Path.Combine(root, "real")
+    let link = Path.Combine(root, "link")
+    Directory.CreateDirectory real |> ignore
+    try
+        let file = Path.Combine(real, "file")
+        File.WriteAllText(file, "data")
+        if OperatingSystem.IsWindows() then
+            use p = new Process()
+            p.StartInfo.FileName <- Path.Combine(Environment.SystemDirectory, "cmd.exe")
+            p.StartInfo.UseShellExecute <- false
+            p.StartInfo.RedirectStandardOutput <- true
+            p.StartInfo.ArgumentList.Add "/c"
+            p.StartInfo.ArgumentList.Add "mklink"
+            p.StartInfo.ArgumentList.Add "/J"
+            p.StartInfo.ArgumentList.Add link
+            p.StartInfo.ArgumentList.Add real
+            Assert.True(p.Start())
+            p.StandardOutput.ReadToEnd() |> ignore
+            p.WaitForExit()
+            Assert.Equal(0, p.ExitCode)
+        else Directory.CreateSymbolicLink(link, real) |> ignore
+        let check = MeasurementHost.FixedInputChecks.FixedInputChecks(root, String('a', 40), [|("link/file", digest file)|], [|(file, digest file)|]) :> IAfterChecks
+        Assert.Equal("changed", check.FixedAfter().Value.Inputs)
+    finally
+        if Directory.Exists link then Directory.Delete(link)
+        if Directory.Exists root then Directory.Delete(root, true)
