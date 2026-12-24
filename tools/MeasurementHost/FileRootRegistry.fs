@@ -1,6 +1,9 @@
 module MeasurementHost.FileRootRegistry
 
 open System
+open System.IO
+open System.Security.Cryptography
+open System.Text.Json
 open MeasurementHost.FormalAttempt
 
 type Root = { Plan: string; Run: string; Path: string; Identity: string; Ancestors: string list }
@@ -18,5 +21,31 @@ type RefusingAnchor() =
         member _.Confirm(_) = false
 
 type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> (string * string list) option, publish: string -> string -> byte array -> Publication) =
-    member _.Read() : Root list option = None
-    member _.Register(plan: string, run: string, path: string) = false
+    let gate = obj()
+    let name sequence = sprintf "%020d.record" sequence
+    let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+    let read () =
+        try
+            match anchor.Read() with
+            | Some head when not head.Pending && head.Sequence >= 0L ->
+                let mutable previous = String.replicate 64 "0"
+                let roots = ResizeArray<Root>()
+                for sequence in 1L .. head.Sequence do
+                    let bytes = File.ReadAllBytes(Path.Combine(directory, name sequence))
+                    previous <- hash bytes
+                    roots.Add(JsonSerializer.Deserialize<Root>(bytes))
+                if head.Hash = previous then Some (List.ofSeq roots) else None
+            | _ -> None
+        with _ -> None
+    member _.Read() : Root list option = lock gate read
+    member _.Register(plan: string, run: string, path: string) = lock gate (fun () ->
+        try
+            match read(), anchor.Read(), observe path with
+            | Some roots, Some head, Some (identity, ancestors) when not (roots |> List.exists (fun r -> r.Plan = plan && r.Run = run)) ->
+                let root = { Plan = plan; Run = run; Path = Path.GetFullPath(path); Identity = identity; Ancestors = ancestors }
+                let bytes = JsonSerializer.SerializeToUtf8Bytes(root)
+                let next = { Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
+                let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = head; Next = next }
+                anchor.Prepare(operation) && publish directory (name next.Sequence) bytes = Durable && anchor.Confirm(operation)
+            | _ -> false
+        with _ -> false)

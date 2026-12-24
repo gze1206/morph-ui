@@ -22,7 +22,9 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         let anchor = Anchor()
         let observe path = Some (path, [])
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
-        let registry = Store(dir, anchor, observe, publish)
+        let storage = Path.Combine(dir, "registry")
+        Directory.CreateDirectory(storage) |> ignore
+        let registry = Store(storage, anchor, observe, publish)
         let root = Path.Combine(dir, "output")
         Directory.CreateDirectory(root) |> ignore
         Assert.True(registry.Register("plan", "run", root))
