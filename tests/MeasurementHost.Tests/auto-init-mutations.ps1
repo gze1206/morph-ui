@@ -1,5 +1,10 @@
 param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '')
 $ErrorActionPreference = 'Stop'
+function Invoke-MutationTest([string]$project, [string]$filter) {
+    # Windows PowerShell 5.1 turns redirected native stderr into nonterminating errors.
+    $ErrorActionPreference = 'Continue'
+    & mise exec -- dotnet test $project --filter $filter --nologo 2>&1 | Out-String
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('morph-auto-init-' + [Guid]::NewGuid().ToString('N'))
 $scratch = [IO.Path]::GetFullPath($scratch)
@@ -28,7 +33,7 @@ try {
         if ($modified -eq $original) { throw "Mutation did not match: $($mutation.File)" }
         try {
             [IO.File]::WriteAllText($path, $modified)
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$($mutation.Filter)" --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') "FullyQualifiedName~$($mutation.Filter)"
             Write-Host $output
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $mutation.Evidence) { throw "Mutation was not rejected by the assertion: $($mutation.File)" }
             Write-Host "Mutation rejected: $($mutation.File), $($mutation.Evidence)"
@@ -67,7 +72,7 @@ try {
                 if (-not $current.Contains($edit.Old)) { throw "Mutation did not match: $($mutation.Name)" }
                 [IO.File]::WriteAllText($path, $current.Replace($edit.Old, $edit.New))
             }
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~recovery' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~recovery'
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally {
@@ -101,7 +106,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~OperatorAbortTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~OperatorAbortTests'
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
@@ -141,7 +146,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~CollectionAdapterTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~CollectionAdapterTests'
             # An assertion is the default evidence; a mutation that can only fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
@@ -191,7 +196,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalAttemptTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~FormalAttemptTests'
             # An assertion failure is the default evidence; a mutation that can only fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
@@ -232,7 +237,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$filter" --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') "FullyQualifiedName~$filter"
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.Throws\(\) Failure' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
@@ -279,7 +284,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalRunTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~FormalRunTests'
             # A result of the wrong shape is reported by the tests' unexpected-result assertion; a mutation that can only
             # fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
@@ -370,19 +375,56 @@ try {
         @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
+        @{ Name = 'registry-owner'; File = 'FileRootRegistry.fs'; Old = '(not view.HasOperations || view.Owner = Some generation)'; New = 'true' }
+        @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let generation = Guid.NewGuid()'; New = 'static let generation = Guid.Parse("11111111-1111-1111-1111-111111111111")'; Evidence = 'RESULT accepted' }
+        @{ Name = 'registry-crash-test-head'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'saved = { op.Expected with Pending = true } && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
+        @{ Name = 'registry-crash-test-owner'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'owner = op.Generation && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
+        @{ Name = 'registry-crash-test-operation'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'prepared = op"'; New = 'true"'; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
+        @{ Name = 'registry-owner-consistency'; File = 'FileRootRegistry.fs'; Old = 'view.HasOperations = view.Owner.IsSome && '; New = '' }
+        @{ Name = 'registry-marker-presence'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length <> (if view.HasOperations then 1 else 0) then'; New = 'if false then'; Evidence = 'missing' }
+        @{ Name = 'registry-marker-content'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then'; New = 'if false then'; Evidence = 'changed' }
+        @{ Name = 'registry-entry-count'; File = 'FileRootRegistry.fs'; Old = 'if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then'; New = 'if false then'; Evidence = 'pending' }
+        @{ Name = 'registry-initial-record'; File = 'FileRootRegistry.fs'; Old = 'if FileInfo(genesisPath).Length <> int64 genesisBytes.Length || File.ReadAllBytes(genesisPath) <> genesisBytes then'; New = 'if false then'; Evidence = 'genesis' }
+        @{ Name = 'registry-previous-hash'; File = 'FileRootRegistry.fs'; Old = 'record.PreviousHash <> previous || '; New = '' }
+        @{ Name = 'registry-anchor-head'; File = 'FileRootRegistry.fs'; Old = 'head.Hash = previous && identitiesMatch'; New = 'identitiesMatch'; Evidence = 'head' }
+        @{ Name = 'registry-identity'; File = 'FileRootRegistry.fs'; Old = 'observation.Identity = root.Identity && observation.Ancestors = root.Ancestors'; New = 'true' }
+        @{ Name = 'registry-windows-share'; File = 'FileRootRegistry.fs'; Old = 'openDirectory(current, 0x80000000u, 1u'; New = 'openDirectory(current, 0x80u, 3u' }
+        @{ Name = 'registry-shortname'; File = 'FileRootRegistry.fs'; Old = ' && String.Equals(buffer.ToString().TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.OrdinalIgnoreCase)'; New = '' }
+        @{ Name = 'registry-real-publisher'; File = 'FileRootRegistry.fs'; Old = 'Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish, repositoryRoot = repositoryRoot, protectContents = protection)'; New = 'Store(directory, anchor, observeWindows, (fun _ _ _ -> Failed), repositoryRoot = repositoryRoot, protectContents = protection)' }
+        @{ Name = 'registry-content-protection'; File = 'FileRootRegistry.fs'; Old = 'match protectContents full with'; New = 'match Some { new IDisposable with member _.Dispose() = () } with' }
+        @{ Name = 'registry-null-protection'; File = 'FileRootRegistry.fs'; Old = '| Some protection when not (isNull protection) ->'; New = '| Some protection ->' }
+        @{ Name = 'registry-overlap'; File = 'FileRootRegistry.fs'; Old = ' || (roots |> List.exists (overlaps root))'; New = '' }
+        @{ Name = 'registry-identifiers'; File = 'FileRootRegistry.fs'; Old = 'textValid root.Plan && textValid root.Run && '; New = '' }
+        @{ Name = 'registry-empty-root'; File = 'FileRootRegistry.fs'; Old = ' || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty)'; New = '' }
+        @{ Name = 'registry-path-escape'; File = 'FileRootRegistry.fs'; Old = 'not (path.Split([| ''/''; ''\\'' |]) |> Array.exists (fun part -> part = ".." || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))))'; New = 'true' }
+        @{ Name = 'registry-path-ambiguous'; File = 'FileRootRegistry.fs'; Old = ' || (part <> "." && (part.EndsWith(".") || part.EndsWith(" ")))'; New = ''; Old2 = "not (longSpellingMatches (absolute.Replace('/', '\\')))"; New2 = 'false' }
+        @{ Name = 'registry-relative-root'; File = 'FileRootRegistry.fs'; Old = 'Path.GetFullPath(path, repositoryRoot.Value)'; New = 'Path.GetFullPath(path)' }
+        @{ Name = 'registry-use-identity'; File = 'FileRootRegistry.fs'; Old = 'root.Plan = plan && root.Run = run && '; New = '' }
+        @{ Name = 'registry-prepare'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Prepare(operation)) then block(); false'; New = 'elif (anchor.Prepare(operation) |> ignore; false) then block(); false' }
+        @{ Name = 'registry-confirm'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Confirm(operation)) then block(); false'; New = 'elif (anchor.Confirm(operation) |> ignore; false) then block(); false' }
+        @{ Name = 'registry-readback'; File = 'FileRootRegistry.fs'; Old = '| None -> block(); false'; New = '| None -> block(); true' }
+        @{ Name = 'registry-uncertain'; File = 'FileRootRegistry.fs'; Old = 'elif publish directory (name next.Sequence) bytes <> Durable then'; New = 'elif publish directory (name next.Sequence) bytes = Failed then' }
         @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
         @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation)) { continue }
-        $path = Join-Path $source $mutation.File
+        if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*'))) { continue }
+        if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
+        $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
-            [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $filter = if ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter $filter --nologo 2>&1 | Out-String
+            $modified = $original.Replace($mutation.Old, $mutation.New)
+            if ($mutation.Old2) {
+                if (-not $modified.Contains($mutation.Old2)) { throw "Secondary mutation did not match: $($mutation.Name)" }
+                $modified = $modified.Replace($mutation.Old2, $mutation.New2)
+            }
+            [IO.File]::WriteAllText($path, $modified)
+            $filter = if ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
+            if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"

@@ -29,7 +29,7 @@
 | 앵커 저장소 인터페이스 | `tools/MeasurementHost/FormalLock.fs`의 `IAnchorStore` | 실제 구현은 `RefusingAnchorStore`뿐이다. |
 | 보호된 앵커 경계 | `tools/MeasurementHost/ProtectedAnchorBoundary.fs` | 가드, 잠금, 저장소, 수신 확인, 완료 증거를 순서대로 묶는 시험 경계다. 기본값 `refusing`은 모두 거부한다. 실패하면 그 프로세스의 경계를 영구히 막는다. |
 | 최초 상태·자동 초기화 | `tools/MeasurementHost/FirstState.fs`, `tools/MeasurementHost/InitialChain.fs` | 대역. 증명, 예약, 부트스트랩 인계, 두 초기 사슬과 `active` CAS를 메모리에서 잇는다. |
-| 루트 등록부 | `tools/MeasurementHost/FirstState.fs`의 `RootRegistry` | 대역. 주입된 경로와 식별자만 검사한다. |
+| 루트 등록부 | `tools/MeasurementHost/FirstState.fs`의 `RootRegistry`, `tools/MeasurementHost/FileRootRegistry.fs` | 메모리 대역과 Windows 파일 구현이 있다. 파일 구현의 기본 앵커는 거부한다. 정식 실행에는 연결하지 않았다. |
 | 정리 장벽 | `tools/MeasurementHost/CleanupBarrier.fs` | 구조 검증과 가짜 앵커 대조만 있다. 시험용 해시 형식은 영구 형식이 아니다. |
 | 파일 게시 | `tools/MeasurementHost/FilePublication.fs` | Windows와 Linux의 무교체 게시와 flush 기본 연산이 있다. 실행기에는 연결되지 않았다. Windows·Linux 밖에서는 `Failed`를 반환한다. |
 | 잠금 | `tools/MeasurementHost/FormalLock.fs` | 실험용 획득만 있다. `acquireFormal`은 항상 거부한다. 호스트 증거 비교 `matchesHostEvidence`는 주입된 값만 비교한다. |
