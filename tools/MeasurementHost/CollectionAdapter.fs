@@ -87,7 +87,6 @@ let defaultBoundary () : IIsolationBoundary = RefusingBoundary(if OperatingSyste
 let private slice = 20
 
 let private isPath (s: string) = not (String.IsNullOrEmpty s) && not (s.Contains '\000') && Path.IsPathFullyQualified s
-let private isWord (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && not (s.Contains '\000')
 
 let internal validRequest (r: Request) (order: string list) (lookup: string -> string) =
     not (obj.ReferenceEquals(lookup, null)) &&

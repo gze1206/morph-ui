@@ -93,7 +93,11 @@ let ``fixed pins reject malformed and duplicate paths`` () =
     for name in [""; "../escape"; "/absolute"; "a/./b"; "a//b"; "a\\b"; "a:b"; "a\000b"] do
         reject root commit [|(name, hash)|] external
     reject root commit [|("input", "invalid")|] external
+    reject root commit [|("input", String('a', 63))|] external
+    reject root commit [|("input", String('g', 64))|] external
+    reject root commit [|("input", String('A', 64))|] external
     reject root commit [|("input", hash); ("input", hash)|] external
+    if OperatingSystem.IsWindows() then reject root commit [|("input", hash); ("INPUT", hash)|] external
     reject root commit [|("input", hash)|] [|("relative", hash)|]
     reject root commit [|("input", hash)|] [|(Path.Combine(root, "morph-external"), "invalid")|]
     reject root commit [|("input", hash)|] [|(Path.Combine(root, "input"), hash)|]
