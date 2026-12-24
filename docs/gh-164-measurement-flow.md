@@ -6,7 +6,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
-| `tools/MeasurementHost/AnchorRecord.fs` | MeasurementHost 어셈블리; .NET 테스트 | 결정 기록 시험 바이트와 서명 검증 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorRecordTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 계약의 모든 기록 유형은 미구현이며 정식 실행에는 연결하지 않는다. |
+| `tools/MeasurementHost/AnchorRecord.fs` | MeasurementHost 어셈블리; .NET 테스트 | 6a의 결정 기록 한 종류의 시험 바이트와 서명 검증 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/AnchorRecordTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 실제 앵커 상태와 저장 증명·체크포인트·키 등록 및 폐기·계획 접수 및 승인 기록은 6b에 남았으며 정식 실행에는 연결하지 않는다. |
 | `tests/MeasurementHost.Tests/AnchorRecordTests.fs` | .NET 테스트 | 결정 기록 고정 벡터와 판독·서명 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 시험 키는 실행 중 생성한다. |
 | `tools/MeasurementHost/FixedInputChecks.fs` | MeasurementHost 어셈블리; .NET 테스트 | 고정 커밋과 파일 해시 사후 검사 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/FixedInputChecksTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 명시적 생성만 가능하며 사후 격리는 미확인, 기본값과 정식 실행은 거부한다. |
 | `tests/MeasurementHost.Tests/FixedInputChecksTests.fs` | .NET 테스트 | 실제 임시 저장소와 파일의 변경 및 입력 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 경로 보호와 목록 완전성을 입증하지 않는다. |
