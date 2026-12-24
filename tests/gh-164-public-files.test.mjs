@@ -49,3 +49,28 @@ test('GH-164 AC-2 differing input errors are explicit and private',()=>{
     if(process.platform!=='win32'){const control=join(dir,'bad\nname');writeFileSync(control,'/home/someone/private');rejected(fs(control),'invalid-input');}
   } finally {rmSync(dir,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});}
 });
+
+// GH-164 AC-2: Windows drive separators and UNC arguments must not reveal absolute paths.
+test('GH-164 AC-2 Windows drive and UNC file arguments remain private', {skip:process.platform!=='win32'},()=>{
+  const dir=mkdtempSync(join(root,'public-check-test-'));
+  try {
+    const path=join(dir,'private.txt');writeFileSync(path,'/home/someone/private');
+    const reference=js(relative(root,path));
+    for(const argument of [path,path.replaceAll('\\','/')]){
+      const actual=fs(argument);
+      assert.equal(actual.status,reference.status);assert.equal(actual.stdout,reference.stdout);assert.equal(actual.stderr,reference.stderr);
+      assert.ok(!actual.stdout.includes(root));assert.ok(!actual.stderr.includes(root));
+    }
+    const missing=join(dir,'missing.txt');
+    for(const argument of [missing,missing.replaceAll('\\','/')]) rejected(fs(argument),'invalid-raw-file');
+    const drive=root.slice(0,2), outside=`${drive}\\morph-public-outside-does-not-exist\\private.txt`;
+    for(const argument of [outside,outside.replaceAll('\\','/'),String.raw`\\invalid.invalid\share\private.txt`,String.raw`//invalid.invalid/share/private.txt`]) rejected(fs(argument),'invalid-input');
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+// GH-164 AC-2: a backslash in a Unix filename is not a directory separator.
+test('GH-164 AC-2 Unix backslash filename remains a filename', {skip:process.platform==='win32'},()=>{
+  const dir=mkdtempSync(join(root,'public-check-test-'));
+  try {const file=join(dir,String.raw`back\slash.txt`);writeFileSync(file,'/home/someone/private');compare([relative(root,file)]);}
+  finally {rmSync(dir,{recursive:true,force:true});}
+});
