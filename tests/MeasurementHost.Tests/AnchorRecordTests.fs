@@ -176,9 +176,10 @@ let ``checkpoint canonical vector and signatures reject invalid inputs`` () =
     let valid input = unbox<bool> (validate.Invoke(null, [| box input |]))
     let verifyWith id key input signature = unbox<bool> (verify.Invoke(null, [| box id; box key; box input; box signature |]))
     Assert.True(valid bytes)
-    for bad in [ "{"; "{}"; vector.Replace("\"version\":1", "\"version\":2"); vector.Replace("\"version\":1", "\"version\":1,\"version\":1"); vector.Replace("\"version\":1", "\"version\":1,\"extra\":0"); vector.Replace("\"kind\":\"checkpoint\"", "\"kind\":\"decision\""); vector.Replace("\"sequence\":42", "\"sequence\":-1"); vector.Replace("\"keyId\":\"observer\"", "\"keyId\":\"\""); vector.Replace(String.replicate 64 "a", String.replicate 64 "A"); vector + " " ] do
+    for bad in [ "{"; "{}"; vector.Replace("\"version\":1", "\"version\":2"); vector.Replace("\"version\":1", "\"version\":1,\"version\":1"); vector.Replace("\"version\":1", "\"version\":1,\"extra\":0"); vector.Replace("\"kind\":\"checkpoint\"", "\"kind\":\"decision\""); vector.Replace("\"sequence\":42", "\"sequence\":-1"); vector.Replace("\"keyId\":\"observer\"", "\"keyId\":\"\""); vector.Replace(String.replicate 64 "a", String.replicate 64 "A"); vector.Replace(String.replicate 64 "a", "abc"); vector + " " ] do
         Assert.False(valid (Encoding.UTF8.GetBytes bad))
-    Assert.False(valid (Array.zeroCreate 65537))
+    Assert.False(valid (Array.zeroCreate<byte> 65537))
+    Assert.False(valid (Encoding.UTF8.GetBytes(vector.Replace("observer", String.replicate 65536 "x"))))
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let signature = sign key bytes
@@ -191,3 +192,15 @@ let ``checkpoint canonical vector and signatures reject invalid inputs`` () =
     Assert.False(verifyWith "observer" key bytes (Array.append signature [| 0uy |]))
     Assert.False(verifyWith "observer" key bytes (Array.append signature[..31] (field (order - scalar signature[32..]))))
     Assert.False(verifyWith "observer" key bytes (signLowS key bytes))
+
+// GH-164 AC-9: checkpoint encoding has a fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``checkpoint encoding matches fixed bytes`` () =
+    let checkpoint: Checkpoint = { Sequence = 42L; Hash = String.replicate 64 "a"; KeyId = "observer" }
+    let bytes = encodeCheckpoint checkpoint
+    let expected = "{\"version\":1,\"kind\":\"checkpoint\",\"sequence\":42,\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"keyId\":\"observer\"}"
+    Assert.Equal(expected, Encoding.UTF8.GetString bytes)
+    Assert.Equal("88BCA2F65E77E827527236B385CCA886C277AA0C71002370629FD64D6EBF8E7B", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal("83E7B95BDB31F6838E1D6D69C2BAECF23747E4C9002EB24CE9329156D7BAC488", System.Convert.ToHexString(SHA256.HashData(signingInput bytes)))
+    Assert.Equal(Some checkpoint, decodeCheckpoint bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeCheckpoint { checkpoint with KeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore

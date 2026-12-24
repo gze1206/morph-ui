@@ -7,7 +7,7 @@ open System.Text.Json
 /// Fixed domain-separation prefix that precedes the canonical bytes in every signed anchor record.
 let signingDomain = "morph-ui.gh-164.anchor-record.v1\000"
 
-/// The only record kind this unit encodes. Other kinds fail the canonical re-encoding check.
+/// The decision kind is bound by the canonical re-encoding check.
 [<Literal>]
 let DecisionKind = "decision"
 
@@ -153,6 +153,56 @@ let verifyStorageProofForKey (keyId: string) (key: System.Security.Cryptography.
     try
         match decodeStorageProof bytes with
         | Some proof when proof.KeyId = keyId ->
+            not (isNull key) && not (isNull signature) && signature.Length = 64
+            && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+            && isLowS signature
+            && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+        | _ -> false
+    with _ -> false
+
+/// A separately retained observer-signed log head.
+type Checkpoint = { Sequence: int64; Hash: string; KeyId: string }
+
+let encodeCheckpoint (checkpoint: Checkpoint) =
+    let strictUtf8 = System.Text.UTF8Encoding(false, true)
+    for value in [checkpoint.Hash; checkpoint.KeyId] do
+        strictUtf8.GetByteCount(value) |> ignore
+    use stream = new MemoryStream()
+    use writer = new Utf8JsonWriter(stream)
+    writer.WriteStartObject()
+    writer.WriteNumber("version", 1)
+    writer.WriteString("kind", "checkpoint")
+    writer.WriteNumber("sequence", checkpoint.Sequence)
+    writer.WriteString("hash", checkpoint.Hash)
+    writer.WriteString("keyId", checkpoint.KeyId)
+    writer.WriteEndObject()
+    writer.Flush()
+    stream.ToArray()
+
+let decodeCheckpoint (bytes: byte array) : Checkpoint option =
+    try
+        if isNull bytes || bytes.Length > 65536 then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = doc.RootElement
+        let checkpoint: Checkpoint = {
+            Sequence = root.GetProperty("sequence").GetInt64()
+            Hash = root.GetProperty("hash").GetString()
+            KeyId = root.GetProperty("keyId").GetString()
+        }
+        if String.IsNullOrWhiteSpace checkpoint.KeyId then None
+        elif checkpoint.Sequence < 0L then None
+        elif isNull checkpoint.Hash || checkpoint.Hash.Length <> 64 || not (checkpoint.Hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) then None
+        elif encodeCheckpoint checkpoint <> bytes then None
+        else Some checkpoint
+    with _ -> None
+
+let validateCheckpoint bytes = (decodeCheckpoint bytes).IsSome
+
+/// The caller supplies the test key; registration and revocation are not decided here.
+let verifyCheckpointForKey (keyId: string) (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+    try
+        match decodeCheckpoint bytes with
+        | Some checkpoint when checkpoint.KeyId = keyId ->
             not (isNull key) && not (isNull signature) && signature.Length = 64
             && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
             && isLowS signature
