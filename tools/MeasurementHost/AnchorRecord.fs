@@ -1,5 +1,6 @@
 module MeasurementHost.AnchorRecord
 
+open System
 open System.IO
 open System.Text.Json
 
@@ -18,4 +19,17 @@ let encode (record: Record) : byte array =
     writer.Flush()
     stream.ToArray()
 
-let decode (_: byte array) : Record option = None
+let decode (bytes: byte array) : Record option =
+    try
+        if isNull bytes || bytes.Length > 65536 then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = doc.RootElement
+        let names = root.EnumerateObject() |> Seq.map _.Name |> Seq.toArray
+        if names <> [| "version"; "hostId"; "installId"; "operationId"; "keyId" |] then None
+        elif root.GetProperty("version").GetInt32() <> 1 then None
+        else
+            let record = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); OperationId = root.GetProperty("operationId").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+            if [record.HostId; record.InstallId; record.OperationId; record.KeyId] |> List.exists String.IsNullOrWhiteSpace then None
+            elif encode record <> bytes then None
+            else Some record
+    with _ -> None
