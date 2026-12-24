@@ -98,7 +98,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                             match read() with
                             | Some(after, _, _) when after = target -> Durable
                             | _ -> blocked <- true; Uncertain
-                        | _ -> blocked <- true; Durable
+                        | _ -> blocked <- true; Uncertain
                 | _ -> Failed
             with _ -> blocked <- true; Uncertain)
 
