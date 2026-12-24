@@ -164,6 +164,12 @@ let ``storage proof signatures bind all fields`` () =
     for changed in [ Encoding.UTF8.GetString(bytes).Replace("storage-proof", "checkpoint"); Encoding.UTF8.GetString(bytes) + " "; Encoding.UTF8.GetString(bytes).Replace("\"keyId\":\"key\"", "\"keyId\":\"\"") ] do
         Assert.Equal(None, decodeStorageProof (Encoding.UTF8.GetBytes changed))
 
+type private CheckpointWrongCurve() =
+    inherit ECDsa()
+    override _.SignHash(_) = failwith "not used"
+    override _.VerifyHash(_: byte array, _: byte array) = true
+    override _.ExportParameters(_) = ECParameters(Curve = ECCurve.NamedCurves.nistP384)
+
 // GH-164 AC-9: checkpoints use one canonical representation and bind the signed log head.
 [<Fact>]
 let ``checkpoint canonical vector and signatures reject invalid inputs`` () =
@@ -186,6 +192,10 @@ let ``checkpoint canonical vector and signatures reject invalid inputs`` () =
     Assert.True(verifyWith "observer" key bytes signature)
     Assert.False(verifyWith "other" key bytes signature)
     Assert.False(verifyWith "observer" wrongKey bytes signature)
+    use wrongCurve = new CheckpointWrongCurve()
+    Assert.False(verifyWith "observer" wrongCurve bytes signature)
+    Assert.False(verifyWith "observer" key bytes (null: byte array))
+    Assert.False(verifyWith "observer" (null: ECDsa) bytes signature)
     for changed in [ vector.Replace("\"sequence\":42", "\"sequence\":43"); vector.Replace(String.replicate 64 "a", String.replicate 64 "b"); vector.Replace("\"observer\"", "\"other\"") ] do
         Assert.False(verifyWith (if changed.Contains("\"other\"") then "other" else "observer") key (Encoding.UTF8.GetBytes changed) signature)
     Assert.False(verifyWith "observer" key bytes signature[..62])

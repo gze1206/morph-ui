@@ -181,7 +181,7 @@ let encodeCheckpoint (checkpoint: Checkpoint) =
 
 let decodeCheckpoint (bytes: byte array) : Checkpoint option =
     try
-        if isNull bytes || bytes.Length > 65536 then None else
+        if isNull bytes || (bytes.Length > 65536) then None else
         use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
         let root = doc.RootElement
         let checkpoint: Checkpoint = {
@@ -203,9 +203,9 @@ let verifyCheckpointForKey (keyId: string) (key: System.Security.Cryptography.EC
     try
         match decodeCheckpoint bytes with
         | Some checkpoint when checkpoint.KeyId = keyId ->
-            not (isNull key) && not (isNull signature) && signature.Length = 64
-            && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
-            && isLowS signature
-            && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+            not (isNull key) && not (isNull signature) && (signature.Length = 64)
+            && (key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7")
+            && (isLowS signature)
+            && (key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
         | _ -> false
     with _ -> false
