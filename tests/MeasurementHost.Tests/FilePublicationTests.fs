@@ -111,6 +111,7 @@ let ``file attempt store refuses leftover temporary files`` () =
     Assert.True(not (isNull create), "file attempt store factory is missing")
     let directory = Path.Combine(Path.GetTempPath(), "gh164-store-" + Guid.NewGuid().ToString("N"))
     Directory.CreateDirectory(Path.Combine(directory, "cold")) |> ignore
+    Directory.CreateDirectory(Path.Combine(directory, "warm")) |> ignore
     try
         File.WriteAllText(Path.Combine(directory, "cold", ".pending-incomplete"), "partial")
         let store = create.Invoke(null, [| box directory; box "formal-1" |]) :?> MeasurementHost.FormalAttempt.IAttemptStore
@@ -118,3 +119,50 @@ let ``file attempt store refuses leftover temporary files`` () =
         Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, result)
         Assert.False(File.Exists(Path.Combine(directory, "cold", "0.start.json")))
     finally Directory.Delete(directory, true)
+
+
+// GH-164 AC-9: store interfaces keep filenames, reject invalid inputs, and preserve collision bytes.
+[<Fact>]
+let ``file store publishes without replacement and refuses invalid identities`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-store-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        let store = MeasurementHost.FileAttemptStore.create root "formal-1"
+        let marker = store :> MeasurementHost.FormalAttempt.IAttemptStore
+        let results = store :> MeasurementHost.FormalRun.IResultStore
+        let stops = store :> MeasurementHost.FormalRun.IStopStore
+        Assert.Equal(MeasurementHost.FormalAttempt.Failed, marker.PublishMarker("../cold", 0, [| 1uy |]))
+        Assert.Equal(MeasurementHost.FormalAttempt.Failed, marker.PublishMarker("cold", -1, [| 1uy |]))
+        Assert.Equal(MeasurementHost.FormalAttempt.Failed, results.PublishSamples("cold", 10000, [| 1uy |]))
+        Assert.True(stops.Recorded("formal-other"))
+        Assert.False(stops.Recorded("formal-1"))
+        let first = marker.PublishMarker("cold", 0, [| 1uy |])
+        Assert.True(first = MeasurementHost.FormalAttempt.Durable || first = MeasurementHost.FormalAttempt.Uncertain)
+        Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(Path.Combine(root, "cold", "0.start.json")))
+        Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, marker.PublishMarker("cold", 0, [| 2uy |]))
+        Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(Path.Combine(root, "cold", "0.start.json")))
+        Assert.True(stops.Recorded("formal-1"))
+        let invalid = MeasurementHost.FileAttemptStore.create root "../formal-1" :> MeasurementHost.FormalRun.IStopStore
+        Assert.True(invalid.Recorded("../formal-1"))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: uncertainty or an exception fences subsequent publications in this store instance.
+[<Fact>]
+let ``file store fences uncertain publication`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-store-" + Guid.NewGuid().ToString("N"))
+    for name in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(root, name)) |> ignore
+    try
+        for throwInstead in [ false; true ] do
+            let mutable calls = 0
+            let publish _ _ _ =
+                calls <- calls + 1
+                if throwInstead then raise (IOException("injected"))
+                MeasurementHost.FormalAttempt.Uncertain
+            let store = MeasurementHost.FileAttemptStore.Store(root, "formal-1", publish)
+            let marker = store :> MeasurementHost.FormalAttempt.IAttemptStore
+            let stops = store :> MeasurementHost.FormalRun.IStopStore
+            Assert.Equal(MeasurementHost.FormalAttempt.Uncertain, marker.PublishMarker("cold", 0, [| 1uy |]))
+            Assert.NotEqual(MeasurementHost.FormalAttempt.Durable, marker.PublishMarker("warm", 0, [| 1uy |]))
+            Assert.True(stops.Recorded("formal-1"))
+            Assert.Equal(1, calls)
+    finally Directory.Delete(root, true)
