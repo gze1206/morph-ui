@@ -1,5 +1,10 @@
 param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '')
 $ErrorActionPreference = 'Stop'
+function Invoke-MutationTest([string]$project, [string]$filter) {
+    # Windows PowerShell 5.1 turns redirected native stderr into nonterminating errors.
+    $ErrorActionPreference = 'Continue'
+    & mise exec -- dotnet test $project --filter $filter --nologo 2>&1 | Out-String
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('morph-auto-init-' + [Guid]::NewGuid().ToString('N'))
 $scratch = [IO.Path]::GetFullPath($scratch)
@@ -28,7 +33,7 @@ try {
         if ($modified -eq $original) { throw "Mutation did not match: $($mutation.File)" }
         try {
             [IO.File]::WriteAllText($path, $modified)
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$($mutation.Filter)" --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') "FullyQualifiedName~$($mutation.Filter)"
             Write-Host $output
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $mutation.Evidence) { throw "Mutation was not rejected by the assertion: $($mutation.File)" }
             Write-Host "Mutation rejected: $($mutation.File), $($mutation.Evidence)"
@@ -67,7 +72,7 @@ try {
                 if (-not $current.Contains($edit.Old)) { throw "Mutation did not match: $($mutation.Name)" }
                 [IO.File]::WriteAllText($path, $current.Replace($edit.Old, $edit.New))
             }
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~recovery' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~recovery'
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally {
@@ -101,7 +106,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~OperatorAbortTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~OperatorAbortTests'
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch 'Assert\.') { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }
@@ -141,7 +146,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~CollectionAdapterTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~CollectionAdapterTests'
             # An assertion is the default evidence; a mutation that can only fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
@@ -191,7 +196,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalAttemptTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~FormalAttemptTests'
             # An assertion failure is the default evidence; a mutation that can only fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
@@ -232,7 +237,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter "FullyQualifiedName~$filter" --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') "FullyQualifiedName~$filter"
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.Throws\(\) Failure' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected by an assertion: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
@@ -279,7 +284,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter 'FullyQualifiedName~FormalRunTests' --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') 'FullyQualifiedName~FormalRunTests'
             # A result of the wrong shape is reported by the tests' unexpected-result assertion; a mutation that can only
             # fail by an exception names it.
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
@@ -403,7 +408,7 @@ try {
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
             $filter = if ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
-            $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter $filter --nologo 2>&1 | Out-String
+            $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
