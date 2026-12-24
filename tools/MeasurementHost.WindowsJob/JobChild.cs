@@ -88,7 +88,7 @@ public sealed class JobChild
         {
             Require(Native.GetHandleInformation(job, out uint handleFlags) && (handleFlags & 1) == 0);
             var limits = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            limits.Basic.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | 0x800;
+            limits.Basic.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             Require(Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, ref limits, Marshal.SizeOf(limits)));
             var inheritable = new Native.SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<Native.SECURITY_ATTRIBUTES>(), bInheritHandle = 1 };
             Require(Native.CreatePipe(out outputRead, out outputWrite, ref inheritable, 0));
