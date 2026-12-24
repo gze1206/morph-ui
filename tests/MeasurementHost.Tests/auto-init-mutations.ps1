@@ -360,6 +360,16 @@ try {
         @{ Name = 'store-publish-exception'; File = 'FileAttemptStore.fs'; Old = 'try publish directory name bytes with _ -> Uncertain'; New = 'try publish directory name bytes with _ -> Failed' }
         @{ Name = 'store-stop-exists'; File = 'FileAttemptStore.fs'; Old = 'String.Equals(Path.GetFileName(path), "run.stopped.json", StringComparison.OrdinalIgnoreCase)'; New = 'false' }
         @{ Name = 'store-stop-case'; File = 'FileAttemptStore.fs'; Old = 'StringComparison.OrdinalIgnoreCase'; New = 'StringComparison.Ordinal' }
+        @{ Name = 'barrier-name'; File = 'FileBarrierLedger.fs'; Old = 'if Path.GetFileName(path) <> name record.Sequence then'; New = 'if false then' }
+        @{ Name = 'barrier-uncertain'; File = 'FileBarrierLedger.fs'; Old = '| _ -> blocked <- true; Uncertain'; New = '| _ -> blocked <- true; Durable' }
+        @{ Name = 'barrier-resolved-without-active'; File = 'CleanupBarrier.fs'; Old = '| _, Resolved(token, _) when active.Contains token ->'; New = '| _, Resolved(token, _) ->' }
+        @{ Name = 'barrier-duplicate-token'; File = 'CleanupBarrier.fs'; Old = '| _, Active item when not (seen.Contains item.Token) ->'; New = '| _, Active item ->' }
+        @{ Name = 'barrier-sequence'; File = 'CleanupBarrier.fs'; Old = 'record.Sequence <> int64 index || '; New = '' }
+        @{ Name = 'barrier-previous-hash'; File = 'CleanupBarrier.fs'; Old = 'record.PreviousHash <> previous || '; New = '' }
+        @{ Name = 'barrier-anchor-head'; File = 'CleanupBarrier.fs'; Old = ' || a.Hash <> previous'; New = '' }
+        @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
+        @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
+        @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
         @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
         @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
@@ -371,7 +381,7 @@ try {
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
-            $filter = if ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = & mise exec -- dotnet test (Join-Path $test 'MeasurementHost.Tests.fsproj') --filter $filter --nologo 2>&1 | Out-String
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
