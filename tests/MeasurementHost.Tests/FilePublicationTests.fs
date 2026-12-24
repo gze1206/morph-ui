@@ -136,8 +136,9 @@ let ``file store publishes without replacement and refuses invalid identities`` 
         Assert.Equal(MeasurementHost.FormalAttempt.Failed, results.PublishSamples("cold", 10000, [| 1uy |]))
         Assert.True(stops.Recorded("formal-other"))
         Assert.False(stops.Recorded("formal-1"))
-        let invalid = MeasurementHost.FileAttemptStore.create root "../formal-1" :> MeasurementHost.FormalRun.IStopStore
-        Assert.True(invalid.Recorded("../formal-1"))
+        for runId in [ null; ""; "other"; "formal-" + String('a', 130); "formal-a:b"; "formal-a/b"; "formal-a\\b" ] do
+            let invalid = MeasurementHost.FileAttemptStore.create root runId :> MeasurementHost.FormalRun.IStopStore
+            Assert.True(invalid.Recorded(runId))
         let first = marker.PublishMarker("cold", 0, [| 1uy |])
         Assert.True(first = MeasurementHost.FormalAttempt.Durable || first = MeasurementHost.FormalAttempt.Uncertain)
         Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(Path.Combine(root, "cold", "0.start.json")))

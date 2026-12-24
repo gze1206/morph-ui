@@ -9,7 +9,7 @@ open MeasurementHost.FormalRun
 
 let private validRun (runId: string) =
     not (String.IsNullOrWhiteSpace runId) && runId.StartsWith("formal-", StringComparison.Ordinal) &&
-    runId.Length <= 128 && runId = Path.GetFileName(runId) && not (runId.Contains(':') || runId.Contains('\\') || runId.Contains('/'))
+    runId.Length <= 128 && not (runId.Contains(':') || runId.Contains('\\') || runId.Contains('/'))
 
 let private validAttempt cache attempt = (cache = "cold" || cache = "warm") && attempt >= 0 && attempt <= 9999
 

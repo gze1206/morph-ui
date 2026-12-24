@@ -340,12 +340,19 @@ try {
         @{ Name = 'pub-adapter-raw'; File = 'CollectionAdapter.fs'; Old = 'with Streams = raw }'; New = 'with Streams = NoStreams }' },
         @{ Name = 'pub-evidence-private-cleanup'; File = 'FormalEvidence.fs'; Old = 'elif List.contains Private results then Private'; New = 'elif List.contains Private results then (if cleanupUnconfirmed then Hold else Private)' }
         @{ Name = 'store-run-id'; File = 'FileAttemptStore.fs'; Old = 'validRun runId &&'; New = 'true &&' }
+        @{ Name = 'store-run-prefix'; File = 'FileAttemptStore.fs'; Old = 'runId.StartsWith("formal-", StringComparison.Ordinal)'; New = 'true' }
+        @{ Name = 'store-run-null'; File = 'FileAttemptStore.fs'; Old = 'not (String.IsNullOrWhiteSpace runId)'; New = 'true'; Evidence = 'System.NullReferenceException' }
+        @{ Name = 'store-run-length'; File = 'FileAttemptStore.fs'; Old = 'runId.Length <= 128'; New = 'true' }
+        @{ Name = 'store-run-colon'; File = 'FileAttemptStore.fs'; Old = "runId.Contains(':') || "; New = '' }
+        @{ Name = 'store-run-backslash'; File = 'FileAttemptStore.fs'; Old = "runId.Contains('\\') || "; New = '' }
+        @{ Name = 'store-run-slash'; File = 'FileAttemptStore.fs'; Old = " || runId.Contains('/')"; New = '' }
         @{ Name = 'store-blocked'; File = 'FileAttemptStore.fs'; Old = 'not blocked &&'; New = 'true &&' }
         @{ Name = 'store-pending'; File = 'FileAttemptStore.fs'; Old = '(Directory.EnumerateFileSystemEntries(dir, ".pending-*") |> Seq.isEmpty)'; New = 'true' }
         @{ Name = 'store-directory'; File = 'FileAttemptStore.fs'; Old = 'Directory.Exists(dir) &&'; New = 'true ||' }
         @{ Name = 'store-attempt-cache'; File = 'FileAttemptStore.fs'; Old = '(cache = "cold" || cache = "warm")'; New = 'true' }
         @{ Name = 'store-attempt-low'; File = 'FileAttemptStore.fs'; Old = 'attempt >= 0 &&'; New = 'true &&' }
         @{ Name = 'store-attempt-high'; File = 'FileAttemptStore.fs'; Old = 'attempt <= 9999'; New = 'true' }
+        @{ Name = 'store-root'; File = 'FileAttemptStore.fs'; Old = 'String.IsNullOrWhiteSpace root || not (validAttempt cache number)'; New = 'not (validAttempt cache number)'; Evidence = 'System.ArgumentNullException' }
         @{ Name = 'store-identity'; File = 'FileAttemptStore.fs'; Old = 'requested <> runId ||'; New = 'false ||' }
         @{ Name = 'store-fence'; File = 'FileAttemptStore.fs'; Old = 'if result <> Durable then blocked <- true'; New = '()' }
     )
