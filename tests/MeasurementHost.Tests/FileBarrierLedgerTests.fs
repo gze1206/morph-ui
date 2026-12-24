@@ -25,7 +25,7 @@ type InMemoryBarrierAnchorDouble(initial: Anchor) =
     interface IBarrierAnchor with
         member _.Read() = Some { Head = state; Owner = owner; HasOperations = owner.IsSome }
         member this.Prepare(operation) =
-            if state <> operation.Expected || state.Pending || prepared.IsSome || (owner.IsSome && owner <> Some operation.Generation) ||
+            if this.Fault = "offline" || state <> operation.Expected || state.Pending || prepared.IsSome || (owner.IsSome && owner <> Some operation.Generation) ||
                operation.Generation = Guid.Empty || operation.Id = Guid.Empty || usedIds.Contains operation.Id ||
                state.Sequence = Int64.MaxValue || operation.Record.Sequence <> state.Sequence + 1L || operation.Record.PreviousHash <> state.Hash then false
             else
@@ -219,6 +219,16 @@ let ``anchor preparation and confirmation refusal stop publication`` () =
             for _ in 1 .. 2 do
                 let restarted = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
                 Assert.Equal(None, restarted.Inspect()))
+
+// GH-164 AC-9: an unavailable anchor cannot erase the caller's uncertain attempt on restart.
+[<Fact>]
+let ``offline preparation is fenced across restarts`` () =
+    fixture (fun dir anchor ledger ->
+        anchor.Fault <- "offline"
+        Assert.Equal(Uncertain, ledger.Publish(Active sample))
+        for _ in 1 .. 2 do
+            let restarted = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
+            Assert.Equal(None, restarted.Inspect()))
 
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]
