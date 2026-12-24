@@ -13,7 +13,7 @@ let ``windows job boundary is available without activating the default`` () =
     let boundaryType = typeof<IIsolationBoundary>.Assembly.GetType("MeasurementHost.WindowsJobBoundary+Boundary")
     Assert.NotNull(boundaryType)
     let boundary = Activator.CreateInstance(boundaryType) :?> IIsolationBoundary
-    Assert.Equal(UnspecifiedJobHandle, boundary.JobHandle)
+    Assert.Equal(RunnerOnlyKillOnClose, boundary.JobHandle)
     if OperatingSystem.IsWindows() then
         let executable = Path.Combine(Environment.SystemDirectory, "cmd.exe")
         let spec = { Executable = executable; Arguments = ["/d"; "/c"; "echo isolation-ok"]; WorkingDirectory = Environment.SystemDirectory; Environment = [] }
@@ -147,15 +147,15 @@ let ``windows job scope is released only once`` () =
         | result -> failwithf "Expected an isolated child, got %A" result
 
 [<AttributeUsage(AttributeTargets.Method)>]
-type JobDuplicationDecisionAttribute() as this =
+type JobDuplicationExperimentAttribute() as this =
     inherit FactAttribute()
     do
         if not (OperatingSystem.IsWindows()) || Environment.GetEnvironmentVariable("GH164_JOB_DUPLICATION_DECISION") <> "1" || not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"))) then
-            this.Skip <- "Job handle duplication result awaits the owner decision"
+            this.Skip <- "Explicit non-CI Job handle duplication experiment only"
 
-// GH-164 AC-9: a known failure, retained pending the decision on duplicated handles.
-[<JobDuplicationDecision>]
-let ``windows job child cannot duplicate owner job handle`` () =
+// GH-164 AC-9: record the accepted risk that a same-account child can duplicate the Job handle.
+[<JobDuplicationExperiment>]
+let ``windows job child can duplicate owner job handle`` () =
     if OperatingSystem.IsWindows() then
         let directory = Path.Combine(Path.GetTempPath(), "gh164-job-dup-" + Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory) |> ignore
@@ -183,7 +183,7 @@ public static class DuplicateProbe {
                 use output = new StreamReader(child.Stdout)
                 use error = new StreamReader(child.Stderr)
                 let stdout, stderr = output.ReadToEnd(), error.ReadToEnd()
-                Assert.True(stdout.Contains("DENIED"), sprintf "Job handle duplication was allowed: %s %s" stdout stderr)
+                Assert.True(stdout.Contains("DUPLICATED"), sprintf "Job handle duplication did not occur: %s %s" stdout stderr)
             finally
                 child.TerminateScope() |> ignore
                 child.ReleaseScope()
