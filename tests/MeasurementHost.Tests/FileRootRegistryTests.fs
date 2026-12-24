@@ -217,6 +217,121 @@ let ``file root registry refuses UNC and drive relative Windows paths`` () =
                 Assert.False(File.Exists(Path.Combine(dir, "00000000000000000001.record")))
             finally Directory.Delete(dir, true)
 
+[<AttributeUsage(AttributeTargets.Method)>]
+type RegistryCrashFactAttribute() as this =
+    inherit FactAttribute()
+    do
+        let ci = not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")))
+        if not (MeasurementHost.PlatformProbe.ShouldRunPublishLockExperiment(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("GH164_REGISTRY_CRASH_EXPERIMENT") = "1", ci)) then
+            this.Skip <- "registry crash experiment requires Windows, explicit opt-in and a non-CI environment"
+
+// GH-164 AC-9: kill distinct registry processes at anchored write boundaries and restart in a new process.
+[<RegistryCrashFact>]
+let ``file root registry fences process termination`` () =
+    let root = Path.Combine(Path.GetTempPath(), "gh164-registry-kill-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    let runtime = Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()
+    let dotnetRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."))
+    let dotnet = Path.Combine(dotnetRoot, "dotnet.exe")
+    let fsi = Path.Combine(dotnetRoot, "sdk", "11.0.100", "FSharp", "fsi.dll")
+    let mutable cleanable = true
+    try
+        Assert.True(File.Exists(fsi))
+        for point in ["before-prepare"; "after-prepare"; "before-confirm"; "after-confirm"; "after-success"] do
+            let caseDir = Path.Combine(root, point)
+            let storage = Path.Combine(caseDir, "registry")
+            let output = Path.Combine(caseDir, "output")
+            [storage; output] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+            seed storage
+            let stateFile = Path.Combine(caseDir, "head.json")
+            let ownerFile = Path.Combine(caseDir, "owner.txt")
+            let initial = { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
+            File.WriteAllText(stateFile, System.Text.Json.JsonSerializer.Serialize(initial))
+            let script = Path.Combine(caseDir, "child.fsx")
+            let assembly = typeof<Head>.Assembly.Location.Replace("\\", "/")
+            let source = [
+                sprintf "#r %A" assembly
+                "open System"
+                "open System.IO"
+                "open System.Text"
+                "open System.Text.Json"
+                "open System.Reflection"
+                "open MeasurementHost.FileRootRegistry"
+                sprintf "let stateFile = %A" (stateFile.Replace("\\", "/"))
+                sprintf "let ownerFile = %A" (ownerFile.Replace("\\", "/"))
+                sprintf "let storage = %A" (storage.Replace("\\", "/"))
+                sprintf "let output = %A" (output.Replace("\\", "/"))
+                sprintf "let repository = %A" (caseDir.Replace("\\", "/"))
+                "let phase = fsi.CommandLineArgs[1]"
+                "let freeze () = printfn \"READY %d\" Environment.ProcessId; Console.Out.Flush(); Threading.Thread.Sleep(Threading.Timeout.Infinite)"
+                "let write path text ="
+                "    use stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read)"
+                "    let bytes = Encoding.UTF8.GetBytes(text: string)"
+                "    stream.Write(bytes, 0, bytes.Length); stream.Flush(true)"
+                "let head () = JsonSerializer.Deserialize<Head>(File.ReadAllText(stateFile))"
+                "type Anchor() ="
+                "    interface IRegistryAnchor with"
+                "        member _.Read() ="
+                "            let owner = if File.Exists(ownerFile) then Some(Guid.Parse(File.ReadAllText(ownerFile))) else None"
+                "            Some { Head = head(); Owner = owner; HasOperations = owner.IsSome }"
+                "        member _.Prepare(op) ="
+                "            if phase = \"before-prepare\" then freeze()"
+                "            if head() <> op.Expected then false"
+                "            else"
+                "                write ownerFile (op.Generation.ToString())"
+                "                write stateFile (JsonSerializer.Serialize({ op.Expected with Pending = true }))"
+                "                if phase = \"after-prepare\" then freeze()"
+                "                true"
+                "        member _.Confirm(op) ="
+                "            if phase = \"before-confirm\" then freeze()"
+                "            write stateFile (JsonSerializer.Serialize(op.Next))"
+                "            if phase = \"after-confirm\" then freeze()"
+                "            true"
+                "let m = typeof<Head>.Assembly.GetType(\"MeasurementHost.FileRootRegistry\")"
+                "let create = m.GetMethod(\"create\", BindingFlags.Static ||| BindingFlags.NonPublic)"
+                "let store = unbox<Store> (create.Invoke(null, [| box repository; box storage; box (Anchor() :> IRegistryAnchor) |]))"
+                "if phase = \"verify\" then printfn \"RESULT %s\" (if store.Read().IsNone then \"refused\" else \"accepted\")"
+                "else"
+                "    if not (store.Register(\"plan\", \"run\", output)) then failwith \"registration failed\""
+                "    if phase = \"after-success\" then freeze()"
+                "    failwith \"injection point not reached\"" ]
+            File.WriteAllLines(script, source)
+            let start phase =
+                let info = Diagnostics.ProcessStartInfo(dotnet)
+                for arg in ["exec"; fsi; "--exec"; script; phase] do info.ArgumentList.Add(arg)
+                info.UseShellExecute <- false
+                info.RedirectStandardOutput <- true
+                info.RedirectStandardError <- true
+                info.Environment["DOTNET_EnableDiagnostics"] <- "0"
+                Diagnostics.Process.Start(info)
+            use child = start point
+            let errors = child.StandardError.ReadToEndAsync()
+            try
+                let ready = child.StandardOutput.ReadLineAsync()
+                Assert.True(ready.Wait(TimeSpan.FromSeconds(60.0)), "registry did not reach the injection point")
+                if isNull ready.Result then
+                    Assert.True(child.WaitForExit(30000))
+                    failwithf "registry exited at %s: %s" point (errors.GetAwaiter().GetResult())
+                Assert.Equal(sprintf "READY %d" child.Id, ready.Result)
+                child.Kill(true)
+                Assert.True(child.WaitForExit(30000), "registry termination was not confirmed")
+            finally
+                try
+                    if not child.HasExited then child.Kill(true)
+                    if not (child.WaitForExit(30000)) then cleanable <- false
+                with _ -> cleanable <- false; reraise()
+            use restarted = start "verify"
+            let restartedOut = restarted.StandardOutput.ReadToEndAsync()
+            let restartedErr = restarted.StandardError.ReadToEndAsync()
+            if not (restarted.WaitForExit(60000)) then
+                try restarted.Kill(true); if not (restarted.WaitForExit(30000)) then cleanable <- false
+                with _ -> cleanable <- false; reraise()
+                failwith "registry restart did not exit"
+            Assert.True(restarted.ExitCode = 0, restartedErr.GetAwaiter().GetResult())
+            Assert.Contains("RESULT refused", restartedOut.GetAwaiter().GetResult())
+    finally
+        if cleanable then Directory.Delete(root, true)
+
 // GH-164 AC-9: an inconsistent anchor operation owner cannot authorize an empty chain.
 [<Fact>]
 let ``file root registry refuses inconsistent anchor owner`` () =

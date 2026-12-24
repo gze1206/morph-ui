@@ -376,6 +376,7 @@ try {
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
         @{ Name = 'registry-owner'; File = 'FileRootRegistry.fs'; Old = '(not view.HasOperations || view.Owner = Some generation)'; New = 'true' }
+        @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let generation = Guid.NewGuid()'; New = 'static let generation = Guid.Empty'; Evidence = 'RESULT accepted' }
         @{ Name = 'registry-owner-consistency'; File = 'FileRootRegistry.fs'; Old = 'view.HasOperations = view.Owner.IsSome && '; New = '' }
         @{ Name = 'registry-marker-presence'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length <> (if view.HasOperations then 1 else 0) then'; New = 'if false then'; Evidence = 'missing' }
         @{ Name = 'registry-marker-content'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then'; New = 'if false then'; Evidence = 'changed' }
@@ -403,7 +404,9 @@ try {
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
+        if ($mutation.Name -eq 'registry-process-restart' -and $OnlyPublicationMutation -ne 'registry-process-restart') { continue }
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*'))) { continue }
+        if ($mutation.Name -eq 'registry-process-restart' -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
         $path = Join-Path $source $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
@@ -411,6 +414,7 @@ try {
             [IO.File]::WriteAllText($path, $original.Replace($mutation.Old, $mutation.New))
             $filter = if ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
+            if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
