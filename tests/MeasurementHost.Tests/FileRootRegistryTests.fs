@@ -6,6 +6,9 @@ open Xunit
 open MeasurementHost.FormalAttempt
 open MeasurementHost.FileRootRegistry
 
+let private observed identity ancestors =
+    Some { Identity = identity; Ancestors = ancestors; Lease = { new IDisposable with member _.Dispose() = () } }
+
 type private Anchor() =
     let mutable state = { Sequence = 0L; Hash = String.replicate 64 "0"; Pending = false }
     interface IRegistryAnchor with
@@ -20,7 +23,7 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
     Directory.CreateDirectory(dir) |> ignore
     try
         let anchor = Anchor()
-        let observe path = Some (path, [])
+        let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let storage = Path.Combine(dir, "registry")
         Directory.CreateDirectory(storage) |> ignore
@@ -58,7 +61,7 @@ let ``file root registry refuses overlapping roots`` () =
     [storage; nested] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
     try
         let anchor = Anchor()
-        let observe (path: string) = Some(path.ToLowerInvariant(), if path = nested then [root.ToLowerInvariant()] else [])
+        let observe (path: string) = observed (path.ToLowerInvariant()) (if path = nested then [root.ToLowerInvariant()] else [])
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let registry = Store(storage, anchor, observe, publish)
         Assert.True(registry.Register("plan", "first", root))
@@ -73,7 +76,7 @@ let ``file root registry refuses path escape`` () =
     Directory.CreateDirectory(dir) |> ignore
     try
         let anchor = Anchor()
-        let observe path = Some(path, [])
+        let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let registry = Store(dir, anchor, observe, publish)
         Assert.False(registry.Register("plan", "run", Path.Combine("..", "outside")))
@@ -89,7 +92,7 @@ let ``file root registry refuses modified earlier record`` () =
     [storage; root1; root2] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
     try
         let anchor = Anchor()
-        let observe path = Some(path, [])
+        let observe path = observed path []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let registry = Store(storage, anchor, observe, publish)
         Assert.True(registry.Register("plan1", "run1", root1))
@@ -110,7 +113,7 @@ let ``file root registry revalidates identity after restart`` () =
     try
         let anchor = Anchor()
         let mutable identity = "original"
-        let observe _ = Some (identity, [])
+        let observe _ = observed identity []
         let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
         let first = Store(storage, anchor, observe, publish)
         Assert.True(first.Register("plan", "run", root))

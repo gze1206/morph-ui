@@ -3,7 +3,11 @@ module MeasurementHost.FileRootRegistry
 open System
 open System.IO
 open System.Security.Cryptography
+open System.Runtime.InteropServices
+open System.Text
 open System.Text.Json
+open Microsoft.Win32.SafeHandles
+open MeasurementHost.RootObservation
 open MeasurementHost.FormalAttempt
 
 type Root = { Plan: string; Run: string; Path: string; Identity: string; Ancestors: string list }
@@ -21,9 +25,41 @@ type RefusingAnchor() =
         member _.Prepare(_) = false
         member _.Confirm(_) = false
 
-let internal observeWindows (_: string) : (string * string list) option = None
+type internal Observation = { Identity: string; Ancestors: string list; Lease: IDisposable }
 
-type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> (string * string list) option, publish: string -> string -> byte array -> Publication) =
+[<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle private openDirectory(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
+[<DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern uint32 private finalPath(SafeFileHandle handle, StringBuilder path, uint32 length, uint32 flags)
+
+let internal observeWindows (path: string) : Observation option =
+    let handles = ResizeArray<SafeFileHandle>()
+    let dispose () = for handle in Seq.rev handles do handle.Dispose()
+    try
+        let full = Path.GetFullPath(path)
+        if not (OperatingSystem.IsWindows()) || full.Length < 3 || not (Char.IsAsciiLetter full[0]) || full[1] <> ':' || full[2] <> '\\' then None
+        else
+            let parts = full.Substring(3).Split('\\', StringSplitOptions.RemoveEmptyEntries)
+            if parts |> Array.exists (fun p -> p = "." || p = ".." || p.EndsWith(".") || p.EndsWith(" ") || p.Contains(':')) then None
+            else
+                let paths = Array.scan (fun parent part -> Path.Combine(parent, part)) (full.Substring(0, 3)) parts
+                let ids = ResizeArray<string>()
+                for current in paths do
+                    let handle = openDirectory(current, 0x80u, 3u, 0n, 3u, 0x02200000u, 0n)
+                    if handle.IsInvalid then handle.Dispose(); failwith "directory open failed"
+                    handles.Add(handle)
+                    let identity = RootObservation.observe handle |> Option.defaultWith (fun () -> failwith "identity unavailable")
+                    let buffer = StringBuilder(32768)
+                    let length = finalPath(handle, buffer, uint32 buffer.Capacity, 0u)
+                    if length = 0u || length >= uint32 buffer.Capacity then failwith "final path unavailable"
+                    let actual = buffer.ToString()
+                    if not (actual.StartsWith(@"\\?\", StringComparison.Ordinal)) || not (String.Equals(actual.Substring(4).TrimEnd('\\'), current.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) then failwith "path alias"
+                    ids.Add(sprintf "%016x:%016x:%016x" identity.Volume identity.IdHigh identity.IdLow)
+                if (ids |> Set.ofSeq |> Set.count) <> ids.Count then failwith "duplicate identity"
+                Some { Identity = ids[ids.Count - 1]; Ancestors = ids |> Seq.take (ids.Count - 1) |> Seq.toList; Lease = { new IDisposable with member _.Dispose() = dispose() } }
+    with _ -> dispose(); None
+
+type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication) =
     let gate = obj()
     let name sequence = sprintf "%020d.record" sequence
     let hash (bytes: byte array) = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
@@ -34,6 +70,8 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         a.Path.StartsWith(b.Path.TrimEnd(Path.DirectorySeparatorChar) + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
         b.Path.StartsWith(a.Path.TrimEnd(Path.DirectorySeparatorChar) + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
     let read () =
+        let leases = ResizeArray<IDisposable>()
+        let dispose () = for lease in Seq.rev leases do lease.Dispose()
         try
             match anchor.Read() with
             | Some head when not head.Pending && head.Sequence >= 0L ->
@@ -48,21 +86,38 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     if record.Sequence <> sequence || record.PreviousHash <> previous || JsonSerializer.SerializeToUtf8Bytes(record) <> bytes then failwith "invalid record"
                     previous <- hash bytes
                     roots.Add(record.Root)
-                let identitiesMatch = roots |> Seq.forall (fun root -> observe root.Path = Some(root.Identity, root.Ancestors))
-                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots) else None
-            | _ -> None
-        with _ -> None
-    member _.Read() : Root list option = lock gate read
+                let identitiesMatch = roots |> Seq.forall (fun root ->
+                    match observe root.Path with
+                    | Some observation -> leases.Add observation.Lease; observation.Identity = root.Identity && observation.Ancestors = root.Ancestors
+                    | None -> false)
+                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots, { new IDisposable with member _.Dispose() = dispose() })
+                else dispose(); None
+            | _ -> dispose(); None
+        with _ -> dispose(); None
+    member _.Read() : Root list option = lock gate (fun () ->
+        match read() with
+        | Some (roots, lease) -> use held = lease in Some roots
+        | None -> None)
     member _.Register(plan: string, run: string, path: string) = lock gate (fun () ->
         try
             let validPath = not (String.IsNullOrWhiteSpace path) && not (path.Split([| '/'; '\\' |]) |> Array.exists (fun part -> part = ".."))
-            match read(), anchor.Read(), (if validPath then observe path else None) with
-            | Some roots, Some head, Some (identity, ancestors) ->
-                let root = { Plan = plan; Run = run; Path = Path.GetFullPath(path); Identity = identity; Ancestors = ancestors }
-                let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
-                let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
-                let next = { Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
-                let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = head; Next = next }
-                not (roots |> List.exists (overlaps root)) && anchor.Prepare(operation) && publish directory (name next.Sequence) bytes = Durable && anchor.Confirm(operation)
+            match read() with
+            | Some (roots, lease) ->
+                use held = lease
+                let full = Path.GetFullPath(path)
+                match anchor.Read(), (if validPath then observe full else None) with
+                | Some head, Some observation ->
+                    use heldRoot = observation.Lease
+                    let root = { Plan = plan; Run = run; Path = full; Identity = observation.Identity; Ancestors = observation.Ancestors }
+                    let record = { Sequence = head.Sequence + 1L; PreviousHash = head.Hash; Root = root }
+                    let bytes = JsonSerializer.SerializeToUtf8Bytes(record)
+                    let next = { Sequence = head.Sequence + 1L; Hash = hash bytes; Pending = false }
+                    let operation = { Generation = Guid.NewGuid(); Id = Guid.NewGuid(); Expected = head; Next = next }
+                    not (roots |> List.exists (overlaps root)) && anchor.Prepare(operation) && publish directory (name next.Sequence) bytes = Durable && anchor.Confirm(operation)
+                | _ -> false
             | _ -> false
         with _ -> false)
+
+// Callers must hold the host-wide lock and protect the registry directory and its parents.
+let internal create directory anchor = Store(directory, anchor, observeWindows, MeasurementHost.FilePublication.Publish)
+let internal refusing directory = create directory (RefusingAnchor())
