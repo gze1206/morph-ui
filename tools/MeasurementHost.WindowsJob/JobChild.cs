@@ -41,18 +41,26 @@ public sealed class JobChild
     }
 
     public static JobChild Start(string executable, string[] arguments, string workingDirectory, KeyValuePair<string, string>[] environment)
-        => StartCore(executable, arguments, workingDirectory, environment, false, false, null);
+        => StartCore(executable, arguments, workingDirectory, environment, false, false, null, false, false);
 
     internal static JobChild StartWithoutJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, true, false, created);
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, false, false);
 
     internal static JobChild StartWithInheritableJobForTest(string executable, string[] arguments, string workingDirectory,
         KeyValuePair<string, string>[] environment, Action<int> created)
-        => StartCore(executable, arguments, workingDirectory, environment, false, true, created);
+        => StartCore(executable, arguments, workingDirectory, environment, false, true, created, false, false);
+
+    internal static JobChild StartWithCleanupFailureForTest(string executable, string[] arguments, string workingDirectory,
+        KeyValuePair<string, string>[] environment, Action<int> created, bool failTerminate, bool failWait)
+        => StartCore(executable, arguments, workingDirectory, environment, true, false, created, failTerminate, failWait);
+
+    public static int[] PendingProcessIds() => [];
+    public static bool RetryPendingCleanup(int pid) => false;
 
     static JobChild StartCore(string executable, string[] arguments, string workingDirectory,
-        KeyValuePair<string, string>[] environment, bool omitJobForTest, bool inheritableJobForTest, Action<int>? createdForTest)
+        KeyValuePair<string, string>[] environment, bool omitJobForTest, bool inheritableJobForTest, Action<int>? createdForTest,
+        bool failTerminateForTest, bool failWaitForTest)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
         if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) ||
@@ -149,8 +157,8 @@ public sealed class JobChild
             if (child.hProcess != IntPtr.Zero)
             {
                 Native.TerminateJobObject(job, 1);
-                Native.TerminateProcess(child.hProcess, 1);
-                Native.WaitForSingleObject(child.hProcess, 10000);
+                if (!failTerminateForTest) Native.TerminateProcess(child.hProcess, 1);
+                if (!failWaitForTest && !failTerminateForTest) Native.WaitForSingleObject(child.hProcess, 10000);
                 Native.CloseHandle(child.hProcess);
             }
             if (attributesReady) Native.DeleteProcThreadAttributeList(attributes);

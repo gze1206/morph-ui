@@ -109,6 +109,35 @@ let ``windows job assignment failure terminates suspended child`` () =
                     if not child.HasExited then child.Kill(true); child.WaitForExit(10000) |> ignore
                 with :? ArgumentException -> ()
 
+// GH-164 AC-9: failed termination or wait keeps the process available for later recovery.
+[<Theory>]
+[<InlineData(true, false)>]
+[<InlineData(false, true)>]
+let ``windows job launch retains unconfirmed child for recovery`` (failTerminate: bool) (failWait: bool) =
+    if OperatingSystem.IsWindows() then
+        let mutable pid = 0
+        let executable = Path.Combine(Environment.SystemDirectory, "cmd.exe")
+        try
+            let observer = Action<int>(fun value -> pid <- value)
+            Assert.ThrowsAny<Exception>(fun () ->
+                MeasurementHost.WindowsJobNative.JobChild.StartWithCleanupFailureForTest(executable, [| "/d"; "/c"; "ping -n 30 127.0.0.1 >nul" |], Environment.SystemDirectory, [||], observer, failTerminate, failWait) |> ignore) |> ignore
+            Assert.True(pid > 0)
+            Assert.Contains(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
+            Assert.True(MeasurementHost.WindowsJobNative.JobChild.RetryPendingCleanup(pid))
+            Assert.DoesNotContain(pid, MeasurementHost.WindowsJobNative.JobChild.PendingProcessIds())
+            let alive =
+                try
+                    use child = Diagnostics.Process.GetProcessById(pid)
+                    not (child.WaitForExit(10000))
+                with :? ArgumentException -> false
+            Assert.False(alive)
+        finally
+            if pid > 0 then
+                try
+                    use child = Diagnostics.Process.GetProcessById(pid)
+                    if not child.HasExited then child.Kill(true); child.WaitForExit(10000) |> ignore
+                with :? ArgumentException -> ()
+
 // GH-164 AC-9: an inheritable Job handle is refused before a process is started.
 [<Fact>]
 let ``windows job boundary refuses inheritable job handle`` () =
