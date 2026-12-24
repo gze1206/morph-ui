@@ -137,6 +137,31 @@ let ``confirmation interruption and lost response stay fenced`` () =
                 let restarted = Store(dir, anchor, fun _ _ _ -> Durable) :> IBarrierLedger
                 Assert.True(restarted.Inspect().IsNone, fault))
 
+// GH-164 AC-9: each invalid file chain or publication is refused through the file ledger.
+[<Fact>]
+let ``file ledger rejects invalid transitions and chain heads`` () =
+    fixture (fun _ _ ledger ->
+        Assert.Equal(Failed, ledger.Publish(Resolved(sample.Token, NotStarted)))
+        Assert.Equal(Durable, ledger.Publish(Active sample))
+        Assert.Equal(Failed, ledger.Publish(Active sample)))
+    let inspectChain (build: string -> Record list) headSequence headOverride =
+        fixture (fun dir initial _ ->
+            let genesisHash = initial.State.Hash
+            let records = build genesisHash
+            for record in records do
+                File.WriteAllBytes(Path.Combine(dir, sprintf "%020d.record" record.Sequence), bytes record)
+            let headHash = if headOverride then String.replicate 64 "f" else recordHash (List.last records)
+            let state = { initial.State with Sequence = headSequence; Hash = headHash }
+            let ledger = Store(dir, InMemoryBarrierAnchorDouble(state), fun _ _ _ -> Durable) :> IBarrierLedger
+            Assert.Equal(None, ledger.Inspect()))
+    let first previous = { Sequence = 1L; PreviousHash = previous; Event = Active sample }
+    inspectChain (fun _ -> [ first (String.replicate 64 "e") ]) 1L false
+    inspectChain (fun previous -> [ { first previous with Sequence = 2L } ]) 2L false
+    inspectChain (fun previous -> [ first previous ]) 1L true
+    inspectChain (fun previous ->
+        let a = first previous
+        [ a; { Sequence = 2L; PreviousHash = recordHash a; Event = Active sample } ]) 2L false
+
 // GH-164 AC-9: real publication and the default anchor remain fail closed.
 [<Fact>]
 let ``file publication and refusing anchor remain fail closed`` () =

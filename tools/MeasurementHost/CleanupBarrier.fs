@@ -64,7 +64,7 @@ module CleanupBarrier =
                         | _, Active item when not (seen.Contains item.Token) ->
                             active <- active.Add item.Token
                             seen <- seen.Add item.Token
-                        | _, Resolved(token, _) when active.Contains token -> active <- active.Remove token
+                        | _, Resolved(token, _) -> active <- active.Remove token
                         | _ -> valid <- false
                         previous <- recordHash record
                 if not valid || a.Sequence <> int64 (records.Length - 1) || a.Hash <> previous then None
