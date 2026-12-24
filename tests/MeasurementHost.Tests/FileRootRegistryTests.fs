@@ -32,6 +32,19 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.False(registry.Register("plan", "run", root))
     finally Directory.Delete(dir, true)
 
+// GH-164 AC-9: path traversal is refused before an output root can be registered.
+[<Fact>]
+let ``file root registry refuses path escape`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(dir) |> ignore
+    try
+        let anchor = Anchor()
+        let observe path = Some(path, [])
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let registry = Store(dir, anchor, observe, publish)
+        Assert.False(registry.Register("plan", "run", Path.Combine("..", "outside")))
+    finally Directory.Delete(dir, true)
+
 // GH-164 AC-9: changing an earlier record must not be hidden by an unchanged tail.
 [<Fact>]
 let ``file root registry refuses modified earlier record`` () =
