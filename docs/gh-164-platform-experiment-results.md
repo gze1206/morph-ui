@@ -169,6 +169,8 @@ mise exec -- dotnet test tests/MeasurementHost.Tests --no-build --disable-build-
 
 2026-12-25에 Windows 11 Pro 빌드 26300, C: NTFS에서 Node 22.14.0, Playwright Core 1.56.1과 Chromium headless shell 141.0.7390.37을 사용했다. 소스는 `65fb627`이며 각 자식은 소스가 깨끗하다고 보고했다. 수집기와 브라우저를 순차 실행했으며 다른 측정 작업은 시작하지 않았다. 호스트의 다른 프로세스는 확인하지 않았고 정식 실행기는 실행하지 않았다. 각 workload(`wrappers`, `hud`, `inventory-24`, `inventory-100`), 세 군(`pass-off`, `pass-on`, `manual-optimized`), warmup 0과 1의 조합을 한 번씩 실행해 총 24회 관측했다. 예비 실행으로 `wrappers/pass-off/0`을 한 번 더 실행했다.
 
+[계측 코드, 비교 목록, URL별 상태와 재실행 절차](gh-164-collector-observation.md)를 별도로 보존한다. 원본 사례별 요청 로그는 보존하지 않았다.
+
 명령은 `node --require <임시 trace.cjs> runtimes/threejs/gh51-browser-runner.mjs <browser> <playwright-core/index.mjs> - <group> <workload> <warmup>`이다. 임시 preload는 `node:http`의 `createServer`를 감싸 응답 종료 시 URL과 상태를 기록하고 `syncBuiltinESMExports`를 호출했다. Playwright는 저장소의 `tests/fixtures/measurement-host/js-reference/playwright-core-1.56.1.tgz`를 임시 디렉터리에 풀어 사용했다. 이 계측은 파일 요청 관측용이며 성능 비교가 아니다.
 
 | workload | cold 요청 수(군 순서) | warm 요청 수(군 순서) | 고정 목록과의 차이 |
@@ -180,4 +182,4 @@ mise exec -- dotnet test tests/MeasurementHost.Tests --no-build --disable-build-
 
 요청 수는 루트 `/`를 포함하고 중복 요청을 센다. 24회 모두 종료 코드 0과 JSON stdout을 받았으며, warmup 출력은 입력과 같고 warmup 1의 trace 길이는 1이었다. 이 관측은 HTTP 서버에 도달한 요청과 응답만 포함한다. 요청 수만으로 브라우저 캐시의 정확한 상태나 캐시 적중을 판정할 수 없다. Node와 Playwright의 전이 파일, 다른 warmup 횟수와 실행 경로, 일시 교체, 다른 호스트와 파일 시스템은 측정하지 않았다. 입력 목록의 완전성과 실행 기간 불변성을 입증하지 못했으므로 수집기 연결과 정식 실행은 계속 거부한다.
 
-실험 임시 디렉터리는 실행 환경의 자동 승인 검토가 삭제를 거부한 뒤 운영자가 정리했다. 앞선 테스트의 임시 Git 디렉터리 하나는 별도 정리가 남았다. 이 관측은 정식 실행 증거나 호스트 자격이 아니다.
+실험 임시 디렉터리는 실행 환경의 자동 승인 검토가 삭제를 거부한 뒤 운영자가 정리했다. 앞선 테스트의 임시 Git 디렉터리와 경로 기록 파일은 2026-12-25에 더 이상 존재하지 않음을 확인했다. 이 관측은 정식 실행 증거나 호스트 자격이 아니다.
