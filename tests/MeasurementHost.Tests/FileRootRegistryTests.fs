@@ -332,6 +332,7 @@ let ``file root registry fences process termination`` () =
                 "open MeasurementHost.FileRootRegistry"
                 sprintf "let stateFile = %A" (stateFile.Replace("\\", "/"))
                 sprintf "let ownerFile = %A" (ownerFile.Replace("\\", "/"))
+                sprintf "let preparedFile = %A" (preparedFile.Replace("\\", "/"))
                 sprintf "let storage = %A" (storage.Replace("\\", "/"))
                 sprintf "let output = %A" (output.Replace("\\", "/"))
                 sprintf "let repository = %A" (caseDir.Replace("\\", "/"))
@@ -342,6 +343,7 @@ let ``file root registry fences process termination`` () =
                 "    let bytes = Encoding.UTF8.GetBytes(text: string)"
                 "    stream.Write(bytes, 0, bytes.Length); stream.Flush(true)"
                 "let head () = JsonSerializer.Deserialize<Head>(File.ReadAllText(stateFile))"
+                "let valid op saved owner prepared = saved = { op.Expected with Pending = true } && owner = op.Generation && prepared = op"
                 "type Anchor() ="
                 "    interface IRegistryAnchor with"
                 "        member _.Read() ="
@@ -352,14 +354,21 @@ let ``file root registry fences process termination`` () =
                 "            if head() <> op.Expected then false"
                 "            else"
                 "                write ownerFile (op.Generation.ToString())"
+                "                write preparedFile (JsonSerializer.Serialize(op))"
                 "                write stateFile (JsonSerializer.Serialize({ op.Expected with Pending = true }))"
                 "                if phase = \"after-prepare\" then freeze()"
                 "                true"
                 "        member _.Confirm(op) ="
-                "            if phase = \"before-confirm\" then freeze()"
-                "            write stateFile (JsonSerializer.Serialize(op.Next))"
-                "            if phase = \"after-confirm\" then freeze()"
-                "            true"
+                "            let saved = head()"
+                "            let owner = Guid.Parse(File.ReadAllText(ownerFile))"
+                "            let prepared = JsonSerializer.Deserialize<Operation>(File.ReadAllText(preparedFile))"
+                "            if valid { op with Id = Guid.NewGuid() } saved owner prepared || valid op op.Expected owner prepared || valid op saved Guid.Empty prepared then failwith \"invalid confirmation accepted\""
+                "            if not (valid op saved owner prepared) then false"
+                "            else"
+                "                if phase = \"before-confirm\" then freeze()"
+                "                write stateFile (JsonSerializer.Serialize(op.Next))"
+                "                if phase = \"after-confirm\" then freeze()"
+                "                true"
                 "let m = typeof<Head>.Assembly.GetType(\"MeasurementHost.FileRootRegistry\")"
                 "let create = m.GetMethod(\"createWithProtection\", BindingFlags.Static ||| BindingFlags.NonPublic)"
                 "let protection (_: string) = Some { new IDisposable with member _.Dispose() = () }"
@@ -400,6 +409,9 @@ let ``file root registry fences process termination`` () =
             let generationFiles () = Directory.GetFiles(storage, ".registry-generation-*")
             Assert.Single(generationFiles()) |> ignore
             Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(generationFiles()[0]))
+            let generation = Guid.ParseExact(Path.GetFileName(generationFiles()[0]).Substring(".registry-generation-".Length), "N")
+            Assert.NotEqual(Guid.Empty, generation)
+            Assert.Equal<byte>(MeasurementHost.FileBarrierLedger.bytes genesis, File.ReadAllBytes(Path.Combine(storage, "00000000000000000000.record")))
             let prepared = point <> "before-prepare"
             Assert.Equal(prepared, File.Exists(ownerFile))
             Assert.Equal(prepared, File.Exists(preparedFile))
@@ -410,7 +422,12 @@ let ``file root registry fences process termination`` () =
             else
                 let operation = System.Text.Json.JsonSerializer.Deserialize<Operation>(File.ReadAllText(preparedFile))
                 Assert.Equal(operation.Generation, Guid.Parse(File.ReadAllText(ownerFile)))
+                Assert.Equal(generation, operation.Generation)
                 Assert.Equal(initial, operation.Expected)
+                Assert.Equal(1L, operation.Next.Sequence)
+                Assert.False(operation.Next.Pending)
+                if point <> "after-success" then
+                    Assert.Equal(".registry-operation-" + operation.Id.ToString("N"), Path.GetFileName(markerFiles()[0]))
                 let expectedHead = if point = "after-confirm" || point = "after-success" then operation.Next else { operation.Expected with Pending = true }
                 Assert.Equal(expectedHead, persisted)
                 if hasRecord then
@@ -418,6 +435,9 @@ let ``file root registry fences process termination`` () =
                     let record = System.Text.Json.JsonSerializer.Deserialize<Stored>(bytes)
                     Assert.Equal(1L, record.Sequence)
                     Assert.Equal(initial.Hash, record.PreviousHash)
+                    Assert.Equal("plan", record.Root.Plan)
+                    Assert.Equal("run", record.Root.Run)
+                    Assert.Equal(output, record.Root.Path)
                     Assert.Equal(bytes, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(record))
                     Assert.Equal(operation.Next.Hash, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant())
             for marker in markerFiles() do Assert.Equal<byte>([| 1uy |], File.ReadAllBytes(marker))

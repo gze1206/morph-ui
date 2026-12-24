@@ -377,6 +377,9 @@ try {
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
         @{ Name = 'registry-owner'; File = 'FileRootRegistry.fs'; Old = '(not view.HasOperations || view.Owner = Some generation)'; New = 'true' }
         @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let generation = Guid.NewGuid()'; New = 'static let generation = Guid.Empty'; Evidence = 'RESULT accepted' }
+        @{ Name = 'registry-crash-test-head'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'saved = { op.Expected with Pending = true } && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
+        @{ Name = 'registry-crash-test-owner'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'owner = op.Generation && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
+        @{ Name = 'registry-crash-test-operation'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'prepared = op"'; New = 'true"'; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
         @{ Name = 'registry-owner-consistency'; File = 'FileRootRegistry.fs'; Old = 'view.HasOperations = view.Owner.IsSome && '; New = '' }
         @{ Name = 'registry-marker-presence'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length <> (if view.HasOperations then 1 else 0) then'; New = 'if false then'; Evidence = 'missing' }
         @{ Name = 'registry-marker-content'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then'; New = 'if false then'; Evidence = 'changed' }
@@ -406,10 +409,10 @@ try {
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
     )
     foreach ($mutation in $publicationMutations) {
-        if ($mutation.Name -eq 'registry-process-restart' -and $OnlyPublicationMutation -ne 'registry-process-restart') { continue }
+        if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*'))) { continue }
-        if ($mutation.Name -eq 'registry-process-restart' -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
-        $path = Join-Path $source $mutation.File
+        if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
+        $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)
         if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
         try {
