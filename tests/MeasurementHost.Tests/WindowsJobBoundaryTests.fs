@@ -61,3 +61,25 @@ let ``windows job boundary excludes unrelated inheritable handles`` () =
                 child.TerminateScope() |> ignore
                 child.ReleaseScope()
         | result -> failwithf "Expected an isolated child, got %A" result
+
+// GH-164 AC-9: the child's environment is the supplied list, not an inherited environment.
+[<Fact>]
+let ``windows job boundary passes only supplied environment`` () =
+    if OperatingSystem.IsWindows() then
+        let prior = Environment.GetEnvironmentVariable("GH164_SECRET_TEST")
+        Environment.SetEnvironmentVariable("GH164_SECRET_TEST", "must-not-pass")
+        try
+            let boundary = MeasurementHost.WindowsJobBoundary.Boundary() :> IIsolationBoundary
+            let spec = { Executable = Path.Combine(Environment.SystemDirectory, "cmd.exe"); Arguments = ["/d"; "/c"; "set GH164_"]; WorkingDirectory = Environment.SystemDirectory; Environment = ["GH164_ALLOWED", "only-this"] }
+            match boundary.Launch spec with
+            | Started child ->
+                try
+                    use reader = new StreamReader(child.Stdout)
+                    Assert.True(child.WaitForExit(10000))
+                    let output = reader.ReadToEnd()
+                    Assert.Contains("GH164_ALLOWED=only-this", output)
+                    Assert.DoesNotContain("GH164_SECRET_TEST", output)
+                    Assert.Equal(Confirmed, child.TerminateScope())
+                finally child.ReleaseScope()
+            | result -> failwithf "Expected an isolated child, got %A" result
+        finally Environment.SetEnvironmentVariable("GH164_SECRET_TEST", prior)

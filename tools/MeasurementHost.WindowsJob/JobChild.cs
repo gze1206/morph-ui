@@ -100,7 +100,7 @@ public sealed class JobChild
             // Suspended, with Job assignment and the exact inheritable handle list at creation.
             created = Native.CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, true,
                 Native.EXTENDED_STARTUPINFO_PRESENT | Native.CREATE_NO_WINDOW | 0x4u | 0x400u,
-                envBlock, workingDirectory, ref startup, out child);
+                IntPtr.Zero, workingDirectory, ref startup, out child);
             Require(created);
             Require(Native.IsProcessInJob(child.hProcess, job, out bool assigned) && assigned);
             Require(Native.ResumeThread(child.hThread) != uint.MaxValue);
