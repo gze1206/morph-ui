@@ -84,6 +84,35 @@ let ``file root registry uses the actual Windows publisher`` () =
 
 // GH-164 AC-9: a concurrent replacement must not reach the verified callback.
 [<Fact>]
+let ``file root registry refuses concurrent creation during registration`` () =
+    if OperatingSystem.IsWindows() then
+        let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-create-" + Guid.NewGuid().ToString("N"))
+        let storage = Path.Combine(dir, "registry")
+        let root = Path.Combine(dir, "output")
+        [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+        seed storage
+        use reached = new Threading.ManualResetEventSlim(false)
+        use created = new Threading.ManualResetEventSlim(false)
+        try
+            let writer = Threading.Tasks.Task.Run(fun () ->
+                if reached.Wait(TimeSpan.FromSeconds(10.0)) then
+                    File.WriteAllText(Path.Combine(root, "other.txt"), "other")
+                    created.Set())
+            let publish directory name (bytes: byte array) =
+                reached.Set()
+                if not (created.Wait(TimeSpan.FromSeconds(10.0))) then failwith "writer did not create child"
+                File.WriteAllBytes(Path.Combine(directory, name), bytes)
+                Durable
+            let registry = Store(storage, Anchor(), observeWindows, publish)
+            let registered = registry.Register("plan", "run", root)
+            reached.Set()
+            Assert.True(writer.Wait(TimeSpan.FromSeconds(15.0)))
+            Assert.False(registered)
+            Assert.False(File.Exists(Path.Combine(storage, "00000000000000000001.record")))
+        finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a concurrent replacement must not reach the verified callback.
+[<Fact>]
 let ``file root registry blocks concurrent Windows path replacement`` () =
     if OperatingSystem.IsWindows() then
         let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-race-" + Guid.NewGuid().ToString("N"))
