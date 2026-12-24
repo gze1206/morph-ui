@@ -99,10 +99,10 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         let dispose () = for lease in Seq.rev leases do lease.Dispose()
         try
             match anchor.Read() with
-            | Some view when not blocked && not (failedDirectories.ContainsKey directoryKey) && (not view.HasOperations || view.Owner = Some generation) && not view.Head.Pending && view.Head.Sequence >= 0L ->
+            | Some view when not blocked && not (failedDirectories.ContainsKey directoryKey) && view.HasOperations = view.Owner.IsSome && (not view.HasOperations || view.Owner = Some generation) && not view.Head.Pending && view.Head.Sequence >= 0L ->
                 let head = view.Head
                 let genesis: MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, head.Host, head.Install) }
-                if String.IsNullOrWhiteSpace head.Host || String.IsNullOrWhiteSpace head.Install || MeasurementHost.CleanupBarrier.recordHash genesis <> head.InitialHash then failwith "invalid initial anchor"
+                if not (textValid head.Host && textValid head.Install) || MeasurementHost.CleanupBarrier.recordHash genesis <> head.InitialHash then failwith "invalid initial anchor"
                 let mutable previous = head.InitialHash
                 let roots = ResizeArray<Root>()
                 let allEntries = Directory.GetFileSystemEntries(directory)
