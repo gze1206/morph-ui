@@ -32,7 +32,7 @@ try {
     )
     function Select-JobMutations([string]$selection) {
         foreach ($mutation in $jobMutations) {
-            if ($mutation.OptIn -and $selection -ne $mutation.Name) { continue }
+            if ($mutation.OptIn -and $selection -ne 'all' -and $selection -ne $mutation.Name) { continue }
             if ($selection -and $selection -ne 'all' -and $selection -ne $mutation.Name) { continue }
             $mutation
         }
