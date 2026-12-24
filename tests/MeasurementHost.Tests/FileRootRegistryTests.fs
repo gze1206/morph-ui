@@ -11,10 +11,11 @@ let private observed identity ancestors =
 
 type private Anchor() =
     let mutable state = { Sequence = 0L; Hash = String.replicate 64 "0"; Pending = false }
+    member val LoseConfirmation = false with get, set
     interface IRegistryAnchor with
         member _.Read() = Some state
         member _.Prepare op = if state <> op.Expected then false else state <- { state with Pending = true }; true
-        member _.Confirm op = if state <> { op.Expected with Pending = true } then false else state <- op.Next; true
+        member this.Confirm op = if state <> { op.Expected with Pending = true } then false else state <- op.Next; not this.LoseConfirmation
 
 // GH-164 AC-9: a registered root can be read and the same run cannot be registered twice.
 [<Fact>]
@@ -33,6 +34,24 @@ let ``file root registry registers reads and rejects duplicate runs`` () =
         Assert.True(registry.Register("plan", "run", root))
         Assert.Equal(1, registry.Read().Value.Length)
         Assert.False(registry.Register("plan", "run", root))
+    finally Directory.Delete(dir, true)
+
+// GH-164 AC-9: a lost confirmation cannot be reinterpreted as success by another instance.
+[<Fact>]
+let ``file root registry fences lost confirmation`` () =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    let root = Path.Combine(dir, "output")
+    [storage; root] |> List.iter (fun path -> Directory.CreateDirectory(path) |> ignore)
+    try
+        let anchor = Anchor(LoseConfirmation = true)
+        let observe path = observed path []
+        let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+        let first = Store(storage, anchor, observe, publish)
+        Assert.False(first.Register("plan", "run", root))
+        let restarted = Store(storage, anchor, observe, publish)
+        Assert.True(restarted.Read().IsNone)
+        Assert.False(restarted.Register("another", "run", root))
     finally Directory.Delete(dir, true)
 
 // GH-164 AC-9: Windows registrations use identities obtained from actual directory handles.
