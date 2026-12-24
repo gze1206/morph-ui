@@ -214,3 +214,55 @@ let ``checkpoint encoding matches fixed bytes`` () =
     Assert.Equal("83E7B95BDB31F6838E1D6D69C2BAECF23747E4C9002EB24CE9329156D7BAC488", System.Convert.ToHexString(SHA256.HashData(signingInput bytes)))
     Assert.Equal(Some checkpoint, decodeCheckpoint bytes)
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeCheckpoint { checkpoint with KeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+let private storageProof: StorageProof = { HostId = "host"; OperationId = "op"; ReceiptHash = String.replicate 64 "a"; Sequence = 2L; PreviousHash = String.replicate 64 "b"; DecisionSequence = 1L; PreviousProofHash = String.replicate 64 "c"; ServiceGeneration = 1L; KeyId = "key" }
+
+// GH-164 AC-9: the storage proof decoder rejects each malformed input on its own path, not only through the checkpoint tests.
+[<Fact>]
+let ``storage proof rejects malformed inputs`` () =
+    let bytes = encodeStorageProof storageProof
+    let vector = Encoding.UTF8.GetString bytes
+    let cases = [
+        "{"; "{}"; "[]"
+        vector.Replace("\"version\":1", "\"version\":2")
+        vector.Replace("\"version\":1", "\"version\":1,\"version\":1")
+        vector.Replace("\"version\":1", "\"version\":1,\"extra\":0")
+        vector.Replace("\"sequence\":2", "\"sequence\":-1")
+        vector.Replace("\"decisionSequence\":1", "\"decisionSequence\":-1")
+        vector.Replace("\"serviceGeneration\":1", "\"serviceGeneration\":-1")
+        vector.Replace("\"hostId\":\"host\"", "\"hostId\":\"\"")
+        vector.Replace("\"operationId\":\"op\"", "\"operationId\":\" \"")
+        vector.Replace(String.replicate 64 "a", String.replicate 64 "A")
+        vector.Replace(String.replicate 64 "b", "abc")
+        vector.Replace(String.replicate 64 "c", String.replicate 64 "C")
+        vector.Replace(String.replicate 64 "c", String.replicate 63 "c") ]
+    Assert.Equal(Some storageProof, decodeStorageProof bytes)
+    for bad in cases do
+        Assert.Equal(None, decodeStorageProof (Encoding.UTF8.GetBytes bad))
+    Assert.Equal(None, decodeStorageProof bytes[0..bytes.Length-2])
+    Assert.Equal(None, decodeStorageProof (Array.zeroCreate<byte> 65537))
+    Assert.Equal(None, decodeStorageProof (encodeStorageProof { storageProof with HostId = String.replicate 65536 "x" }))
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeStorageProof { storageProof with HostId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+// GH-164 AC-9: a storage proof signature must cover the anchor-record domain and come from a P-256 key in the fixed low-S form.
+[<Fact>]
+let ``storage proof signatures reject wrong domain key and curve`` () =
+    let bytes = encodeStorageProof storageProof
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyStorageProofForKey "key" key bytes signature)
+    Assert.False(verifyStorageProofForKey "key" wrongKey bytes signature)
+    use wrongCurve = new CheckpointWrongCurve()
+    Assert.False(verifyStorageProofForKey "key" wrongCurve bytes signature)
+    Assert.False(verifyStorageProofForKey "key" (null: ECDsa) bytes signature)
+    Assert.False(verifyStorageProofForKey "key" key bytes (null: byte array))
+    Assert.False(verifyStorageProofForKey "key" key bytes [||])
+    Assert.False(verifyStorageProofForKey "key" key bytes signature[..62])
+    let otherDomain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-checkpoint.v1\000"
+    for input in [ bytes; Array.append otherDomain bytes ] do
+        let unbound = signLowS key input
+        Assert.True(key.VerifyData(input, unbound, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(verifyStorageProofForKey "key" key bytes unbound)
+    let negative = encodeStorageProof { storageProof with Sequence = -1L }
+    Assert.False(verifyStorageProofForKey "key" key negative (sign key negative))
