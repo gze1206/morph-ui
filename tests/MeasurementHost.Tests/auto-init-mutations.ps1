@@ -365,6 +365,22 @@ try {
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
+        @{ Name = 'anchor-empty'; File = 'AnchorRecord.fs'; Old = 'List.exists String.IsNullOrWhiteSpace'; New = 'List.exists (fun _ -> false)' }
+        @{ Name = 'anchor-size'; File = 'AnchorRecord.fs'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-utf8'; File = 'AnchorRecord.fs'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
+        @{ Name = 'anchor-decision'; File = 'AnchorRecord.fs'; Old = 'record.Decision <> "applied" && record.Decision <> "not-applied"'; New = 'false' }
+        @{ Name = 'anchor-sequence'; File = 'AnchorRecord.fs'; Old = 'record.Sequence < 0L || record.ServiceGeneration < 0L'; New = 'false' }
+        @{ Name = 'anchor-hash'; File = 'AnchorRecord.fs'; Old = 'record.PreviousHash.Length <> 64 || not (record.PreviousHash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = 'false' }
+        @{ Name = 'anchor-canonical'; File = 'AnchorRecord.fs'; Old = 'encode record <> bytes'; New = 'false' }
+        @{ Name = 'anchor-key-id'; File = 'AnchorRecord.fs'; Old = 'record.KeyId = keyId'; New = 'true' }
+        @{ Name = 'anchor-signature'; File = 'AnchorRecord.fs'; Old = 'key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)'; New = 'true' }
+        @{ Name = 'anchor-domain'; File = 'AnchorRecord.fs'; Old = 'key.VerifyData(signingInput bytes, signature'; New = 'key.VerifyData(bytes, signature' }
+        @{ Name = 'anchor-domain-prefix'; File = 'AnchorRecord.fs'; Old = 'let signingDomain = "morph-ui.gh-164.anchor-record.v1\000"'; New = 'let signingDomain = "morph-ui.gh-164.anchor-checkpoint.v1\000"' }
+        @{ Name = 'anchor-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", DecisionKind)'; New = '()' }
+        @{ Name = 'anchor-low-s'; File = 'AnchorRecord.fs'; Old = '&& isLowS signature'; New = '' }
+        @{ Name = 'anchor-sign-low-s'; File = 'AnchorRecord.fs'; Old = 'if isLowS signature then signature'; New = 'if true then signature' }
+        @{ Name = 'anchor-half-order'; File = 'AnchorRecord.fs'; Old = 'scalar signature[32..] <= halfOrder'; New = 'scalar signature[32..] <= order' }
+        @{ Name = 'anchor-default'; File = 'AnchorRecord.fs'; Old = 'let refusing (_: byte array) (_: byte array) = false'; New = 'let refusing (_: byte array) (_: byte array) = true' }
         @{ Name = 'fixed-hash-alphabet'; File = 'FixedInputChecks.fs'; Old = '(s |> Seq.forall (fun c -> c >= ''0'' && c <= ''9'' || c >= ''a'' && c <= ''f''))'; New = 'true' }
         @{ Name = 'fixed-hash-length'; File = 'FixedInputChecks.fs'; Old = 's.Length = 64'; New = 'true' }
         @{ Name = 'fixed-windows-case'; File = 'FixedInputChecks.fs'; Old = 'if OperatingSystem.IsWindows() then StringComparer.OrdinalIgnoreCase else StringComparer.Ordinal'; New = 'StringComparer.Ordinal' }
@@ -503,7 +519,7 @@ try {
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*') -and -not ($OnlyPublicationMutation -eq 'fixed-all' -and $mutation.Name -like 'fixed-*'))) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*') -and -not ($OnlyPublicationMutation -eq 'fixed-all' -and $mutation.Name -like 'fixed-*') -and -not ($OnlyPublicationMutation -eq 'anchor-all' -and $mutation.Name -like 'anchor-*'))) { continue }
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
         $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)
@@ -515,10 +531,10 @@ try {
                 $modified = $modified.Replace($mutation.Old2, $mutation.New2)
             }
             [IO.File]::WriteAllText($path, $modified)
-            $filter = if ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
-            $evidence = if ($mutation.Evidence) { $mutation.Evidence } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
+            $evidence = if ($mutation.Evidence) { $mutation.Evidence } elseif ($mutation.Name -like 'anchor-*') { 'Assert\.\w+\(\) Failure|unexpected result: |signing must produce the low-S form' } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
             if ($LASTEXITCODE -eq 0 -or $output -notmatch '\[FAIL\]' -or $output -notmatch $evidence) { throw "Mutation was not rejected with the expected evidence: $($mutation.Name)`n$output" }
             Write-Host "Mutation rejected: $($mutation.Name)"
         } finally { [IO.File]::WriteAllText($path, $original) }

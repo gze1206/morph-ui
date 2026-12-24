@@ -1,0 +1,137 @@
+module MeasurementHost.AnchorRecordTests
+
+open System.Text
+open System.Security.Cryptography
+open Microsoft.FSharp.Reflection
+open Xunit
+open MeasurementHost.AnchorRecord
+
+let private domain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-record.v1\000"
+let private order = System.Numerics.BigInteger.Parse("0FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", System.Globalization.NumberStyles.HexNumber)
+let private scalar (bytes: byte array) = System.Numerics.BigInteger(System.ReadOnlySpan<byte>(bytes), true, true)
+let private field (value: System.Numerics.BigInteger) =
+    let bytes = value.ToByteArray(true, true)
+    Array.append (Array.zeroCreate (32 - bytes.Length)) bytes
+let private signRecord (key: ECDsa) (bytes: byte array) = sign key bytes
+// Signs an arbitrary input in the low-S form, so only the input differs from an accepted signature.
+let private signLowS (key: ECDsa) (input: byte array) =
+    let signature = key.SignData(input, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    let s = scalar signature[32..]
+    if s <= order / System.Numerics.BigInteger(2) then signature else Array.append signature[..31] (field (order - s))
+
+// Reproduced failing output of the first eight red commits: docs/gh-164-anchor-record-red-evidence.md
+// GH-164 AC-9: the same record always has one versioned byte representation.
+[<Fact>]
+let ``anchor record has stable versioned encoding`` () =
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let expected = "{\"version\":1,\"kind\":\"decision\",\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"serviceGeneration\":1}"
+    Assert.Equal(expected, Encoding.UTF8.GetString(encode record))
+    Assert.Equal("7609FF3C17C1B6A76C314628E03A9F7815901F65A2B2472A612888FAA07BC991", System.Convert.ToHexString(SHA256.HashData(encode record)))
+
+// GH-164 AC-9: only complete, versioned canonical bytes are accepted.
+[<Fact>]
+let ``anchor record round trips and rejects malformed input`` () =
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    Assert.Equal(Some record, decode bytes)
+    for bad in [ "{"; "{}"; "{\"version\":2,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"serviceGeneration\":1}"; "{\"version\":1,\"version\":1,\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"keyId\":\"key\",\"expected\":\"old\",\"requested\":\"new\",\"decision\":\"applied\",\"sequence\":1,\"previousHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"serviceGeneration\":1}" ] do
+        Assert.Equal(None, decode (Encoding.UTF8.GetBytes bad))
+    Assert.Equal(None, decode bytes[0..bytes.Length-2])
+    let text = Encoding.UTF8.GetString bytes
+    for bad in [ text.Replace("\"keyId\":\"key\"", "\"keyId\":\"\""); text.Replace("\"decision\":\"applied\"", "\"decision\":\"other\""); text.Replace("\"sequence\":1", "\"sequence\":-1"); text + " "; text.Replace("\"version\":1", "\"version\":1,\"extra\":0") ] do
+        Assert.Equal(None, decode (Encoding.UTF8.GetBytes bad))
+
+// GH-164 AC-9: signatures bind every canonical byte to the supplied key.
+[<Fact>]
+let ``signature rejects changed bytes missing signature and wrong key`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    let signature = signRecord key bytes
+    Assert.True(verifyForKey "key" key bytes signature)
+    Assert.False(verifyForKey "key" wrongKey bytes signature)
+    Assert.False(verifyForKey "key" key bytes [||])
+    let altered = encode { record with OperationId = "other" }
+    Assert.False(verifyForKey "key" key altered signature)
+    for altered in [ { record with HostId = "other" }; { record with InstallId = "other" }; { record with KeyId = "other" }; { record with Expected = "other" }; { record with Requested = "other" }; { record with Decision = "not-applied" }; { record with Sequence = 2L }; { record with PreviousHash = String.replicate 64 "b" }; { record with ServiceGeneration = 2L } ] do
+        Assert.False(verifyForKey altered.KeyId key (encode altered) signature)
+
+// GH-164 AC-9: a decision must bind the values and log position, not only identifiers.
+[<Fact>]
+let ``decision record includes its complete decision and log position`` () =
+    let fields = FSharpType.GetRecordFields(typeof<Record>) |> Array.map _.Name |> Set.ofArray
+    for name in ["Expected"; "Requested"; "Decision"; "Sequence"; "PreviousHash"; "ServiceGeneration"] do
+        Assert.Contains(name, fields)
+
+// GH-164 AC-9: the trusted key identity must be bound to the record.
+[<Fact>]
+let ``verification requires a trusted key identity`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    let signature = signRecord key bytes
+    Assert.True(verifyForKey "key" key bytes signature)
+    Assert.False(verifyForKey "other" key bytes signature)
+
+// GH-164 AC-9: a signature is bound to the anchor-record domain and the decision kind.
+[<Fact>]
+let ``signature is bound to its domain and record kind`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    Assert.Equal("2E1142C1C3E608657232173D3809C4CB7BEBD85A8FD445764F23E1D323E91D06", System.Convert.ToHexString(SHA256.HashData(Array.append domain bytes)))
+    Assert.True(verifyForKey "key" key bytes (signRecord key bytes))
+    let otherDomain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-checkpoint.v1\000"
+    for input in [ bytes; Array.append otherDomain bytes ] do
+        let signature = signLowS key input
+        Assert.True(scalar signature[32..] <= order / System.Numerics.BigInteger(2))
+        Assert.True(key.VerifyData(input, signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(verifyForKey "key" key bytes signature)
+    let text = Encoding.UTF8.GetString bytes
+    for changed in [ text.Replace("\"kind\":\"decision\"", "\"kind\":\"checkpoint\""); text.Replace("\"kind\":\"decision\"", "\"kind\":\"Decision\""); text.Replace("\"kind\":\"decision\",", "") ] do
+        let changed = Encoding.UTF8.GetBytes changed
+        Assert.NotEqual<byte array>(bytes, changed)
+        Assert.Equal(None, decode changed)
+        Assert.False(verifyForKey "key" key changed (signRecord key changed))
+
+// GH-164 AC-9: each equivalent (r, s) / (r, n-s) pair has one accepted representation: 64-byte r||s with 1 <= s <= n/2.
+// Randomized ECDSA can still produce several valid low-S signatures for the same record.
+[<Fact>]
+let ``signature accepts only the low-S fixed-length form`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    let bytes = encode record
+    let input = Array.append domain bytes
+    for _ in 1..32 do
+        let signature = signRecord key bytes
+        Assert.Equal(64, signature.Length)
+        Assert.True(scalar signature[32..] <= order / System.Numerics.BigInteger(2), "signing must produce the low-S form")
+        Assert.True(verifyForKey "key" key bytes signature)
+        let high = Array.append signature[..31] (field (order - scalar signature[32..]))
+        Assert.True(key.VerifyData(input, high, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(verifyForKey "key" key bytes high)
+    let signature = signRecord key bytes
+    let der = key.SignData(input, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
+    for bad in [ der; signature[..62]; Array.append signature [| 0uy |]; Array.append signature[..31] (Array.zeroCreate 32); Array.append (Array.zeroCreate 32) signature[32..]; Array.append (field order) signature[32..]; Array.append signature[..31] (field order) ] do
+        Assert.False(verifyForKey "key" key bytes bad)
+
+[<Fact>]
+let ``default verifier refuses all records`` () =
+    Assert.False(refusing [||] [||])
+
+[<Fact>]
+let ``previous hash must be a lowercase sha256`` () =
+    let record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = "hash"; ServiceGeneration = 1L }
+    Assert.Equal(None, decode (encode record))
+    Assert.Equal(None, decode (encode { record with PreviousHash = String.replicate 64 "A" }))
+
+[<Fact>]
+let ``oversized records are rejected`` () =
+    let record = { HostId = String.replicate 65536 "a"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    Assert.Equal(None, decode (encode record))
+
+[<Fact>]
+let ``encoding rejects an unpaired surrogate`` () =
+    let record = { HostId = System.String([| char 0xD800 |]); InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encode record |> ignore) |> ignore
