@@ -571,3 +571,48 @@ let ``checkpoint guard fences signed head outside observer history`` () =
         Assert.False(signer.RegisterServiceKey())
         Assert.Equal(0L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a stored and observed old checkpoint cannot conceal a newer log head.
+[<Fact>]
+let ``checkpoint guard refuses matching stale saved and observed heads`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-same-stale-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsSome)
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
+        Assert.Equal(2L, signer.Head().Value.Sequence)
+        Assert.False(signer.RegisterServiceKey())
+        Assert.Equal(genesis, saved)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a successful generation cannot acknowledge a checkpoint older than the write.
+[<Fact>]
+let ``checkpoint guard refuses stale observation after generation write`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-post-stale-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
+        Assert.Equal(genesis, saved)
+        Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsNone)
+        Assert.False(signer.RegisterServiceKey())
+    finally Directory.Delete(root, true)
