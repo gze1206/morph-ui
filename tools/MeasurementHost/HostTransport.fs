@@ -162,6 +162,7 @@ type internal Client(address: IPAddress, port: int, host: string, certificate: X
     let lookup (request: CasRequest) = task {
         try
             if not (SignerTransport.isPrivate address) || port <= 0 || port > 65535 || String.IsNullOrWhiteSpace host || isNull hostKey || isNull responseKey || String.IsNullOrWhiteSpace keyId || String.IsNullOrWhiteSpace responseKeyId || generation <= 0L || isNull (box request) || isNull (box request.Expected) || isNull (box request.Next) then return ReplayUnavailable else
+            if String.IsNullOrWhiteSpace hostId || String.IsNullOrWhiteSpace installId || request.Expected.HostId <> hostId || request.Expected.InstallId <> installId || request.Next.HostId <> hostId || request.Next.InstallId <> installId then return ReplayUnavailable else
             let unsigned: MeasurementHost.AuthenticatedAnchorRequest.Request = { HostId = request.Expected.HostId; InstallId = request.Expected.InstallId; OperationId = request.OperationId; KeyId = keyId; ServiceGeneration = generation; Expected = request.Expected; Next = request.Next; RequestHash = ""; Signature = [||] }
             let hashed = { unsigned with RequestHash = digest (payloadBytes unsigned) }
             let signed = { hashed with Signature = sign hostKey (signingBytes hashed) }

@@ -475,6 +475,10 @@ try {
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
         @{ Name = 'host-transport-host-revocation'; File = 'HostTransport.fs'; Old = 'authenticateServer (client.GetStream()) certificate policy timeout.Token'; New = 'authenticateServer (client.GetStream()) certificate { policy with RevocationClear = fun _ -> true } timeout.Token' }
+        @{ Name = 'host-transport-lookup-config-host'; File = 'HostTransport.fs'; After = 'let lookup (request: CasRequest)'; Old = 'request.Expected.HostId <> hostId || '; New = '' }
+        @{ Name = 'host-transport-lookup-config-install'; File = 'HostTransport.fs'; After = 'let lookup (request: CasRequest)'; Old = 'request.Expected.InstallId <> installId || '; New = '' }
+        @{ Name = 'host-transport-lookup-next-host'; File = 'HostTransport.fs'; After = 'let lookup (request: CasRequest)'; Old = 'request.Next.HostId <> hostId || '; New = '' }
+        @{ Name = 'host-transport-lookup-next-install'; File = 'HostTransport.fs'; After = 'let lookup (request: CasRequest)'; Old = ' || request.Next.InstallId <> installId'; New = '' }
         @{ Name = 'host-read-host'; File = 'HostTransport.fs'; After = '| Some query, _ ->'; Old = 'query.HostId <> identity.HostId || '; New = '' }
         @{ Name = 'host-read-install'; File = 'HostTransport.fs'; After = '| Some query, _ ->'; Old = 'query.InstallId <> identity.InstallId || '; New = '' }
         @{ Name = 'host-read-certificate'; File = 'HostTransport.fs'; After = '| Some query, _ ->'; Old = 'digest peer.RawData <> identity.CertificateHash || '; New = '' }

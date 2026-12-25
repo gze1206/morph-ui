@@ -58,6 +58,8 @@ let private issue (root: X509Certificate2) (key: ECDsa) (name: string) (usage: s
 [<InlineData("lookup-wrong-install")>]
 [<InlineData("lookup-wrong-next-host")>]
 [<InlineData("lookup-wrong-next-install")>]
+[<InlineData("lookup-wrong-expected-host")>]
+[<InlineData("lookup-wrong-expected-install")>]
 [<InlineData("read-wrong-host")>]
 [<InlineData("read-wrong-install")>]
 [<InlineData("read-old-generation")>]
@@ -190,6 +192,8 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
             if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } }
             elif mode = "lookup-wrong-next-host" then { request with Next = { request.Next with HostId = "other" } }
             elif mode = "lookup-wrong-next-install" then { request with Next = { request.Next with InstallId = "other" } }
+            elif mode = "lookup-wrong-expected-host" then { request with Expected = { request.Expected with HostId = "other" } }
+            elif mode = "lookup-wrong-expected-install" then { request with Expected = { request.Expected with InstallId = "other" } }
             else request
         let result =
             if mode.StartsWith("read-") then
