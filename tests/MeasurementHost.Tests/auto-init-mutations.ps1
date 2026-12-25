@@ -477,6 +477,13 @@ try {
         @{ Name = 'anchor-store-contract-read'; File = 'FormalLock.fs'; After = 'interface IAnchorStore with'; Old = 'member _.Read() = raise (NotSupportedException("anchor storage is unavailable"))'; New = 'member _.Read() = None' }
         @{ Name = 'anchor-store-contract-decide'; File = 'FormalLock.fs'; After = 'interface IAnchorStore with'; Old = 'member _.Decide(_) = raise (NotSupportedException("anchor storage is unavailable"))'; New = 'member _.Decide(_) = None' }
         @{ Name = 'anchor-store-contract-lookup'; File = 'FormalLock.fs'; After = 'interface IAnchorStore with'; Old = 'member _.Lookup(_) = raise (NotSupportedException("anchor storage is unavailable"))'; New = 'member _.Lookup(_) = MeasurementHost.AnchorService.ReplayUnavailable' }
+        @{ Name = 'observer-signer-append-receipt-positive-sequence'; File = 'ObserverSigner.fs'; Old = 'record.Sequence <= 0L || '; New = '' }
+        @{ Name = 'observer-signer-append-receipt-operation'; File = 'ObserverSigner.fs'; Old = 'receipt.OperationId <> record.OperationId || '; New = '' }
+        @{ Name = 'observer-signer-append-receipt-generation'; File = 'ObserverSigner.fs'; Old = 'receipt.Generation <> record.ServiceGeneration || '; New = '' }
+        @{ Name = 'observer-signer-append-receipt-sequence'; File = 'ObserverSigner.fs'; Old = 'receipt.Head.Sequence <> record.Sequence ||'; New = 'false ||' }
+        @{ Name = 'observer-signer-append-receipt-hash'; File = 'ObserverSigner.fs'; Old = 'receipt.RecordHash <> decisionEnvelopeHash record signature'; New = 'false' }
+        @{ Name = 'observer-signer-append-receipt-signature'; File = 'ObserverSigner.fs'; Old = 'verifySignature observerKey (appendReceiptBytes receipt) receipt.Signature'; New = 'true' }
+        @{ Name = 'observer-signer-append-receipt-key'; File = 'ObserverSigner.fs'; Old = 'receipt.ObserverKeyId <> observerKeyId ||'; New = 'false ||' }
         @{ Name = 'observer-signer-revocation-separate-key'; File = 'ObserverSigner.fs'; Old = 'revocationKey.ExportSubjectPublicKeyInfo() <> serviceKey.ExportSubjectPublicKeyInfo()'; New = 'true' }
         @{ Name = 'observer-signer-revocation-separate-id'; File = 'ObserverSigner.fs'; Old = 'revocationKeyId <> serviceKeyId'; New = 'true' }
         @{ Name = 'observer-signer-revocation-guard-write'; File = 'ObserverSigner.fs'; Old = 'write (fun () -> if signer.Revoke(record, signature) then signer.Head() else None) id |> Option.isSome'; New = 'signer.Revoke(record, signature)' }

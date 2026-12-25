@@ -11,7 +11,20 @@ open MeasurementHost.ObserverDirectory
 // This local signer uses injected test keys and a directory stand-in; it is not deployed authentication.
 type SignedCheckpoint = { Record: Checkpoint; Signature: byte array }
 type AppendReceipt = { OperationId: string; RecordHash: string; Generation: int64; Head: LogHead; ObserverKeyId: string; Signature: byte array }
-let verifyAppendReceipt (_observerKey: ECDsa) (_observerKeyId: string) (_record: Record) (_signature: byte array) (_receipt: AppendReceipt) = false
+let private decisionEnvelopeHash (record: Record) (signature: byte array) =
+    Array.append (signingInput (encode record)) signature |> SHA256.HashData |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+let private appendReceiptBytes (receipt: AppendReceipt) =
+    canonical "observer-append-receipt" [ "operationId", Text receipt.OperationId; "recordHash", Text receipt.RecordHash; "generation", Number receipt.Generation; "sequence", Number receipt.Head.Sequence; "headHash", Text receipt.Head.Hash; "observerKeyId", Text receipt.ObserverKeyId ]
+let verifyAppendReceipt (observerKey: ECDsa) (observerKeyId: string) (record: Record) (signature: byte array) (receipt: AppendReceipt) =
+    try
+        if isNull observerKey || isNull (box record) || isNull signature || signature.Length <> 64 || isNull (box receipt) || isNull (box receipt.Head) ||
+           String.IsNullOrWhiteSpace observerKeyId || receipt.ObserverKeyId <> observerKeyId ||
+           decode (encode record) <> Some record || record.Sequence <= 0L || receipt.OperationId <> record.OperationId || receipt.Generation <> record.ServiceGeneration || receipt.Head.Sequence <> record.Sequence ||
+           isNull receipt.Head.Hash || receipt.Head.Hash.Length <> 64 ||
+           not (receipt.Head.Hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) ||
+           receipt.RecordHash <> decisionEnvelopeHash record signature then false
+        else verifySignature observerKey (appendReceiptBytes receipt) receipt.Signature
+    with _ -> false
 type private Event =
     | Generation of LogHead * int64 * bool
     | Registration of string * string
@@ -226,7 +239,22 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | Some _ -> append before (Decision (encode record, Array.copy signature)) |> Option.map (fun after -> after.Head)
             | _ -> None
         with _ -> None)
-    member _.AppendWithReceipt(_record: Record, _signature: byte array) : AppendReceipt option = None
+    member this.AppendWithReceipt(record: Record, signature: byte array) : AppendReceipt option = lock gate (fun () ->
+        try
+            if isNull (box record) || isNull signature then None else
+            let signed = Array.copy signature
+            match this.Append(record, signed) with
+            | Some head ->
+                match read () with
+                | Some snapshot ->
+                    match snapshot.Decisions.TryFind head.Sequence with
+                    | Some entry when entry.Head = head && entry.Record = record && entry.Signature = signed ->
+                        let unsigned = { OperationId = record.OperationId; RecordHash = decisionEnvelopeHash record signed; Generation = record.ServiceGeneration; Head = head; ObserverKeyId = observerKeyId; Signature = [||] }
+                        Some { unsigned with Signature = sign observerKey (appendReceiptBytes unsigned) }
+                    | _ -> None
+                | _ -> None
+            | _ -> None
+        with _ -> None)
     member _.Seal(operationId: string) = lock gate (fun () ->
         match read () with
         | Some before when (ObserverGate.seal operationId before.Gate).IsSome -> (append before (Seal operationId)).IsSome
@@ -351,6 +379,8 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
     let read action = lock gate (fun () ->
         try match check () with | Some _ -> action () | _ -> None
         with _ -> blocked <- true; None)
+    member _.AppendWithReceipt(record: Record, signature: byte array) =
+        write (fun () -> signer.AppendWithReceipt(record, signature)) (fun receipt -> receipt.Head)
     member _.Revoke(record: KeyRevocation, signature: byte array) =
         write (fun () -> if signer.Revoke(record, signature) then signer.Head() else None) id |> Option.isSome
     member _.RevocationClear(keyIds: string list) = lock gate (fun () ->

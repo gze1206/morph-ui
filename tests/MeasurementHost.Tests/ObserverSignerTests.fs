@@ -1007,9 +1007,31 @@ let ``observer append receipt binds exact signed decision`` () =
         let state value = Convert.ToBase64String(encodeAnchorState value)
         let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "operation"; KeyId = "service"; Expected = state initial; Requested = state requested; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 7L }
         let signature = sign serviceKey (encode record)
-        let receipt = signer.AppendWithReceipt(record, signature)
+        let invalidSignature = sign otherObserver (encode record)
+        Assert.True(signer.AppendWithReceipt(record, invalidSignature).IsNone)
+        let oldGeneration = { record with ServiceGeneration = 6L }
+        Assert.True(signer.AppendWithReceipt(oldGeneration, sign serviceKey (encode oldGeneration)).IsNone)
+        Assert.Equal(Some head, signer.Head())
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let receipt = guard.AppendWithReceipt(record, signature)
         Assert.True(receipt.IsSome)
         let receipt = receipt.Value
+        Assert.Equal(receipt.Head.Hash, saved.Record.Hash)
+        let signReceipt (receipt: AppendReceipt) =
+            let body = canonical "observer-append-receipt" [ "operationId", Text receipt.OperationId; "recordHash", Text receipt.RecordHash; "generation", Number receipt.Generation; "sequence", Number receipt.Head.Sequence; "headHash", Text receipt.Head.Hash; "observerKeyId", Text receipt.ObserverKeyId ]
+            { receipt with Signature = sign observer body }
+        let zeroRecord = { record with Sequence = 0L }
+        let zeroHash = Array.append (signingInput (encode zeroRecord)) signature |> SHA256.HashData |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+        let zeroReceipt = signReceipt { receipt with Head = { receipt.Head with Sequence = 0L }; RecordHash = zeroHash }
+        Assert.False(verifyAppendReceipt observer "observer" zeroRecord signature zeroReceipt)
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with OperationId = "other" }))
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with Generation = 8L }))
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with RecordHash = String.replicate 64 "0" }))
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with Head = { receipt.Head with Sequence = receipt.Head.Sequence + 1L } }))
         Assert.True(verifyAppendReceipt observer "observer" record signature receipt)
         Assert.False(verifyAppendReceipt otherObserver "observer" record signature receipt)
         Assert.False(verifyAppendReceipt observer "other" record signature receipt)
