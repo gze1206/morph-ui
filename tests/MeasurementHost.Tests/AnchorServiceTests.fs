@@ -59,3 +59,34 @@ let ``service confirms and copies generation before starting`` () =
     let service = GenerationService(log, copy)
     Assert.True(service.Start(2L))
     Assert.True(copied)
+
+// GH-164 AC-9: refusal, unconfirmed entries, restore fences and local failure cannot start a service.
+[<Theory>]
+[<InlineData("reject")>]
+[<InlineData("unconfirmed")>]
+[<InlineData("changed-entry")>]
+[<InlineData("local-failure")>]
+[<InlineData("fence")>]
+[<InlineData("stale-generation")>]
+let ``service remains blocked when generation cannot be established`` (mode: string) =
+    let head: LogHead = { Sequence = 3L; Hash = String.replicate 64 "a" }
+    let next: LogHead = { Sequence = 4L; Hash = String.replicate 64 "b" }
+    let previous = if mode = "fence" || mode = "stale-generation" then { head with Hash = String.replicate 64 "c" } else head
+    let entry = { BasedOn = head; Previous = previous; Head = next; Generation = 2L; Fenced = mode = "fence" }
+    let mutable copied = false
+    let log = { new IGenerationLog with
+                    member _.Request(_, _) = if mode = "reject" then None else Some entry
+                    member _.Read(_) = if mode = "unconfirmed" then None elif mode = "changed-entry" then Some { entry with Generation = 3L } else Some entry }
+    let copy = { new IGenerationCopy with
+                     member _.ReadHead() = Some head
+                     member _.Append(_) = copied <- true; mode <> "local-failure" }
+    let service = GenerationService(log, copy)
+    Assert.False(service.Start(2L))
+    Assert.False(service.Start(2L))
+    if mode = "reject" || mode = "unconfirmed" || mode = "changed-entry" || mode = "stale-generation" then Assert.False(copied)
+
+// GH-164 AC-9: the default log and copy do not establish a generation.
+[<Fact>]
+let ``service defaults refuse generation`` () =
+    let service = GenerationService(RefusingGenerationLog(), RefusingGenerationCopy())
+    Assert.False(service.Start(1L))

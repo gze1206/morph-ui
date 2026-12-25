@@ -29,5 +29,39 @@ type IGenerationCopy =
     abstract ReadHead: unit -> LogHead option
     abstract Append: GenerationEntry -> bool
 
-type GenerationService(_log: IGenerationLog, _copy: IGenerationCopy) =
-    member _.Start(_generation: int64) = false
+type RefusingGenerationLog() =
+    interface IGenerationLog with
+        member _.Request(_, _) = None
+        member _.Read(_) = None
+
+type RefusingGenerationCopy() =
+    interface IGenerationCopy with
+        member _.ReadHead() = None
+        member _.Append(_) = false
+
+type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
+    let gate = obj()
+    let mutable attempted = false
+    let validHead head =
+        not (isNull (box head)) && head.Sequence >= 0L && not (isNull head.Hash) && head.Hash.Length = 64 &&
+        (head.Hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+    member _.Start(generation: int64) = lock gate (fun () ->
+        if attempted then false else
+        attempted <- true
+        try
+            if isNull (box log) || isNull (box copy) || generation <= 0L then false else
+            match copy.ReadHead() with
+            | Some basedOn when validHead basedOn ->
+                match log.Request(basedOn, generation) with
+                | Some entry when not (isNull (box entry)) && entry.BasedOn = basedOn && entry.Generation = generation &&
+                                  validHead entry.Previous && validHead entry.Head && entry.Previous.Sequence < Int64.MaxValue &&
+                                  entry.Head.Sequence = entry.Previous.Sequence + 1L &&
+                                  (entry.Fenced || entry.Previous = basedOn) ->
+                    match log.Read(entry.Head.Sequence) with
+                    | Some confirmed when confirmed = entry ->
+                        let stored = copy.Append(entry)
+                        stored && not entry.Fenced
+                    | _ -> false
+                | _ -> false
+            | _ -> false
+        with _ -> false)
