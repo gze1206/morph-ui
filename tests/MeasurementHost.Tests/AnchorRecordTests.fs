@@ -612,7 +612,7 @@ let ``completion canonical vector and signatures reject invalid inputs`` () =
     Assert.Equal(Some record, decodeCompletion (encodeCompletion record))
 
 let private resolutionVector =
-    "{\"version\":1,\"kind\":\"process-resolution\",\"hostId\":\"host\",\"runnerProcess\":\"process-1\",\"resolvedOperationIds\":[\"op-1\",\"op-2\"],\"sequence\":8,\"previousHash\":\"" + String.replicate 64 "e" + "\",\"keyId\":\"approver\"}"
+    "{\"version\":1,\"kind\":\"process-resolution\",\"hostId\":\"host\",\"runnerProcess\":\"process-1\",\"resolvedOperationIds\":[\"op-1\",\"op-2\"],\"preparedSequence\":3,\"preparedHash\":\"" + String.replicate 64 "b" + "\",\"logSequence\":7,\"logHash\":\"" + String.replicate 64 "c" + "\",\"sequence\":8,\"previousHash\":\"" + String.replicate 64 "e" + "\",\"keyId\":\"approver\"}"
 
 // GH-164 AC-9: one resolution record lists every resolved operation of one executor process in ordinal order.
 [<Fact>]
@@ -628,13 +628,34 @@ let ``process resolution canonical vector and signatures reject invalid inputs``
           v.Replace("[\"op-1\",\"op-2\"]", "\"op-1\"")
           v.Replace("\"runnerProcess\":\"process-1\"", "\"runnerProcess\":\"\"")
           v.Replace("\"sequence\":8", "\"sequence\":0")
+          v.Replace("\"preparedSequence\":3", "\"preparedSequence\":-1")
+          v.Replace("\"logSequence\":7", "\"logSequence\":-1")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "B")
+          v.Replace(String.replicate 64 "c", String.replicate 63 "c")
           v.Replace(String.replicate 64 "e", String.replicate 64 "E") ]
         [ v.Replace("\"hostId\":\"host\"", "\"hostId\":\"other\"")
           v.Replace("process-1", "process-2")
           v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\"]")
           v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\",\"op-2\",\"op-3\"]")
           v.Replace("\"sequence\":8", "\"sequence\":9")
+          v.Replace("\"preparedSequence\":3", "\"preparedSequence\":4")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "d")
+          v.Replace("\"logSequence\":7", "\"logSequence\":6")
+          v.Replace(String.replicate 64 "c", String.replicate 64 "d")
           v.Replace(String.replicate 64 "e", String.replicate 64 "f") ]
-    let record: ProcessResolution = { HostId = "host"; RunnerProcess = "process-1"; ResolvedOperationIds = [ "op-1"; "op-2" ]; Sequence = 8L; PreviousHash = String.replicate 64 "e"; KeyId = "approver" }
+    let record: ProcessResolution = { HostId = "host"; RunnerProcess = "process-1"; ResolvedOperationIds = [ "op-1"; "op-2" ]; PreparedSequence = 3L; PreparedHash = String.replicate 64 "b"; LogSequence = 7L; LogHash = String.replicate 64 "c"; Sequence = 8L; PreviousHash = String.replicate 64 "e"; KeyId = "approver" }
     Assert.Equal(v, Encoding.UTF8.GetString(encodeProcessResolution record))
     Assert.Equal(Some record, decodeProcessResolution (encodeProcessResolution record))
+
+// GH-164 AC-9: the service signs each receipt submission so the observer accepts receipts only through the service.
+[<Fact>]
+let ``receipt submission bytes bind the receipt hash and service generation`` () =
+    let bytes = encodeReceiptSubmission "host" "op-1" (String.replicate 64 "a") 2L "service"
+    Assert.Equal("{\"version\":1,\"kind\":\"receipt-submission\",\"hostId\":\"host\",\"operationId\":\"op-1\",\"receiptHash\":\"" + String.replicate 64 "a" + "\",\"serviceGeneration\":2,\"keyId\":\"service\"}", Encoding.UTF8.GetString bytes)
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifySignature key bytes signature)
+    for changed in [ encodeReceiptSubmission "other" "op-1" (String.replicate 64 "a") 2L "service"; encodeReceiptSubmission "host" "op-2" (String.replicate 64 "a") 2L "service"
+                     encodeReceiptSubmission "host" "op-1" (String.replicate 64 "b") 2L "service"; encodeReceiptSubmission "host" "op-1" (String.replicate 64 "a") 3L "service"
+                     encodeReceiptSubmission "host" "op-1" (String.replicate 64 "a") 2L "other" ] do
+        Assert.False(verifySignature key changed signature)

@@ -1308,7 +1308,7 @@ type private CompletionFixture(root: string) =
         record, sign service (encodeCompletion record)
     member _.Resolution(signer: Signer, ids: string list, ?runnerProcess: string) =
         let head = signer.Head() |> Option.get
-        let record: ProcessResolution = { HostId = "host"; RunnerProcess = defaultArg runnerProcess "process-1"; ResolvedOperationIds = ids; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+        let record: ProcessResolution = { HostId = "host"; RunnerProcess = defaultArg runnerProcess "process-1"; ResolvedOperationIds = ids; PreparedSequence = 0L; PreparedHash = ""; LogSequence = 0L; LogHash = ""; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
         record, sign approver (encodeProcessResolution record)
     interface IDisposable with
         member _.Dispose() = observer.Dispose(); service.Dispose(); runner.Dispose(); approver.Dispose()

@@ -463,7 +463,7 @@ let verifyCompletionForKey (keyId: string) key (bytes: byte array) (signature: b
     verifyDecoded (decodeCompletion bytes) (fun (r: Completion) -> r.KeyId) keyId key bytes signature
 
 /// An approver-signed record that resolves all unresolved operations of one executor process. Identifiers are unique and in ordinal order.
-type ProcessResolution = { HostId: string; RunnerProcess: string; ResolvedOperationIds: string list; Sequence: int64; PreviousHash: string; KeyId: string }
+type ProcessResolution = { HostId: string; RunnerProcess: string; ResolvedOperationIds: string list; PreparedSequence: int64; PreparedHash: string; LogSequence: int64; LogHash: string; Sequence: int64; PreviousHash: string; KeyId: string }
 
 let encodeProcessResolution (r: ProcessResolution) =
     canonical "process-resolution" [ "hostId", Text r.HostId; "runnerProcess", Text r.RunnerProcess; "resolvedOperationIds", Texts r.ResolvedOperationIds; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
@@ -474,6 +474,7 @@ let decodeProcessResolution (bytes: byte array) : ProcessResolution option =
         if ids.ValueKind <> JsonValueKind.Array then None else
         let r = { HostId = root.GetProperty("hostId").GetString(); RunnerProcess = root.GetProperty("runnerProcess").GetString()
                   ResolvedOperationIds = [ for id in ids.EnumerateArray() -> (if id.ValueKind = JsonValueKind.String then id.GetString() else failwith "operation id") ]
+                  PreparedSequence = 0L; PreparedHash = ""; LogSequence = 0L; LogHash = ""
                   Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
         let ordered = r.ResolvedOperationIds |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
         if [ r.HostId; r.RunnerProcess; r.KeyId ] |> List.exists (present >> not) then None
@@ -485,3 +486,5 @@ let validateProcessResolution bytes = (decodeProcessResolution bytes).IsSome
 
 let verifyProcessResolutionForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodeProcessResolution bytes) (fun (r: ProcessResolution) -> r.KeyId) keyId key bytes signature
+
+let encodeReceiptSubmission (_: string) (_: string) (_: string) (_: int64) (_: string) : byte array = [||]
