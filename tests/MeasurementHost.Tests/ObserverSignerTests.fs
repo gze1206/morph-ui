@@ -200,3 +200,35 @@ let ``observer signer persists explicit fence`` () =
         Assert.True((restart.StartGeneration(head, 2L)).IsNone)
         Assert.False(restart.RegisterServiceKey())
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: restoring an old copy while reusing a generation persists a fence.
+[<Fact>]
+let ``observer signer persists stale reused generation fence`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let old = signer.Head() |> Option.get
+        let first = signer.StartGeneration(old, 1L) |> Option.get
+        Assert.False(first.Fenced)
+        Assert.True(signer.RegisterServiceKey())
+        let current = signer.Head() |> Option.get
+        Assert.True((signer.StartGeneration(current, 1L)).IsNone)
+        let fence = signer.StartGeneration(old, 1L)
+        Assert.True(fence.IsSome, "stale reused generation must create a fence")
+        let fence = fence.Value
+        Assert.True(fence.Fenced)
+        Assert.Equal(current, fence.Previous)
+        let restart = Signer(store, initial, observer, "observer", service, "service")
+        Assert.Equal(Some fence.Head, restart.Head())
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "service"; Expected = state initial; Requested = state next; Decision = "applied"; Sequence = fence.Head.Sequence + 1L; PreviousHash = fence.Head.Hash; ServiceGeneration = 1L }
+        let signature = sign service (encode record)
+        Assert.True((restart.Append(record, signature)).IsNone)
+        Assert.False(restart.RegisterServiceKey())
+    finally Directory.Delete(root, true)

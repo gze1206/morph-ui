@@ -30,3 +30,14 @@ let ``observer gate rejects old generations sealed operations and fences`` () =
     Assert.False(canDecide 2L "done" decided)
     Assert.True((seal "done" decided).IsNone)
     Assert.True((seal "op" sealedState).IsNone)
+
+// GH-164 AC-9: a stale restored head takes precedence even if the generation was used.
+[<Fact>]
+let ``observer gate fences stale head with reused generation`` () =
+    let old: LogHead = { Sequence = 0L; Hash = String.replicate 64 "a" }
+    let current: LogHead = { Sequence = 2L; Hash = String.replicate 64 "b" }
+    let active, _ = generation old old 1L initial |> Option.get
+    Assert.True((generation current current 1L active).IsNone)
+    match generation current old 1L active with
+    | Some (fenced, recorded) -> Assert.True(recorded); Assert.False(canDecide 1L "op" fenced)
+    | None -> Assert.Fail("stale reused generation must create a fence")
