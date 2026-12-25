@@ -209,7 +209,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
     let gate = obj()
     // Writes hold the decision log directory lock, so two signer instances over the same directories cannot interleave
     // a check of one chain with a write to another. Reads take only the in-process gate.
-    let exclusive (refused: 'a) (action: unit -> 'a) : 'a = lock gate (fun () -> if isNull (box store) then refused else action ())
+    let exclusive (refused: 'a) (action: unit -> 'a) : 'a = lock gate (fun () -> if isNull (box store) then refused else store.Exclusive(action, refused))
     let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
     let p256 (key: ECDsa) = key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
     let revocationAuthorityValid () =
@@ -284,7 +284,6 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             unresolved |> Set.forall (fun id -> settled snapshot id record.LogSequence)
          | _ -> false) &&
         (match ledger with
-         | _ when true -> true
          | Some ledger when ledger.Heads.TryFind trustHead.Sequence = Some trustHead.Hash ->
             verifyTrustedThrough ledger record.KeyId "approver" trustHead.Sequence (encodeProcessResolution record) signature &&
             (restorePlanFor ledger (resolutionHash record) trustHead.Sequence |> Option.exists (fun plan -> plan.Evidence.OperationIds = record.ResolvedOperationIds))
@@ -434,7 +433,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 snapshot.Completions |> Map.forall (fun sequence entry -> not (later sequence entry.Completion.OperationId))
             if valid && ended && clean then
                 // Truncating the resolution chain would silently undo resolutions, so a read needs the retained checkpoint.
-                if false then
+                if retained && not (isNull (box chainCheckpoints)) then
                     protectedBy chainCheckpoints observerKey observerKeyId "resolution" heads |> Option.map (fun saved -> chain, resolved, saved, ledger)
                 else Some(chain, resolved, None, ledger)
             else None
@@ -591,6 +590,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             | Some(before, chain, resolved, saved, Some ledger) when not (isNull (box record)) && not (isNull signature) &&
                                                  before.Head.Sequence = record.LogSequence && before.Head.Hash = record.LogHash &&
                                                  (match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) &&
+                                                 not (suspect ledger record.KeyId (ledger.Head.Sequence + 1L)) &&
+                                                 (restorePlanFor ledger (resolutionHash record) ledger.Head.Sequence |> Option.exists (fun plan -> not (suspect ledger plan.Approval.KeyId plan.Sequence))) &&
                                                  resolutionAccepted before (Some ledger) ledger.Head chain resolved record signature ->
                 let bytes = encodeProcessResolution record
                 if decodeProcessResolution bytes <> Some record then false else
@@ -603,7 +604,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     // create leaves the entry in place; the caller treats the resolution as unknown and reads the chain again.
                     let written: LogHead = { Sequence = chain.Sequence + 1L; Hash = hash wire }
                     match stateWith false with
-                    | Some(_, after, _, _, _) when after = written -> true
+                    | Some(_, after, _, _, _) when after = written -> advanceChain chainCheckpoints observerKey observerKeyId "resolution" saved written
                     | _ -> false
             | _ -> false
         with _ -> false)
