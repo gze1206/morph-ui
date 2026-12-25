@@ -65,7 +65,8 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
 
 let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
 
-type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string) =
+type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit) =
+    let afterCreate = defaultArg afterCreate ignore
     let gate = obj()
     let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
     let p256 (key: ECDsa) = key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
@@ -132,6 +133,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             let sequence = snapshot.Head.Sequence + 1L
             if not (store.TryCreate(sequence, wire)) then None
             else
+                afterCreate ()
                 match store.Read sequence with
                 | Found confirmed when confirmed = wire ->
                     match read () with

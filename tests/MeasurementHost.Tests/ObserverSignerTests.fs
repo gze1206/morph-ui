@@ -691,3 +691,29 @@ let ``failed post-write observation cannot permit generation reuse`` (mode: stri
         Assert.False(restoredSigner.RegisterServiceKey())
         Assert.Equal(1L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a write can persist even when its confirmation fails.
+[<Fact>]
+let ``failed write confirmation cannot permit generation reuse`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-write-unconfirmed-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let mutable fail = true
+        let afterCreate () = if fail then fail <- false; failwith "injected read-back failure"
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", afterCreate = afterCreate)
+        let genesis = signer.Head().Value
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((guard.Request(genesis, 1L)).IsNone)
+        Assert.True(saved.Record.Sequence >= 1L)
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((restored.Request(genesis, 1L)).IsNone)
+    finally Directory.Delete(root, true)
