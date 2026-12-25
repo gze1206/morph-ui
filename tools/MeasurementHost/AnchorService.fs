@@ -18,3 +18,16 @@ let calculateAnchorDecision (current: AnchorRecord.AnchorState) (expected: Ancho
     elif current.HostId <> expected.HostId || current.InstallId <> expected.InstallId || next.HostId <> current.HostId || next.InstallId <> current.InstallId || next.Generation <> current.Generation then None
     elif current.Generation = expected.Generation && current.Sequence = expected.Sequence && current.Hash = expected.Hash && expected.Sequence <> Int64.MaxValue && next.Sequence = expected.Sequence + 1L then Some Applied
     else Some NotApplied
+
+// Generation requests are serialized by the log implementation, not the local copy.
+type LogHead = { Sequence: int64; Hash: string }
+type GenerationEntry = { BasedOn: LogHead; Previous: LogHead; Head: LogHead; Generation: int64; Fenced: bool }
+type IGenerationLog =
+    abstract Request: LogHead * int64 -> GenerationEntry option
+    abstract Read: int64 -> GenerationEntry option
+type IGenerationCopy =
+    abstract ReadHead: unit -> LogHead option
+    abstract Append: GenerationEntry -> bool
+
+type GenerationService(_log: IGenerationLog, _copy: IGenerationCopy) =
+    member _.Start(_generation: int64) = false

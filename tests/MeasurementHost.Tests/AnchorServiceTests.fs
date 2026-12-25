@@ -31,3 +31,31 @@ let ``service compares complete anchor state`` () =
     Assert.Equal(None, calculateAnchorDecision current current { next with Generation = 2L })
     let atLimit = { current with Sequence = System.Int64.MaxValue }
     Assert.Equal(Some NotApplied, calculateAnchorDecision atLimit atLimit { atLimit with Sequence = 0L })
+
+// GH-164 AC-9: no generation becomes active before a matching log entry is confirmed and copied.
+[<Fact>]
+let ``service confirms and copies generation before starting`` () =
+    let head: LogHead = { Sequence = 3L; Hash = String.replicate 64 "a" }
+    let next: LogHead = { Sequence = 4L; Hash = String.replicate 64 "b" }
+    let entry = { BasedOn = head; Previous = head; Head = next; Generation = 2L; Fenced = false }
+    let mutable readCount = 0
+    let mutable copied = false
+    let log = { new IGenerationLog with
+                    member _.Request(basedOn, generation) =
+                        Assert.Equal(head, basedOn)
+                        Assert.Equal(2L, generation)
+                        Some entry
+                    member _.Read(sequence) =
+                        Assert.Equal(4L, sequence)
+                        readCount <- readCount + 1
+                        Some entry }
+    let copy = { new IGenerationCopy with
+                     member _.ReadHead() = Some head
+                     member _.Append(value) =
+                         Assert.True(readCount > 0)
+                         Assert.Equal(entry, value)
+                         copied <- true
+                         true }
+    let service = GenerationService(log, copy)
+    Assert.True(service.Start(2L))
+    Assert.True(copied)
