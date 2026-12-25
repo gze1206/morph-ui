@@ -32,7 +32,7 @@ let ``file copy persists confirmed generation and reloads it`` () = inDirectory 
 // GH-164 AC-9: uncertain publication blocks the instance rather than acknowledging a write.
 [<Fact>]
 let ``uncertain local publication blocks future reads and writes`` () = inDirectory (fun directory ->
-    let copy = Store(directory, head, (fun _ _ _ -> Uncertain)) :> IGenerationCopy
+    let copy = Store(directory, head, (fun dir name bytes -> publish dir name bytes |> ignore; Uncertain)) :> IGenerationCopy
     Assert.False(copy.Append(entry))
     Assert.Equal(None, copy.ReadHead())
     Assert.False(copy.Append(entry)))
@@ -45,7 +45,7 @@ let ``file copy refuses damaged and unexpected files`` () = inDirectory (fun dir
     Assert.True(copy.Append(entry))
     let path = Directory.GetFiles(directory) |> Array.exactlyOne
     let bytes = File.ReadAllBytes(path)
-    bytes[5] <- bytes[5] ^^^ 1uy
+    bytes[bytes.Length - 41] <- bytes[bytes.Length - 41] ^^^ 2uy
     File.WriteAllBytes(path, bytes)
     Assert.Equal(None, copy.ReadHead())
     File.Delete(path)
@@ -77,3 +77,19 @@ let ``file copy checks the exact published entry`` () = inDirectory (fun directo
     let copy = Store(directory, head, publisher) :> IGenerationCopy
     Assert.False(copy.Append(entry))
     Assert.Equal(None, copy.ReadHead()))
+
+// GH-164 AC-9: stale entries and incorrectly named files cannot advance a local copy.
+[<Fact>]
+let ``file copy rejects stale based on and record name`` () =
+    inDirectory (fun directory ->
+        let copy = Store(directory, head, publish) :> IGenerationCopy
+        let stale = { entry with BasedOn = { head with Hash = String.replicate 64 "d" } }
+        Assert.False(copy.Append(stale))
+        Assert.Equal(None, copy.ReadHead()))
+    inDirectory (fun directory ->
+        let copy = Store(directory, head, publish) :> IGenerationCopy
+        Assert.True(copy.Append(entry))
+        let path = Directory.GetFiles(directory) |> Array.exactlyOne
+        File.Move(path, Path.Combine(directory, "wrong.record"))
+        let reopened = Store(directory, head, publish) :> IGenerationCopy
+        Assert.Equal(None, reopened.ReadHead()))
