@@ -1,0 +1,234 @@
+module MeasurementHost.ObserverSignerTests
+
+open System
+open System.IO
+open System.Security.Cryptography
+open Xunit
+open MeasurementHost.AnchorService
+open MeasurementHost.AnchorRecord
+open MeasurementHost.ObserverDirectory
+open MeasurementHost.ObserverSigner
+
+// GH-164 AC-9: the signer persists and replays decisions across generation changes.
+[<Fact>]
+let ``observer signer binds log generations and checkpoints`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let genesis = signer.Head() |> Option.get
+        let first = signer.StartGeneration(genesis, 7L) |> Option.get
+        Assert.False(first.Fenced)
+        Assert.True(signer.RegisterServiceKey())
+        let encodeState state = Convert.ToBase64String(encodeAnchorState state)
+        let decision (head: LogHead) generation operation expected requested decision =
+            let record: Record = { HostId = "host"; InstallId = "install"; OperationId = operation; KeyId = "service"; Expected = encodeState expected; Requested = encodeState requested; Decision = decision; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = generation }
+            record, sign service (encode record)
+        let before = signer.Head() |> Option.get
+        let record, signature = decision before 7L "used" initial next "applied"
+        let applied = signer.Append(record, signature) |> Option.get
+        let nextGeneration = signer.StartGeneration(applied, 8L) |> Option.get
+        Assert.False(nextGeneration.Fenced)
+        Assert.True(signer.RegisterServiceKey())
+        let head = signer.Head() |> Option.get
+        let repeated, repeatedSignature = decision head 8L "used" initial next "not-applied"
+        Assert.True((signer.Append(repeated, repeatedSignature)).IsNone)
+        let restarted = Signer(store, initial, observer, "observer", service, "service")
+        Assert.Equal(Some head, restarted.Head())
+        Assert.True((restarted.Append(repeated, repeatedSignature)).IsNone)
+        let checkpoint = restarted.Checkpoint() |> Option.get
+        Assert.Equal(head.Sequence, checkpoint.Record.Sequence)
+        Assert.Equal(head.Hash, checkpoint.Record.Hash)
+        Assert.True(verifyCheckpointForKey "observer" observer (encodeCheckpoint checkpoint.Record) checkpoint.Signature)
+        let changed = { checkpoint.Record with Hash = String.replicate 64 "d" }
+        Assert.False(verifyCheckpointForKey "observer" observer (encodeCheckpoint changed) checkpoint.Signature)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: the registered test key identity includes its public key, not just its name.
+[<Fact>]
+let ``observer signer rejects a replacement service key`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use replacement = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let genesis = signer.Head() |> Option.get
+        Assert.True((signer.StartGeneration(genesis, 1L)).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let altered = Signer(store, initial, observer, "observer", replacement, "service")
+        Assert.True((altered.Head()).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: sealing, stale decisions, and restore fences refuse subsequent writes.
+[<Fact>]
+let ``observer signer enforces seals generations and restore fences`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let genesis = signer.Head() |> Option.get
+        let generation = signer.StartGeneration(genesis, 7L) |> Option.get
+        let make (head: LogHead) id generation =
+            let encodeState value = Convert.ToBase64String(encodeAnchorState value)
+            let record: Record = { HostId = "host"; InstallId = "install"; OperationId = id; KeyId = "service"; Expected = encodeState initial; Requested = encodeState next; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = generation }
+            record, sign service (encode record)
+        let noKey, noKeySig = make generation.Head "pre" 7L
+        Assert.True((signer.Append(noKey, noKeySig)).IsNone)
+        Assert.True(signer.RegisterServiceKey())
+        let registered = signer.Head() |> Option.get
+        let oldGeneration, oldSignature = make registered "old" 6L
+        Assert.True((signer.Append(oldGeneration, oldSignature)).IsNone)
+        let applied, appliedSignature = make registered "first" 7L
+        let damaged = Array.copy appliedSignature
+        damaged[0] <- damaged[0] ^^^ 1uy
+        Assert.True((signer.Append(applied, damaged)).IsNone)
+        Assert.Equal(Some registered, signer.Head())
+        let after = signer.Append(applied, appliedSignature) |> Option.get
+        Assert.False(signer.Seal("first"))
+        let stale, staleSignature = make after "stale" 7L
+        Assert.True((signer.Append(stale, staleSignature)).IsNone)
+        Assert.True(signer.Seal("sealed"))
+        let sealedHead = signer.Head() |> Option.get
+        let sealedDecision, sealedSignature = make sealedHead "sealed" 7L
+        Assert.True((signer.Append(sealedDecision, sealedSignature)).IsNone)
+        let wrong = { sealedHead with Hash = String.replicate 64 "c" }
+        let fenced = signer.StartGeneration(wrong, 8L) |> Option.get
+        Assert.True(fenced.Fenced)
+        Assert.False(signer.RegisterServiceKey())
+        let blocked, blockedSignature = make fenced.Head "blocked" 7L
+        Assert.True((signer.Append(blocked, blockedSignature)).IsNone)
+        let restart = Signer(store, initial, observer, "observer", service, "service")
+        Assert.Equal(Some fenced.Head, restart.Head())
+        Assert.False(restart.RegisterServiceKey())
+        let entry = Path.Combine(root, "00000000000000000001", "entry")
+        let bytes = File.ReadAllBytes(entry)
+        bytes[0] <- bytes[0] ^^^ 1uy
+        File.WriteAllBytes(entry, bytes)
+        Assert.True((restart.Head()).IsNone)
+        Assert.True((restart.Checkpoint()).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: concurrent signers cannot both append the same next sequence.
+[<Fact>]
+let ``observer signer conditional create selects one concurrent decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use observer2 = ECDsa.Create(observer.ExportParameters(true))
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service2 = ECDsa.Create(service.ExportParameters(true))
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let store = DirectoryLog(root)
+        let first = Signer(store, initial, observer, "observer", service, "service")
+        let second = Signer(store, initial, observer2, "observer", service2, "service")
+        let genesis = first.Head() |> Option.get
+        Assert.True((first.StartGeneration(genesis, 7L)).IsSome)
+        Assert.True(first.RegisterServiceKey())
+        let head = first.Head() |> Option.get
+        let encodeState value = Convert.ToBase64String(encodeAnchorState value)
+        let make operation =
+            let record: Record = { HostId = "host"; InstallId = "install"; OperationId = operation; KeyId = "service"; Expected = encodeState initial; Requested = encodeState next; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 7L }
+            record, sign service (encode record)
+        let one, oneSignature = make "one"
+        let two, twoSignature = make "two"
+        let task1 = System.Threading.Tasks.Task.Run(fun () -> first.Append(one, oneSignature))
+        let task2 = System.Threading.Tasks.Task.Run(fun () -> second.Append(two, twoSignature))
+        System.Threading.Tasks.Task.WaitAll([| task1 :> System.Threading.Tasks.Task; task2 :> System.Threading.Tasks.Task |])
+        Assert.Equal(1, [task1.Result; task2.Result] |> List.filter Option.isSome |> List.length)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: observer identity and signature remain bound after persistence.
+[<Fact>]
+let ``observer signer binds observer identity and rejects signature tampering`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let genesis = signer.Head() |> Option.get
+        Assert.True((signer.StartGeneration(genesis, 1L)).IsSome)
+        let renamed = Signer(store, initial, observer, "renamed", service, "service")
+        Assert.True((renamed.Head()).IsNone)
+        let path = Path.Combine(root, "00000000000000000001", "entry")
+        let bytes = File.ReadAllBytes(path)
+        bytes[bytes.Length - 33] <- bytes[bytes.Length - 33] ^^^ 1uy
+        let payload = bytes[..bytes.Length - 33]
+        let checksum = SHA256.HashData(payload)
+        Array.Copy(checksum, 0, bytes, bytes.Length - 32, checksum.Length)
+        File.WriteAllBytes(path, bytes)
+        Assert.True((signer.Head()).IsNone)
+        Assert.True((signer.Checkpoint()).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: an explicit fence is persisted and blocks later decisions after restart.
+[<Fact>]
+let ``observer signer persists explicit fence`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let genesis = signer.Head() |> Option.get
+        Assert.True((signer.StartGeneration(genesis, 1L)).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        Assert.True(signer.Fence())
+        Assert.False(signer.Fence())
+        let head = signer.Head() |> Option.get
+        let restart = Signer(store, initial, observer, "observer", service, "service")
+        Assert.True((restart.StartGeneration(head, 2L)).IsNone)
+        Assert.False(restart.RegisterServiceKey())
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: restoring an old copy while reusing a generation persists a fence.
+[<Fact>]
+let ``observer signer persists stale reused generation fence`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let store = DirectoryLog(root)
+        let signer = Signer(store, initial, observer, "observer", service, "service")
+        let old = signer.Head() |> Option.get
+        let first = signer.StartGeneration(old, 1L) |> Option.get
+        Assert.False(first.Fenced)
+        Assert.True(signer.RegisterServiceKey())
+        let current = signer.Head() |> Option.get
+        Assert.True((signer.StartGeneration(current, 1L)).IsNone)
+        let fence = signer.StartGeneration(old, 1L)
+        Assert.True(fence.IsSome, "stale reused generation must create a fence")
+        let fence = fence.Value
+        Assert.True(fence.Fenced)
+        Assert.Equal(current, fence.Previous)
+        let restart = Signer(store, initial, observer, "observer", service, "service")
+        Assert.Equal(Some fence.Head, restart.Head())
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "service"; Expected = state initial; Requested = state next; Decision = "applied"; Sequence = fence.Head.Sequence + 1L; PreviousHash = fence.Head.Hash; ServiceGeneration = 1L }
+        let signature = sign service (encode record)
+        Assert.True((restart.Append(record, signature)).IsNone)
+        Assert.False(restart.RegisterServiceKey())
+    finally Directory.Delete(root, true)
