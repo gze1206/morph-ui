@@ -548,3 +548,26 @@ let ``checkpoint guard fences stale signed head`` () =
         Assert.Equal(2L, signer.Head().Value.Sequence)
         Assert.True((signer.StartGeneration(signer.Head().Value, 3L)).IsNone)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a signed observed head absent from the verified log must fence before writing.
+[<Fact>]
+let ``checkpoint guard fences signed head outside observer history`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-future-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let mutable saved = signer.Checkpoint().Value
+        let future: Checkpoint = { Sequence = 1L; Hash = String.replicate 64 "b"; KeyId = "observer" }
+        let observed = { Record = future; Signature = sign observer (encodeCheckpoint future) }
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some observed)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
+        Assert.Equal(1L, signer.Head().Value.Sequence)
+        Assert.False(signer.RegisterServiceKey())
+        Assert.Equal(0L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
