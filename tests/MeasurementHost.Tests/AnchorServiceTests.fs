@@ -104,3 +104,17 @@ let ``old anchor generation produces not applied`` () =
     let expected = { current with Generation = 1L }
     let next = { expected with Sequence = 5L; Hash = String.replicate 64 "b" }
     Assert.Equal(Some NotApplied, calculateAnchorDecision current expected next)
+
+// GH-164 AC-9: KeyId is part of the expected state, and ordinary CAS cannot rotate it.
+[<Fact>]
+let ``anchor decision compares expected key id`` () =
+    let current: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 4L; Hash = String.replicate 64 "a"; KeyId = "key" }
+    let next = { current with Sequence = 5L; Hash = String.replicate 64 "b" }
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with KeyId = "other" } next)
+
+// GH-164 AC-9: a key transition is not an ordinary CAS update.
+[<Fact>]
+let ``anchor decision refuses next key change`` () =
+    let current: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 4L; Hash = String.replicate 64 "a"; KeyId = "key" }
+    let next = { current with Sequence = 5L; Hash = String.replicate 64 "b"; KeyId = "other" }
+    Assert.Equal(None, calculateAnchorDecision current current next)

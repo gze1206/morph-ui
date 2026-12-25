@@ -389,3 +389,35 @@ let ``service rejects a decision signed by a different test key on restart`` () 
     Assert.False(service.Start(2L))
     Assert.Equal(None, service.Compare({ OperationId = "another"; Expected = initial; Next = requested }))
     Assert.Equal(0, sends))
+
+// GH-164 AC-9: replay rejects a signed applied record whose state key differs or changes.
+[<Theory>]
+[<InlineData("expected")>]
+[<InlineData("next")>]
+let ``service replay rejects an applied record with changed state key`` (caseName: string) = inDirectory (fun directory ->
+    let store = Store(directory, head, publish)
+    let generations = store :> IGenerationCopy
+    let decisions = store :> IDecisionCopy
+    Assert.True(generations.Append(entry))
+    let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "key" }
+    let expected = if caseName = "expected" then { initial with KeyId = "other" } else initial
+    let requested = { initial with Sequence = 1L; Hash = String.replicate 64 "b"; KeyId = if caseName = "next" then "other" else initial.KeyId }
+    let encoded value = MeasurementHost.AnchorRecord.encodeAnchorState value |> Convert.ToBase64String
+    let after: LogHead = { Sequence = 2L; Hash = String.replicate 64 "c" }
+    let record: MeasurementHost.AnchorRecord.Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = encoded expected; Requested = encoded requested; Decision = "applied"; Sequence = 2L; PreviousHash = next.Hash; ServiceGeneration = 1L }
+    use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    let signature = MeasurementHost.AnchorRecord.sign key (MeasurementHost.AnchorRecord.encode record)
+    Assert.True(decisions.AppendDecision({ Previous = next; Head = after; Record = record; Signature = signature }))
+    let finalHead: LogHead = { Sequence = 3L; Hash = String.replicate 64 "d" }
+    let generation = { BasedOn = after; Previous = after; Head = finalHead; Generation = 2L; Fenced = false }
+    let genlog = { new IGenerationLog with
+                       member _.Request(_, _) = Some generation
+                       member _.Read(_) = Some generation }
+    let mutable sends = 0
+    let log = { new IDecisionLog with
+                    member _.Append(_, _) = sends <- sends + 1; None
+                    member _.Read(_) = None }
+    let service = DecisionService(GenerationService(genlog, generations), generations, decisions, log, initial, key, "key")
+    Assert.False(service.Start(2L))
+    Assert.Equal(None, service.Compare({ OperationId = "another"; Expected = initial; Next = requested }))
+    Assert.Equal(0, sends))
