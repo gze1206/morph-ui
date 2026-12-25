@@ -401,8 +401,14 @@ let ``coupled service and observer survive injected termination`` () =
             else verify ("verify-" + expected) (if expected = "fenced" then "fenced" else "applied")
             let head = signer.Head().Value
             let decisions = [ for sequence in 1L..head.Sequence do match signer.ReadDecision(sequence) with | Some entry -> yield entry | None -> () ]
-            Assert.Equal(decisions.Length, (decisions |> List.map (fun entry -> entry.Record.OperationId) |> Set.ofList |> Set.count))
-            Assert.True(decisions |> List.forall (fun entry -> entry.Record.Decision = "applied"))
+            let expectedIds =
+                match phase with
+                | "before-log" -> [ "op2" ]
+                | "after-log" | "before-copy" -> [ "op1" ]
+                | "after-copy" -> [ "op1"; "op2"; "op3" ]
+                | _ -> failwith "unexpected phase"
+            Assert.Equal<string list>(expectedIds, decisions |> List.map (fun entry -> entry.Record.OperationId))
+            Assert.Equal<string list>(List.replicate expectedIds.Length "applied", decisions |> List.map (fun entry -> entry.Record.Decision))
             printfn "OBSERVED coupled %s:%s decisions=%d" phase expected decisions.Length
     finally
         if not (cleanupRoot root cleanable) then failwith "coupled experiment cleanup did not complete"

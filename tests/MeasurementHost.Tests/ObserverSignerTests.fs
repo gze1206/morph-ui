@@ -591,7 +591,7 @@ let ``checkpoint guard refuses matching stale saved and observed heads`` () =
         Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
         Assert.Equal(2L, signer.Head().Value.Sequence)
         Assert.False(signer.RegisterServiceKey())
-        Assert.Equal(genesis, saved)
+        Assert.Equal(1L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a successful generation cannot acknowledge a checkpoint older than the write.
@@ -611,7 +611,7 @@ let ``checkpoint guard refuses stale observation after generation write`` () =
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
-        Assert.Equal(genesis, saved)
+        Assert.Equal(1L, saved.Record.Sequence)
         Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsNone)
         Assert.False(signer.RegisterServiceKey())
     finally Directory.Delete(root, true)

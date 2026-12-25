@@ -467,16 +467,20 @@ try {
         @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
         @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
         @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-crash-coupled-history-tail'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Some entry -> yield entry | None -> () ]'; New = 'Some entry when entry.Record.OperationId <> "op2" -> yield entry | _ -> () ]'; Evidence = 'Assert\.Equal\(\) Failure' }
         @{ Name = 'anchor-crash-coupled-history'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'let firstDecision = signer.ReadDecision(3L)'; New = 'let firstDecision: DecisionEntry option = None'; Evidence = 'Assert\.Equal\(\) Failure' }
         @{ Name = 'anchor-crash-write-generation'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'writeGeneration value'; New = '()'; Evidence = 'initial service failed|generation log record is missing' }
         @{ Name = 'anchor-crash-write-decision'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'writeDecision value'; New = '()'; Evidence = 'CAS did not resume|Assert\.Equal\(\) Failure' }
         @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
+        @{ Name = 'observer-signer-review-preserve'; File = 'ObserverSigner.fs'; Old = 'checkpoints.Advance(saved, latest) |> ignore'; New = '()' }
+        @{ Name = 'observer-signer-review-current-before'; File = 'ObserverSigner.fs'; Old = 'if observed <> actual || current.Record.Sequence < prior.Sequence'; New = 'if current.Record.Sequence < prior.Sequence' }
+        @{ Name = 'observer-signer-review-current-after'; File = 'ObserverSigner.fs'; Old = 'if observed <> actual || current.Record.Sequence < required.Sequence || not (signer.ContainsHead(required)) ||'; New = 'if not (signer.ContainsHead(required)) ||' }
         @{ Name = 'observer-signer-checkpoint-observed'; File = 'ObserverSigner.fs'; Old = ' || not (signer.ContainsHead(observed))'; New = '' }
         @{ Name = 'observer-signer-checkpoint-stale'; File = 'ObserverSigner.fs'; Old = 'current.Record.Sequence < prior.Sequence || '; New = '' }
         @{ Name = 'observer-signer-checkpoint-ancestor'; File = 'ObserverSigner.fs'; Old = 'read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash)'; New = 'true' }
-        @{ Name = 'observer-signer-checkpoint-signature'; File = 'ObserverSigner.fs'; Old = 'Some saved, Some current when verify saved && verify current ->'; New = 'Some saved, Some current when verify current ->' }
+        @{ Name = 'observer-signer-checkpoint-signature'; File = 'ObserverSigner.fs'; Old = 'Some saved, Some current, Some actual when verify saved && verify current ->'; New = 'Some saved, Some current, Some actual when verify current ->' }
         @{ Name = 'observer-signer-checkpoint-write'; File = 'ObserverSigner.fs'; Old = 'elif checkpoints.Advance(saved, current) then'; New = 'elif false then' }
         @{ Name = 'observer-signer-conflict-own'; File = 'AnchorService.fs'; Old = 'other.Record.OperationId <> request.OperationId &&'; New = 'true &&' }
         @{ Name = 'observer-signer-conflict-limit'; File = 'AnchorService.fs'; Old = 'try attempt 3 with _ -> active <- false; None)'; New = 'try attempt 4 with _ -> active <- false; None)' }

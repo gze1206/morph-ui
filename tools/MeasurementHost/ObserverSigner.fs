@@ -242,6 +242,20 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
     let verify (value: SignedCheckpoint) =
         not (isNull (box value)) && not (isNull (box value.Record)) &&
         verifyCheckpointForKey observerKeyId observerKey (encodeCheckpoint value.Record) value.Signature
+    // Preserve a verified confirmed head before fencing when the observation is stale.
+    let rememberAndFence (saved: SignedCheckpoint) (required: LogHead option) =
+        try
+            match signer.Checkpoint(), signer.Head() with
+            | Some latest, Some actual when verify latest ->
+                let previous: LogHead = { Sequence = saved.Record.Sequence; Hash = saved.Record.Hash }
+                let candidate: LogHead = { Sequence = latest.Record.Sequence; Hash = latest.Record.Hash }
+                if candidate = actual && candidate.Sequence > previous.Sequence && signer.ContainsHead(previous) &&
+                   signer.ContainsHead(candidate) && (required |> Option.forall signer.ContainsHead) then
+                    checkpoints.Advance(saved, latest) |> ignore
+            | _ -> ()
+        with _ -> ()
+        try signer.Fence() |> ignore with _ -> ()
+        blocked <- true
     let check () =
         if blocked || isNull (box signer) || isNull (box checkpoints) || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId then None else
         match checkpoints.Read(), observe (), signer.Head() with
@@ -249,8 +263,7 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
             let prior: LogHead = { Sequence = saved.Record.Sequence; Hash = saved.Record.Hash }
             let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
             if observed <> actual || current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) || not (signer.ContainsHead(observed)) then
-                signer.Fence() |> ignore
-                blocked <- true
+                rememberAndFence saved None
                 None
             else Some saved
         | _ -> blocked <- true; None
@@ -262,8 +275,7 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
                current.Record.Sequence < saved.Record.Sequence ||
                not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) ||
                not (signer.ContainsHead({ Sequence = current.Record.Sequence; Hash = current.Record.Hash })) then
-                signer.Fence() |> ignore
-                blocked <- true
+                rememberAndFence saved (Some required)
                 false
             elif checkpoints.Advance(saved, current) then
                 match checkpoints.Read() with
