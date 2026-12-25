@@ -26,6 +26,29 @@ let ``signed request binds host install payload and generation`` () =
     Assert.False(verify { identity with HostId = "other" } cert signed)
     Assert.False(verify { identity with InstallId = "other" } cert signed)
     Assert.False(verify { identity with ServiceGeneration = 8L } cert signed)
+    Assert.False(verify { identity with PublicKeyHash = digest (otherKey.ExportSubjectPublicKeyInfo()) } cert signed)
+    let forOtherHost = { signed with HostId = "other" }
+    let forOtherHost = { forOtherHost with RequestHash = digest (payloadBytes forOtherHost) }
+    let forOtherHost = { forOtherHost with Signature = sign key (signingBytes forOtherHost) }
+    Assert.False(verify identity cert forOtherHost)
+    let forOtherInstall = { signed with InstallId = "other" }
+    let forOtherInstall = { forOtherInstall with RequestHash = digest (payloadBytes forOtherInstall) }
+    let forOtherInstall = { forOtherInstall with Signature = sign key (signingBytes forOtherInstall) }
+    Assert.False(verify identity cert forOtherInstall)
+    let otherKeyId = { signed with KeyId = "other" }
+    let otherKeyId = { otherKeyId with Signature = sign key (signingBytes otherKeyId) }
+    Assert.False(verify identity cert otherKeyId)
+    let wrongState = { signed with Next = { signed.Next with HostId = "other" } }
+    let wrongState = { wrongState with RequestHash = digest (payloadBytes wrongState) }
+    let wrongState = { wrongState with Signature = sign key (signingBytes wrongState) }
+    Assert.False(verify identity cert wrongState)
+    let invalidState = { signed with Next = { signed.Next with Hash = "invalid" } }
+    let invalidState = { invalidState with RequestHash = digest (payloadBytes invalidState) }
+    let invalidState = { invalidState with Signature = sign key (signingBytes invalidState) }
+    Assert.False(verify identity cert invalidState)
+    let otherGeneration = { signed with ServiceGeneration = 8L }
+    let otherGeneration = { otherGeneration with Signature = sign key (signingBytes otherGeneration) }
+    Assert.False(verify identity cert otherGeneration)
     Assert.False(verify identity cert { signed with OperationId = "other" })
     Assert.False(verify identity cert { signed with RequestHash = String.replicate 64 "0" })
     Assert.False(verify identity cert { signed with ServiceGeneration = 8L })

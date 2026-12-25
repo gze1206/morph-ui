@@ -303,3 +303,5 @@ Windows에서 `tests/MeasurementHost.Tests/auto-init-mutations.ps1`을 실행하
 `AnchorAuthentication.fs`는 주입한 사설 인증 기관만 신뢰하고 인증서 공개 키의 SHA-256과 용도를 검증한다. 인증서 이름 오류, 만료, 인증 기관 인증서의 상대방 사용과 폐기 조회 실패를 거부한다. 폐기 조회는 호출자가 주입하는 경계이며 실제 결정 로그 검증은 아직 연결하지 않았다. 기본 정책은 거부한다. 주입한 스트림에서 상호 TLS를 수행하며 양쪽 인증을 요구한다. 서비스 인증과 실행기에는 아직 연결하지 않았다.
 
 `tests/MeasurementHost.Tests/anchor-certificate-experiment.ps1`은 명시적 환경 변수가 있는 Windows 로컬 실험이다. 현재 호스트에서는 컴퓨터 키 생성이 거부됐고 인증서 저장소 성공 경로와 비관리자 사용 거부는 측정하지 않았다. 조건과 결과는 `docs/gh-164-platform-experiment-results.md`에 기록한다.
+
+`AuthenticatedAnchorRequest.fs`는 요청 내용의 정규 바이트 해시와 서비스 세대를 시험 인증서 키로 검증한다. 호출자가 호스트·설치 신원과 인증서 공개 키 해시를 제공해야 한다. 인증서의 전송 경계와 폐기 로그, 재전송 조회는 아직 연결하지 않았다.
