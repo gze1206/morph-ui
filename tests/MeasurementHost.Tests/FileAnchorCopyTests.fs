@@ -37,3 +37,43 @@ let ``uncertain local publication blocks future reads and writes`` () = inDirect
     Assert.Equal(None, copy.ReadHead())
     Assert.False(copy.Append(entry)))
 
+
+// GH-164 AC-9: altered records, incomplete publication and unknown files block reads.
+[<Fact>]
+let ``file copy refuses damaged and unexpected files`` () = inDirectory (fun directory ->
+    let copy = Store(directory, head, publish) :> IGenerationCopy
+    Assert.True(copy.Append(entry))
+    let path = Directory.GetFiles(directory) |> Array.exactlyOne
+    let bytes = File.ReadAllBytes(path)
+    bytes[5] <- bytes[5] ^^^ 1uy
+    File.WriteAllBytes(path, bytes)
+    Assert.Equal(None, copy.ReadHead())
+    File.Delete(path)
+    Assert.Equal(None, copy.ReadHead())
+    File.WriteAllText(Path.Combine(directory, ".pending"), "partial")
+    let reopened = Store(directory, head, publish) :> IGenerationCopy
+    Assert.Equal(None, reopened.ReadHead()))
+
+// GH-164 AC-9: a confirmed fence remains blocked after the copy is reopened.
+[<Fact>]
+let ``file copy retains fence after restart`` () = inDirectory (fun directory ->
+    let other = { head with Hash = String.replicate 64 "c" }
+    let fence = { entry with Previous = other; Fenced = true }
+    let copy = Store(directory, head, publish) :> IGenerationCopy
+    Assert.True(copy.Append(fence))
+    Assert.Equal(None, copy.ReadHead())
+    let reopened = Store(directory, head, publish) :> IGenerationCopy
+    Assert.Equal(None, reopened.ReadHead())
+    Assert.False(reopened.Append(entry)))
+
+// GH-164 AC-9: a publisher that stores different bytes must never be acknowledged.
+[<Fact>]
+let ``file copy checks the exact published entry`` () = inDirectory (fun directory ->
+    let changed = { entry with Generation = 2L }
+    let publisher _ name (bytes: byte array) =
+        let other = Store(directory, head, publish) :> IGenerationCopy
+        Assert.True(other.Append(changed))
+        Durable
+    let copy = Store(directory, head, publisher) :> IGenerationCopy
+    Assert.False(copy.Append(entry))
+    Assert.Equal(None, copy.ReadHead()))
