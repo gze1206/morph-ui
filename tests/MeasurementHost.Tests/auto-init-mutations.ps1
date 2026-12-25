@@ -427,7 +427,10 @@ try {
         @{ Name = 'anchor-protocol-evidence-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "completion-evidence"'; New = 'canonical "anchor-receipt"' }
         @{ Name = 'anchor-protocol-authorization-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "recovery-authorization"'; New = 'canonical "anchor-receipt"' }
         @{ Name = 'anchor-protocol-response-hash'; File = 'AnchorProtocol.fs'; Old = 'let private responseHash (r: Request) = digest (responseBytes r)'; New = 'let private responseHash (r: Request) = digest (Encoding.UTF8.GetBytes r.Id)' }
-        @{ Name = 'anchor-protocol-receipt-hash'; File = 'AnchorProtocol.fs'; Old = 'let private receiptHash (r: Receipt) = digest (receiptBytes r)'; New = 'let private receiptHash (r: Receipt) = digest (Encoding.UTF8.GetBytes r.OperationId)' }
+        @{ Name = 'anchor-protocol-receipt-hash'; File = 'AnchorProtocol.fs'; Old = 'let private receiptHash (r: Receipt) = digest (receiptEnvelopeBytes r)'; New = 'let private receiptHash (r: Receipt) = digest (Encoding.UTF8.GetBytes r.OperationId)' }
+        @{ Name = 'anchor-protocol-receipt-hash-signature'; File = 'AnchorProtocol.fs'; Old = 'let private receiptHash (r: Receipt) = digest (receiptEnvelopeBytes r)'; New = 'let private receiptHash (r: Receipt) = digest (receiptBytes r)' }
+        @{ Name = 'anchor-protocol-receipt-envelope-signature'; File = 'AnchorProtocol.fs'; Old = '; "signature", AnchorRecord.Text r.Signature ]'; New = ' ]' }
+        @{ Name = 'anchor-protocol-receipt-envelope-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "anchor-receipt-envelope"'; New = 'canonical "anchor-receipt"' }
         @{ Name = 'anchor-protocol-lowercase'; File = 'AnchorProtocol.fs'; Old = 'signature = signature.ToLowerInvariant() && '; New = '' }
         @{ Name = 'anchor-protocol-receipt-verify'; File = 'AnchorProtocol.fs'; Old = 'let private receiptSigned (r: Receipt) = signedBy runnerKey receiptBytes r r.Signature'; New = 'let private receiptSigned (r: Receipt) = not (isNull r.Signature)' }
         @{ Name = 'anchor-protocol-evidence-verify'; File = 'AnchorProtocol.fs'; Old = 'let private evidenceSigned (e: Evidence) = signedBy observerKey evidenceBytes e e.Signature'; New = 'let private evidenceSigned (e: Evidence) = not (isNull e.Signature)' }
