@@ -96,6 +96,15 @@ type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
 
 // The decision log remains an injected test boundary until the observer unit.
 type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Next: AnchorRecord.AnchorState }
+type ReplayResult = ReplayUnavailable | ReplayConflict | ReplayDecision of Decision
+type IGenerationDecisionLog =
+    abstract IsCurrentGeneration: int64 -> bool
+    abstract HeadForGeneration: int64 -> LogHead option
+    abstract ReadForGeneration: int64 * int64 -> DecisionEntry option
+// None from ReadForGeneration means either absence or a failed lookup; restart needs positive evidence.
+type DecisionLookup = DecisionFound of DecisionEntry | DecisionAbsent | DecisionUnavailable
+type IDecisionPresenceLog =
+    abstract DecisionAt: int64 * int64 -> DecisionLookup
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
@@ -104,6 +113,7 @@ type RefusingDecisionLog() =
         member _.Append(_, _) = None
         member _.Read(_) = None
 
+// Without an IGenerationDecisionLog, Start trusts the local copy. Only test stand-ins use that path; unit 11 closes it.
 type DecisionService(generation: GenerationService, generationCopy: IGenerationCopy, decisionCopy: IDecisionCopy, log: IDecisionLog, initial: AnchorRecord.AnchorState, key: System.Security.Cryptography.ECDsa, keyId: string) =
     let gate = obj()
     let mutable attempted = false
@@ -144,8 +154,27 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
             if isNull (box generation) || isNull (box generationCopy) || isNull (box decisionCopy) || isNull (box log) || isNull key || String.IsNullOrWhiteSpace keyId || generationId <= 0L then false
             elif not (generation.Start(generationId)) then false
             else
+                // The local copy has only an unkeyed checksum, so a matching head does not authenticate its decisions.
+                // With an authenticated log, every sequence up to the head must hold the same decision on both sides.
+                // A failed lookup is not evidence of absence, so the log must also report presence.
+                let matches (local: Map<int64, DecisionEntry>) sequence lookup =
+                    match lookup, local.TryFind sequence with
+                    | DecisionFound remote, Some entry -> remote = entry
+                    | DecisionAbsent, None -> true
+                    | _ -> false
+                let bound (head: LogHead) (entries: DecisionEntry list) =
+                    match log with
+                    | :? IGenerationDecisionLog as generationLog ->
+                        match log with
+                        | :? IDecisionPresenceLog as presence ->
+                            let local = entries |> List.map (fun entry -> entry.Head.Sequence, entry) |> Map.ofList
+                            generationLog.HeadForGeneration(generationId) = Some head && local.Count = entries.Length &&
+                            Seq.forall (fun sequence -> matches local sequence (presence.DecisionAt(sequence, generationId))) { 0L .. head.Sequence } &&
+                            generationLog.HeadForGeneration(generationId) = Some head
+                        | _ -> false
+                    | _ -> true
                 match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
-                | Some head, Some(copyHead, entries) when head = copyHead && validHead head ->
+                | Some head, Some(copyHead, entries) when head = copyHead && validHead head && bound head entries ->
                     match replay entries with
                     | Some anchor ->
                         serviceGeneration <- generationId
@@ -157,6 +186,38 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                     | None -> false
                 | _ -> false
         with _ -> false)
+    member _.MatchesService(generationId: int64, expectedKeyId: string, publicKey: System.Security.Cryptography.ECDsa) = lock gate (fun () ->
+        try active && generationId = serviceGeneration && expectedKeyId = keyId && not (isNull publicKey) &&
+            key.ExportSubjectPublicKeyInfo() = publicKey.ExportSubjectPublicKeyInfo() &&
+            (match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)
+        with _ -> false)
+    member _.Read() = lock gate (fun () ->
+        try
+            match active, localHead, log with
+            | true, Some expected, (:? IGenerationDecisionLog as generationLog) when generationLog.HeadForGeneration(serviceGeneration) = Some expected -> Some current
+            | _ -> None
+        with _ -> None)
+    member _.Lookup(request: CasRequest) : ReplayResult = lock gate (fun () ->
+        try
+            if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || isNull (box request.Expected) || isNull (box request.Next) then ReplayUnavailable
+            elif (AnchorRecord.encodeAnchorState request.Expected |> AnchorRecord.decodeAnchorState) <> Some request.Expected ||
+                 (AnchorRecord.encodeAnchorState request.Next |> AnchorRecord.decodeAnchorState) <> Some request.Next then ReplayUnavailable
+            else
+                match history |> List.tryFind (fun entry -> entry.Record.OperationId = request.OperationId) with
+                | None -> ReplayUnavailable
+                | Some entry ->
+                    let confirmed =
+                        match log with
+                        | :? IGenerationDecisionLog as current -> current.ReadForGeneration(entry.Head.Sequence, serviceGeneration)
+                        | _ -> None
+                    match confirmed with
+                    | Some confirmed when confirmed = entry ->
+                        if entry.Record.Expected <> encoded request.Expected || entry.Record.Requested <> encoded request.Next then ReplayConflict
+                        elif entry.Record.Decision = "applied" then ReplayDecision Applied
+                        elif entry.Record.Decision = "not-applied" then ReplayDecision NotApplied
+                        else ReplayUnavailable
+                    | _ -> ReplayUnavailable
+        with _ -> ReplayUnavailable)
     member _.Compare(request: CasRequest) : Decision option = lock gate (fun () ->
         let rec attempt remaining =
             if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || (history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId)) then None

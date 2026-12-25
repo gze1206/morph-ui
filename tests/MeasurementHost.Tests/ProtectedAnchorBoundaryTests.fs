@@ -19,7 +19,7 @@ let ``fixture completes under guard and lock`` () =
     let lease () = held <- held + 1; { new IDisposable with member _.Dispose() = held <- held - 1 }
     let deps = { Verify = fun () -> held = 0 || held = 2
                  AcquireGuard = lease; AcquireLock = lease
-                 OpenStore = fun () -> service :> IAnchorStore
+                 OpenStore = fun () -> service :> IFixtureAnchorStore
                  Receipt = issuer.IssueReceipt; Evidence = issuer.IssueEvidence }
     Assert.Equal(Some Applied, Boundary(deps).Execute request)
     Assert.Equal(0, held)
@@ -40,7 +40,7 @@ let ``reentrant verification blocks the outer operation`` () =
                     if checks = 3 then nested <- boundary.Value.Execute Unchecked.defaultof<Request>
                     true
                  AcquireGuard = lease; AcquireLock = lease
-                 OpenStore = fun () -> service :> IAnchorStore
+                 OpenStore = fun () -> service :> IFixtureAnchorStore
                  Receipt = issuer.IssueReceipt; Evidence = issuer.IssueEvidence }
     let current = Boundary(deps)
     boundary <- Some current
@@ -68,7 +68,7 @@ let ``reentry from each callback stops later work and poisons the boundary`` () 
                 invoked <- true
                 nested <- boundary.Value.Execute request
         let lease name = { new IDisposable with member _.Dispose() = record (name + "-dispose") }
-        let store = { new IAnchorStore with
+        let store = { new IFixtureAnchorStore with
                         member _.Read() = raise (NotSupportedException())
                         member _.Prepare _ = record "prepare"; true
                         member _.Decide _ = record "decide"; Some Applied
@@ -109,7 +109,7 @@ let ``service failures stop the fixture boundary and release leases`` () =
                 if name = failed && throws then raise (IOException name)
                 name <> failed
             let lease name = { new IDisposable with member _.Dispose() = releases.Add name }
-            let store = { new IAnchorStore with
+            let store = { new IFixtureAnchorStore with
                             member _.Read() = raise (NotSupportedException())
                             member _.Prepare _ = step "prepare"
                             member _.Decide _ = if step "decide" then Some Applied else None
@@ -148,7 +148,7 @@ let ``verification failures and exceptions poison the boundary`` () =
                             if checks = failureCheck && throws then raise (IOException())
                             checks <> failureCheck
                          AcquireGuard = lease; AcquireLock = lease
-                         OpenStore = fun () -> opens <- opens + 1; service :> IAnchorStore
+                         OpenStore = fun () -> opens <- opens + 1; service :> IFixtureAnchorStore
                          Receipt = issuer.IssueReceipt; Evidence = issuer.IssueEvidence }
             let boundary = Boundary(deps)
             Assert.Equal(None, boundary.Execute request)
@@ -173,7 +173,7 @@ let ``acquisition and disposal failures cannot return success`` () =
         let deps = { Verify = fun () -> true
                      AcquireGuard = fun () -> lease "guard"
                      AcquireLock = fun () -> lease "lock"
-                     OpenStore = fun () -> if failure = "open" then raise (IOException()) else TestDouble(0) :> IAnchorStore
+                     OpenStore = fun () -> if failure = "open" then raise (IOException()) else TestDouble(0) :> IFixtureAnchorStore
                      Receipt = issuer.IssueReceipt; Evidence = issuer.IssueEvidence }
         let boundary = Boundary(deps)
         Assert.Equal(None, boundary.Execute request)
@@ -188,8 +188,8 @@ let ``lost responses preserve unresolved fixture operations across restart`` () 
     for lost in ["prepare"; "decide"; "deliver"; "send"; "ack"; "complete"; "confirm"] do
         let issuer = FixtureIssuer()
         let service = TestDouble(0)
-        let real = service :> IAnchorStore
-        let store = { new IAnchorStore with
+        let real = service :> IFixtureAnchorStore
+        let store = { new IFixtureAnchorStore with
                         member _.Read() = real.Read()
                         member _.Prepare r = let value = real.Prepare r in value && lost <> "prepare"
                         member _.Decide r = let value = real.Decide r in if lost = "decide" then None else value

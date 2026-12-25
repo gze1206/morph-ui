@@ -178,8 +178,10 @@ let ``recovery fence blocks delayed acknowledgements`` () =
 let ``real anchor refuses the protocol`` () =
     let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
     let fixture = TestDouble(0)
-    let r = request "real"
-    let receipt = issuer.IssueReceipt r
+    let fixtureRequest = request "real"
+    let state: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+    let r: MeasurementHost.AnchorService.CasRequest = { OperationId = "real"; Expected = state; Next = { state with Sequence = 1L; Hash = String.replicate 64 "b" } }
+    let receipt = issuer.IssueReceipt fixtureRequest
     let evidence = issuer.IssueEvidence receipt
     Assert.Throws<NotSupportedException>(fun () -> store.Prepare r |> ignore) |> ignore
     Assert.Throws<NotSupportedException>(fun () -> store.Decide r |> ignore) |> ignore
@@ -302,7 +304,7 @@ let ``completed response loss preserves evidence and blocks progress`` () =
 [<Fact>]
 let ``interface exposes the delivery boundaries`` () =
     let fixture = TestDouble(0)
-    let store = fixture :> MeasurementHost.FormalLock.IAnchorStore
+    let store = fixture :> MeasurementHost.FormalLock.IFixtureAnchorStore
     let r = request "interface"
     Assert.True(store.Prepare r)
     Assert.Equal(Some Applied, store.Decide r)
@@ -312,7 +314,7 @@ let ``interface exposes the delivery boundaries`` () =
     Assert.True(store.Acknowledge(r, receipt, true))
     Assert.True(store.Complete(r, issuer.IssueEvidence receipt, true))
     Assert.True(store.ConfirmFinalResponse r)
-    let refusing = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
+    let refusing = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IFixtureAnchorStore
     Assert.Throws<NotSupportedException>(fun () -> refusing.DeliverDecision r |> ignore) |> ignore
     Assert.Throws<NotSupportedException>(fun () -> refusing.SendReceipt r |> ignore) |> ignore
 

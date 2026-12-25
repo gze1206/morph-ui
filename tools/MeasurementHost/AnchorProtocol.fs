@@ -315,7 +315,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
             confirmed <- confirmed.Add r.Id
             true
         | _ -> false)
-    interface MeasurementHost.FormalLock.IAnchorStore with
+    interface MeasurementHost.FormalLock.IFixtureAnchorStore with
         member _.Read() = raise (NotSupportedException("fixture cannot provide a trusted anchor"))
         member this.Prepare(r) = this.Prepare(r)
         member this.Decide(r) = this.Decide(r)

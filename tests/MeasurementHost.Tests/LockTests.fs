@@ -216,7 +216,7 @@ let ``observed lock is released when holder is killed`` () =
 [<Fact>]
 let ``anchor store refuses access`` () =
     let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
-    Assert.Throws<NotSupportedException>(fun () -> store.Read()) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> store.Read() |> ignore) |> ignore
 
 // GH-164 AC-9: the holder test must work when the SDK is available on PATH without DOTNET_ROOT.
 [<Fact>]

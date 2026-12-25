@@ -568,7 +568,7 @@ let ``checkpoint guard fences signed head outside observer history`` () =
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
         Assert.Equal(1L, signer.Head().Value.Sequence)
         Assert.False(signer.RegisterServiceKey())
-        Assert.Equal(0L, saved.Record.Sequence)
+        Assert.Equal(1L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a stored and observed old checkpoint cannot conceal a newer log head.
@@ -591,7 +591,7 @@ let ``checkpoint guard refuses matching stale saved and observed heads`` () =
         Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
         Assert.Equal(2L, signer.Head().Value.Sequence)
         Assert.False(signer.RegisterServiceKey())
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a successful generation cannot acknowledge a checkpoint older than the write.
@@ -611,7 +611,7 @@ let ``checkpoint guard refuses stale observation after generation write`` () =
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
         Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsNone)
         Assert.False(signer.RegisterServiceKey())
     finally Directory.Delete(root, true)
@@ -635,14 +635,14 @@ let ``stale response cannot permit generation reuse after both stores roll back`
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
         // The service copy is still at genesis; restore the observer log to the same point.
         for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
         let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
         let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
         Assert.True((restored.Request(restoredSigner.Head().Value, 1L)).IsNone)
         Assert.False(restoredSigner.RegisterServiceKey())
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a missing, invalid or failing post-write observation must preserve the confirmed generation.
@@ -680,7 +680,7 @@ let ``failed post-write observation cannot permit generation reuse`` (mode: stri
         let local = MeasurementHost.FileAnchorCopy.Store(copyDir, genesisHead, publisher) :> IGenerationCopy
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = observe) :> IGenerationLog
         Assert.True((guard.Request(genesisHead, 1L)).IsNone)
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
         Assert.Equal(Some genesisHead, local.ReadHead())
         for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
         let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
@@ -689,5 +689,570 @@ let ``failed post-write observation cannot permit generation reuse`` (mode: stri
         let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
         Assert.True((restored.Request(genesisHead, 1L)).IsNone)
         Assert.False(restoredSigner.RegisterServiceKey())
+        Assert.Equal(2L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a write can persist even when its confirmation fails.
+[<Fact>]
+let ``failed write confirmation cannot permit generation reuse`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-write-unconfirmed-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let mutable fail = true
+        let afterCreate () = if fail then fail <- false; failwith "injected read-back failure"
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", afterCreate = afterCreate)
+        let genesis = signer.Head().Value
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((guard.Request(genesis, 1L)).IsNone)
+        Assert.Equal(2L, saved.Record.Sequence)
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((restored.Request(genesis, 1L)).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: preserve the confirmed write even if checkpointing the fence fails.
+[<Fact>]
+let ``confirmed write remains protected when fence checkpoint fails`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-fence-checkpoint-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let mutable fail = true
+        let afterCreate () = if fail then fail <- false; failwith "injected read-back failure"
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", afterCreate = afterCreate)
+        let genesis = signer.Head().Value
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved || current.Record.Sequence > 1L then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((guard.Request(genesis, 1L)).IsNone)
         Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, signer.Head().Value.Sequence)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a replay returns the recorded decision without appending or changing the local copy.
+[<Fact>]
+let ``replayed decision is read only and rejects altered payload`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-replay-query-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head().Value
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let mutable readBlocked = false
+        let mutable writeBlocked = false
+        let decisions =
+            { new IDecisionLog with
+                member _.Append(record, signature) = if writeBlocked then None else (binding :> IDecisionLog).Append(record, signature)
+                member _.Read(sequence) = if readBlocked then None else (binding :> IDecisionLog).Read(sequence)
+              interface IGenerationDecisionLog with
+                member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
+                member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
+                member _.ReadForGeneration(sequence, generation) = if readBlocked then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation)
+              interface IDecisionPresenceLog with
+                member _.DecisionAt(sequence, generation) = if readBlocked then DecisionUnavailable else (binding :> IDecisionPresenceLog).DecisionAt(sequence, generation) }
+        let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, decisions, initial, serviceKey, "service")
+        let service = make ()
+        let request = { OperationId = "operation"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        Assert.True(service.Start(1L))
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare(request))
+        let rejected = { request with OperationId = "rejected" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, service.Compare(rejected))
+        Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.NotApplied, service.Lookup(rejected))
+        let head = signer.Head().Value
+        let local = (copy :> IDecisionCopy).ReadDecisions()
+        Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, service.Lookup(request))
+        readBlocked <- true
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        readBlocked <- false
+        Assert.Equal(ReplayConflict, service.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
+        Assert.Equal(ReplayConflict, service.Lookup({ request with Expected = { initial with Hash = String.replicate 64 "c" } }))
+        Assert.Equal(ReplayUnavailable, service.Lookup({ request with OperationId = "absent" }))
+        Assert.Equal(Some head, signer.Head())
+        Assert.Equal(local, (copy :> IDecisionCopy).ReadDecisions())
+        let restarted = make ()
+        Assert.True(restarted.Start(2L))
+        Assert.False(service.MatchesService(1L, "service", serviceKey))
+        Assert.True(restarted.MatchesService(2L, "service", serviceKey))
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, restarted.Lookup(request))
+        Assert.Equal(ReplayConflict, restarted.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
+        writeBlocked <- true
+        let another = { request with OperationId = "unconfirmed"; Expected = request.Next; Next = { request.Next with Sequence = 2L; Hash = String.replicate 64 "d" } }
+        Assert.Equal(None, restarted.Compare(another))
+        Assert.Equal(ReplayUnavailable, restarted.Lookup(request))
+        writeBlocked <- false
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: signed revocations enter the observer log and survive checkpointed rollback checks.
+[<Fact>]
+let ``checkpointed log rejects revoked certificate and key`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"; "unrelated"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let defaultSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let defaultGuard = CheckpointBinding(defaultSigner, checkpoints, observer, "observer")
+        Assert.False(defaultGuard.RevocationClear(["cert"; "key"]))
+        let sharedSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = serviceKey, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"])
+        Assert.False(CheckpointBinding(sharedSigner, checkpoints, observer, "observer").RevocationClear(["cert"]))
+        let sharedId = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "service", revocableKeys = set ["cert"])
+        Assert.False(CheckpointBinding(sharedId, checkpoints, observer, "observer").RevocationClear(["cert"]))
+        Assert.False(guard.RevocationClear([]))
+        Assert.False(guard.RevocationClear(["unknown"]))
+        Assert.True(guard.RevocationClear(["cert"; "key"]))
+        let before = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = before.Sequence + 1L; PreviousHash = before.Hash; KeyId = "approver" }
+        let bytes = encodeKeyRevocation revoked
+        let approval = sign approver bytes
+        let wrongApproval = sign wrongKey bytes
+        Assert.False(signer.Revoke(revoked, wrongApproval))
+        let unknown = { revoked with RevokedKeyId = "unknown" }
+        Assert.False(signer.Revoke(unknown, sign approver (encodeKeyRevocation unknown)))
+        let wrongSequence = { revoked with Sequence = revoked.Sequence + 1L }
+        Assert.False(signer.Revoke(wrongSequence, sign approver (encodeKeyRevocation wrongSequence)))
+        let wrongPrevious = { revoked with PreviousHash = String.replicate 64 "b" }
+        Assert.False(signer.Revoke(wrongPrevious, sign approver (encodeKeyRevocation wrongPrevious)))
+        Assert.True(guard.Revoke(revoked, approval))
+        let wire = match DirectoryLog(root).Read(1L) with | Found bytes -> bytes | _ -> failwith "missing revocation"
+        let body = System.Text.Encoding.UTF8.GetString(wire[..wire.Length-65])
+        let changed = body.Replace(Convert.ToBase64String(approval), Convert.ToBase64String(wrongApproval))
+        Assert.NotEqual(body, changed)
+        let changedBytes = System.Text.Encoding.UTF8.GetBytes(changed)
+        let forgedDir = Path.Combine(root, "forged")
+        Directory.CreateDirectory(forgedDir) |> ignore
+        Assert.True(DirectoryLog(forgedDir).TryCreate(1L, Array.append changedBytes (sign observer changedBytes)))
+        let forged = Signer(DirectoryLog(forgedDir), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"; "unrelated"])
+        Assert.True(forged.Head().IsNone)
+        Assert.False(guard.RevocationClear(["cert"; "key"]))
+        Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
+        Assert.True(guard.RevocationClear(["unrelated"]))
+        let duplicateHead = signer.Head().Value
+        let duplicate = { revoked with Sequence = duplicateHead.Sequence + 1L; PreviousHash = duplicateHead.Hash }
+        Assert.False(signer.Revoke(duplicate, sign approver (encodeKeyRevocation duplicate)))
+        let keyHead = signer.Head().Value
+        let revokedKey = { revoked with RevokedKeyId = "key"; Sequence = keyHead.Sequence + 1L; PreviousHash = keyHead.Hash }
+        Assert.True(signer.Revoke(revokedKey, sign approver (encodeKeyRevocation revokedKey)))
+        Assert.False(guard.RevocationClear(["key"]))
+        Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"; "unrelated"])
+        let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer")
+        Assert.False(restored.RevocationClear(["cert"; "key"]))
+    finally Directory.Delete(root, true)
+// GH-164 AC-9: a written revocation with an unconfirmed response remains protected against rollback.
+[<Fact>]
+let ``unconfirmed revocation preserves checkpoint and fences`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-unconfirmed-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let mutable fail = true
+        let afterCreate () = if fail then fail <- false; failwith "injected read-back failure"
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", afterCreate = afterCreate, revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let head = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+        Assert.False(guard.Revoke(revoked, sign approver (encodeKeyRevocation revoked)))
+        Assert.Equal(2L, saved.Record.Sequence)
+        Assert.False(guard.RevocationClear(["cert"]))
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        Assert.False(CheckpointBinding(restoredSigner, checkpoints, observer, "observer").RevocationClear(["cert"]))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a concurrent revocation must advance the checkpoint before a connection is refused.
+[<Fact>]
+let ``concurrent revocation advances checkpoint before refusing`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-race-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let mutable inject = true
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if inject then
+                    inject <- false
+                    let head = signer.Head().Value
+                    let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+                    if not (signer.Revoke(revoked, sign approver (encodeKeyRevocation revoked))) then failwith "revocation failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        Assert.False(guard.RevocationClear(["cert"]))
+        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
+// GH-164 AC-9: an unknown key must not discard a newly observed revocation head.
+[<Fact>]
+let ``unknown revocation key preserves observed head`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-unknown-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let head = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+        Assert.True(signer.Revoke(revoked, sign approver (encodeKeyRevocation revoked)))
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        Assert.False(guard.RevocationClear(["unknown"]))
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a missing log entry must not discard a newer observed head.
+[<Fact>]
+let ``missing observer entry preserves observed head`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-observer-missing-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let head = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+        Assert.True(signer.Revoke(revoked, sign approver (encodeKeyRevocation revoked)))
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True(guard.Read(999L).IsNone)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a changed head during a lookup is preserved and fenced.
+[<Fact>]
+let ``observer entry lookup fences concurrent head change`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-observer-read-race-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let mutable inject = true
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if inject then
+                    inject <- false
+                    let head = signer.Head().Value
+                    let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+                    if not (signer.Revoke(revoked, sign approver (encodeKeyRevocation revoked))) then failwith "revocation failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True(guard.Read(999L).IsNone)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+        Assert.True(guard.Request(signer.Head().Value, 1L).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: the TLS peer check uses the verified observer revocation checkpoint.
+[<Theory>]
+[<InlineData(false, "server")>]
+[<InlineData(true, "server")>]
+[<InlineData(true, "client")>]
+let ``TLS refuses a peer revoked in the observer log`` (revoked: bool) (target: string) : System.Threading.Tasks.Task = task {
+    let root = Path.Combine(Path.GetTempPath(), "morph-tls-revocation-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    let listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+    try
+        use caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let caRequest = System.Security.Cryptography.X509Certificates.CertificateRequest("CN=test root", caKey, HashAlgorithmName.SHA256)
+        caRequest.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true))
+        caRequest.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509KeyUsageExtension(System.Security.Cryptography.X509Certificates.X509KeyUsageFlags.KeyCertSign, true))
+        use ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
+        use serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let issue (key: ECDsa) (name: string) (usage: string) =
+            let request = System.Security.Cryptography.X509Certificates.CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256)
+            request.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(false, false, 0, true))
+            let usages = OidCollection()
+            usages.Add(Oid(usage)) |> ignore
+            request.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension(usages, true))
+            let names = System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder()
+            names.AddDnsName(name)
+            request.CertificateExtensions.Add(names.Build())
+            use publicCert = request.Create(ca, DateTimeOffset.UtcNow.AddMinutes(-10), DateTimeOffset.UtcNow.AddMinutes(10), RandomNumberGenerator.GetBytes(16))
+            use keyed = System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions.CopyWithPrivateKey(publicCert, key)
+            System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(keyed.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.UserKeySet)
+        use serverCert = issue serverKey "localhost" "1.3.6.1.5.5.7.3.1"
+        use clientCert = issue clientKey "client" "1.3.6.1.5.5.7.3.2"
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["server-cert"; "server-key"; "client-cert"; "client-key"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        if revoked then
+            let head = signer.Head().Value
+            let record: KeyRevocation = { RevokedKeyId = (if target = "client" then "client-cert" else "server-cert"); Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+            Assert.True(guard.Revoke(record, sign approver (encodeKeyRevocation record)))
+        let digest (bytes: byte array) = SHA256.HashData(bytes) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+        let serverPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (serverKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.1"; RevocationClear = fun _ -> guard.RevocationClear(["server-cert"; "server-key"]) }
+        let clientPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (clientKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.2"; RevocationClear = fun _ -> guard.RevocationClear(["client-cert"; "client-key"]) }
+        use cancel = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10.))
+        listener.Start()
+        let port = (listener.LocalEndpoint :?> System.Net.IPEndPoint).Port
+        use client = new System.Net.Sockets.TcpClient()
+        let accept = listener.AcceptTcpClientAsync()
+        do! client.ConnectAsync(System.Net.IPAddress.Loopback, port)
+        use! server = accept
+        let serverTask = MeasurementHost.AnchorAuthentication.authenticateServer (server.GetStream()) serverCert clientPolicy cancel.Token
+        let clientTask = MeasurementHost.AnchorAuthentication.authenticateClient (client.GetStream()) "localhost" clientCert serverPolicy cancel.Token
+        let! actualClient = clientTask
+        let! actualServer = serverTask
+        try
+            if revoked && target = "client" then Assert.True(actualServer.IsNone)
+            elif revoked then Assert.True(actualClient.IsNone)
+            else Assert.True(actualClient.IsSome && actualServer.IsSome)
+        finally
+            actualClient |> Option.iter (fun stream -> stream.Dispose())
+            actualServer |> Option.iter (fun stream -> stream.Dispose())
+    finally
+        listener.Stop()
+        Directory.Delete(root, true)
+}
+
+// GH-164 AC-9: the signer confirms the exact service-signed decision and log head.
+[<Fact>]
+let ``observer append receipt binds exact signed decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-append-receipt-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use otherObserver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True((signer.StartGeneration(signer.Head().Value, 7L)).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let head = signer.Head().Value
+        let requested = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "operation"; KeyId = "service"; Expected = state initial; Requested = state requested; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 7L }
+        let signature = sign serviceKey (encode record)
+        let invalidSignature = sign otherObserver (encode record)
+        Assert.True(signer.AppendWithReceipt(record, invalidSignature).IsNone)
+        let oldGeneration = { record with ServiceGeneration = 6L }
+        Assert.True(signer.AppendWithReceipt(oldGeneration, sign serviceKey (encode oldGeneration)).IsNone)
+        Assert.Equal(Some head, signer.Head())
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let receipt = guard.AppendWithReceipt(record, signature)
+        Assert.True(receipt.IsSome)
+        let receipt = receipt.Value
+        Assert.Equal(receipt.Head.Hash, saved.Record.Hash)
+        let signReceipt (receipt: AppendReceipt) =
+            let body = canonical "observer-append-receipt" [ "operationId", Text receipt.OperationId; "recordHash", Text receipt.RecordHash; "generation", Number receipt.Generation; "sequence", Number receipt.Head.Sequence; "headHash", Text receipt.Head.Hash; "observerKeyId", Text receipt.ObserverKeyId ]
+            { receipt with Signature = sign observer body }
+        let zeroRecord = { record with Sequence = 0L }
+        let zeroHash = Array.append (signingInput (encode zeroRecord)) signature |> SHA256.HashData |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+        let zeroReceipt = signReceipt { receipt with Head = { receipt.Head with Sequence = 0L }; RecordHash = zeroHash }
+        Assert.False(verifyAppendReceipt observer "observer" zeroRecord signature zeroReceipt)
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with OperationId = "other" }))
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with Generation = 8L }))
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with RecordHash = String.replicate 64 "0" }))
+        Assert.False(verifyAppendReceipt observer "observer" record signature (signReceipt { receipt with Head = { receipt.Head with Sequence = receipt.Head.Sequence + 1L } }))
+        Assert.True(verifyAppendReceipt observer "observer" record signature receipt)
+        Assert.False(verifyAppendReceipt otherObserver "observer" record signature receipt)
+        Assert.False(verifyAppendReceipt observer "other" record signature receipt)
+        Assert.False(verifyAppendReceipt observer "observer" { record with OperationId = "other" } signature receipt)
+        Assert.False(verifyAppendReceipt observer "observer" { record with ServiceGeneration = 8L } signature receipt)
+        let altered = Array.copy signature
+        altered[0] <- altered[0] ^^^ 1uy
+        Assert.False(verifyAppendReceipt observer "observer" record altered receipt)
+        Assert.False(verifyAppendReceipt observer "observer" record signature { receipt with Head = { receipt.Head with Hash = String.replicate 64 "b" } })
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a generation change during a read must not leave the checkpoint behind.
+[<Fact>]
+let ``generation change during verification preserves latest head`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-generation-race-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True(signer.StartGeneration(signer.Head().Value, 1L).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let mutable saved = signer.Checkpoint().Value
+        let mutable inject = true
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if inject then
+                    inject <- false
+                    if signer.StartGeneration(signer.Head().Value, 2L).IsNone || not (signer.RegisterServiceKey()) then failwith "generation failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationDecisionLog
+        Assert.False(guard.IsCurrentGeneration(1L))
+        Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True(restored.Request(restoredSigner.Head().Value, 1L).IsNone)
+    finally Directory.Delete(root, true)
+// GH-164 AC-9: repeated head changes fence and preserve the last observed head.
+[<Fact>]
+let ``generation verification fences after repeated head changes`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-generation-retries-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True(signer.StartGeneration(signer.Head().Value, 1L).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let mutable saved = signer.Checkpoint().Value
+        let mutable injected = 0
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if injected < 3 then
+                    injected <- injected + 1
+                    if not (signer.Seal("race-" + string injected)) then failwith "seal failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationDecisionLog
+        Assert.False(guard.IsCurrentGeneration(1L))
+        Assert.Equal(3, injected)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+        Assert.True(signer.StartGeneration(signer.Head().Value, 2L).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a replaced local decision that keeps the final head is not accepted as current history.
+[<Theory>]
+[<InlineData("intact")>]
+[<InlineData("forged-generation")>]
+[<InlineData("forged-lookup-failed")>]
+let ``restart binds the local history to the observer decisions`` (mode: string) =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-forged-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(7L))
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        let _, decisions = (copy :> IDecisionCopy).ReadDecisions() |> Option.get
+        let applied = List.exactlyOne decisions
+        if mode <> "intact" then
+            // The forged file uses the copy's unkeyed checksum and keeps the decision head.
+            use output = new MemoryStream()
+            use writer = new BinaryWriter(output, Text.UTF8Encoding(false, true), true)
+            let writeHead (head: LogHead) = writer.Write(head.Sequence); writer.Write(head.Hash)
+            writer.Write(1uy)
+            writeHead applied.Previous
+            writeHead applied.Previous
+            writeHead applied.Head
+            writer.Write(7L)
+            writer.Write(0uy)
+            writer.Flush()
+            let body = output.ToArray()
+            File.WriteAllBytes(Path.Combine(copyDir, sprintf "%020d.record" applied.Head.Sequence), Array.append body (SHA256.HashData body))
+            Assert.Equal(Some applied.Head, (MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher) :> IGenerationCopy).ReadHead())
+        let reopened = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let reopenedGeneration = reopened :> IGenerationCopy
+        // A failed lookup returns None like an absent decision; it must not count as evidence of absence.
+        let failing =
+            { new IDecisionLog with
+                member _.Append(record, signature) = (binding :> IDecisionLog).Append(record, signature)
+                member _.Read(sequence) = if sequence = applied.Head.Sequence then None else (binding :> IDecisionLog).Read(sequence)
+              interface IGenerationDecisionLog with
+                member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
+                member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
+                member _.ReadForGeneration(sequence, generation) = if sequence = applied.Head.Sequence then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation)
+              interface IDecisionPresenceLog with
+                member _.DecisionAt(sequence, generation) = if sequence = applied.Head.Sequence then DecisionUnavailable else (binding :> IDecisionPresenceLog).DecisionAt(sequence, generation) }
+        let restartLog = if mode = "forged-lookup-failed" then failing else binding :> IDecisionLog
+        let restarted = DecisionService(GenerationService(binding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, restartLog, initial, serviceKey, "service")
+        let started = restarted.Start(8L)
+        if mode = "intact" then
+            Assert.True(started)
+            Assert.Equal(Some next, restarted.Read())
+        else
+            Assert.False(started)
+            Assert.Equal(None, restarted.Read())
+            Assert.Equal(MeasurementHost.AnchorService.ReplayUnavailable, restarted.Lookup({ OperationId = "op"; Expected = initial; Next = next }))
     finally Directory.Delete(root, true)
