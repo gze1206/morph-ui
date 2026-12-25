@@ -132,3 +132,27 @@ let ``anchor store contract carries complete state`` () =
     let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
     Assert.Throws<System.NotSupportedException>(fun () -> store.Lookup(request) |> ignore) |> ignore
     Assert.Throws<System.NotSupportedException>(fun () -> store.Decide(request) |> ignore) |> ignore
+
+// GH-164 AC-9: an unauthenticated decision log cannot activate a service.
+[<Fact>]
+let ``decision service refuses local history without authenticated log`` () =
+    let head: LogHead = { Sequence = 0L; Hash = String.replicate 64 "a" }
+    let next: LogHead = { Sequence = 1L; Hash = String.replicate 64 "b" }
+    let entry = { BasedOn = head; Previous = head; Head = next; Generation = 1L; Fenced = false }
+    let mutable local = head
+    let generationLog = { new IGenerationLog with
+                            member _.Request(_, _) = Some entry
+                            member _.Read(_) = Some entry }
+    let copy = { new IGenerationCopy with
+                    member _.ReadHead() = Some local
+                    member _.Append(value) = local <- value.Head; true }
+    let decisions = { new IDecisionCopy with
+                        member _.ReadDecisions() = Some (local, [])
+                        member _.AppendDecision(_) = true }
+    let log = { new IDecisionLog with
+                    member _.Append(_, _) = None
+                    member _.Read(_) = None }
+    let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "c"; KeyId = "key" }
+    use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    let service = DecisionService(GenerationService(generationLog, copy), copy, decisions, log, initial, key, "key")
+    Assert.False(service.Start(1L))

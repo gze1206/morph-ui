@@ -515,3 +515,147 @@ let ``anchor protocol fixture uses canonical records and test key signatures`` (
     check "fixture-runner" (unbox (call "receiptBytes" receipt)) receipt.Signature
     check "fixture-observer" (unbox (call "evidenceBytes" evidence)) evidence.Signature
     check "fixture-approver" (unbox (call "authorizationBytes" authorization)) authorization.Signature
+
+let private preparedVector =
+    "{\"version\":1,\"kind\":\"prepared-request\",\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op-1\",\"requestHash\":\"" + String.replicate 64 "a" + "\",\"runnerProcess\":\"process-1\",\"keyId\":\"runner\"}"
+
+// GH-164 AC-9: an executor prepared record binds the host, install, operation, request hash and executor process.
+[<Fact>]
+let ``prepared request canonical vector and signatures reject invalid inputs`` () =
+    let v = preparedVector
+    checkSignedKind "validatePreparedRequest" "verifyPreparedRequestForKey" v "runner"
+        [ v.Replace("\"kind\":\"prepared-request\"", "\"kind\":\"cas-receipt\"")
+          v.Replace("\"hostId\":\"host\"", "\"hostId\":\" \"")
+          v.Replace("\"operationId\":\"op-1\"", "\"operationId\":\"\"")
+          v.Replace("\"runnerProcess\":\"process-1\"", "\"runnerProcess\":\"\"")
+          v.Replace(String.replicate 64 "a", String.replicate 64 "A")
+          v.Replace(String.replicate 64 "a", String.replicate 63 "a") ]
+        [ v.Replace("\"hostId\":\"host\"", "\"hostId\":\"other\"")
+          v.Replace("\"installId\":\"install\"", "\"installId\":\"other\"")
+          v.Replace("op-1", "op-2")
+          v.Replace(String.replicate 64 "a", String.replicate 64 "b")
+          v.Replace("process-1", "process-2") ]
+    let record: PreparedRequest = { HostId = "host"; InstallId = "install"; OperationId = "op-1"; RequestHash = String.replicate 64 "a"; RunnerProcess = "process-1"; KeyId = "runner" }
+    Assert.Equal(v, Encoding.UTF8.GetString(encodePreparedRequest record))
+    Assert.Equal(Some record, decodePreparedRequest (encodePreparedRequest record))
+
+// GH-164 AC-9: the prepared request hash covers the decision fields that identify one CAS request.
+[<Fact>]
+let ``cas request hash binds every request field`` () =
+    let hash = casRequestHash "host" "install" "op" "old" "new"
+    Assert.Equal(64, hash.Length)
+    Assert.Equal(hash.ToLowerInvariant(), hash)
+    let canonicalBytes = Encoding.UTF8.GetBytes "{\"version\":1,\"kind\":\"cas-request\",\"hostId\":\"host\",\"installId\":\"install\",\"operationId\":\"op\",\"expected\":\"old\",\"requested\":\"new\"}"
+    Assert.Equal(System.Convert.ToHexString(SHA256.HashData(Array.append domain canonicalBytes)).ToLowerInvariant(), hash)
+    for other in [ casRequestHash "other" "install" "op" "old" "new"; casRequestHash "host" "other" "op" "old" "new"; casRequestHash "host" "install" "other" "old" "new"; casRequestHash "host" "install" "op" "other" "new"; casRequestHash "host" "install" "op" "old" "other" ] do
+        Assert.NotEqual<string>(hash, other)
+
+let private casReceiptVector =
+    "{\"version\":1,\"kind\":\"cas-receipt\",\"hostId\":\"host\",\"operationId\":\"op-1\",\"decision\":\"applied\",\"decisionSequence\":4,\"decisionHash\":\"" + String.replicate 64 "b" + "\",\"serviceGeneration\":2,\"runnerProcess\":\"process-1\",\"keyId\":\"runner\"}"
+
+// GH-164 AC-9: an executor receipt names the decision entry, its decision and the service generation it received.
+[<Fact>]
+let ``cas receipt canonical vector and signatures reject invalid inputs`` () =
+    let v = casReceiptVector
+    checkSignedKind "validateCasReceipt" "verifyCasReceiptForKey" v "runner"
+        [ v.Replace("\"kind\":\"cas-receipt\"", "\"kind\":\"prepared-request\"")
+          v.Replace("\"decision\":\"applied\"", "\"decision\":\"unknown\"")
+          v.Replace("\"decisionSequence\":4", "\"decisionSequence\":0")
+          v.Replace("\"serviceGeneration\":2", "\"serviceGeneration\":0")
+          v.Replace("\"runnerProcess\":\"process-1\"", "\"runnerProcess\":\" \"")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "B") ]
+        [ v.Replace("\"hostId\":\"host\"", "\"hostId\":\"other\"")
+          v.Replace("op-1", "op-2")
+          v.Replace("\"decision\":\"applied\"", "\"decision\":\"not-applied\"")
+          v.Replace("\"decisionSequence\":4", "\"decisionSequence\":5")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "c")
+          v.Replace("\"serviceGeneration\":2", "\"serviceGeneration\":3")
+          v.Replace("process-1", "process-2") ]
+    let record: CasReceipt = { HostId = "host"; OperationId = "op-1"; Decision = "applied"; DecisionSequence = 4L; DecisionHash = String.replicate 64 "b"; ServiceGeneration = 2L; RunnerProcess = "process-1"; KeyId = "runner" }
+    Assert.Equal(v, Encoding.UTF8.GetString(encodeCasReceipt record))
+    Assert.Equal(Some record, decodeCasReceipt (encodeCasReceipt record))
+
+// GH-164 AC-9: receipt and proof hashes include the domain prefix, and the receipt hash also covers the executor signature.
+[<Fact>]
+let ``receipt and storage proof hashes are domain separated`` () =
+    let bytes = Encoding.UTF8.GetBytes casReceiptVector
+    let signature = Array.init 64 byte
+    Assert.Equal(System.Convert.ToHexString(SHA256.HashData(Array.concat [ domain; bytes; signature ])).ToLowerInvariant(), receiptEnvelopeHash bytes signature)
+    Assert.NotEqual<string>(receiptEnvelopeHash bytes signature, receiptEnvelopeHash bytes (Array.init 64 (fun i -> byte (i + 1))))
+    let proof: StorageProof = { HostId = "host"; OperationId = "op"; ReceiptHash = String.replicate 64 "a"; Sequence = 2L; PreviousHash = String.replicate 64 "b"; DecisionSequence = 1L; PreviousProofHash = noPreviousProof; ServiceGeneration = 1L; KeyId = "observer" }
+    Assert.Equal(System.Convert.ToHexString(SHA256.HashData(Array.append domain (encodeStorageProof proof))).ToLowerInvariant(), storageProofHash proof)
+    Assert.Equal(String.replicate 64 "0", noPreviousProof)
+    Assert.True(validateStorageProof (encodeStorageProof proof))
+
+let private completionVector =
+    "{\"version\":1,\"kind\":\"completion\",\"hostId\":\"host\",\"operationId\":\"op-1\",\"proofHash\":\"" + String.replicate 64 "c" + "\",\"sequence\":6,\"previousHash\":\"" + String.replicate 64 "d" + "\",\"serviceGeneration\":2,\"keyId\":\"service\"}"
+
+// GH-164 AC-9: a completion entry cites one storage proof at one log position under the service key.
+[<Fact>]
+let ``completion canonical vector and signatures reject invalid inputs`` () =
+    let v = completionVector
+    checkSignedKind "validateCompletion" "verifyCompletionForKey" v "service"
+        [ v.Replace("\"kind\":\"completion\"", "\"kind\":\"completion-evidence\"")
+          v.Replace("\"operationId\":\"op-1\"", "\"operationId\":\"\"")
+          v.Replace(String.replicate 64 "c", String.replicate 63 "c")
+          v.Replace("\"sequence\":6", "\"sequence\":0")
+          v.Replace(String.replicate 64 "d", String.replicate 64 "D")
+          v.Replace("\"serviceGeneration\":2", "\"serviceGeneration\":0") ]
+        [ v.Replace("\"hostId\":\"host\"", "\"hostId\":\"other\"")
+          v.Replace("op-1", "op-2")
+          v.Replace(String.replicate 64 "c", String.replicate 64 "e")
+          v.Replace("\"sequence\":6", "\"sequence\":7")
+          v.Replace(String.replicate 64 "d", String.replicate 64 "e")
+          v.Replace("\"serviceGeneration\":2", "\"serviceGeneration\":3") ]
+    let record: Completion = { HostId = "host"; OperationId = "op-1"; ProofHash = String.replicate 64 "c"; Sequence = 6L; PreviousHash = String.replicate 64 "d"; ServiceGeneration = 2L; KeyId = "service" }
+    Assert.Equal(v, Encoding.UTF8.GetString(encodeCompletion record))
+    Assert.Equal(Some record, decodeCompletion (encodeCompletion record))
+
+let private resolutionVector =
+    "{\"version\":1,\"kind\":\"process-resolution\",\"hostId\":\"host\",\"runnerProcess\":\"process-1\",\"resolvedOperationIds\":[\"op-1\",\"op-2\"],\"preparedSequence\":3,\"preparedHash\":\"" + String.replicate 64 "b" + "\",\"logSequence\":7,\"logHash\":\"" + String.replicate 64 "c" + "\",\"sequence\":8,\"previousHash\":\"" + String.replicate 64 "e" + "\",\"keyId\":\"approver\"}"
+
+// GH-164 AC-9: one resolution record lists every resolved operation of one executor process in ordinal order.
+[<Fact>]
+let ``process resolution canonical vector and signatures reject invalid inputs`` () =
+    let v = resolutionVector
+    checkSignedKind "validateProcessResolution" "verifyProcessResolutionForKey" v "approver"
+        [ v.Replace("\"kind\":\"process-resolution\"", "\"kind\":\"recovery-authorization\"")
+          v.Replace("[\"op-1\",\"op-2\"]", "[]")
+          v.Replace("[\"op-1\",\"op-2\"]", "[\"op-2\",\"op-1\"]")
+          v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\",\"op-1\"]")
+          v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\",\" \"]")
+          v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\",2]")
+          v.Replace("[\"op-1\",\"op-2\"]", "\"op-1\"")
+          v.Replace("\"runnerProcess\":\"process-1\"", "\"runnerProcess\":\"\"")
+          v.Replace("\"sequence\":8", "\"sequence\":0")
+          v.Replace("\"preparedSequence\":3", "\"preparedSequence\":-1")
+          v.Replace("\"logSequence\":7", "\"logSequence\":-1")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "B")
+          v.Replace(String.replicate 64 "c", String.replicate 63 "c")
+          v.Replace(String.replicate 64 "e", String.replicate 64 "E") ]
+        [ v.Replace("\"hostId\":\"host\"", "\"hostId\":\"other\"")
+          v.Replace("process-1", "process-2")
+          v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\"]")
+          v.Replace("[\"op-1\",\"op-2\"]", "[\"op-1\",\"op-2\",\"op-3\"]")
+          v.Replace("\"sequence\":8", "\"sequence\":9")
+          v.Replace("\"preparedSequence\":3", "\"preparedSequence\":4")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "d")
+          v.Replace("\"logSequence\":7", "\"logSequence\":6")
+          v.Replace(String.replicate 64 "c", String.replicate 64 "d")
+          v.Replace(String.replicate 64 "e", String.replicate 64 "f") ]
+    let record: ProcessResolution = { HostId = "host"; RunnerProcess = "process-1"; ResolvedOperationIds = [ "op-1"; "op-2" ]; PreparedSequence = 3L; PreparedHash = String.replicate 64 "b"; LogSequence = 7L; LogHash = String.replicate 64 "c"; Sequence = 8L; PreviousHash = String.replicate 64 "e"; KeyId = "approver" }
+    Assert.Equal(v, Encoding.UTF8.GetString(encodeProcessResolution record))
+    Assert.Equal(Some record, decodeProcessResolution (encodeProcessResolution record))
+
+// GH-164 AC-9: the service signs each receipt submission so the observer accepts receipts only through the service.
+[<Fact>]
+let ``receipt submission bytes bind the receipt hash and service generation`` () =
+    let bytes = encodeReceiptSubmission "host" "op-1" (String.replicate 64 "a") 2L "service"
+    Assert.Equal("{\"version\":1,\"kind\":\"receipt-submission\",\"hostId\":\"host\",\"operationId\":\"op-1\",\"receiptHash\":\"" + String.replicate 64 "a" + "\",\"serviceGeneration\":2,\"keyId\":\"service\"}", Encoding.UTF8.GetString bytes)
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifySignature key bytes signature)
+    for changed in [ encodeReceiptSubmission "other" "op-1" (String.replicate 64 "a") 2L "service"; encodeReceiptSubmission "host" "op-2" (String.replicate 64 "a") 2L "service"
+                     encodeReceiptSubmission "host" "op-1" (String.replicate 64 "b") 2L "service"; encodeReceiptSubmission "host" "op-1" (String.replicate 64 "a") 3L "service"
+                     encodeReceiptSubmission "host" "op-1" (String.replicate 64 "a") 2L "other" ] do
+        Assert.False(verifySignature key changed signature)
