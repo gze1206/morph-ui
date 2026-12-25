@@ -365,6 +365,29 @@ try {
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
+        # 6b-2 shared helpers and key registration. "prefix-all" selects every mutation whose name starts with prefix.
+        @{ Name = 'anchor-shared-version'; File = 'AnchorRecord.fs'; After = 'let private canonical'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
+        @{ Name = 'anchor-shared-utf8'; File = 'AnchorRecord.fs'; After = 'let private canonical'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
+        @{ Name = 'anchor-shared-size'; File = 'AnchorRecord.fs'; After = 'let private decodeWith'; Old = ' || bytes.Length > 65536'; New = '' }
+        @{ Name = 'anchor-shared-canonical'; File = 'AnchorRecord.fs'; After = 'let private decodeWith'; Old = 'Some value when encodeBack value = bytes'; New = 'Some value' }
+        @{ Name = 'anchor-shared-key'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'Some value when signer value = keyId'; New = 'Some value' }
+        @{ Name = 'anchor-shared-length'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'signature.Length = 64'; New = 'signature.Length = 63' }
+        @{ Name = 'anchor-shared-curve'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"'; New = 'true' }
+        @{ Name = 'anchor-shared-low-s'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = '&& isLowS signature'; New = '' }
+        @{ Name = 'anchor-shared-signature'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)'; New = 'true' }
+        @{ Name = 'anchor-shared-domain'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'key.VerifyData(signingInput bytes, signature'; New = 'key.VerifyData(bytes, signature' }
+        @{ Name = 'anchor-shared-hash-length'; File = 'AnchorRecord.fs'; After = 'let private isSha256'; Old = 'value.Length = 64 && '; New = '' }
+        @{ Name = 'anchor-shared-hash-alphabet'; File = 'AnchorRecord.fs'; After = 'let private isSha256'; Old = ' && isLowerHex value'; New = '' }
+        @{ Name = 'anchor-keyreg-kind'; File = 'AnchorRecord.fs'; Old = 'canonical "key-registration"'; New = 'canonical "key-revocation"' }
+        @{ Name = 'anchor-keyreg-registered-empty'; File = 'AnchorRecord.fs'; Old = 'present r.RegisteredKeyId && present r.KeyId'; New = 'present r.KeyId' }
+        @{ Name = 'anchor-keyreg-signer-empty'; File = 'AnchorRecord.fs'; Old = 'present r.RegisteredKeyId && present r.KeyId'; New = 'present r.RegisteredKeyId' }
+        @{ Name = 'anchor-keyreg-role'; File = 'AnchorRecord.fs'; Old = 'not (keyRoles.Contains r.Role)'; New = 'false' }
+        @{ Name = 'anchor-keyreg-point'; File = 'AnchorRecord.fs'; Old = 'not (isP256Point r.PublicKey)'; New = 'false' }
+        @{ Name = 'anchor-keyreg-point-prefix'; File = 'AnchorRecord.fs'; After = 'let private isP256Point'; Old = 'value.StartsWith("04", StringComparison.Ordinal)'; New = 'true' }
+        @{ Name = 'anchor-keyreg-point-alphabet'; File = 'AnchorRecord.fs'; After = 'let private isP256Point'; Old = ' && isLowerHex value'; New = '' }
+        @{ Name = 'anchor-keyreg-point-curve'; File = 'AnchorRecord.fs'; After = 'let private isP256Point'; Old = 'with _ -> false)'; New = 'with _ -> true)' }
+        @{ Name = 'anchor-keyreg-sequence'; File = 'AnchorRecord.fs'; Old = 'elif r.Sequence < 0L || not (isSha256 r.PreviousHash) then None'; New = 'elif not (isSha256 r.PreviousHash) then None' }
+        @{ Name = 'anchor-keyreg-previous-hash'; File = 'AnchorRecord.fs'; Old = 'elif r.Sequence < 0L || not (isSha256 r.PreviousHash) then None'; New = 'elif r.Sequence < 0L then None' }
         @{ Name = 'anchor-checkpoint-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "checkpoint")'; New = 'writer.WriteString("kind", "decision")' }
         @{ Name = 'anchor-checkpoint-version'; File = 'AnchorRecord.fs'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-checkpoint-empty'; File = 'AnchorRecord.fs'; Old = 'String.IsNullOrWhiteSpace checkpoint.KeyId'; New = 'false' }
@@ -556,7 +579,7 @@ try {
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
-        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -eq 'registry-all' -and $mutation.Name -like 'registry-*') -and -not ($OnlyPublicationMutation -eq 'fixed-all' -and $mutation.Name -like 'fixed-*') -and -not ($OnlyPublicationMutation -eq 'anchor-all' -and $mutation.Name -like 'anchor-*'))) { continue }
+        if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -like '*-all' -and $mutation.Name -like ($OnlyPublicationMutation.Substring(0, $OnlyPublicationMutation.Length - 3) + '*')))) { continue }
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
         $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)

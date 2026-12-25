@@ -287,8 +287,9 @@ let private checkSignedKind (validateName: string) (verifyName: string) (vector:
                    vector.Replace("\"version\":1", "\"version\":1,\"extra\":0")
                    vector.Replace(sprintf "\"keyId\":\"%s\"" signerId, "\"keyId\":\"\"") ]
     for input in common @ bad do
-        Assert.False(valid (Encoding.UTF8.GetBytes input), input)
+        Assert.False(valid (Encoding.UTF8.GetBytes input))
     Assert.False(valid (Array.zeroCreate<byte> 65537))
+    Assert.False(valid (Encoding.UTF8.GetBytes(vector.Replace(sprintf "\"keyId\":\"%s\"" signerId, sprintf "\"keyId\":\"%s\"" (String.replicate 65536 "x")))))
     Assert.False(valid bytes[0..bytes.Length-2])
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
@@ -306,10 +307,10 @@ let private checkSignedKind (validateName: string) (verifyName: string) (vector:
     Assert.False(verifyWith signerId key bytes (signLowS key bytes))
     for input in common @ bad do
         let raw = Encoding.UTF8.GetBytes input
-        Assert.False(verifyWith signerId key raw (sign key raw), input)
+        Assert.False(verifyWith signerId key raw (sign key raw))
     for input in changed do
-        Assert.True(valid (Encoding.UTF8.GetBytes input), input)
-        Assert.False(verifyWith signerId key (Encoding.UTF8.GetBytes input) signature, input)
+        Assert.True(valid (Encoding.UTF8.GetBytes input))
+        Assert.False(verifyWith signerId key (Encoding.UTF8.GetBytes input) signature)
 
 let private keyRegistrationVector =
     "{\"version\":1,\"kind\":\"key-registration\",\"registeredKeyId\":\"approver-1\",\"role\":\"approver\",\"publicKey\":\"" + generatorPoint + "\",\"sequence\":3,\"previousHash\":\"" + String.replicate 64 "a" + "\",\"keyId\":\"root\"}"
@@ -327,6 +328,7 @@ let ``key registration canonical vector and signatures reject invalid inputs`` (
           v.Replace(generatorPoint, offCurve)
           v.Replace(generatorPoint, generatorPoint.ToUpperInvariant())
           v.Replace(generatorPoint, "02" + generatorPoint.Substring(2, 64))
+          v.Replace(generatorPoint, "05" + generatorPoint.Substring(2))
           v.Replace(generatorPoint, generatorPoint.Substring(0, 128))
           v.Replace("\"sequence\":3", "\"sequence\":-1")
           v.Replace(String.replicate 64 "a", String.replicate 64 "A")
@@ -336,4 +338,14 @@ let ``key registration canonical vector and signatures reject invalid inputs`` (
           v.Replace("\"sequence\":3", "\"sequence\":4")
           v.Replace(String.replicate 64 "a", String.replicate 64 "b") ]
     for role in [ "recovery-root"; "host"; "service"; "observer"; "approver"; "installer" ] do
-        Assert.True(unbox<bool> ((recordFunction "validateKeyRegistration").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"role\":\"approver\"", sprintf "\"role\":\"%s\"" role))) |])), role)
+        Assert.True(unbox<bool> ((recordFunction "validateKeyRegistration").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"role\":\"approver\"", sprintf "\"role\":\"%s\"" role))) |])))
+
+// GH-164 AC-9: the typed key registration encoder produces the fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``key registration encoding matches fixed bytes`` () =
+    let registration: KeyRegistration = { RegisteredKeyId = "approver-1"; Role = "approver"; PublicKey = generatorPoint; Sequence = 3L; PreviousHash = String.replicate 64 "a"; KeyId = "root" }
+    let bytes = encodeKeyRegistration registration
+    Assert.Equal(keyRegistrationVector, Encoding.UTF8.GetString bytes)
+    Assert.Equal("B83C455C4A3B0AAEBFF78663A11CB28127690DE12F1617B991EC9350664460A6", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some registration, decodeKeyRegistration bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeKeyRegistration { registration with RegisteredKeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
