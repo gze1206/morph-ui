@@ -54,6 +54,20 @@ let ``receipt rejects forgery cross operation issuer and replay`` () =
     Assert.True(service.Acknowledge(r, receipt, true))
     Assert.False(service.Acknowledge(r, receipt, true))
 
+// GH-164 AC-9: completion evidence binds the stored receipt including its signature, not only the signed receipt fields.
+[<Fact>]
+let ``observer evidence rejects a receipt with a changed signature`` () =
+    let service = TestDouble(0)
+    let r = request "receipt-signature"
+    prepare service r
+    let receipt = ack service r
+    // A second valid low-S signature over the same receipt bytes from the same runner key.
+    let resigned = { receipt with Signature = MeasurementHost.AnchorRecord.sign (fixtureKey "fixture-runner") (receiptBytes receipt) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant() }
+    Assert.NotEqual<string>(receipt.Signature, resigned.Signature)
+    for changed in [ { receipt with Signature = "forged" }; resigned ] do
+        Assert.False(service.Complete(r, issuer.IssueEvidence changed, true))
+    Assert.True(service.Complete(r, issuer.IssueEvidence receipt, true))
+
 // GH-164 AC-9: completion requires bound independent fixture evidence and cannot replay.
 [<Fact>]
 let ``observer evidence rejects forgery cross operation issuer and replay`` () =
