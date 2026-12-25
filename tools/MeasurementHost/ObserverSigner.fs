@@ -244,20 +244,22 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         verifyCheckpointForKey observerKeyId observerKey (encodeCheckpoint value.Record) value.Signature
     let check () =
         if blocked || isNull (box signer) || isNull (box checkpoints) || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId then None else
-        match checkpoints.Read(), observe () with
-        | Some saved, Some current when verify saved && verify current ->
+        match checkpoints.Read(), observe (), signer.Head() with
+        | Some saved, Some current, Some actual when verify saved && verify current ->
             let prior: LogHead = { Sequence = saved.Record.Sequence; Hash = saved.Record.Hash }
             let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
-            if current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) || not (signer.ContainsHead(observed)) then
+            if observed <> actual || current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) || not (signer.ContainsHead(observed)) then
                 signer.Fence() |> ignore
                 blocked <- true
                 None
             else Some saved
         | _ -> blocked <- true; None
-    let advance saved =
-        match observe () with
-        | Some current when verify current ->
-            if current.Record.Sequence < saved.Record.Sequence ||
+    let advance saved (required: LogHead) =
+        match observe (), signer.Head() with
+        | Some current, Some actual when verify current ->
+            let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
+            if observed <> actual || current.Record.Sequence < required.Sequence || not (signer.ContainsHead(required)) ||
+               current.Record.Sequence < saved.Record.Sequence ||
                not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) ||
                not (signer.ContainsHead({ Sequence = current.Record.Sequence; Hash = current.Record.Hash })) then
                 signer.Fence() |> ignore
@@ -269,12 +271,12 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
                 | _ -> blocked <- true; false
             else blocked <- true; false
         | _ -> blocked <- true; false
-    let write action = lock gate (fun () ->
+    let write action headOf = lock gate (fun () ->
         try
             match check () with
             | Some saved ->
                 match action () with
-                | Some value when advance saved -> Some value
+                | Some value when advance saved (headOf value) -> Some value
                 | _ -> None
             | _ -> None
         with _ -> blocked <- true; None)
@@ -282,11 +284,11 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         try match check () with | Some _ -> action () | _ -> None
         with _ -> blocked <- true; None)
     interface IGenerationLog with
-        member _.Request(head, generation) = write (fun () -> (binding :> IGenerationLog).Request(head, generation))
+        member _.Request(head, generation) = write (fun () -> (binding :> IGenerationLog).Request(head, generation)) (fun (entry: GenerationEntry) -> entry.Head)
         member _.Read(sequence) = read (fun () -> (binding :> IGenerationLog).Read(sequence))
     interface IRegistrationLog with
-        member _.Register(generation) = write (fun () -> (binding :> IRegistrationLog).Register(generation))
+        member _.Register(generation) = write (fun () -> (binding :> IRegistrationLog).Register(generation)) (fun (entry: RegistrationEntry) -> entry.Head)
         member _.ReadRegistration(sequence) = read (fun () -> (binding :> IRegistrationLog).ReadRegistration(sequence))
     interface IDecisionLog with
-        member _.Append(record, signature) = write (fun () -> (binding :> IDecisionLog).Append(record, signature))
+        member _.Append(record, signature) = write (fun () -> (binding :> IDecisionLog).Append(record, signature)) (fun (entry: DecisionEntry) -> entry.Head)
         member _.Read(sequence) = read (fun () -> (binding :> IDecisionLog).Read(sequence))

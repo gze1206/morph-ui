@@ -382,7 +382,11 @@ let ``service fences when log and local copy roll back behind checkpoint`` () =
         let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
         let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
         let genesis = signer.Head() |> Option.get
-        let binding = Binding(signer)
+        let mutable stored = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some stored
+            member _.Advance(expected, current) = if expected <> stored then false else stored <- current; true }
+        let binding = CheckpointBinding(signer, checkpoints, observer, "observer")
         let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
         let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let genCopy = copy :> IGenerationCopy
@@ -390,21 +394,16 @@ let ``service fences when log and local copy roll back behind checkpoint`` () =
         Assert.True(service.Start(1L))
         let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
         Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
-        let checkpoint = signer.Checkpoint() |> Option.get
-        Assert.Equal(3L, checkpoint.Record.Sequence)
-        Directory.Delete(Path.Combine(observerDir, "00000000000000000003"), true)
-        File.Delete(Path.Combine(copyDir, "00000000000000000003.record"))
+        Assert.Equal(3L, stored.Record.Sequence)
+        for sequence in 1..3 do
+            Directory.Delete(Path.Combine(observerDir, sprintf "%020d" sequence), true)
+            File.Delete(Path.Combine(copyDir, sprintf "%020d.record" sequence))
         let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
-        let mutable stored = checkpoint
-        let checkpoints = { new ICheckpointStore with
-            member _.Read() = Some stored
-            member _.Advance(expected, current) =
-                if expected <> stored then false else stored <- current; true }
         let restoredBinding = CheckpointBinding(restoredSigner, checkpoints, observer, "observer")
         let restored = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let restoredGeneration = restored :> IGenerationCopy
         let restarted = DecisionService(GenerationService(restoredBinding :> IGenerationLog, restoredGeneration), restoredGeneration, restored :> IDecisionCopy, restoredBinding :> IDecisionLog, initial, serviceKey, "service")
-        Assert.False(restarted.Start(2L))
+        Assert.False(restarted.Start(1L))
         Assert.False(restoredSigner.RegisterServiceKey())
     finally Directory.Delete(root, true)
 
