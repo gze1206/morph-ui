@@ -1285,9 +1285,10 @@ type private CompletionFixture(root: string) =
     member _.PreparedDir = preparedDir
     member _.ResolutionDir = resolutionDir
     member _.NewPrepared() = PreparedLog(DirectoryLog(preparedDir), "host", "install", observer, "observer", runner, "runner")
-    member this.NewSigner(?withApprover: bool) =
-        if defaultArg withApprover false then Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = DirectoryLog(resolutionDir), restoreKey = approver, restoreKeyId = "approver")
-        else Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = DirectoryLog(resolutionDir))
+    member this.NewSigner(?withApprover: bool, ?resolutions: string) =
+        let resolutions = DirectoryLog(defaultArg resolutions resolutionDir)
+        if defaultArg withApprover false then Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = resolutions, restoreKey = approver, restoreKeyId = "approver")
+        else Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = resolutions)
     member _.State with get () = state and set value = state <- value
     member _.Encode(value: AnchorState) = Convert.ToBase64String(encodeAnchorState value)
     member this.Prepare(prepared: PreparedLog, operation: string, ?runnerProcess: string, ?requested: AnchorState) =
@@ -1459,25 +1460,30 @@ let ``observer resolution names every unresolved operation of the process`` () =
     for operation in [ "op-1"; "op-2" ] do
         let record, signature = fixture.Prepare(prepared, operation)
         Assert.True((prepared.Prepare(record, signature)).IsSome)
-    let other, otherSignature = fixture.Prepare(prepared, "op-9", runnerProcess = "process-2")
-    Assert.True((prepared.Prepare(other, otherSignature)).IsSome)
     let signer = fixture.NewSigner(true)
     started fixture signer 1L
     Assert.Equal(Some [ "op-1"; "op-2" ], signer.Unresolved("process-1"))
     // An operation that is neither decided nor sealed cannot be resolved.
     let undecided, undecidedSignature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(undecided, undecidedSignature))
-    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let decided = fixture.Decide(signer, "op-1", 1L)
     Assert.True(signer.Seal("op-2"))
+    // Heads where every operation of process-1 is settled, before a later prepare and decision of another process.
+    let settledLog = signer.Head() |> Option.get
+    let settledPrepared = prepared.Head() |> Option.get
+    let other, otherSignature = fixture.Prepare(prepared, "op-9", runnerProcess = "process-2")
+    Assert.True((prepared.Prepare(other, otherSignature)).IsSome)
+    fixture.Decide(signer, "op-9", 1L) |> ignore
     for ids in [ [ "op-1" ]; [ "op-1"; "op-2"; "op-3" ]; [ "op-1"; "op-9" ] ] do
         let partial, partialSignature = fixture.Resolution(signer, prepared, ids)
         Assert.False(signer.Resolve(partial, partialSignature))
     let record, signature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(record, sign fixture.Service (encodeProcessResolution record)))
     Assert.False(signer.Resolve({ record with Sequence = record.Sequence + 1L }, sign fixture.Approver (encodeProcessResolution { record with Sequence = record.Sequence + 1L })))
-    let staleLog = { record with LogSequence = record.LogSequence - 1L; LogHash = (signer.Head() |> Option.get).Hash }
+    // A resolution must cite the current heads even when an earlier prefix would also settle every operation.
+    let staleLog = { record with LogSequence = settledLog.Sequence; LogHash = settledLog.Hash }
     Assert.False(signer.Resolve(staleLog, sign fixture.Approver (encodeProcessResolution staleLog)))
-    let stalePrepared = { record with PreparedSequence = record.PreparedSequence - 1L }
+    let stalePrepared = { record with PreparedSequence = settledPrepared.Sequence; PreparedHash = settledPrepared.Hash }
     Assert.False(signer.Resolve(stalePrepared, sign fixture.Approver (encodeProcessResolution stalePrepared)))
     // Without the restore key the signer refuses the resolution.
     Assert.False(fixture.NewSigner().Resolve(record, signature))
@@ -1490,14 +1496,64 @@ let ``observer resolution names every unresolved operation of the process`` () =
     let again, againSignature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(again, againSignature))
     // A resolved operation gets no receipt and no later decision.
-    let decided = signer.ReadDecision((signer.Head() |> Option.get).Sequence - 1L) |> Option.get
-    Assert.Equal("op-1", decided.Record.OperationId)
     Assert.Equal(None, fixture.Submit(signer, fixture.Receipt decided))
     Assert.Equal(None, fixture.TryDecide(signer, "op-2", 1L))
     let restarted = fixture.NewSigner(true)
     Assert.Equal(signer.Head(), restarted.Head())
     Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
     Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
+
+// GH-164 AC-9: after a resolution the observer refuses receipts and completions for the resolved operations,
+// and a receipt written behind the resolution chain makes that chain unreadable.
+[<Fact>]
+let ``observer refuses receipts and completions for resolved operations`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let decide operation =
+        let record, signature = fixture.Prepare(prepared, operation)
+        prepared.Prepare(record, signature) |> ignore
+        fixture.Decide(signer, operation, 1L)
+    let first = decide "op-1"
+    let second = decide "op-2"
+    let stored = fixture.Submit(signer, fixture.Receipt first) |> Option.get
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
+    Assert.True(signer.Resolve(record, signature))
+    let completion, completionSignature = fixture.Completion(signer, stored.Proof)
+    Assert.Equal(None, signer.AppendCompletion(completion, completionSignature))
+    Assert.Equal(None, fixture.Submit(signer, fixture.Receipt second))
+    let chain = signer.ResolutionHead()
+    // A signer pointed at an empty resolution directory does not know the resolution and accepts the receipt.
+    let elsewhere = Path.Combine(fixture.ResolutionDir, "..", "elsewhere") |> Path.GetFullPath
+    Directory.CreateDirectory(elsewhere) |> ignore
+    Assert.True((fixture.Submit(fixture.NewSigner(true, elsewhere), fixture.Receipt second)).IsSome)
+    let restarted = fixture.NewSigner(true)
+    Assert.True(restarted.Head().IsSome)
+    Assert.True(chain.IsSome)
+    Assert.Equal(None, restarted.ResolutionHead()))
+
+// GH-164 AC-9: replay refuses an observer-signed resolution entry whose cited heads are not in the logs.
+[<Fact>]
+let ``resolution chain rejects an entry citing heads outside the logs`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let path = Path.Combine(fixture.ResolutionDir, "..", "crafted") |> Path.GetFullPath
+    let write (changed: ProcessResolution) =
+        if Directory.Exists path then Directory.Delete(path, true)
+        Directory.CreateDirectory(path) |> ignore
+        let bytes = encodeProcessResolution changed
+        let body = canonical "resolution-entry" [ "observerKeyId", Text "observer"; "sequence", Number 1L; "previousHash", Text changed.PreviousHash
+                                                  "record", Text (Convert.ToBase64String bytes); "approvalSignature", Text (Convert.ToBase64String(sign fixture.Approver bytes)) ]
+        Assert.True(DirectoryLog(path).TryCreate(1L, Array.append body (sign fixture.Observer body)))
+        fixture.NewSigner(true, path).ResolutionHead()
+    Assert.True((write record).IsSome)
+    Assert.Equal(None, write { record with LogHash = String.replicate 64 "d" })
+    Assert.Equal(None, write { record with PreparedHash = String.replicate 64 "d" }))
 
 // GH-164 AC-9: preparing again under a resolved executor process keeps every chain readable.
 [<Fact>]
@@ -1539,7 +1595,13 @@ let ``prepared chain truncation under a decision is detected`` () = withCompleti
     Assert.Equal(None, fixture.NewSigner(true).Head()))
 
 // A completion log wrapper that can lose responses or alter proofs after the signer has written.
-type private CompletionLogMode = Pass | LoseReceipt | LoseCompletion | AlterProof
+type private CompletionLogMode = Pass | LoseReceipt | LoseCompletion | AlterProof | AlterSubmission
+
+// A log that answers consistently with a submission signature other than the one the service sent.
+let private alterSubmission (entry: ReceiptEntry) =
+    let changed = Array.copy entry.ServiceSignature
+    changed[0] <- changed[0] ^^^ 1uy
+    { entry with ServiceSignature = changed }
 
 let private completionLog (binding: Binding) (mode: unit -> CompletionLogMode) =
     let decisions = binding :> IDecisionLog
@@ -1561,8 +1623,11 @@ let private completionLog (binding: Binding) (mode: unit -> CompletionLogMode) =
             match mode () with
             | LoseReceipt -> None
             | AlterProof -> result |> Option.map (fun entry -> { entry with Proof = { entry.Proof with PreviousProofHash = String.replicate 64 "f" } })
+            | AlterSubmission -> result |> Option.map alterSubmission
             | _ -> result
-        member _.ReadReceipt(sequence) = completions.ReadReceipt(sequence)
+        member _.ReadReceipt(sequence) =
+            let result = completions.ReadReceipt(sequence)
+            if mode () = AlterSubmission then result |> Option.map alterSubmission else result
         member _.AppendCompletion(record, signature) =
             let result = completions.AppendCompletion(record, signature)
             if mode () = LoseCompletion then None else result
@@ -1648,8 +1713,9 @@ let ``service local receipt failure leaves the operation pending`` () =
 [<InlineData("lose-receipt")>]
 [<InlineData("lose-completion")>]
 [<InlineData("alter-proof")>]
+[<InlineData("alter-submission")>]
 let ``service observer failure does not complete`` (failure: string) =
-    let mode = match failure with "lose-receipt" -> LoseReceipt | "lose-completion" -> LoseCompletion | _ -> AlterProof
+    let mode = match failure with "lose-receipt" -> LoseReceipt | "lose-completion" -> LoseCompletion | "alter-submission" -> AlterSubmission | _ -> AlterProof
     let mutable current = Pass
     withService (fun () -> current) (fun () -> true) (fun h ->
         let decision = decideThroughService h "op-1"

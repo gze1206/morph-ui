@@ -236,8 +236,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             match view.Known.TryFind receipt.OperationId |> Option.map fst, decisionFor snapshot receipt.OperationId with
             | Some request, Some decision when request.RunnerProcess = receipt.RunnerProcess &&
                                                decision.Head.Sequence = receipt.DecisionSequence && decision.Head.Hash = receipt.DecisionHash &&
-                                               decision.Record.Decision = receipt.Decision && decision.Record.ServiceGeneration = receipt.ServiceGeneration &&
-                                               request.RequestHash = casRequestHash decision.Record.HostId decision.Record.InstallId decision.Record.OperationId decision.Record.Expected decision.Record.Requested ->
+                                               decision.Record.Decision = receipt.Decision && decision.Record.ServiceGeneration = receipt.ServiceGeneration ->
+                // The decision itself was accepted only with this prepared record's request hash.
                 Some { HostId = receipt.HostId; OperationId = receipt.OperationId; ReceiptHash = receiptEnvelopeHash bytes signature; Sequence = snapshot.Head.Sequence + 1L
                        PreviousHash = snapshot.Head.Hash; DecisionSequence = decision.Head.Sequence; PreviousProofHash = snapshot.LastProof
                        ServiceGeneration = receipt.ServiceGeneration; KeyId = observerKeyId }
@@ -275,7 +275,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 view.Order
                 |> List.filter (fun id -> let request, at = view.Known[id] in request.RunnerProcess = record.RunnerProcess && at.Sequence <= record.PreparedSequence)
                 |> List.filter (fun id -> not (resolved.Contains id)) |> Set.ofList
-            not unresolved.IsEmpty && Set.ofList record.ResolvedOperationIds = unresolved && record.ResolvedOperationIds.Length = unresolved.Count &&
+            // The record's operation ids are non-empty and strictly ordered, so set equality is exact.
+            Set.ofList record.ResolvedOperationIds = unresolved &&
             unresolved |> Set.forall (fun id -> settled snapshot id record.LogSequence)
          | _ -> false) &&
         verifyProcessResolutionForKey restoreKeyId restoreKey (encodeProcessResolution record) signature

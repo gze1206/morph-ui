@@ -524,18 +524,35 @@ try {
         @{ Name = 'anchor-completion-record-resolution-heads'; File = 'AnchorRecord.fs'; Old = 'elif r.PreparedSequence < 0L || r.LogSequence < 0L || not (isSha256 r.PreparedHash && isSha256 r.LogHash) then None'; New = 'elif false then None' }
         @{ Name = 'anchor-completion-record-resolution-empty'; File = 'AnchorRecord.fs'; Old = 'r.ResolvedOperationIds.IsEmpty || '; New = '' }
         @{ Name = 'observer-signer-receipt-process'; File = 'ObserverSigner.fs'; Old = 'request.RunnerProcess = receipt.RunnerProcess &&'; New = '' }
-        @{ Name = 'observer-signer-receipt-request-hash'; File = 'ObserverSigner.fs'; Old = 'request.RequestHash = casRequestHash'; New = 'true || request.RequestHash = casRequestHash' }
+        @{ Name = 'observer-signer-decision-request-hash'; File = 'ObserverSigner.fs'; Old = 'request.RequestHash = casRequestHash'; New = 'true || request.RequestHash = casRequestHash' }
+        @{ Name = 'observer-signer-decision-unprepared'; File = 'ObserverSigner.fs'; After = 'let preparedFor'; Old = '| None -> false'; New = '| None -> true' }
+        @{ Name = 'observer-signer-receipt-submission'; File = 'ObserverSigner.fs'; Old = 'verifySignature serviceKey (encodeReceiptSubmission'; New = 'true || verifySignature serviceKey (encodeReceiptSubmission' }
+        @{ Name = 'observer-signer-receipt-fenced'; File = 'ObserverSigner.fs'; Old = 'if not (completionReady ()) || snapshot.Gate.Fenced || not snapshot.Registered'; New = 'if not (completionReady ()) || not snapshot.Registered' }
+        @{ Name = 'observer-signer-completion-fenced'; File = 'ObserverSigner.fs'; Old = 'snapshot.Registered && not snapshot.Gate.Fenced &&'; New = 'snapshot.Registered &&' }
+        @{ Name = 'observer-signer-prepared-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (known.ContainsKey record.OperationId) &&'; New = '' }
+        @{ Name = 'observer-signer-resolution-settled'; File = 'ObserverSigner.fs'; Old = 'unresolved |> Set.forall (fun id -> settled snapshot id record.LogSequence)'; New = 'true' }
+        @{ Name = 'observer-signer-resolution-position'; File = 'ObserverSigner.fs'; Old = 'record.Sequence = chain.Sequence + 1L && record.PreviousHash = chain.Hash &&'; New = '' }
+        @{ Name = 'observer-signer-resolution-current-log'; File = 'ObserverSigner.fs'; Old = 'before.Head.Sequence = record.LogSequence && before.Head.Hash = record.LogHash &&'; New = '' }
+        @{ Name = 'observer-signer-resolution-current-prepared'; File = 'ObserverSigner.fs'; Old = '(match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) &&'; New = '' }
+        @{ Name = 'observer-signer-resolution-cited-log'; File = 'ObserverSigner.fs'; Old = 'snapshot.Heads.TryFind record.LogSequence = Some record.LogHash &&'; New = '' }
+        @{ Name = 'observer-signer-resolution-cited-prepared'; File = 'ObserverSigner.fs'; Old = 'Some view when view.PreparedHeads.TryFind record.PreparedSequence = Some record.PreparedHash ->'; New = 'Some view ->' }
+        @{ Name = 'observer-signer-resolution-receipt'; File = 'ObserverSigner.fs'; Old = '| Some proof when not (resolved.Contains proof.OperationId) ->'; New = '| Some proof ->' }
+        @{ Name = 'observer-signer-resolution-completion'; File = 'ObserverSigner.fs'; Old = 'completionAccepted before record signature && not (resolved.Contains record.OperationId)'; New = 'completionAccepted before record signature' }
+        @{ Name = 'observer-signer-resolution-later-entries'; File = 'ObserverSigner.fs'; Old = 'if valid && ended && clean then'; New = 'if valid && ended then' }
         @{ Name = 'observer-signer-receipt-decision-hash'; File = 'ObserverSigner.fs'; Old = 'decision.Head.Hash = receipt.DecisionHash &&'; New = '' }
         @{ Name = 'observer-signer-receipt-previous-proof'; File = 'ObserverSigner.fs'; Old = 'PreviousProofHash = snapshot.LastProof'; New = 'PreviousProofHash = noPreviousProof' }
-        @{ Name = 'observer-signer-receipt-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Proofs.ContainsKey receipt.OperationId) && '; New = '' }
+        @{ Name = 'observer-signer-receipt-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Proofs.ContainsKey receipt.OperationId) &&'; New = '' }
         @{ Name = 'observer-signer-receipt-runner-signature'; File = 'ObserverSigner.fs'; Old = 'receipt.HostId = hostId && verifyCasReceiptForKey runnerKeyId runnerKey bytes signature'; New = 'receipt.HostId = hostId' }
         @{ Name = 'observer-signer-completion-proof-hash'; File = 'ObserverSigner.fs'; Old = 'storageProofHash proof = record.ProofHash'; New = 'true' }
         @{ Name = 'observer-signer-completion-generation'; File = 'ObserverSigner.fs'; Old = 'snapshot.Gate.Generation = Some record.ServiceGeneration && record.HostId'; New = 'record.HostId' }
-        @{ Name = 'observer-signer-completion-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Completed.Contains record.OperationId) && '; New = '' }
+        @{ Name = 'observer-signer-completion-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Completed.Contains record.OperationId) &&'; New = '' }
         @{ Name = 'observer-signer-resolution-set'; File = 'ObserverSigner.fs'; Old = 'Set.ofList record.ResolvedOperationIds = unresolved'; New = 'Set.isSubset (Set.ofList record.ResolvedOperationIds) unresolved' }
         @{ Name = 'observer-signer-prepared-host'; File = 'ObserverSigner.fs'; Old = 'record.HostId = hostId && record.InstallId = installId &&'; New = '' }
         @{ Name = 'observer-signer-service-local-save'; File = 'AnchorService.fs'; Old = 'if not (receipts.Save(receipt.OperationId, bytes, signature)) then None else'; New = 'if (receipts.Save(receipt.OperationId, bytes, signature) |> ignore; false) then None else' }
         @{ Name = 'observer-signer-service-decision-binding'; File = 'AnchorService.fs'; Old = 'decision.Head.Hash = receipt.DecisionHash && decision.Record.Decision'; New = 'decision.Record.Decision' }
+        @{ Name = 'observer-signer-service-submission'; File = 'AnchorService.fs'; Old = 'stored.ServiceSignature = submission && '; New = '' }
+        @{ Name = 'observer-signer-service-restart-receipts'; File = 'AnchorService.fs'; Old = '(stored |> List.forall (fun entry -> completionLog.ReadReceipt(entry.Head.Sequence) = Some entry))'; New = 'true' }
+        @{ Name = 'observer-signer-service-restart-completions'; File = 'AnchorService.fs'; Old = '(done'' |> List.forall (fun entry -> completionLog.ReadCompletion(entry.Head.Sequence) = Some entry))'; New = 'true' }
         @{ Name = 'anchor-service-authenticated-log'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = '| _ -> false' + [Environment]::NewLine + '                // Receipt and completion entries'; New = '| _ -> true' + [Environment]::NewLine + '                // Receipt and completion entries' }
         @{ Name = 'observer-signer-current-generation'; File = 'AnchorService.fs'; Old = '(match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)'; New = 'true' }
         @{ Name = 'observer-signer-generation-decision'; File = 'ObserverSigner.fs'; After = 'member _.GenerationDecision'; Old = ' && state.Gate.Generation = Some generation'; New = '' }
