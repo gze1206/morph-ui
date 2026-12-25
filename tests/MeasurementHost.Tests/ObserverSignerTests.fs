@@ -758,19 +758,37 @@ let ``replayed decision is read only and rejects altered payload`` () =
         let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
         let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let generations = copy :> IGenerationCopy
-        let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        let mutable readBlocked = false
+        let mutable writeBlocked = false
+        let decisions = { new IDecisionLog with
+            member _.Append(record, signature) = if writeBlocked then None else (binding :> IDecisionLog).Append(record, signature)
+            member _.Read(sequence) = if readBlocked then None else (binding :> IDecisionLog).Read(sequence) }
+        let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, decisions, initial, serviceKey, "service")
         let service = make ()
         let request = { OperationId = "operation"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
         Assert.Equal(ReplayUnavailable, service.Lookup(request))
         Assert.True(service.Start(1L))
-        Assert.Equal(ReplayMissing, service.Lookup(request))
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
         Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare(request))
+        let rejected = { request with OperationId = "rejected" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, service.Compare(rejected))
+        Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.NotApplied, service.Lookup(rejected))
         let head = signer.Head().Value
         let local = (copy :> IDecisionCopy).ReadDecisions()
         Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, service.Lookup(request))
+        readBlocked <- true
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        readBlocked <- false
         Assert.Equal(ReplayConflict, service.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
+        Assert.Equal(ReplayConflict, service.Lookup({ request with Expected = { initial with Hash = String.replicate 64 "c" } }))
+        Assert.Equal(ReplayUnavailable, service.Lookup({ request with OperationId = "absent" }))
         Assert.Equal(Some head, signer.Head())
         Assert.Equal(local, (copy :> IDecisionCopy).ReadDecisions())
+        writeBlocked <- true
+        let another = { request with OperationId = "unconfirmed"; Expected = request.Next; Next = { request.Next with Sequence = 2L; Hash = String.replicate 64 "d" } }
+        Assert.Equal(None, service.Compare(another))
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        writeBlocked <- false
         let restarted = make ()
         Assert.True(restarted.Start(2L))
         Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, restarted.Lookup(request))

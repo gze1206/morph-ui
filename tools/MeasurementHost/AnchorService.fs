@@ -96,7 +96,7 @@ type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
 
 // The decision log remains an injected test boundary until the observer unit.
 type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Next: AnchorRecord.AnchorState }
-type ReplayResult = ReplayUnavailable | ReplayMissing | ReplayConflict | ReplayDecision of Decision
+type ReplayResult = ReplayUnavailable | ReplayConflict | ReplayDecision of Decision
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
@@ -158,7 +158,23 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                     | None -> false
                 | _ -> false
         with _ -> false)
-    member _.Lookup(_request: CasRequest) : ReplayResult = ReplayUnavailable
+    member _.Lookup(request: CasRequest) : ReplayResult = lock gate (fun () ->
+        try
+            if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || isNull (box request.Expected) || isNull (box request.Next) then ReplayUnavailable
+            elif (AnchorRecord.encodeAnchorState request.Expected |> AnchorRecord.decodeAnchorState) <> Some request.Expected ||
+                 (AnchorRecord.encodeAnchorState request.Next |> AnchorRecord.decodeAnchorState) <> Some request.Next then ReplayUnavailable
+            else
+                match history |> List.tryFind (fun entry -> entry.Record.OperationId = request.OperationId) with
+                | None -> ReplayUnavailable
+                | Some entry ->
+                    match log.Read(entry.Head.Sequence) with
+                    | Some confirmed when confirmed = entry ->
+                        if entry.Record.Expected <> encoded request.Expected || entry.Record.Requested <> encoded request.Next then ReplayConflict
+                        elif entry.Record.Decision = "applied" then ReplayDecision Applied
+                        elif entry.Record.Decision = "not-applied" then ReplayDecision NotApplied
+                        else ReplayUnavailable
+                    | _ -> ReplayUnavailable
+        with _ -> ReplayUnavailable)
     member _.Compare(request: CasRequest) : Decision option = lock gate (fun () ->
         let rec attempt remaining =
             if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || (history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId)) then None

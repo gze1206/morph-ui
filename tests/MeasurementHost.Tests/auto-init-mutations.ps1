@@ -474,6 +474,11 @@ try {
         @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
+        @{ Name = 'observer-signer-replay-lookup-id'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = 'entry.Record.OperationId = request.OperationId'; New = 'true' }
+        @{ Name = 'observer-signer-replay-lookup-log'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = '| Some confirmed when confirmed = entry ->'; New = '| _ ->' }
+        @{ Name = 'observer-signer-replay-lookup-next'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = ' || entry.Record.Requested <> encoded request.Next'; New = '' }
+        @{ Name = 'observer-signer-replay-lookup-expected'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = 'entry.Record.Expected <> encoded request.Expected || '; New = '' }
+        @{ Name = 'observer-signer-replay-lookup-active'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = 'not active || '; New = '' }
         @{ Name = 'anchor-request-host'; File = 'AuthenticatedAnchorRequest.fs'; Old = 'request.HostId <> identity.HostId || '; New = '' }
         @{ Name = 'anchor-request-install'; File = 'AuthenticatedAnchorRequest.fs'; Old = 'request.InstallId <> identity.InstallId || '; New = '' }
         @{ Name = 'anchor-request-key-id'; File = 'AuthenticatedAnchorRequest.fs'; Old = 'request.KeyId <> identity.KeyId ||'; New = 'false ||' }
