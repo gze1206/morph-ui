@@ -108,7 +108,7 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         use cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15.))
         listener.Start()
         let port = (listener.LocalEndpoint :?> IPEndPoint).Port
-        let count = if mode = "valid" then 2 else 1
+        let count = if mode = "valid" then 3 else 1
         let accepting = task {
             for _ in 1..count do
                 use! accepted = listener.AcceptTcpClientAsync(cancel.Token)
@@ -140,7 +140,8 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
                     ()
         }
         let client = Client(IPAddress.Loopback, port, "localhost", (if mode = "same-key-other-cert" then otherHostCert else hostCert), serverPolicy, (if mode = "wrong-signing-key" then otherKey else hostKey), "host-key", (if mode = "old-generation" then 6L else 7L), (if mode = "wrong-response-key" then otherKey else serviceKey), "service", ?envelopeKey = (if mode = "wrong-envelope-key" then Some otherKey else None)) :> IAnchorStore
-        Assert.Throws<NotSupportedException>(fun () -> client.Read() |> ignore) |> ignore
+        if mode = "valid" then Assert.Equal(Some request.Next, client.Read())
+        else Assert.Throws<NotSupportedException>(fun () -> client.Read() |> ignore) |> ignore
         Assert.Throws<NotSupportedException>(fun () -> client.Prepare(request) |> ignore) |> ignore
         Assert.Throws<NotSupportedException>(fun () -> client.Decide(request) |> ignore) |> ignore
         let sent = if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } } else request
