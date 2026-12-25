@@ -615,3 +615,32 @@ let ``checkpoint guard refuses stale observation after generation write`` () =
         Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsNone)
         Assert.False(signer.RegisterServiceKey())
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a rejected stale response must not erase an already confirmed generation checkpoint.
+[<Fact>]
+let ``stale response cannot permit generation reuse after both stores roll back`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-reuse-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
+        Assert.Equal(1L, saved.Record.Sequence)
+        // The service copy is still at genesis; restore the observer log to the same point.
+        for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
+        Assert.True((restored.Request(restoredSigner.Head().Value, 1L)).IsNone)
+        Assert.False(restoredSigner.RegisterServiceKey())
+        Assert.Equal(1L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
