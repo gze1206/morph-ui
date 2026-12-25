@@ -368,3 +368,37 @@ let ``service does not retry its own unconfirmed decision`` () =
         Assert.Equal(3L, (signer.Head() |> Option.get).Sequence)
         Assert.Equal(2L, (genCopy.ReadHead() |> Option.get).Sequence)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: an independently retained checkpoint must detect rollback of both copies.
+[<Fact>]
+let ``service fences when log and local copy roll back behind checkpoint`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-rollback-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        let checkpoint = signer.Checkpoint() |> Option.get
+        Assert.Equal(3L, checkpoint.Record.Sequence)
+        Directory.Delete(Path.Combine(observerDir, "00000000000000000003"), true)
+        File.Delete(Path.Combine(copyDir, "00000000000000000003.record"))
+        let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restoredBinding = Binding(restoredSigner)
+        let restored = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let restoredGeneration = restored :> IGenerationCopy
+        let restarted = DecisionService(GenerationService(restoredBinding :> IGenerationLog, restoredGeneration), restoredGeneration, restored :> IDecisionCopy, restoredBinding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.False(restarted.Start(2L))
+        Assert.False(restoredSigner.RegisterServiceKey())
+    finally Directory.Delete(root, true)
