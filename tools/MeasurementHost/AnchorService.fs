@@ -1,6 +1,10 @@
 module MeasurementHost.AnchorService
 
+open System
 open MeasurementHost.AnchorContract
 
 // The service remains disconnected from the formal runner.
-let calculateDecision (_current: int) (_request: Request) : Decision option = None
+let calculateDecision (current: int) (request: Request) : Decision option =
+    if String.IsNullOrWhiteSpace request.Id || String.IsNullOrWhiteSpace request.Hash then None
+    elif current = request.Expected && request.Expected <> Int32.MaxValue && request.Next = request.Expected + 1 then Some Applied
+    else Some NotApplied
