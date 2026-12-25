@@ -93,3 +93,18 @@ let ``file copy rejects stale based on and record name`` () =
         File.Move(path, Path.Combine(directory, "wrong.record"))
         let reopened = Store(directory, head, publish) :> IGenerationCopy
         Assert.Equal(None, reopened.ReadHead()))
+
+// GH-164 AC-9: generation and decision records share the same persistent log head.
+[<Fact>]
+let ``file copy persists decision after generation`` () = inDirectory (fun directory ->
+    let store = Store(directory, head, publish)
+    let generations = store :> IGenerationCopy
+    let decisions = store :> IDecisionCopy
+    Assert.True(generations.Append(entry))
+    let after: LogHead = { Sequence = 2L; Hash = String.replicate 64 "c" }
+    let record: MeasurementHost.AnchorRecord.Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 2L; PreviousHash = next.Hash; ServiceGeneration = 1L }
+    let decision = { Previous = next; Head = after; Record = record; Signature = Array.create 64 1uy }
+    Assert.True(decisions.AppendDecision(decision))
+    Assert.Equal(Some after, generations.ReadHead())
+    let reopened = Store(directory, head, publish) :> IDecisionCopy
+    Assert.Equal(Some(after, [decision]), reopened.ReadDecisions()))

@@ -96,5 +96,9 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
                 | _ -> blocked <- true; false
             with _ -> blocked <- true; false)
 
+    interface IDecisionCopy with
+        member _.ReadDecisions() = None
+        member _.AppendDecision(_) = false
+
 // Production publication remains explicit; no formal runner uses this store.
 let create directory initial = Store(directory, initial, FilePublication.Publish) :> IGenerationCopy

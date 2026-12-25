@@ -24,6 +24,10 @@ let calculateAnchorDecision (current: AnchorRecord.AnchorState) (expected: Ancho
 // Generation requests are serialized by the log implementation, not the local copy.
 type LogHead = { Sequence: int64; Hash: string }
 type GenerationEntry = { BasedOn: LogHead; Previous: LogHead; Head: LogHead; Generation: int64; Fenced: bool }
+type DecisionEntry = { Previous: LogHead; Head: LogHead; Record: AnchorRecord.Record; Signature: byte array }
+type IDecisionCopy =
+    abstract ReadDecisions: unit -> (LogHead * DecisionEntry list) option
+    abstract AppendDecision: DecisionEntry -> bool
 type IGenerationLog =
     abstract Request: LogHead * int64 -> GenerationEntry option
     abstract Read: int64 -> GenerationEntry option
