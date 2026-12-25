@@ -1049,3 +1049,32 @@ let ``observer append receipt binds exact signed decision`` () =
         Assert.False(verifyAppendReceipt observer "observer" record altered receipt)
         Assert.False(verifyAppendReceipt observer "observer" record signature { receipt with Head = { receipt.Head with Hash = String.replicate 64 "b" } })
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a generation change during a read must not leave the checkpoint behind.
+[<Fact>]
+let ``generation change during verification preserves latest head`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-generation-race-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True(signer.StartGeneration(signer.Head().Value, 1L).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let mutable saved = signer.Checkpoint().Value
+        let mutable inject = true
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if inject then
+                    inject <- false
+                    if signer.StartGeneration(signer.Head().Value, 2L).IsNone || not (signer.RegisterServiceKey()) then failwith "generation failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationDecisionLog
+        Assert.False(guard.IsCurrentGeneration(1L))
+        Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
