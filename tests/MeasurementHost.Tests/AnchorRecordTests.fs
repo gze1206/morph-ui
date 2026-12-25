@@ -266,3 +266,74 @@ let ``storage proof signatures reject wrong domain key and curve`` () =
         Assert.False(verifyStorageProofForKey "key" key bytes unbound)
     let negative = encodeStorageProof { storageProof with Sequence = -1L }
     Assert.False(verifyStorageProofForKey "key" key negative (sign key negative))
+
+// P-256 generator point: a public test vector, not a key anyone holds secretly.
+let private generatorPoint = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+let private recordFunction name = typeof<Record>.DeclaringType.GetMethod(name: string)
+
+// Checks a reflected validate/verify pair against one fixed vector, malformed variants and signature tampering.
+let private checkSignedKind (validateName: string) (verifyName: string) (vector: string) (signerId: string) (bad: string list) (changed: string list) =
+    let validate = recordFunction validateName
+    let verify = recordFunction verifyName
+    Assert.NotNull(validate)
+    Assert.NotNull(verify)
+    let valid (input: byte array) = unbox<bool> (validate.Invoke(null, [| box input |]))
+    let verifyWith (id: string) (key: ECDsa) (input: byte array) (signature: byte array) = unbox<bool> (verify.Invoke(null, [| box id; box key; box input; box signature |]))
+    let bytes = Encoding.UTF8.GetBytes vector
+    Assert.True(valid bytes)
+    let common = [ "{"; "{}"; "[]"; vector + " "
+                   vector.Replace("\"version\":1", "\"version\":2")
+                   vector.Replace("\"version\":1", "\"version\":1,\"version\":1")
+                   vector.Replace("\"version\":1", "\"version\":1,\"extra\":0")
+                   vector.Replace(sprintf "\"keyId\":\"%s\"" signerId, "\"keyId\":\"\"") ]
+    for input in common @ bad do
+        Assert.False(valid (Encoding.UTF8.GetBytes input), input)
+    Assert.False(valid (Array.zeroCreate<byte> 65537))
+    Assert.False(valid bytes[0..bytes.Length-2])
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyWith signerId key bytes signature)
+    Assert.False(verifyWith "other" key bytes signature)
+    Assert.False(verifyWith signerId wrongKey bytes signature)
+    use wrongCurve = new CheckpointWrongCurve()
+    Assert.False(verifyWith signerId wrongCurve bytes signature)
+    Assert.False(verifyWith signerId (null: ECDsa) bytes signature)
+    Assert.False(verifyWith signerId key bytes (null: byte array))
+    Assert.False(verifyWith signerId key bytes signature[..62])
+    Assert.False(verifyWith signerId key bytes (Array.append signature [| 0uy |]))
+    Assert.False(verifyWith signerId key bytes (Array.append signature[..31] (field (order - scalar signature[32..]))))
+    Assert.False(verifyWith signerId key bytes (signLowS key bytes))
+    for input in common @ bad do
+        let raw = Encoding.UTF8.GetBytes input
+        Assert.False(verifyWith signerId key raw (sign key raw), input)
+    for input in changed do
+        Assert.True(valid (Encoding.UTF8.GetBytes input), input)
+        Assert.False(verifyWith signerId key (Encoding.UTF8.GetBytes input) signature, input)
+
+let private keyRegistrationVector =
+    "{\"version\":1,\"kind\":\"key-registration\",\"registeredKeyId\":\"approver-1\",\"role\":\"approver\",\"publicKey\":\"" + generatorPoint + "\",\"sequence\":3,\"previousHash\":\"" + String.replicate 64 "a" + "\",\"keyId\":\"root\"}"
+
+// GH-164 AC-9: a key registration record has one canonical form, a valid P-256 public key, a known role and a signature over every field.
+[<Fact>]
+let ``key registration canonical vector and signatures reject invalid inputs`` () =
+    let v = keyRegistrationVector
+    let offCurve = generatorPoint.Substring(0, 129) + (if generatorPoint.EndsWith "5" then "6" else "5")
+    checkSignedKind "validateKeyRegistration" "verifyKeyRegistrationForKey" v "root"
+        [ v.Replace("\"kind\":\"key-registration\"", "\"kind\":\"key-revocation\"")
+          v.Replace("\"registeredKeyId\":\"approver-1\"", "\"registeredKeyId\":\" \"")
+          v.Replace("\"role\":\"approver\"", "\"role\":\"operator\"")
+          v.Replace("\"role\":\"approver\"", "\"role\":\"Approver\"")
+          v.Replace(generatorPoint, offCurve)
+          v.Replace(generatorPoint, generatorPoint.ToUpperInvariant())
+          v.Replace(generatorPoint, "02" + generatorPoint.Substring(2, 64))
+          v.Replace(generatorPoint, generatorPoint.Substring(0, 128))
+          v.Replace("\"sequence\":3", "\"sequence\":-1")
+          v.Replace(String.replicate 64 "a", String.replicate 64 "A")
+          v.Replace(String.replicate 64 "a", String.replicate 63 "a") ]
+        [ v.Replace("approver-1", "approver-2")
+          v.Replace("\"role\":\"approver\"", "\"role\":\"installer\"")
+          v.Replace("\"sequence\":3", "\"sequence\":4")
+          v.Replace(String.replicate 64 "a", String.replicate 64 "b") ]
+    for role in [ "recovery-root"; "host"; "service"; "observer"; "approver"; "installer" ] do
+        Assert.True(unbox<bool> ((recordFunction "validateKeyRegistration").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"role\":\"approver\"", sprintf "\"role\":\"%s\"" role))) |])), role)
