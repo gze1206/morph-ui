@@ -1077,4 +1077,37 @@ let ``generation change during verification preserves latest head`` () =
         Assert.False(guard.IsCurrentGeneration(1L))
         Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
         Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True(restored.Request(restoredSigner.Head().Value, 1L).IsNone)
+    finally Directory.Delete(root, true)
+// GH-164 AC-9: repeated head changes fence and preserve the last observed head.
+[<Fact>]
+let ``generation verification fences after repeated head changes`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-generation-retries-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True(signer.StartGeneration(signer.Head().Value, 1L).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let mutable saved = signer.Checkpoint().Value
+        let mutable injected = 0
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if injected < 3 then
+                    injected <- injected + 1
+                    if not (signer.Seal("race-" + string injected)) then failwith "seal failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationDecisionLog
+        Assert.False(guard.IsCurrentGeneration(1L))
+        Assert.Equal(3, injected)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+        Assert.True(signer.StartGeneration(signer.Head().Value, 2L).IsNone)
     finally Directory.Delete(root, true)

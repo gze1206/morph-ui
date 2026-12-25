@@ -390,15 +390,33 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
     let read action = lock gate (fun () ->
         try match check () with | Some _ -> action () | _ -> None
         with _ -> blocked <- true; None)
-    let generationRead generation (action: unit -> (LogHead * 'a) option) =
+    let generationRead _generation (action: unit -> (LogHead * 'a) option) =
         let rec attempt remaining =
-            if remaining <= 0 then None else
-            match check (), action () with
-            | Some saved, Some (required, _) when advance saved required ->
-                match checkpoints.Read(), action () with
-                | Some confirmed, Some (head, value) when verify confirmed && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash -> Some value
-                | _ -> attempt (remaining - 1)
-            | _ -> None
+            if remaining <= 0 then
+                try
+                    match checkpoints.Read() with
+                    | Some saved when verify saved -> rememberAndFence saved None
+                    | _ -> blocked <- true
+                with _ -> blocked <- true
+                None
+            else
+                match check () with
+                | None -> None
+                | Some saved ->
+                    try
+                        match signer.Head() with
+                        | None -> rememberAndFence saved None; None
+                        | Some prior ->
+                            if not (advance saved prior) then None else
+                            let observed = action ()
+                            match checkpoints.Read(), signer.Head() with
+                            | Some confirmed, Some head when verify confirmed && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash ->
+                                match observed with
+                                | Some (observedHead, value) when observedHead = head -> Some value
+                                | None -> None
+                                | _ -> attempt (remaining - 1)
+                            | _ -> attempt (remaining - 1)
+                    with _ -> rememberAndFence saved None; None
         try attempt 3 with _ -> blocked <- true; None
     interface IGenerationDecisionLog with
         member _.IsCurrentGeneration(generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationHead(generation) |> Option.map (fun head -> head, ())) |> Option.isSome)

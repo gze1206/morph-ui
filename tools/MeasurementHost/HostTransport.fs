@@ -64,7 +64,7 @@ let private resultValue = function
 
 let internal serveOnce (client: TcpClient) (certificate: X509Certificate2) (policy: PeerPolicy) (identity: Identity) (service: DecisionService) (responseKey: ECDsa) (responseKeyId: string) (token: CancellationToken) : Task<bool> = task {
     try
-        if isNull client || isNull (box service) || isNull (box identity) || not (SignerTransport.privateSocket client) || not (service.MatchesService(identity.ServiceGeneration, responseKeyId, responseKey)) then return false else
+        if isNull client || isNull (box service) || isNull (box identity) || not (SignerTransport.privateSocket client) then return false else
         use timeout = CancellationTokenSource.CreateLinkedTokenSource(token)
         timeout.CancelAfter(TimeSpan.FromSeconds(10.))
         let! authenticated = authenticateServer (client.GetStream()) certificate policy timeout.Token
@@ -79,7 +79,8 @@ let internal serveOnce (client: TcpClient) (certificate: X509Certificate2) (poli
                 if isNull stream.RemoteCertificate then return false else
                 use peer = new X509Certificate2(stream.RemoteCertificate)
                 use hostKey = peer.GetECDsaPublicKey()
-                if not (verify identity peer query.Request) || not (verifySignature hostKey (querySignatureBytes query) query.EnvelopeSignature) then return false else
+                if not (verify identity peer query.Request) || not (verifySignature hostKey (querySignatureBytes query) query.EnvelopeSignature) ||
+                   not (service.MatchesService(identity.ServiceGeneration, responseKeyId, responseKey)) then return false else
                 let request: CasRequest = { OperationId = query.Request.OperationId; Expected = query.Request.Expected; Next = query.Request.Next }
                 let result = service.Lookup(request) |> resultText
                 let unsigned = { OperationId = request.OperationId; RequestHash = query.Request.RequestHash; Nonce = query.Nonce; Generation = identity.ServiceGeneration; Result = result; KeyId = responseKeyId; Signature = [||] }
