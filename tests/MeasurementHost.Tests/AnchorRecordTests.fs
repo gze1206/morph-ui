@@ -417,3 +417,23 @@ let ``plan receipt encoding matches fixed bytes`` () =
     Assert.Equal("DDEF66292164539C08B3A71670A794D8FD53398D2626FBA6B37396989C77E5E4", System.Convert.ToHexString(SHA256.HashData(bytes)))
     Assert.Equal(Some receipt, decodePlanReceipt bytes)
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encodePlanReceipt { receipt with RecoveryId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+let private planApprovalVector =
+    "{\"version\":1,\"kind\":\"plan-approval\",\"action\":\"restore-plan\",\"recoveryId\":\"recovery-1\",\"planHash\":\"" + String.replicate 64 "c" + "\",\"receiptSequence\":5,\"receiptHash\":\"" + String.replicate 64 "e" + "\",\"keyId\":\"approver-1\"}"
+
+// GH-164 AC-9: a plan approval names the same action, recovery and plan hash as its receipt and binds that receipt entry.
+[<Fact>]
+let ``plan approval canonical vector and signatures reject invalid inputs`` () =
+    let v = planApprovalVector
+    checkSignedKind "validatePlanApproval" "verifyPlanApprovalForKey" v "approver-1"
+        [ v.Replace("\"kind\":\"plan-approval\"", "\"kind\":\"plan-receipt\"")
+          v.Replace("\"action\":\"restore-plan\"", "\"action\":\"Restore-plan\"")
+          v.Replace("\"recoveryId\":\"recovery-1\"", "\"recoveryId\":\"\"")
+          v.Replace(String.replicate 64 "c", String.replicate 63 "c")
+          v.Replace("\"receiptSequence\":5", "\"receiptSequence\":-1")
+          v.Replace(String.replicate 64 "e", String.replicate 64 "E") ]
+        [ v.Replace("\"action\":\"restore-plan\"", "\"action\":\"guard-removal\"")
+          v.Replace("recovery-1", "recovery-2")
+          v.Replace(String.replicate 64 "c", String.replicate 64 "f")
+          v.Replace("\"receiptSequence\":5", "\"receiptSequence\":6")
+          v.Replace(String.replicate 64 "e", String.replicate 64 "f") ]
