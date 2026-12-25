@@ -485,7 +485,8 @@ try {
         @{ Name = 'host-read-signature'; File = 'HostTransport.fs'; After = '| Some query, _ ->'; Old = 'not (verifySignature hostKey (readQueryBytes query) query.Signature)'; New = 'false' }
         @{ Name = 'host-read-current-head'; File = 'AnchorService.fs'; After = 'member _.Read() = lock gate'; Old = 'when generationLog.HeadForGeneration(serviceGeneration) = Some expected'; New = 'when true' }
         @{ Name = 'observer-signer-restart-history-binding'; File = 'AnchorService.fs'; After = 'member _.Start(generationId: int64)'; Old = ' && bound head entries'; New = '' }
-        @{ Name = 'observer-signer-restart-history-entries'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = 'Seq.forall (fun sequence -> generationLog.ReadForGeneration(sequence, generationId) = local.TryFind sequence) { 0L .. head.Sequence } &&'; New = '' }
+        @{ Name = 'observer-signer-restart-history-entries'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = 'Seq.forall (fun sequence -> matches local sequence (presence.DecisionAt(sequence, generationId))) { 0L .. head.Sequence } &&'; New = '' }
+        @{ Name = 'observer-signer-restart-history-unavailable'; File = 'AnchorService.fs'; After = 'let matches (local: Map<int64, DecisionEntry>)'; Old = '| DecisionAbsent, None -> true'; New = '| (DecisionAbsent | DecisionUnavailable), None -> true' }
         @{ Name = 'host-read-reply-nonce'; File = 'HostTransport.fs'; After = 'let read () = task'; Old = 'reply.Nonce = nonce && '; New = '' }
         @{ Name = 'host-read-reply-generation'; File = 'HostTransport.fs'; After = 'let read () = task'; Old = 'reply.Generation = generation && '; New = '' }
         @{ Name = 'host-read-reply-signature'; File = 'HostTransport.fs'; After = 'let read () = task'; Old = 'verifySignature responseKey (readReplyBytes reply) reply.Signature'; New = 'true' }

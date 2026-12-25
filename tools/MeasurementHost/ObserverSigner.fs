@@ -203,6 +203,15 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             if state.Registered && not state.Gate.Fenced && state.Gate.Generation = Some generation then
                 state.Decisions.TryFind sequence |> Option.map (fun entry -> state.Head, entry)
             else None))
+    // None means the lookup failed; an absent decision is reported only for a sequence in the current log.
+    member _.GenerationDecisionAt(sequence: int64, generation: int64) : (LogHead * DecisionLookup) option = lock gate (fun () ->
+        read () |> Option.bind (fun state ->
+            if state.Registered && not state.Gate.Fenced && state.Gate.Generation = Some generation then
+                match state.Decisions.TryFind sequence with
+                | Some entry -> Some(state.Head, DecisionFound entry)
+                | None when state.Heads.ContainsKey sequence -> Some(state.Head, DecisionAbsent)
+                | None -> None
+            else None))
     member _.ReadGeneration(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Generations.TryFind sequence))
     member _.ReadDecision(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Decisions.TryFind sequence))
     member _.ContainsHead(head: LogHead) = lock gate (fun () ->
@@ -298,6 +307,10 @@ type Binding(signer: Signer) =
         member _.HeadForGeneration(generation) = if isNull (box signer) then None else signer.GenerationHead(generation)
         member _.ReadForGeneration(sequence, generation) =
             if isNull (box signer) then None else signer.GenerationDecision(sequence, generation) |> Option.map snd
+    interface IDecisionPresenceLog with
+        member _.DecisionAt(sequence, generation) =
+            if isNull (box signer) then DecisionUnavailable
+            else signer.GenerationDecisionAt(sequence, generation) |> Option.map snd |> Option.defaultValue DecisionUnavailable
     interface IDecisionLog with
         member _.Append(record, signature) =
             if isNull (box signer) then None else
@@ -437,6 +450,9 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         member _.IsCurrentGeneration(generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationHead(generation) |> Option.map (fun head -> head, ())) |> Option.isSome)
         member _.HeadForGeneration(generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationHead(generation) |> Option.map (fun head -> head, head)))
         member _.ReadForGeneration(sequence, generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationDecision(sequence, generation)))
+    interface IDecisionPresenceLog with
+        member _.DecisionAt(sequence, generation) = lock gate (fun () ->
+            generationRead generation (fun () -> signer.GenerationDecisionAt(sequence, generation)) |> Option.defaultValue DecisionUnavailable)
     member _.AppendWithReceipt(record: Record, signature: byte array) =
         write (fun () -> signer.AppendWithReceipt(record, signature)) (fun receipt -> receipt.Head)
     member _.Revoke(record: KeyRevocation, signature: byte array) =

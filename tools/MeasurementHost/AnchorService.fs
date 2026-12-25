@@ -101,6 +101,10 @@ type IGenerationDecisionLog =
     abstract IsCurrentGeneration: int64 -> bool
     abstract HeadForGeneration: int64 -> LogHead option
     abstract ReadForGeneration: int64 * int64 -> DecisionEntry option
+// None from ReadForGeneration means either absence or a failed lookup; restart needs positive evidence.
+type DecisionLookup = DecisionFound of DecisionEntry | DecisionAbsent | DecisionUnavailable
+type IDecisionPresenceLog =
+    abstract DecisionAt: int64 * int64 -> DecisionLookup
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
@@ -109,6 +113,7 @@ type RefusingDecisionLog() =
         member _.Append(_, _) = None
         member _.Read(_) = None
 
+// Without an IGenerationDecisionLog, Start trusts the local copy. Only test stand-ins use that path; unit 11 closes it.
 type DecisionService(generation: GenerationService, generationCopy: IGenerationCopy, decisionCopy: IDecisionCopy, log: IDecisionLog, initial: AnchorRecord.AnchorState, key: System.Security.Cryptography.ECDsa, keyId: string) =
     let gate = obj()
     let mutable attempted = false
@@ -151,13 +156,22 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
             else
                 // The local copy has only an unkeyed checksum, so a matching head does not authenticate its decisions.
                 // With an authenticated log, every sequence up to the head must hold the same decision on both sides.
+                // A failed lookup is not evidence of absence, so the log must also report presence.
+                let matches (local: Map<int64, DecisionEntry>) sequence lookup =
+                    match lookup, local.TryFind sequence with
+                    | DecisionFound remote, Some entry -> remote = entry
+                    | DecisionAbsent, None -> true
+                    | _ -> false
                 let bound (head: LogHead) (entries: DecisionEntry list) =
                     match log with
                     | :? IGenerationDecisionLog as generationLog ->
-                        let local = entries |> List.map (fun entry -> entry.Head.Sequence, entry) |> Map.ofList
-                        generationLog.HeadForGeneration(generationId) = Some head && local.Count = entries.Length &&
-                        Seq.forall (fun sequence -> generationLog.ReadForGeneration(sequence, generationId) = local.TryFind sequence) { 0L .. head.Sequence } &&
-                        generationLog.HeadForGeneration(generationId) = Some head
+                        match log with
+                        | :? IDecisionPresenceLog as presence ->
+                            let local = entries |> List.map (fun entry -> entry.Head.Sequence, entry) |> Map.ofList
+                            generationLog.HeadForGeneration(generationId) = Some head && local.Count = entries.Length &&
+                            Seq.forall (fun sequence -> matches local sequence (presence.DecisionAt(sequence, generationId))) { 0L .. head.Sequence } &&
+                            generationLog.HeadForGeneration(generationId) = Some head
+                        | _ -> false
                     | _ -> true
                 match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
                 | Some head, Some(copyHead, entries) when head = copyHead && validHead head && bound head entries ->

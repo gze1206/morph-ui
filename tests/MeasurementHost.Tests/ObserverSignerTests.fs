@@ -767,7 +767,9 @@ let ``replayed decision is read only and rejects altered payload`` () =
               interface IGenerationDecisionLog with
                 member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
                 member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
-                member _.ReadForGeneration(sequence, generation) = if readBlocked then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation) }
+                member _.ReadForGeneration(sequence, generation) = if readBlocked then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation)
+              interface IDecisionPresenceLog with
+                member _.DecisionAt(sequence, generation) = if readBlocked then DecisionUnavailable else (binding :> IDecisionPresenceLog).DecisionAt(sequence, generation) }
         let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, decisions, initial, serviceKey, "service")
         let service = make ()
         let request = { OperationId = "operation"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
@@ -1240,7 +1242,9 @@ let ``restart binds the local history to the observer decisions`` (mode: string)
               interface IGenerationDecisionLog with
                 member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
                 member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
-                member _.ReadForGeneration(sequence, generation) = if sequence = applied.Head.Sequence then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation) }
+                member _.ReadForGeneration(sequence, generation) = if sequence = applied.Head.Sequence then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation)
+              interface IDecisionPresenceLog with
+                member _.DecisionAt(sequence, generation) = if sequence = applied.Head.Sequence then DecisionUnavailable else (binding :> IDecisionPresenceLog).DecisionAt(sequence, generation) }
         let restartLog = if mode = "forged-lookup-failed" then failing else binding :> IDecisionLog
         let restarted = DecisionService(GenerationService(binding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, restartLog, initial, serviceKey, "service")
         let started = restarted.Start(8L)
