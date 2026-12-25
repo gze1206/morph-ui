@@ -209,3 +209,173 @@ let verifyCheckpointForKey (keyId: string) (key: System.Security.Cryptography.EC
             && (key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
         | _ -> false
     with _ -> false
+
+// Shared canonical form for the 6b-2 record kinds: version, kind, then the listed fields in order.
+type internal Field = Text of string | Number of int64
+
+let internal canonical (kind: string) (fields: (string * Field) list) =
+    let strictUtf8 = System.Text.UTF8Encoding(false, true)
+    use stream = new MemoryStream()
+    use writer = new Utf8JsonWriter(stream)
+    writer.WriteStartObject()
+    writer.WriteNumber("version", 1)
+    writer.WriteString("kind", kind)
+    for name, value in fields do
+        match value with
+        | Text text -> strictUtf8.GetByteCount(text) |> ignore; writer.WriteString(name, text)
+        | Number number -> writer.WriteNumber(name, number)
+    writer.WriteEndObject()
+    writer.Flush()
+    stream.ToArray()
+
+let private isLowerHex (value: string) = value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+let private isSha256 (value: string) = not (isNull value) && value.Length = 64 && isLowerHex value
+let private present (value: string) = not (String.IsNullOrWhiteSpace value)
+
+// Parses within the size limit and accepts the result only when it re-encodes to the same bytes.
+let private decodeWith (read: JsonElement -> 'a option) (encodeBack: 'a -> byte array) (bytes: byte array) : 'a option =
+    try
+        if isNull bytes || bytes.Length > 65536 then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        match read doc.RootElement with
+        | Some value when encodeBack value = bytes -> Some value
+        | _ -> None
+    with _ -> None
+
+// Checks a P-256 low-S signature of the supplied test key over the domain-prefixed bytes, without decoding a record kind.
+let internal verifySignature (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+    try
+        not (isNull key) && not (isNull bytes) && not (isNull signature) && signature.Length = 64
+        && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+        && isLowS signature
+        && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
+    with _ -> false
+
+// Verifies the supplied test key over the decoded record; key trust stays with unit 12.
+let private verifyDecoded (decoded: 'a option) (signer: 'a -> string) (keyId: string) (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+    match decoded with
+    | Some value when signer value = keyId -> verifySignature key bytes signature
+    | _ -> false
+
+/// Roles from the key table of the anchor trust contract. One key serving two roles is refused by unit 12, not here.
+let keyRoles = set [ "recovery-root"; "host"; "service"; "observer"; "approver"; "installer" ]
+
+// An uncompressed SEC1 point, lowercase hex, that the platform accepts as a P-256 public key. The import rejects any length other than 130.
+let private isP256Point (value: string) =
+    not (isNull value) && value.StartsWith("04", StringComparison.Ordinal) && isLowerHex value
+    && (try
+            let raw = Convert.FromHexString value
+            use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECParameters(Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP256, Q = System.Security.Cryptography.ECPoint(X = raw[1..32], Y = raw[33..])))
+            true
+        with _ -> false)
+
+/// A log entry that registers a public key for one role. KeyId is the signing key, RegisteredKeyId the new key.
+type KeyRegistration = { RegisteredKeyId: string; Role: string; PublicKey: string; Sequence: int64; PreviousHash: string; KeyId: string }
+
+let encodeKeyRegistration (r: KeyRegistration) =
+    canonical "key-registration" [ "registeredKeyId", Text r.RegisteredKeyId; "role", Text r.Role; "publicKey", Text r.PublicKey; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
+
+let decodeKeyRegistration (bytes: byte array) : KeyRegistration option =
+    bytes |> decodeWith (fun root ->
+        let r = { RegisteredKeyId = root.GetProperty("registeredKeyId").GetString(); Role = root.GetProperty("role").GetString(); PublicKey = root.GetProperty("publicKey").GetString()
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (present r.RegisteredKeyId && present r.KeyId) then None
+        elif not (keyRoles.Contains r.Role) then None
+        elif not (isP256Point r.PublicKey) then None
+        elif r.Sequence < 0L || not (isSha256 r.PreviousHash) then None
+        else Some r) encodeKeyRegistration
+
+let validateKeyRegistration bytes = (decodeKeyRegistration bytes).IsSome
+
+let verifyKeyRegistrationForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeKeyRegistration bytes) (fun (r: KeyRegistration) -> r.KeyId) keyId key bytes signature
+
+/// Reasons a key leaves service. The suspect range after a compromise is judged by unit 12.
+let revocationReasons = set [ "rotation"; "compromise"; "loss" ]
+
+/// A log entry that revokes a key. KeyId is the signing key, RevokedKeyId the key taken out of service.
+type KeyRevocation = { RevokedKeyId: string; Reason: string; Sequence: int64; PreviousHash: string; KeyId: string }
+
+let encodeKeyRevocation (r: KeyRevocation) =
+    canonical "key-revocation" [ "revokedKeyId", Text r.RevokedKeyId; "reason", Text r.Reason; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
+
+let decodeKeyRevocation (bytes: byte array) : KeyRevocation option =
+    bytes |> decodeWith (fun root ->
+        let r = { RevokedKeyId = root.GetProperty("revokedKeyId").GetString(); Reason = root.GetProperty("reason").GetString()
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (present r.RevokedKeyId) || not (present r.KeyId) then None
+        elif not (revocationReasons.Contains r.Reason) then None
+        elif r.Sequence < 0L then None
+        elif not (isSha256 r.PreviousHash) then None
+        else Some r) encodeKeyRevocation
+
+let validateKeyRevocation bytes = (decodeKeyRevocation bytes).IsSome
+
+let verifyKeyRevocationForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeKeyRevocation bytes) (fun (r: KeyRevocation) -> r.KeyId) keyId key bytes signature
+
+/// The four approver actions of the anchor trust contract. Waiting time and order are judged by unit 12.
+let approvalActions = set [ "restore-plan"; "restore-completion"; "fence-release"; "guard-removal" ]
+
+/// An observer-signed log entry that receives a plan. ObservedAt is the observer's clock in Unix milliseconds (UTC).
+type PlanReceipt = { Action: string; RecoveryId: string; PlanHash: string; Sequence: int64; PreviousHash: string; ObservedAt: int64; KeyId: string }
+
+let encodePlanReceipt (r: PlanReceipt) =
+    canonical "plan-receipt" [ "action", Text r.Action; "recoveryId", Text r.RecoveryId; "planHash", Text r.PlanHash; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "observedAt", Number r.ObservedAt; "keyId", Text r.KeyId ]
+
+let decodePlanReceipt (bytes: byte array) : PlanReceipt option =
+    bytes |> decodeWith (fun root ->
+        let r = { Action = root.GetProperty("action").GetString(); RecoveryId = root.GetProperty("recoveryId").GetString(); PlanHash = root.GetProperty("planHash").GetString()
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString()
+                  ObservedAt = root.GetProperty("observedAt").GetInt64(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (approvalActions.Contains r.Action) then None
+        elif not (present r.RecoveryId) || not (present r.KeyId) then None
+        elif not (isSha256 r.PlanHash) || not (isSha256 r.PreviousHash) then None
+        elif r.Sequence < 0L || r.ObservedAt < 0L then None
+        else Some r) encodePlanReceipt
+
+let validatePlanReceipt bytes = (decodePlanReceipt bytes).IsSome
+
+let verifyPlanReceiptForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodePlanReceipt bytes) (fun (r: PlanReceipt) -> r.KeyId) keyId key bytes signature
+
+/// An approver-signed approval of one received plan. The observer adds its log position and time when it writes the entry (unit 8).
+type PlanApproval = { Action: string; RecoveryId: string; PlanHash: string; ReceiptSequence: int64; ReceiptHash: string; KeyId: string }
+
+let encodePlanApproval (a: PlanApproval) =
+    canonical "plan-approval" [ "action", Text a.Action; "recoveryId", Text a.RecoveryId; "planHash", Text a.PlanHash; "receiptSequence", Number a.ReceiptSequence; "receiptHash", Text a.ReceiptHash; "keyId", Text a.KeyId ]
+
+let decodePlanApproval (bytes: byte array) : PlanApproval option =
+    bytes |> decodeWith (fun root ->
+        let a = { Action = root.GetProperty("action").GetString(); RecoveryId = root.GetProperty("recoveryId").GetString(); PlanHash = root.GetProperty("planHash").GetString()
+                  ReceiptSequence = root.GetProperty("receiptSequence").GetInt64(); ReceiptHash = root.GetProperty("receiptHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (approvalActions.Contains a.Action) then None
+        elif not (present a.RecoveryId) || not (present a.KeyId) then None
+        elif not (isSha256 a.PlanHash) || not (isSha256 a.ReceiptHash) then None
+        elif a.ReceiptSequence < 0L then None
+        else Some a) encodePlanApproval
+
+let validatePlanApproval bytes = (decodePlanApproval bytes).IsSome
+
+let verifyPlanApprovalForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodePlanApproval bytes) (fun (a: PlanApproval) -> a.KeyId) keyId key bytes signature
+
+/// The protected anchor value (generation, sequence, hash) for one host and install, signed by the service key.
+type AnchorState = { HostId: string; InstallId: string; Generation: int64; Sequence: int64; Hash: string; KeyId: string }
+
+let encodeAnchorState (s: AnchorState) =
+    canonical "anchor-state" [ "hostId", Text s.HostId; "installId", Text s.InstallId; "generation", Number s.Generation; "sequence", Number s.Sequence; "hash", Text s.Hash; "keyId", Text s.KeyId ]
+
+let decodeAnchorState (bytes: byte array) : AnchorState option =
+    bytes |> decodeWith (fun root ->
+        let s = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); Generation = root.GetProperty("generation").GetInt64()
+                  Sequence = root.GetProperty("sequence").GetInt64(); Hash = root.GetProperty("hash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (present s.HostId) || not (present s.InstallId) || not (present s.KeyId) then None
+        elif s.Generation < 0L || s.Sequence < 0L then None
+        elif not (isSha256 s.Hash) then None
+        else Some s) encodeAnchorState
+
+let validateAnchorState bytes = (decodeAnchorState bytes).IsSome
+
+let verifyAnchorStateForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeAnchorState bytes) (fun (s: AnchorState) -> s.KeyId) keyId key bytes signature

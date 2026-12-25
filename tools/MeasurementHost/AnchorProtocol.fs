@@ -9,11 +9,45 @@ open MeasurementHost.AnchorContract
 
 let private hash (value: string) = SHA256.HashData(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
 let private sign (key: string) (value: string) = use mac = new HMACSHA256(Encoding.UTF8.GetBytes(key)) in mac.ComputeHash(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
-let private responseHash (r: Request) = hash (sprintf "%A" (r.Id, r.Hash, r.Expected, r.Next, Applied))
-let private receiptHash (r: Receipt) = hash (sprintf "%A" (r.OperationId, r.ResponseHash, r.Issuer, r.Signature))
-let private receiptSignature id response issuer = sign "fixture-runner-key" (sprintf "%A" (id, response, issuer))
-let private evidenceSignature id receipt issuer = sign "fixture-observer-key" (sprintf "%A" (id, receipt, issuer))
-let private recoverySignature id request fence issuer = sign "fixture-approver-key" (sprintf "%A" (id, request, fence, issuer))
+let private digest (bytes: byte array) = SHA256.HashData(bytes) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+
+// P-256 test keys generated per process. They are fixtures, not secrets, and nothing outside this process trusts them.
+let private runnerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+let private observerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+let private approverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+let internal fixtureKey (issuer: string) =
+    match issuer with
+    | "fixture-runner" -> runnerKey
+    | "fixture-observer" -> observerKey
+    | "fixture-approver" -> approverKey
+    | _ -> null
+
+// Canonical anchor-record bytes replace the F# %A text. The issuer name is the key identifier.
+let internal responseBytes (r: Request) =
+    AnchorRecord.canonical "anchor-response" [ "operationId", AnchorRecord.Text r.Id; "requestHash", AnchorRecord.Text r.Hash; "expected", AnchorRecord.Number(int64 r.Expected); "next", AnchorRecord.Number(int64 r.Next); "decision", AnchorRecord.Text "applied" ]
+let internal receiptBytes (r: Receipt) =
+    AnchorRecord.canonical "anchor-receipt" [ "operationId", AnchorRecord.Text r.OperationId; "responseHash", AnchorRecord.Text r.ResponseHash; "keyId", AnchorRecord.Text r.Issuer ]
+let internal evidenceBytes (e: Evidence) =
+    AnchorRecord.canonical "completion-evidence" [ "operationId", AnchorRecord.Text e.OperationId; "receiptHash", AnchorRecord.Text e.ReceiptHash; "keyId", AnchorRecord.Text e.Issuer ]
+let internal authorizationBytes (a: RecoveryAuthorization) =
+    AnchorRecord.canonical "recovery-authorization" [ "operationId", AnchorRecord.Text a.OperationId; "requestHash", AnchorRecord.Text a.RequestHash; "fence", AnchorRecord.Text a.Fence; "keyId", AnchorRecord.Text a.Issuer ]
+let private responseHash (r: Request) = digest (responseBytes r)
+// The receipt hash covers the signed fields and the signature itself, so evidence binds one stored receipt exactly.
+let internal receiptEnvelopeBytes (r: Receipt) =
+    AnchorRecord.canonical "anchor-receipt-envelope" [ "operationId", AnchorRecord.Text r.OperationId; "responseHash", AnchorRecord.Text r.ResponseHash; "keyId", AnchorRecord.Text r.Issuer; "signature", AnchorRecord.Text r.Signature ]
+// The envelope is hashed with the same domain prefix that precedes every signed anchor record.
+let private receiptHash (r: Receipt) = digest (AnchorRecord.signingInput (receiptEnvelopeBytes r))
+// ECDSA is randomized; the fixture reuses one signature per key and canonical bytes so the same record is issued identically.
+let private issued = System.Collections.Concurrent.ConcurrentDictionary<struct (ECDsa * string), string>()
+let private signWith (key: ECDsa) (bytes: byte array) =
+    issued.GetOrAdd(struct (key, Convert.ToHexString bytes), fun _ -> AnchorRecord.sign key bytes |> Convert.ToHexString |> fun x -> x.ToLowerInvariant())
+// Accepts only the lowercase hex of a low-S signature by the given test key over the canonical bytes.
+let private signedBy (key: ECDsa) (encode: 'a -> byte array) (value: 'a) (signature: string) =
+    try not (isNull signature) && signature = signature.ToLowerInvariant() && AnchorRecord.verifySignature key (encode value) (Convert.FromHexString signature)
+    with _ -> false
+let private receiptSigned (r: Receipt) = signedBy runnerKey receiptBytes r r.Signature
+let private evidenceSigned (e: Evidence) = signedBy observerKey evidenceBytes e e.Signature
+let private authorizationSigned (a: RecoveryAuthorization) = signedBy approverKey authorizationBytes a a.Signature
 
 let internal baselineRequestHash (b: Baselines) =
     let fields = [ b.Host; b.Install; b.Token; string b.RegistrySequence; b.RegistryHash; string b.BarrierSequence; b.BarrierHash ]
@@ -25,22 +59,20 @@ let internal registryRequestHash (v: RegistryUpdate) =
 
 type internal FixtureIssuer() =
     member _.SignReceipt(receipt: Receipt) =
-        { receipt with Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer }
+        { receipt with Signature = signWith runnerKey (receiptBytes receipt) }
     member _.SignEvidence(evidence: Evidence) =
-        { evidence with Signature = evidenceSignature evidence.OperationId evidence.ReceiptHash evidence.Issuer }
+        { evidence with Signature = signWith observerKey (evidenceBytes evidence) }
     member _.SignRecovery(authorization: RecoveryAuthorization) =
-        { authorization with Signature = recoverySignature authorization.OperationId authorization.RequestHash authorization.Fence authorization.Issuer }
+        { authorization with Signature = signWith approverKey (authorizationBytes authorization) }
     member _.IssueReceipt(r: Request) =
-        let issuer = "fixture-runner"
-        let response = responseHash r
-        { OperationId = r.Id; ResponseHash = response; Issuer = issuer; Signature = receiptSignature r.Id response issuer }
+        let receipt: Receipt = { OperationId = r.Id; ResponseHash = responseHash r; Issuer = "fixture-runner"; Signature = "" }
+        { receipt with Signature = signWith runnerKey (receiptBytes receipt) }
     member _.IssueEvidence(receipt: Receipt) =
-        let issuer = "fixture-observer"
-        let digest = receiptHash receipt
-        { OperationId = receipt.OperationId; ReceiptHash = digest; Issuer = issuer; Signature = evidenceSignature receipt.OperationId digest issuer }
+        let evidence: Evidence = { OperationId = receipt.OperationId; ReceiptHash = receiptHash receipt; Issuer = "fixture-observer"; Signature = "" }
+        { evidence with Signature = signWith observerKey (evidenceBytes evidence) }
     member _.IssueRecoveryAuthorization(r: Request, fence: string) =
-        let issuer = "fixture-approver"
-        { OperationId = r.Id; RequestHash = r.Hash; Fence = fence; Issuer = issuer; Signature = recoverySignature r.Id r.Hash fence issuer }
+        let authorization: RecoveryAuthorization = { OperationId = r.Id; RequestHash = r.Hash; Fence = fence; Issuer = "fixture-approver"; Signature = "" }
+        { authorization with Signature = signWith approverKey (authorizationBytes authorization) }
 
 type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startBlocked: bool) =
     let gate = defaultArg syncRoot (obj ())
@@ -212,7 +244,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         if recoveryFence.IsSome || not (valid r)
            || authorization.OperationId <> r.Id || authorization.RequestHash <> r.Hash
            || String.IsNullOrWhiteSpace authorization.Fence || authorization.Issuer <> "fixture-approver"
-           || authorization.Signature <> recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer then false
+           || not (authorizationSigned authorization) then false
         else
             recoveryFence <- Some authorization.Fence
             publishStorage ()
@@ -222,7 +254,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         | Some op when op.Request = r && op.Stage = Prepared && not (live.Contains r.Id) && recoveryFence.IsNone
                        && authorization.OperationId = r.Id && authorization.RequestHash = r.Hash
                        && not (String.IsNullOrWhiteSpace authorization.Fence) && authorization.Issuer = "fixture-approver"
-                       && authorization.Signature = recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer ->
+                       && authorizationSigned authorization ->
             recoveryFence <- Some authorization.Fence; true
         | _ -> false)
     member _.SealNotApplied(r: Request, authorization: RecoveryAuthorization) = lock gate (fun () ->
@@ -230,7 +262,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         | Some op when op.Request = r && op.Stage = Prepared && not (live.Contains r.Id)
                        && authorization.OperationId = r.Id && authorization.RequestHash = r.Hash
                        && recoveryFence = Some authorization.Fence && not recoverySuspended && authorization.Issuer = "fixture-approver"
-                       && authorization.Signature = recoverySignature r.Id r.Hash authorization.Fence authorization.Issuer ->
+                       && authorizationSigned authorization ->
             operations <- operations.Add(r.Id, { op with Stage = Decided NotApplied; Sealed = true })
             true
         | _ -> false)
@@ -248,7 +280,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         match operations.TryFind r.Id with
         | Some op when op.Request = r && op.Stage = Decided Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && decisionDelivered.Contains r.Id && receiptSent.Contains r.Id && not (runnerUncertain.Contains r.Id)
                        && receipt.OperationId = r.Id && receipt.ResponseHash = responseHash r && receipt.Issuer = "fixture-runner"
-                       && receipt.Signature = receiptSignature receipt.OperationId receipt.ResponseHash receipt.Issuer ->
+                       && receiptSigned receipt ->
             if not stored then
                 runnerUncertain <- runnerUncertain.Add r.Id; false
             else
@@ -264,7 +296,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         | Some op when op.Request = r && op.Stage = Receipt Applied && not localBlocked && not restoreRequired && recoveryFence.IsNone && live.Contains r.Id && not (runnerUncertain.Contains r.Id) && op.Receipt.IsSome ->
             let digest = receiptHash op.Receipt.Value
             if evidence.OperationId = r.Id && evidence.ReceiptHash = digest && evidence.Issuer = "fixture-observer"
-               && evidence.Signature = evidenceSignature evidence.OperationId evidence.ReceiptHash evidence.Issuer then
+               && evidenceSigned evidence then
                 if not stored then
                     runnerUncertain <- runnerUncertain.Add r.Id; false
                 else

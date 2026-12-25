@@ -6,6 +6,10 @@ open MeasurementHost.AnchorProtocol
 open MeasurementHost.AnchorContract
 
 let private issuer = FixtureIssuer()
+// A valid low-S signature over the right bytes from a key the fixture does not accept for that record.
+let private otherKeySignature (bytes: byte array) =
+    use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    MeasurementHost.AnchorRecord.sign key bytes |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
 let request id = { Id = id; Hash = "request-hash"; Expected = 0; Next = 1 }
 let private prepare service r = Assert.True((service: TestDouble).Prepare r); Assert.Equal(Some Applied, service.Decide r); Assert.True(service.DeliverDecision r)
 let private ack (service: TestDouble) r =
@@ -45,10 +49,24 @@ let ``receipt rejects forgery cross operation issuer and replay`` () =
     prepare service r
     let receipt = issuer.IssueReceipt r
     Assert.True(service.SendReceipt r)
-    for bad in [ { receipt with Signature = "forged" }; issuer.SignReceipt { receipt with OperationId = "other" }; issuer.SignReceipt { receipt with ResponseHash = "other" }; issuer.SignReceipt { receipt with Issuer = "other" }; issuer.IssueReceipt(request "other") ] do
+    for bad in [ { receipt with Signature = "forged" }; { receipt with Signature = receipt.Signature.ToUpperInvariant() }; { receipt with Signature = otherKeySignature (receiptBytes receipt) }; issuer.SignReceipt { receipt with OperationId = "other" }; issuer.SignReceipt { receipt with ResponseHash = "other" }; issuer.SignReceipt { receipt with Issuer = "other" }; issuer.IssueReceipt(request "other") ] do
         Assert.False(service.Acknowledge(r, bad, true))
     Assert.True(service.Acknowledge(r, receipt, true))
     Assert.False(service.Acknowledge(r, receipt, true))
+
+// GH-164 AC-9: completion evidence binds the stored receipt including its signature, not only the signed receipt fields.
+[<Fact>]
+let ``observer evidence rejects a receipt with a changed signature`` () =
+    let service = TestDouble(0)
+    let r = request "receipt-signature"
+    prepare service r
+    let receipt = ack service r
+    // A second valid low-S signature over the same receipt bytes from the same runner key.
+    let resigned = { receipt with Signature = MeasurementHost.AnchorRecord.sign (fixtureKey "fixture-runner") (receiptBytes receipt) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant() }
+    Assert.NotEqual<string>(receipt.Signature, resigned.Signature)
+    for changed in [ { receipt with Signature = "forged" }; resigned ] do
+        Assert.False(service.Complete(r, issuer.IssueEvidence changed, true))
+    Assert.True(service.Complete(r, issuer.IssueEvidence receipt, true))
 
 // GH-164 AC-9: completion requires bound independent fixture evidence and cannot replay.
 [<Fact>]
@@ -58,7 +76,7 @@ let ``observer evidence rejects forgery cross operation issuer and replay`` () =
     prepare service r
     let receipt = ack service r
     let evidence = issuer.IssueEvidence receipt
-    for bad in [ { evidence with Signature = "forged" }; issuer.SignEvidence { evidence with OperationId = "other" }; issuer.SignEvidence { evidence with ReceiptHash = "other" }; issuer.SignEvidence { evidence with Issuer = "other" }; issuer.IssueEvidence(issuer.IssueReceipt(request "other")) ] do
+    for bad in [ { evidence with Signature = "forged" }; { evidence with Signature = evidence.Signature.ToUpperInvariant() }; { evidence with Signature = otherKeySignature (evidenceBytes evidence) }; issuer.SignEvidence { evidence with OperationId = "other" }; issuer.SignEvidence { evidence with ReceiptHash = "other" }; issuer.SignEvidence { evidence with Issuer = "other" }; issuer.IssueEvidence(issuer.IssueReceipt(request "other")) ] do
         Assert.False(service.Complete(r, bad, true))
     Assert.True(service.Complete(r, evidence, true))
     Assert.False(service.Complete(r, evidence, true))
@@ -112,7 +130,7 @@ let ``sealing requires fenced recovery authorization`` () =
     Assert.False(service.SealNotApplied(r, auth))
     Assert.False(service.BeginRecovery(r, { auth with Signature = "forged" }))
     Assert.True(service.BeginRecovery(r, auth))
-    for bad in [ { auth with Signature = "forged" }; issuer.SignRecovery { auth with OperationId = "other" }; issuer.SignRecovery { auth with RequestHash = "other" }; issuer.SignRecovery { auth with Fence = "other" }; issuer.SignRecovery { auth with Issuer = "other" } ] do
+    for bad in [ { auth with Signature = "forged" }; { auth with Signature = auth.Signature.ToUpperInvariant() }; { auth with Signature = otherKeySignature (authorizationBytes auth) }; issuer.SignRecovery { auth with OperationId = "other" }; issuer.SignRecovery { auth with RequestHash = "other" }; issuer.SignRecovery { auth with Fence = "other" }; issuer.SignRecovery { auth with Issuer = "other" } ] do
         Assert.False(service.SealNotApplied(r, bad))
     Assert.Equal(Prepared, service.Find(r.Id).Value.Stage)
     Assert.True(service.SealNotApplied(r, auth))
