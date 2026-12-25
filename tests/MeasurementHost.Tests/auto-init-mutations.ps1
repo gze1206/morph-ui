@@ -475,11 +475,11 @@ try {
         @{ Name = 'anchor-service-start-generation'; File = 'AnchorService.fs'; Old = 'entry.Generation = generation'; New = 'true' }
         @{ Name = 'anchor-service-start-based'; File = 'AnchorService.fs'; Old = 'entry.BasedOn = basedOn'; New = 'true' }
         @{ Name = 'anchor-service-start-sequence'; File = 'AnchorService.fs'; Old = 'entry.Head.Sequence = entry.Previous.Sequence + 1L'; New = 'true' }
-        @{ Name = 'anchor-service-state-generation'; File = 'AnchorService.fs'; Old = 'current.Generation = expected.Generation'; New = 'true' }
-        @{ Name = 'anchor-service-state-sequence'; File = 'AnchorService.fs'; Old = 'current.Sequence = expected.Sequence'; New = 'true' }
-        @{ Name = 'anchor-service-state-hash'; File = 'AnchorService.fs'; Old = 'current.Hash = expected.Hash'; New = 'true' }
+        @{ Name = 'anchor-service-state-generation'; File = 'AnchorService.fs'; Old = 'current.Generation <> expected.Generation || '; New = '' }
+        @{ Name = 'anchor-service-state-sequence'; File = 'AnchorService.fs'; Old = 'current.Sequence <> expected.Sequence || '; New = '' }
+        @{ Name = 'anchor-service-state-hash'; File = 'AnchorService.fs'; Old = 'current.Hash <> expected.Hash'; New = 'false' }
         @{ Name = 'anchor-service-state-next'; File = 'AnchorService.fs'; Old = 'next.Sequence = expected.Sequence + 1L'; New = 'true' }
-        @{ Name = 'anchor-service-state-next-generation'; File = 'AnchorService.fs'; Old = ' || next.Generation <> current.Generation'; New = '' }
+        @{ Name = 'anchor-service-state-next-generation'; File = 'AnchorService.fs'; Old = 'elif next.Generation <> expected.Generation then None'; New = 'elif false then None' }
         @{ Name = 'anchor-service-state-next-host'; File = 'AnchorService.fs'; Old = ' || next.HostId <> current.HostId'; New = '' }
         @{ Name = 'anchor-service-state-validation'; File = 'AnchorService.fs'; Old = 'if not (valid current && valid expected && valid next) then None'; New = 'if false then None' }
         @{ Name = 'anchor-service-current'; File = 'AnchorService.fs'; Old = 'current = request.Expected'; New = 'true' }
