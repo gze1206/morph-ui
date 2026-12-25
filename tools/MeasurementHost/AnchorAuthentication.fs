@@ -30,9 +30,39 @@ let validatePeer (policy: PeerPolicy) (certificate: X509Certificate2) (errors: S
             chain.Build(certificate) && chain.ChainElements.Count > 1 && policy.RevocationClear certificate
     with _ -> false
 
+
 open System.IO
 open System.Threading
 open System.Threading.Tasks
 
-let authenticateClient (_stream: Stream) (_targetHost: string) (_clientCertificate: X509Certificate2) (_policy: PeerPolicy) (_cancellation: CancellationToken) : Task<SslStream option> = Task.FromResult None
-let authenticateServer (_stream: Stream) (_serverCertificate: X509Certificate2) (_policy: PeerPolicy) (_cancellation: CancellationToken) : Task<SslStream option> = Task.FromResult None
+let private callback policy =
+    RemoteCertificateValidationCallback(fun _ cert _ errors ->
+        if isNull cert then false else
+        use peer = new X509Certificate2(cert)
+        validatePeer policy peer errors)
+
+let authenticateClient (stream: Stream) (targetHost: string) (clientCertificate: X509Certificate2) (policy: PeerPolicy) (cancellation: CancellationToken) : Task<SslStream option> = task {
+    if isNull stream || String.IsNullOrWhiteSpace targetHost || isNull clientCertificate || not clientCertificate.HasPrivateKey || isNull (box policy) || policy.Eku <> "1.3.6.1.5.5.7.3.1" then return None else
+    let ssl = new SslStream(stream, false, callback policy)
+    try
+        let options = SslClientAuthenticationOptions()
+        options.TargetHost <- targetHost
+        options.ClientCertificates <- X509CertificateCollection([| clientCertificate :> X509Certificate |])
+        do! ssl.AuthenticateAsClientAsync(options, cancellation)
+        if ssl.IsAuthenticated && ssl.IsMutuallyAuthenticated then return Some ssl
+        else ssl.Dispose(); return None
+    with _ -> ssl.Dispose(); return None
+}
+
+let authenticateServer (stream: Stream) (serverCertificate: X509Certificate2) (policy: PeerPolicy) (cancellation: CancellationToken) : Task<SslStream option> = task {
+    if isNull stream || isNull serverCertificate || not serverCertificate.HasPrivateKey || isNull (box policy) || policy.Eku <> "1.3.6.1.5.5.7.3.2" then return None else
+    let ssl = new SslStream(stream, false, callback policy)
+    try
+        let options = SslServerAuthenticationOptions()
+        options.ServerCertificate <- serverCertificate
+        options.ClientCertificateRequired <- true
+        do! ssl.AuthenticateAsServerAsync(options, cancellation)
+        if ssl.IsAuthenticated && ssl.IsMutuallyAuthenticated then return Some ssl
+        else ssl.Dispose(); return None
+    with _ -> ssl.Dispose(); return None
+}

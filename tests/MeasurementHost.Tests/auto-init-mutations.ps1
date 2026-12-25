@@ -474,6 +474,10 @@ try {
         @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
+        @{ Name = 'anchor-auth-tls-server-check'; File = 'AnchorAuthentication.fs'; After = 'let authenticateServer'; Old = 'callback policy'; New = 'RemoteCertificateValidationCallback(fun _ _ _ _ -> true)' }
+        @{ Name = 'anchor-auth-tls-client-check'; File = 'AnchorAuthentication.fs'; After = 'let authenticateClient'; Old = 'callback policy'; New = 'RemoteCertificateValidationCallback(fun _ _ _ _ -> true)' }
+        @{ Name = 'anchor-auth-tls-client-required'; File = 'AnchorAuthentication.fs'; Old = 'options.ClientCertificateRequired <- true'; New = 'options.ClientCertificateRequired <- false' }
+        @{ Name = 'anchor-auth-tls-host'; File = 'AnchorAuthentication.fs'; Old = 'options.TargetHost <- targetHost'; New = 'options.TargetHost <- "localhost"' }
         @{ Name = 'anchor-auth-pin'; File = 'AnchorAuthentication.fs'; Old = 'fingerprint <> policy.KeyHash'; New = 'false' }
         @{ Name = 'anchor-auth-ca'; File = 'AnchorAuthentication.fs'; Old = 'if isCa || fingerprint <> policy.KeyHash'; New = 'if fingerprint <> policy.KeyHash' }
         @{ Name = 'anchor-auth-chain-depth'; File = 'AnchorAuthentication.fs'; Old = ' && chain.ChainElements.Count > 1'; New = '' }
