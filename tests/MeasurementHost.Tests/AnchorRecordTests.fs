@@ -381,3 +381,29 @@ let ``key revocation encoding matches fixed bytes`` () =
     Assert.Equal("7F85F89B4273B00950FC4306C74D2849354168C59C3383461B855F1C5836FD60", System.Convert.ToHexString(SHA256.HashData(bytes)))
     Assert.Equal(Some revocation, decodeKeyRevocation bytes)
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeKeyRevocation { revocation with Reason = System.String([| char 0xDC00 |]) } |> ignore) |> ignore
+
+let private planReceiptVector =
+    "{\"version\":1,\"kind\":\"plan-receipt\",\"action\":\"restore-plan\",\"recoveryId\":\"recovery-1\",\"planHash\":\"" + String.replicate 64 "c" + "\",\"sequence\":5,\"previousHash\":\"" + String.replicate 64 "d" + "\",\"observedAt\":1798156800000,\"keyId\":\"observer\"}"
+
+// GH-164 AC-9: a plan receipt binds one of the four approval actions, the recovery, the plan hash, its log position and the observer time.
+[<Fact>]
+let ``plan receipt canonical vector and signatures reject invalid inputs`` () =
+    let v = planReceiptVector
+    checkSignedKind "validatePlanReceipt" "verifyPlanReceiptForKey" v "observer"
+        [ v.Replace("\"kind\":\"plan-receipt\"", "\"kind\":\"plan-approval\"")
+          v.Replace("\"action\":\"restore-plan\"", "\"action\":\"restore\"")
+          v.Replace("\"recoveryId\":\"recovery-1\"", "\"recoveryId\":\" \"")
+          v.Replace(String.replicate 64 "c", String.replicate 64 "C")
+          v.Replace(String.replicate 64 "c", "")
+          v.Replace("\"sequence\":5", "\"sequence\":-1")
+          v.Replace(String.replicate 64 "d", String.replicate 63 "d")
+          v.Replace("\"observedAt\":1798156800000", "\"observedAt\":-1")
+          v.Replace("\"observedAt\":1798156800000", "\"observedAt\":\"2026-12-25\"") ]
+        [ v.Replace("\"action\":\"restore-plan\"", "\"action\":\"fence-release\"")
+          v.Replace("recovery-1", "recovery-2")
+          v.Replace(String.replicate 64 "c", String.replicate 64 "e")
+          v.Replace("\"sequence\":5", "\"sequence\":6")
+          v.Replace(String.replicate 64 "d", String.replicate 64 "e")
+          v.Replace("\"observedAt\":1798156800000", "\"observedAt\":1798156800001") ]
+    for action in [ "restore-plan"; "restore-completion"; "fence-release"; "guard-removal" ] do
+        Assert.True(unbox<bool> ((recordFunction "validatePlanReceipt").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"action\":\"restore-plan\"", sprintf "\"action\":\"%s\"" action))) |])))
