@@ -14,3 +14,17 @@ let ``service calculates applied and not applied decisions`` () =
     Assert.Equal(None, calculateDecision 4 { request with Id = "" })
     Assert.Equal(None, calculateDecision 4 { request with Hash = "" })
     Assert.Equal(Some NotApplied, calculateDecision System.Int32.MaxValue { request with Expected = System.Int32.MaxValue; Next = System.Int32.MinValue })
+
+// GH-164 AC-9: the persisted anchor compares generation, sequence and hash.
+[<Fact>]
+let ``service compares complete anchor state`` () =
+    let current: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 4L; Hash = String.replicate 64 "a"; KeyId = "key" }
+    let next = { current with Sequence = 5L; Hash = String.replicate 64 "b" }
+    Assert.Equal(Some Applied, calculateAnchorDecision current current next)
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Hash = String.replicate 64 "c" } next)
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Generation = 2L } next)
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Sequence = 3L } next)
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current current { next with Sequence = 6L })
+    Assert.Equal(None, calculateAnchorDecision current current { next with Hash = "invalid" })
+    Assert.Equal(None, calculateAnchorDecision current current { next with HostId = "other" })
+    Assert.Equal(None, calculateAnchorDecision current current { next with Generation = 2L })
