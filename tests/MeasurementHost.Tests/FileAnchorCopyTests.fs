@@ -103,8 +103,55 @@ let ``file copy persists decision after generation`` () = inDirectory (fun direc
     Assert.True(generations.Append(entry))
     let after: LogHead = { Sequence = 2L; Hash = String.replicate 64 "c" }
     let record: MeasurementHost.AnchorRecord.Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 2L; PreviousHash = next.Hash; ServiceGeneration = 1L }
-    let decision = { Previous = next; Head = after; Record = record; Signature = Array.create 64 1uy }
+    use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    let signature = MeasurementHost.AnchorRecord.sign key (MeasurementHost.AnchorRecord.encode record)
+    let decision = { Previous = next; Head = after; Record = record; Signature = signature }
     Assert.True(decisions.AppendDecision(decision))
     Assert.Equal(Some after, generations.ReadHead())
-    let reopened = Store(directory, head, publish) :> IDecisionCopy
-    Assert.Equal(Some(after, [decision]), reopened.ReadDecisions()))
+    let reopenedStore = Store(directory, head, publish)
+    let reopened = reopenedStore :> IDecisionCopy
+    Assert.Equal(Some(after, [decision]), reopened.ReadDecisions())
+    let generationHead: LogHead = { Sequence = 3L; Hash = String.replicate 64 "d" }
+    let generation = { BasedOn = after; Previous = after; Head = generationHead; Generation = 2L; Fenced = false }
+    Assert.True((reopenedStore :> IGenerationCopy).Append(generation))
+    Assert.Equal(Some(generationHead, [decision]), reopened.ReadDecisions()))
+
+// GH-164 AC-9: a decision requires the current generation and a unique operation ID.
+[<Fact>]
+let ``file copy rejects wrong generation and repeated decision`` () =
+    let scenario wrong = inDirectory (fun directory ->
+        let store = Store(directory, head, publish)
+        let generations = store :> IGenerationCopy
+        let decisions = store :> IDecisionCopy
+        Assert.True(generations.Append(entry))
+        let after: LogHead = { Sequence = 2L; Hash = String.replicate 64 "c" }
+        let record: MeasurementHost.AnchorRecord.Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 2L; PreviousHash = next.Hash; ServiceGeneration = if wrong then 2L else 1L }
+        use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+        let signed record = MeasurementHost.AnchorRecord.sign key (MeasurementHost.AnchorRecord.encode record)
+        let decision = { Previous = next; Head = after; Record = record; Signature = signed record }
+        if wrong then Assert.False(decisions.AppendDecision(decision))
+        else
+            Assert.True(decisions.AppendDecision(decision))
+            let later: LogHead = { Sequence = 3L; Hash = String.replicate 64 "d" }
+            let duplicate = { record with Sequence = 3L; PreviousHash = after.Hash }
+            Assert.False(decisions.AppendDecision({ Previous = after; Head = later; Record = duplicate; Signature = signed duplicate })))
+    scenario true
+    scenario false
+
+// GH-164 AC-9: changing a stored decision without updating its checksum blocks replay.
+[<Fact>]
+let ``file copy rejects modified decision bytes`` () = inDirectory (fun directory ->
+    let store = Store(directory, head, publish)
+    Assert.True((store :> IGenerationCopy).Append(entry))
+    let after: LogHead = { Sequence = 2L; Hash = String.replicate 64 "c" }
+    let record: MeasurementHost.AnchorRecord.Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 2L; PreviousHash = next.Hash; ServiceGeneration = 1L }
+    use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    let decision = { Previous = next; Head = after; Record = record; Signature = MeasurementHost.AnchorRecord.sign key (MeasurementHost.AnchorRecord.encode record) }
+    Assert.True((store :> IDecisionCopy).AppendDecision(decision))
+    let path = Path.Combine(directory, "00000000000000000002.record")
+    let bytes = File.ReadAllBytes(path)
+    let text = System.Text.Encoding.UTF8.GetBytes("\"op\"")
+    let position = [0 .. bytes.Length - text.Length] |> List.find (fun i -> bytes[i..i+text.Length-1] = text)
+    bytes[position + 2] <- byte 'q'
+    File.WriteAllBytes(path, bytes)
+    Assert.Equal(None, (store :> IDecisionCopy).ReadDecisions()))

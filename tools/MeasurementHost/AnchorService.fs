@@ -35,6 +35,11 @@ type IGenerationCopy =
     abstract ReadHead: unit -> LogHead option
     abstract Append: GenerationEntry -> bool
 
+type RefusingDecisionCopy() =
+    interface IDecisionCopy with
+        member _.ReadDecisions() = None
+        member _.AppendDecision(_) = false
+
 type RefusingGenerationLog() =
     interface IGenerationLog with
         member _.Request(_, _) = None
