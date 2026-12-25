@@ -1605,10 +1605,8 @@ let ``resolution chain rejects an entry citing heads outside the logs`` () = wit
     fixture.Decide(signer, "op-1", 1L) |> ignore
     let record, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
     let changes = [ record; { record with LogHash = String.replicate 64 "d" }; { record with PreparedHash = String.replicate 64 "d" } ]
-    // Every variant has its own approved plan, so only the cited heads differ.
-    for changed in changes do Assert.True(fixture.ApproveResolution(signer, changed))
-    let trustHead = (signer.TrustLedger() |> Option.get).Head
     let path = Path.Combine(fixture.ResolutionDir, "..", "crafted") |> Path.GetFullPath
+    let mutable trustHead = (signer.TrustLedger() |> Option.get).Head
     let write (changed: ProcessResolution) =
         if Directory.Exists path then Directory.Delete(path, true)
         Directory.CreateDirectory(path) |> ignore
@@ -1622,6 +1620,11 @@ let ``resolution chain rejects an entry citing heads outside the logs`` () = wit
         store.Replace("trust", fixture.Checkpoints.Saved.TryFind "trust")
         store.Replace("resolution", Some (signChainCheckpoint fixture.Observer "observer" "resolution" { Sequence = 1L; Hash = SHA256.HashData wire |> Convert.ToHexString |> fun v -> v.ToLowerInvariant() }))
         fixture.NewSigner(true, path, store).ResolutionHead()
+    // Replay refuses an entry with no approved plan at its trust head.
+    Assert.Equal(None, write record)
+    // Every variant has its own approved plan, so only the cited heads differ.
+    for changed in changes do Assert.True(fixture.ApproveResolution(signer, changed))
+    trustHead <- (signer.TrustLedger() |> Option.get).Head
     Assert.True((write record).IsSome)
     Assert.Equal(None, write { record with LogHash = String.replicate 64 "d" })
     Assert.Equal(None, write { record with PreparedHash = String.replicate 64 "d" }))
@@ -1684,6 +1687,28 @@ let ``resolution needs a waited plan approval and a trusted approver key`` () = 
     let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "rotation"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
     Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeKeyRevocation revocation), 0L))
     Assert.False(signer.Resolve(record, signature))
+    Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1")))
+
+// GH-164 unit 12: a plan approval signed after the last verified point by a key later revoked as compromised is not a basis for a resolution.
+[<Fact>]
+let ``resolution refuses a plan approved by a later compromised approver`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let verified = (signer.TrustLedger() |> Option.get).Head.Sequence
+    let original, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let record = { original with KeyId = "approver-2" }
+    Assert.True(fixture.ApproveResolution(signer, record))
+    let ledger = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "compromise"; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeKeyRevocation revocation), verified))
+    let after = signer.TrustLedger() |> Option.get
+    let registration: KeyRegistration = { RegisteredKeyId = "approver-2"; Role = "approver"; PublicKey = publicKeyHex fixture.Runner; Sequence = after.Head.Sequence + 1L; PreviousHash = after.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
+    Assert.False(signer.Resolve(record, sign fixture.Runner (encodeProcessResolution record)))
     Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1")))
 
 // GH-164 unit 12: a resolution that the trust chain judged at an earlier position stays readable after the key is revoked.

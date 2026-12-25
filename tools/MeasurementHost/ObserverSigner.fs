@@ -590,7 +590,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             | Some(before, chain, resolved, saved, Some ledger) when not (isNull (box record)) && not (isNull signature) &&
                                                  before.Head.Sequence = record.LogSequence && before.Head.Hash = record.LogHash &&
                                                  (match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) &&
-                                                 not (suspect ledger record.KeyId (ledger.Head.Sequence + 1L)) &&
+                                                 // A plan approval that a later compromise made suspect is not a basis for a new resolution.
                                                  (restorePlanFor ledger (resolutionHash record) ledger.Head.Sequence |> Option.exists (fun plan -> not (suspect ledger plan.Approval.KeyId plan.Sequence))) &&
                                                  resolutionAccepted before (Some ledger) ledger.Head chain resolved record signature ->
                 let bytes = encodeProcessResolution record

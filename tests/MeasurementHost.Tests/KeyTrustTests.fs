@@ -354,6 +354,7 @@ let ``a lost or leaked recovery root fences permanently`` () =
 let ``trust chain read requires the retained checkpoint and intact entries`` () =
     withTrust (fun f ->
         f.Setup()
+        let head = f.Ledger().Head
         let entries = Directory.GetDirectories(f.Root) |> Array.sort
         Assert.Equal(2, entries.Length)
         // Truncating the tail below the checkpoint makes the chain unreadable.
@@ -372,10 +373,12 @@ let ``trust chain read requires the retained checkpoint and intact entries`` () 
         Assert.Equal(None, f.Chain.Read(f.Contains))
         f.Checkpoints.Unavailable <- false
         // A checkpoint signed by another key or for another chain is refused.
-        f.Checkpoints.Replace("trust", Some (signChainCheckpoint f.Approver "observer" "trust" (f.Ledger().Head)))
+        f.Checkpoints.Replace("trust", Some (signChainCheckpoint f.Approver "observer" "trust" head))
         Assert.Equal(None, f.Chain.Read(f.Contains))
-        f.Checkpoints.Replace("trust", Some (signChainCheckpoint f.Observer "observer" "resolution" (f.Chain.Read(fun _ -> true) |> Option.map (fun l -> l.Head) |> Option.defaultValue { Sequence = 0L; Hash = String.replicate 64 "0" })))
+        f.Checkpoints.Replace("trust", Some (signChainCheckpoint f.Observer "observer" "resolution" head))
         Assert.Equal(None, f.Chain.Read(f.Contains))
+        f.Checkpoints.Replace("trust", Some (signChainCheckpoint f.Observer "observer" "trust" head))
+        Assert.True(f.Chain.Read(f.Contains).IsSome)
         f.Checkpoints.Replace("trust", kept)
         let file = Path.Combine(last, "entry")
         let bytes = File.ReadAllBytes file
