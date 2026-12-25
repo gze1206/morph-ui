@@ -1193,6 +1193,7 @@ let ``generation verification fences after repeated head changes`` () =
 [<Theory>]
 [<InlineData("intact")>]
 [<InlineData("forged-generation")>]
+[<InlineData("forged-lookup-failed")>]
 let ``restart binds the local history to the observer decisions`` (mode: string) =
     let root = Path.Combine(Path.GetTempPath(), "morph-binding-forged-" + Guid.NewGuid().ToString("N"))
     let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
@@ -1214,7 +1215,7 @@ let ``restart binds the local history to the observer decisions`` (mode: string)
         Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
         let _, decisions = (copy :> IDecisionCopy).ReadDecisions() |> Option.get
         let applied = List.exactlyOne decisions
-        if mode = "forged-generation" then
+        if mode <> "intact" then
             // The forged file uses the copy's unkeyed checksum and keeps the decision head.
             use output = new MemoryStream()
             use writer = new BinaryWriter(output, Text.UTF8Encoding(false, true), true)
@@ -1231,7 +1232,17 @@ let ``restart binds the local history to the observer decisions`` (mode: string)
             Assert.Equal(Some applied.Head, (MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher) :> IGenerationCopy).ReadHead())
         let reopened = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let reopenedGeneration = reopened :> IGenerationCopy
-        let restarted = DecisionService(GenerationService(binding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        // A failed lookup returns None like an absent decision; it must not count as evidence of absence.
+        let failing =
+            { new IDecisionLog with
+                member _.Append(record, signature) = (binding :> IDecisionLog).Append(record, signature)
+                member _.Read(sequence) = if sequence = applied.Head.Sequence then None else (binding :> IDecisionLog).Read(sequence)
+              interface IGenerationDecisionLog with
+                member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
+                member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
+                member _.ReadForGeneration(sequence, generation) = if sequence = applied.Head.Sequence then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation) }
+        let restartLog = if mode = "forged-lookup-failed" then failing else binding :> IDecisionLog
+        let restarted = DecisionService(GenerationService(binding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, restartLog, initial, serviceKey, "service")
         let started = restarted.Start(8L)
         if mode = "intact" then
             Assert.True(started)
