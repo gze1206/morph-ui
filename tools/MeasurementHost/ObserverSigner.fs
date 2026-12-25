@@ -32,8 +32,12 @@ type private Event =
     | Revocation of byte array * byte array
     | Seal of string
     | Fence
+    | ReceiptStored of byte array * byte array * byte array * byte array
+    | Completed of byte array * byte array
+    | Resolved of byte array * byte array
 
-type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry>; Heads: Map<int64, string>; Revoked: Set<string> }
+type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry>; Heads: Map<int64, string>; Revoked: Set<string>;
+                         Receipts: Map<int64, ReceiptEntry>; Proofs: Map<string, StorageProof>; LastProof: string; Completions: Map<int64, CompletionEntry>; Completed: Set<string>; Resolved: Set<string> }
 
 let private encodeBody (previous: LogHead) (observerKeyId: string) event =
     use output = new MemoryStream()
@@ -61,6 +65,20 @@ let private encodeBody (previous: LogHead) (observerKeyId: string) event =
         writer.WriteBase64String("approvalSignature", ReadOnlySpan<byte>(signature))
     | Seal operation -> writer.WriteString("event", "seal"); writer.WriteString("operationId", operation)
     | Fence -> writer.WriteString("event", "fence")
+    | ReceiptStored (receipt, runnerSignature, proof, proofSignature) ->
+        writer.WriteString("event", "receipt")
+        writer.WriteBase64String("receipt", ReadOnlySpan<byte>(receipt))
+        writer.WriteBase64String("runnerSignature", ReadOnlySpan<byte>(runnerSignature))
+        writer.WriteBase64String("proof", ReadOnlySpan<byte>(proof))
+        writer.WriteBase64String("proofSignature", ReadOnlySpan<byte>(proofSignature))
+    | Completed (record, signature) ->
+        writer.WriteString("event", "completion")
+        writer.WriteBase64String("record", ReadOnlySpan<byte>(record))
+        writer.WriteBase64String("serviceSignature", ReadOnlySpan<byte>(signature))
+    | Resolved (record, signature) ->
+        writer.WriteString("event", "process-resolution")
+        writer.WriteBase64String("record", ReadOnlySpan<byte>(record))
+        writer.WriteBase64String("approvalSignature", ReadOnlySpan<byte>(signature))
     writer.WriteEndObject()
     writer.Flush()
     output.ToArray()
@@ -80,6 +98,9 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
             | "key-revocation" -> Revocation (root.GetProperty("record").GetBytesFromBase64(), root.GetProperty("approvalSignature").GetBytesFromBase64())
             | "seal" -> Seal (root.GetProperty("operationId").GetString())
             | "fence" -> Fence
+            | "receipt" -> ReceiptStored (root.GetProperty("receipt").GetBytesFromBase64(), root.GetProperty("runnerSignature").GetBytesFromBase64(), root.GetProperty("proof").GetBytesFromBase64(), root.GetProperty("proofSignature").GetBytesFromBase64())
+            | "completion" -> Completed (root.GetProperty("record").GetBytesFromBase64(), root.GetProperty("serviceSignature").GetBytesFromBase64())
+            | "process-resolution" -> Resolved (root.GetProperty("record").GetBytesFromBase64(), root.GetProperty("approvalSignature").GetBytesFromBase64())
             | _ -> failwith "invalid event"
         if encodeBody previous observerKeyId event = bytes then Some event else None
     with _ -> None
@@ -87,17 +108,98 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
 let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
 
 // Prepared records stay in their own observer-signed chain so executor writes do not move the decision log head.
+// The decision log restart rule fences any head the service did not write, so it cannot copy executor entries.
 type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observerKey: ECDsa, observerKeyId: string, runnerKey: ECDsa, runnerKeyId: string) =
-    member _.Prepare(_: PreparedRequest, _: byte array) : LogHead option = None
-    member _.Find(_: string) : PreparedRequest option = None
-    member _.ForProcess(_: string) : string list option = None
-    member _.VerifyReceipt(_: byte array, _: byte array) : CasReceipt option = None
+    let gate = obj()
+    let hashOf (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+    let p256 (key: ECDsa) = not (isNull key) && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+    let configured () =
+        not (isNull (box store)) && p256 observerKey && p256 runnerKey &&
+        not (String.IsNullOrWhiteSpace hostId || String.IsNullOrWhiteSpace installId || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace runnerKeyId) &&
+        observerKeyId <> runnerKeyId && observerKey.ExportSubjectPublicKeyInfo() <> runnerKey.ExportSubjectPublicKeyInfo()
+    let genesis () : LogHead =
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-prepared-genesis.v1\000")
+        { Sequence = 0L; Hash = hashOf (Array.append prefix (canonical "prepared-chain" [ "hostId", Text hostId; "installId", Text installId ])) }
+    let body (previous: LogHead) (record: byte array) (signature: byte array) =
+        canonical "prepared-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash
+                                     "record", Text (Convert.ToBase64String record); "runnerSignature", Text (Convert.ToBase64String signature) ]
+    let accepts (known: Map<string, PreparedRequest * LogHead>) (record: PreparedRequest) (signature: byte array) =
+        not (isNull (box record)) && not (isNull signature) && record.HostId = hostId && record.InstallId = installId &&
+        not (known.ContainsKey record.OperationId) &&
+        verifyPreparedRequestForKey runnerKeyId runnerKey (encodePreparedRequest record) signature
+    let read () =
+        try
+            if not (configured ()) then None else
+            let mutable head = genesis ()
+            let mutable known: Map<string, PreparedRequest * LogHead> = Map.empty
+            let mutable order: string list = []
+            let mutable valid = true
+            let mutable ended = false
+            while valid && not ended && head.Sequence < 1000000L do
+                match store.Read(head.Sequence + 1L) with
+                | Missing -> ended <- true
+                | Corrupt -> valid <- false
+                | Found wire ->
+                    if wire.Length <= 64 || wire.Length > 1048576 then valid <- false else
+                    let entry = wire[..wire.Length - 65]
+                    if not (verifySignature observerKey entry wire[wire.Length - 64..]) then valid <- false else
+                    use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(entry))
+                    let root = doc.RootElement
+                    let record = root.GetProperty("record").GetString() |> Convert.FromBase64String
+                    let signature = root.GetProperty("runnerSignature").GetString() |> Convert.FromBase64String
+                    match decodePreparedRequest record with
+                    | Some prepared when body head record signature = entry && accepts known prepared signature ->
+                        head <- { Sequence = head.Sequence + 1L; Hash = hashOf wire }
+                        known <- known.Add(prepared.OperationId, (prepared, head))
+                        order <- prepared.OperationId :: order
+                    | _ -> valid <- false
+            if valid && ended then Some(head, known, List.rev order) else None
+        with _ -> None
+    member _.Prepare(record: PreparedRequest, signature: byte array) : LogHead option = lock gate (fun () ->
+        try
+            match read () with
+            | Some(head, known, _) when not (isNull (box record)) && head.Sequence < Int64.MaxValue ->
+                match known.TryFind record.OperationId with
+                | Some(existing, at) -> if existing = record then Some at else None
+                | None when accepts known record signature ->
+                    let bytes = encodePreparedRequest record
+                    let entry = body head bytes (Array.copy signature)
+                    let wire = Array.append entry (sign observerKey entry)
+                    if not (store.TryCreate(head.Sequence + 1L, wire)) then None
+                    else
+                        match read () with
+                        | Some(_, after, _) ->
+                            match after.TryFind record.OperationId with
+                            | Some(confirmed, at) when confirmed = record && at.Sequence = head.Sequence + 1L && at.Hash = hashOf wire -> Some at
+                            | _ -> None
+                        | None -> None
+                | None -> None
+            | _ -> None
+        with _ -> None)
+    member _.Find(operationId: string) : PreparedRequest option = lock gate (fun () ->
+        read () |> Option.bind (fun (_, known, _) -> known.TryFind operationId |> Option.map fst))
+    // Operations in prepared order; None means the chain could not be read.
+    member _.ForProcess(runnerProcess: string) : string list option = lock gate (fun () ->
+        if String.IsNullOrWhiteSpace runnerProcess then None else
+        read () |> Option.map (fun (_, known, order) -> order |> List.filter (fun id -> (fst known[id]).RunnerProcess = runnerProcess)))
+    member _.VerifyReceipt(bytes: byte array, signature: byte array) : CasReceipt option =
+        try
+            if not (configured ()) || isNull signature then None else
+            match decodeCasReceipt bytes with
+            | Some receipt when receipt.HostId = hostId && verifyCasReceiptForKey runnerKeyId runnerKey bytes signature -> Some receipt
+            | _ -> None
+        with _ -> None
+    member _.RunnerKey = runnerKey
+    member _.RunnerKeyId = runnerKeyId
 
 type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?restoreKey: ECDsa, ?restoreKeyId: string) =
     let afterCreate = defaultArg afterCreate ignore
     let revocationKey = defaultArg revocationKey null
     let revocationKeyId = defaultArg revocationKeyId ""
     let revocableKeys = defaultArg revocableKeys Set.empty
+    let prepared = defaultArg prepared Unchecked.defaultof<PreparedLog>
+    let restoreKey = defaultArg restoreKey null
+    let restoreKeyId = defaultArg restoreKeyId ""
     let gate = obj()
     let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
     let p256 (key: ECDsa) = key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
@@ -107,6 +209,53 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         revocationKeyId <> observerKeyId && revocationKeyId <> serviceKeyId && p256 revocationKey &&
         revocationKey.ExportSubjectPublicKeyInfo() <> observerKey.ExportSubjectPublicKeyInfo() &&
         revocationKey.ExportSubjectPublicKeyInfo() <> serviceKey.ExportSubjectPublicKeyInfo()
+    // The completion path needs the prepared chain; without it every receipt is refused.
+    let completionReady () =
+        not (isNull (box prepared)) && p256 prepared.RunnerKey && prepared.RunnerKeyId <> observerKeyId && prepared.RunnerKeyId <> serviceKeyId &&
+        prepared.RunnerKey.ExportSubjectPublicKeyInfo() <> observerKey.ExportSubjectPublicKeyInfo() &&
+        prepared.RunnerKey.ExportSubjectPublicKeyInfo() <> serviceKey.ExportSubjectPublicKeyInfo()
+    // Resolution approval timing and plan pairing stay with unit 12; this only checks the injected test key and the operation set.
+    let restoreReady () =
+        completionReady () && not (isNull restoreKey) && p256 restoreKey && not (String.IsNullOrWhiteSpace restoreKeyId) &&
+        not ([ observerKeyId; serviceKeyId; prepared.RunnerKeyId ] |> List.contains restoreKeyId) &&
+        not ([ observerKey; serviceKey; prepared.RunnerKey ] |> List.exists (fun key -> key.ExportSubjectPublicKeyInfo() = restoreKey.ExportSubjectPublicKeyInfo()))
+    let decisionFor (snapshot: Snapshot) operationId =
+        snapshot.Decisions |> Map.toSeq |> Seq.map snd |> Seq.tryFind (fun entry -> entry.Record.OperationId = operationId)
+    // The proof the observer must issue for this receipt at the current head, if the receipt is acceptable.
+    let receiptProof (snapshot: Snapshot) (bytes: byte array) (signature: byte array) =
+        if not (completionReady ()) || snapshot.Gate.Fenced || not snapshot.Registered || snapshot.Head.Sequence = Int64.MaxValue then None else
+        match prepared.VerifyReceipt(bytes, signature) with
+        | Some receipt when snapshot.Gate.Generation = Some receipt.ServiceGeneration && receipt.HostId = initial.HostId &&
+                            not (snapshot.Proofs.ContainsKey receipt.OperationId) && not (snapshot.Resolved.Contains receipt.OperationId) ->
+            match prepared.Find(receipt.OperationId), decisionFor snapshot receipt.OperationId with
+            | Some request, Some decision when request.RunnerProcess = receipt.RunnerProcess &&
+                                               decision.Head.Sequence = receipt.DecisionSequence && decision.Head.Hash = receipt.DecisionHash &&
+                                               decision.Record.Decision = receipt.Decision && decision.Record.ServiceGeneration = receipt.ServiceGeneration &&
+                                               request.RequestHash = casRequestHash decision.Record.HostId decision.Record.InstallId decision.Record.OperationId decision.Record.Expected decision.Record.Requested ->
+                Some { HostId = receipt.HostId; OperationId = receipt.OperationId; ReceiptHash = receiptEnvelopeHash bytes signature; Sequence = snapshot.Head.Sequence + 1L
+                       PreviousHash = snapshot.Head.Hash; DecisionSequence = decision.Head.Sequence; PreviousProofHash = snapshot.LastProof
+                       ServiceGeneration = receipt.ServiceGeneration; KeyId = observerKeyId }
+            | _ -> None
+        | _ -> None
+    let completionAccepted (snapshot: Snapshot) (record: Completion) (signature: byte array) =
+        not (isNull (box record)) && not (isNull signature) && snapshot.Registered && not snapshot.Gate.Fenced &&
+        snapshot.Gate.Generation = Some record.ServiceGeneration && record.HostId = initial.HostId &&
+        snapshot.Head.Sequence < Int64.MaxValue && record.Sequence = snapshot.Head.Sequence + 1L && record.PreviousHash = snapshot.Head.Hash &&
+        not (snapshot.Completed.Contains record.OperationId) && not (snapshot.Resolved.Contains record.OperationId) &&
+        (match snapshot.Proofs.TryFind record.OperationId with
+         | Some proof -> proof.ServiceGeneration = record.ServiceGeneration && storageProofHash proof = record.ProofHash
+         | None -> false) &&
+        verifyCompletionForKey serviceKeyId serviceKey (encodeCompletion record) signature
+    // A resolution must name exactly the unresolved operations of one executor process.
+    let resolutionAccepted (snapshot: Snapshot) (record: ProcessResolution) (signature: byte array) =
+        restoreReady () && not (isNull (box record)) && not (isNull signature) && record.HostId = initial.HostId &&
+        snapshot.Head.Sequence < Int64.MaxValue && record.Sequence = snapshot.Head.Sequence + 1L && record.PreviousHash = snapshot.Head.Hash &&
+        (match prepared.ForProcess(record.RunnerProcess) with
+         | Some operations ->
+            let unresolved = operations |> List.filter (fun id -> not (snapshot.Resolved.Contains id)) |> Set.ofList
+            not unresolved.IsEmpty && Set.ofList record.ResolvedOperationIds = unresolved
+         | None -> false) &&
+        verifyProcessResolutionForKey restoreKeyId restoreKey (encodeProcessResolution record) signature
     let genesis () : LogHead =
         let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-genesis.v1\000")
         { Sequence = 0L; Hash = hash (Array.append prefix (encodeAnchorState initial)) }
@@ -114,7 +263,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         try
             if isNull (box store) || isNull observerKey || isNull serviceKey || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace serviceKeyId || not (p256 observerKey && p256 serviceKey) ||
                (encodeAnchorState initial |> decodeAnchorState) <> Some initial then None else
-            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty; Heads = Map.ofList [0L, (genesis ()).Hash]; Revoked = Set.empty }
+            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty; Heads = Map.ofList [0L, (genesis ()).Hash]; Revoked = Set.empty;
+                                Receipts = Map.empty; Proofs = Map.empty; LastProof = noPreviousProof; Completions = Map.empty; Completed = Set.empty; Resolved = Set.empty }
             let mutable valid = true
             let mutable ended = false
             while valid && not ended && snapshot.Head.Sequence < 1000000L do
@@ -151,6 +301,25 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                             match ObserverGate.seal operation snapshot.Gate with
                             | Some next -> snapshot <- { snapshot with Head = newHead; Gate = next; LastRegistration = None }
                             | None -> valid <- false
+                        | ReceiptStored (receipt, runnerSignature, proofBytes, proofSignature) ->
+                            match receiptProof snapshot receipt runnerSignature, decodeStorageProof proofBytes with
+                            | Some expected, Some proof when proof = expected && encodeStorageProof expected = proofBytes &&
+                                                             verifyStorageProofForKey observerKeyId observerKey proofBytes proofSignature ->
+                                let entry = { Previous = snapshot.Head; Head = newHead; Receipt = receipt; ReceiptSignature = runnerSignature; Proof = proof; ProofSignature = proofSignature }
+                                snapshot <- { snapshot with Head = newHead; LastRegistration = None; Receipts = snapshot.Receipts.Add(newHead.Sequence, entry)
+                                                            Proofs = snapshot.Proofs.Add(proof.OperationId, proof); LastProof = storageProofHash proof }
+                            | _ -> valid <- false
+                        | Completed (bytes, signature) ->
+                            match decodeCompletion bytes with
+                            | Some record when completionAccepted snapshot record signature ->
+                                let entry = { Previous = snapshot.Head; Head = newHead; Completion = record; CompletionSignature = signature }
+                                snapshot <- { snapshot with Head = newHead; LastRegistration = None; Completions = snapshot.Completions.Add(newHead.Sequence, entry); Completed = snapshot.Completed.Add record.OperationId }
+                            | _ -> valid <- false
+                        | Resolved (bytes, signature) ->
+                            match decodeProcessResolution bytes with
+                            | Some record when resolutionAccepted snapshot record signature ->
+                                snapshot <- { snapshot with Head = newHead; LastRegistration = None; Resolved = Set.union snapshot.Resolved (Set.ofList record.ResolvedOperationIds) }
+                            | _ -> valid <- false
                         | Fence ->
                             if snapshot.Gate.Fenced then valid <- false
                             else snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate; LastRegistration = None }
@@ -286,12 +455,49 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         match read () with
         | Some before when not before.Gate.Fenced -> (append before Fence).IsSome
         | _ -> false)
-    member _.AppendReceipt(_: byte array, _: byte array) : ReceiptEntry option = None
-    member _.ReadReceipt(_: int64) : ReceiptEntry option = None
-    member _.AppendCompletion(_: Completion, _: byte array) : CompletionEntry option = None
-    member _.ReadCompletion(_: int64) : CompletionEntry option = None
-    member _.Unresolved(_: string) : string list option = None
-    member _.Resolve(_: ProcessResolution, _: byte array) = false
+    // Section 2 step 4: the receipt is appended and its storage proof signed in one serialized step.
+    member _.AppendReceipt(bytes: byte array, signature: byte array) : ReceiptEntry option = lock gate (fun () ->
+        try
+            if isNull bytes || isNull signature then None else
+            let receipt = Array.copy bytes
+            let runnerSignature = Array.copy signature
+            match read () with
+            | Some before ->
+                match receiptProof before receipt runnerSignature with
+                | Some proof ->
+                    let proofBytes = encodeStorageProof proof
+                    append before (ReceiptStored (receipt, runnerSignature, proofBytes, sign observerKey proofBytes))
+                    |> Option.bind (fun after -> after.Receipts.TryFind after.Head.Sequence)
+                    |> Option.filter (fun entry -> entry.Previous = before.Head && entry.Proof = proof)
+                | None -> None
+            | None -> None
+        with _ -> None)
+    member _.ReadReceipt(sequence: int64) : ReceiptEntry option = lock gate (fun () -> read () |> Option.bind (fun state -> state.Receipts.TryFind sequence))
+    member _.AppendCompletion(record: Completion, signature: byte array) : CompletionEntry option = lock gate (fun () ->
+        try
+            match read () with
+            | Some before when completionAccepted before record signature ->
+                append before (Completed (encodeCompletion record, Array.copy signature))
+                |> Option.bind (fun after -> after.Completions.TryFind after.Head.Sequence)
+                |> Option.filter (fun entry -> entry.Previous = before.Head && entry.Completion = record)
+            | _ -> None
+        with _ -> None)
+    member _.ReadCompletion(sequence: int64) : CompletionEntry option = lock gate (fun () -> read () |> Option.bind (fun state -> state.Completions.TryFind sequence))
+    // Every prepared operation of the process stays unresolved until a resolution names it, including completed ones.
+    member _.Unresolved(runnerProcess: string) : string list option = lock gate (fun () ->
+        try
+            if not (completionReady ()) then None else
+            match read (), prepared.ForProcess(runnerProcess) with
+            | Some snapshot, Some operations -> Some (operations |> List.filter (fun id -> not (snapshot.Resolved.Contains id)))
+            | _ -> None
+        with _ -> None)
+    member _.Resolve(record: ProcessResolution, signature: byte array) = lock gate (fun () ->
+        try
+            match read () with
+            | Some before when resolutionAccepted before record signature ->
+                (append before (Resolved (encodeProcessResolution record, Array.copy signature))).IsSome
+            | _ -> false
+        with _ -> false)
     member _.Checkpoint() : SignedCheckpoint option = lock gate (fun () ->
         try
             match read () with

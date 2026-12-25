@@ -522,6 +522,17 @@ try {
         @{ Name = 'anchor-completion-record-completion-position'; File = 'AnchorRecord.fs'; Old = 'elif r.Sequence <= 0L || r.ServiceGeneration <= 0L then None'; New = 'elif false then None' }
         @{ Name = 'anchor-completion-record-resolution-order'; File = 'AnchorRecord.fs'; Old = ' || not ordered then None'; New = ' then None' }
         @{ Name = 'anchor-completion-record-resolution-empty'; File = 'AnchorRecord.fs'; Old = 'r.ResolvedOperationIds.IsEmpty || '; New = '' }
+        @{ Name = 'observer-signer-receipt-process'; File = 'ObserverSigner.fs'; Old = 'request.RunnerProcess = receipt.RunnerProcess &&'; New = '' }
+        @{ Name = 'observer-signer-receipt-request-hash'; File = 'ObserverSigner.fs'; Old = 'request.RequestHash = casRequestHash'; New = 'true || request.RequestHash = casRequestHash' }
+        @{ Name = 'observer-signer-receipt-decision-hash'; File = 'ObserverSigner.fs'; Old = 'decision.Head.Hash = receipt.DecisionHash &&'; New = '' }
+        @{ Name = 'observer-signer-receipt-previous-proof'; File = 'ObserverSigner.fs'; Old = 'PreviousProofHash = snapshot.LastProof'; New = 'PreviousProofHash = noPreviousProof' }
+        @{ Name = 'observer-signer-receipt-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Proofs.ContainsKey receipt.OperationId) && '; New = '' }
+        @{ Name = 'observer-signer-receipt-runner-signature'; File = 'ObserverSigner.fs'; Old = 'receipt.HostId = hostId && verifyCasReceiptForKey runnerKeyId runnerKey bytes signature'; New = 'receipt.HostId = hostId' }
+        @{ Name = 'observer-signer-completion-proof-hash'; File = 'ObserverSigner.fs'; Old = 'storageProofHash proof = record.ProofHash'; New = 'true' }
+        @{ Name = 'observer-signer-completion-generation'; File = 'ObserverSigner.fs'; Old = 'snapshot.Gate.Generation = Some record.ServiceGeneration && record.HostId'; New = 'record.HostId' }
+        @{ Name = 'observer-signer-completion-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Completed.Contains record.OperationId) && '; New = '' }
+        @{ Name = 'observer-signer-resolution-set'; File = 'ObserverSigner.fs'; Old = 'Set.ofList record.ResolvedOperationIds = unresolved'; New = 'Set.isSubset (Set.ofList record.ResolvedOperationIds) unresolved' }
+        @{ Name = 'observer-signer-prepared-host'; File = 'ObserverSigner.fs'; Old = 'record.HostId = hostId && record.InstallId = installId &&'; New = '' }
         @{ Name = 'anchor-service-authenticated-log'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = '| _ -> false' + [Environment]::NewLine + '                match generationCopy.ReadHead()'; New = '| _ -> true' + [Environment]::NewLine + '                match generationCopy.ReadHead()' }
         @{ Name = 'observer-signer-current-generation'; File = 'AnchorService.fs'; Old = '(match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)'; New = 'true' }
         @{ Name = 'observer-signer-generation-decision'; File = 'ObserverSigner.fs'; After = 'member _.GenerationDecision'; Old = ' && state.Gate.Generation = Some generation'; New = '' }
