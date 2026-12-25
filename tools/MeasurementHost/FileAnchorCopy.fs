@@ -98,4 +98,3 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
 
 // Production publication remains explicit; no formal runner uses this store.
 let create directory initial = Store(directory, initial, FilePublication.Publish) :> IGenerationCopy
-
