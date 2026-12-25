@@ -256,7 +256,16 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
                     checkpoints.Advance(saved, latest) |> ignore
             | _ -> ()
         with _ -> ()
-        try signer.Fence() |> ignore with _ -> ()
+        try
+            if signer.Fence() then
+                match checkpoints.Read(), signer.Checkpoint(), signer.Head() with
+                | Some previous, Some fenced, Some actual when verify previous && verify fenced ->
+                    let prior: LogHead = { Sequence = previous.Record.Sequence; Hash = previous.Record.Hash }
+                    let head: LogHead = { Sequence = fenced.Record.Sequence; Hash = fenced.Record.Hash }
+                    if head = actual && head.Sequence > prior.Sequence && signer.ContainsHead(prior) then
+                        checkpoints.Advance(previous, fenced) |> ignore
+                | _ -> ()
+        with _ -> ()
         blocked <- true
     let check () =
         if blocked || isNull (box signer) || isNull (box checkpoints) || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId then None else
@@ -292,8 +301,8 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
             match check () with
             | Some saved ->
                 match action () with
-                | Some value when advance saved (headOf value) -> Some value
-                | _ -> None
+                | Some value -> if advance saved (headOf value) then Some value else None
+                | None -> rememberAndFence saved None; None
             | _ -> None
         with _ -> blocked <- true; None)
     let read action = lock gate (fun () ->

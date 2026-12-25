@@ -474,7 +474,9 @@ try {
         @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
-        @{ Name = 'observer-signer-observation-missing'; File = 'ObserverSigner.fs'; Old = '| _ -> rememberAndFence saved (Some required); false'; New = '| _ -> blocked <- true; false' }
+        @{ Name = 'observer-signer-observation-missing'; File = 'ObserverSigner.fs'; After = 'else rememberAndFence saved (Some required); false'; Old = '| _ -> rememberAndFence saved (Some required); false'; New = '| _ -> blocked <- true; false' }
+        @{ Name = 'observer-signer-unconfirmed-write'; File = 'ObserverSigner.fs'; Old = '| None -> rememberAndFence saved None; None'; New = '| None -> None' }
+        @{ Name = 'observer-signer-fence-checkpoint'; File = 'ObserverSigner.fs'; Old = 'checkpoints.Advance(previous, fenced) |> ignore'; New = '()' }
         @{ Name = 'observer-signer-observation-exception'; File = 'ObserverSigner.fs'; Old = 'with _ -> rememberAndFence saved (Some required); false'; New = 'with _ -> blocked <- true; false' }
         @{ Name = 'observer-signer-review-preserve'; File = 'ObserverSigner.fs'; Old = 'checkpoints.Advance(saved, latest) |> ignore'; New = '()' }
         @{ Name = 'observer-signer-review-current-before'; File = 'ObserverSigner.fs'; Old = 'if observed <> actual || current.Record.Sequence < prior.Sequence'; New = 'if current.Record.Sequence < prior.Sequence' }

@@ -568,7 +568,7 @@ let ``checkpoint guard fences signed head outside observer history`` () =
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
         Assert.Equal(1L, signer.Head().Value.Sequence)
         Assert.False(signer.RegisterServiceKey())
-        Assert.Equal(0L, saved.Record.Sequence)
+        Assert.Equal(1L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a stored and observed old checkpoint cannot conceal a newer log head.
@@ -591,7 +591,7 @@ let ``checkpoint guard refuses matching stale saved and observed heads`` () =
         Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
         Assert.Equal(2L, signer.Head().Value.Sequence)
         Assert.False(signer.RegisterServiceKey())
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a successful generation cannot acknowledge a checkpoint older than the write.
@@ -611,7 +611,7 @@ let ``checkpoint guard refuses stale observation after generation write`` () =
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
         Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsNone)
         Assert.False(signer.RegisterServiceKey())
     finally Directory.Delete(root, true)
@@ -635,14 +635,14 @@ let ``stale response cannot permit generation reuse after both stores roll back`
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
         Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
         // The service copy is still at genesis; restore the observer log to the same point.
         for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
         let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
         let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
         Assert.True((restored.Request(restoredSigner.Head().Value, 1L)).IsNone)
         Assert.False(restoredSigner.RegisterServiceKey())
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a missing, invalid or failing post-write observation must preserve the confirmed generation.
@@ -680,7 +680,7 @@ let ``failed post-write observation cannot permit generation reuse`` (mode: stri
         let local = MeasurementHost.FileAnchorCopy.Store(copyDir, genesisHead, publisher) :> IGenerationCopy
         let guard = CheckpointBinding(signer, store, observer, "observer", observe = observe) :> IGenerationLog
         Assert.True((guard.Request(genesisHead, 1L)).IsNone)
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
         Assert.Equal(Some genesisHead, local.ReadHead())
         for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
         let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
@@ -689,7 +689,7 @@ let ``failed post-write observation cannot permit generation reuse`` (mode: stri
         let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
         Assert.True((restored.Request(genesisHead, 1L)).IsNone)
         Assert.False(restoredSigner.RegisterServiceKey())
-        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: a write can persist even when its confirmation fails.
@@ -711,9 +711,32 @@ let ``failed write confirmation cannot permit generation reuse`` () =
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
         Assert.True((guard.Request(genesis, 1L)).IsNone)
-        Assert.True(saved.Record.Sequence >= 1L)
+        Assert.Equal(2L, saved.Record.Sequence)
         for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
         let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
         let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer") :> IGenerationLog
         Assert.True((restored.Request(genesis, 1L)).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: preserve the confirmed write even if checkpointing the fence fails.
+[<Fact>]
+let ``confirmed write remains protected when fence checkpoint fails`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-fence-checkpoint-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let mutable fail = true
+        let afterCreate () = if fail then fail <- false; failwith "injected read-back failure"
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", afterCreate = afterCreate)
+        let genesis = signer.Head().Value
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved || current.Record.Sequence > 1L then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((guard.Request(genesis, 1L)).IsNone)
+        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(2L, signer.Head().Value.Sequence)
     finally Directory.Delete(root, true)
