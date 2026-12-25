@@ -925,6 +925,29 @@ let ``concurrent revocation advances checkpoint before refusing`` () =
         Assert.Equal(1L, saved.Record.Sequence)
         Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
     finally Directory.Delete(root, true)
+// GH-164 AC-9: an unknown key must not discard a newly observed revocation head.
+[<Fact>]
+let ``unknown revocation key preserves observed head`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-unknown-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let head = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+        Assert.True(signer.Revoke(revoked, sign approver (encodeKeyRevocation revoked)))
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        Assert.False(guard.RevocationClear(["unknown"]))
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
+
 // GH-164 AC-9: the TLS peer check uses the verified observer revocation checkpoint.
 [<Theory>]
 [<InlineData(false, "server")>]
