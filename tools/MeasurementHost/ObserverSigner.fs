@@ -65,7 +65,7 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
 
 let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
 
-type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit) =
+type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string) =
     let afterCreate = defaultArg afterCreate ignore
     let gate = obj()
     let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
@@ -141,6 +141,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     | _ -> None
                 | _ -> None
         with _ -> None
+    member _.Revoke(_record: KeyRevocation, _signature: byte array) = false
+    member _.RevocationState(_keyIds: string list) : (LogHead * bool) option = None
     member _.ReadGeneration(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Generations.TryFind sequence))
     member _.ReadDecision(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Decisions.TryFind sequence))
     member _.ContainsHead(head: LogHead) = lock gate (fun () ->
@@ -308,6 +310,7 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
     let read action = lock gate (fun () ->
         try match check () with | Some _ -> action () | _ -> None
         with _ -> blocked <- true; None)
+    member _.RevocationClear(_keyIds: string list) = false
     interface IGenerationLog with
         member _.Request(head, generation) = write (fun () -> (binding :> IGenerationLog).Request(head, generation)) (fun (entry: GenerationEntry) -> entry.Head)
         member _.Read(sequence) = read (fun () -> (binding :> IGenerationLog).Read(sequence))

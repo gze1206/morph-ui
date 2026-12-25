@@ -794,3 +794,36 @@ let ``replayed decision is read only and rejects altered payload`` () =
         Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, restarted.Lookup(request))
         Assert.Equal(ReplayConflict, restarted.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: signed revocations enter the observer log and survive checkpointed rollback checks.
+[<Fact>]
+let ``checkpointed log rejects revoked certificate and key`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver")
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        Assert.True(guard.RevocationClear(["cert"; "key"]))
+        let before = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = before.Sequence + 1L; PreviousHash = before.Hash; KeyId = "approver" }
+        let bytes = encodeKeyRevocation revoked
+        Assert.False(signer.Revoke(revoked, sign wrongKey bytes))
+        Assert.True(signer.Revoke(revoked, sign approver bytes))
+        Assert.False(guard.RevocationClear(["cert"; "key"]))
+        Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
+        Assert.True(guard.RevocationClear(["unrelated"]))
+        Assert.False(signer.Revoke(revoked, sign approver bytes))
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver")
+        let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer")
+        Assert.False(restored.RevocationClear(["cert"; "key"]))
+    finally Directory.Delete(root, true)
