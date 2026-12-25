@@ -389,7 +389,21 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
             | _ -> None
         with _ -> blocked <- true; None)
     let read action = lock gate (fun () ->
-        try match check () with | Some _ -> action () | _ -> None
+        try
+            match check () with
+            | None -> None
+            | Some saved ->
+                try
+                    match signer.Head() with
+                    | None -> rememberAndFence saved None; None
+                    | Some prior when advance saved prior ->
+                        let result = action ()
+                        match checkpoints.Read(), signer.Head() with
+                        | Some confirmed, Some head when verify confirmed && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash -> result
+                        | Some confirmed, _ when verify confirmed -> rememberAndFence confirmed None; None
+                        | _ -> rememberAndFence saved None; None
+                    | _ -> None
+                with _ -> rememberAndFence saved None; None
         with _ -> blocked <- true; None)
     let generationRead _generation (action: unit -> (LogHead * 'a) option) =
         let rec attempt remaining =
