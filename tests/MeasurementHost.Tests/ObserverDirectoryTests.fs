@@ -35,3 +35,20 @@ let ``observer directory refuses incomplete entries`` () =
         Assert.False(store.TryCreate(1L, [| 1uy |]))
         Assert.Equal(Missing, store.Read(2L))
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: damaged bytes and invalid sequences fail closed.
+[<Fact>]
+let ``observer directory detects damaged data`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-observer-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        let store = DirectoryLog(root)
+        Assert.False(store.TryCreate(0L, [| 1uy |]))
+        Assert.Equal(Corrupt, store.Read(0L))
+        Assert.True(store.TryCreate(1L, [| 1uy; 2uy |]))
+        let entry = Path.Combine(root, "00000000000000000001", "entry")
+        let bytes = File.ReadAllBytes(entry)
+        bytes[0] <- 99uy
+        File.WriteAllBytes(entry, bytes)
+        Assert.Equal(Corrupt, store.Read(1L))
+    finally Directory.Delete(root, true)

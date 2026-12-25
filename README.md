@@ -21,7 +21,7 @@ morph-ui는 게임 UI를 UIL로 빌드하고 여러 엔진에서 사용하는 �
 | [docs/](docs/) | 포맷·설계·측정 절차와 근거 |
 | [.github/](.github/) | CI와 저장소 작업 설정 |
 
-측정 호스트의 파일 저장소, 장벽 원장, 앵커 기록 시험 형식과 아직 연결하지 않은 정식 실행 경계는 [MeasurementHost 안내](tools/MeasurementHost/README.md)에 있다.
+측정 호스트의 파일 저장소, 관찰자 디렉터리 대역 일부, 장벽 원장, 앵커 기록 시험 형식과 아직 연결하지 않은 정식 실행 경계는 [MeasurementHost 안내](tools/MeasurementHost/README.md)에 있다.
 
 ## 개발 도구와 지원 타깃
 

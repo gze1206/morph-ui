@@ -6,6 +6,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
+| `tools/MeasurementHost/ObserverDirectory.fs` | MeasurementHost 어셈블리; .NET 테스트 | 순번 디렉터리 독점 생성 및 손상 감지 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverDirectoryTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 단위 8의 일부다. 관찰자 서명자와 내구성·접근 제어를 구현하지 않으며 실행기에 연결하지 않는다. |
+| `tests/MeasurementHost.Tests/ObserverDirectoryTests.fs` | .NET 테스트 | 독점 생성 경쟁과 불완전·손상 항목 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 로컬 대역 시험이며 제공자 보장을 증명하지 않는다. |
 | `tools/MeasurementHost/FileAnchorCopy.fs` | MeasurementHost 어셈블리; .NET 테스트 | 확인된 세대·펜스·결정 항목의 파일 사본 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/FileAnchorCopyTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 초기 머리는 외부 입력이다. 로그 항목 인증과 정식 실행에 연결하지 않는다. |
 | `tests/MeasurementHost.Tests/AnchorServiceCrashExperiments.fs` | 비CI Windows 선택 실험; .NET 테스트 | 앵커 서비스 종료 지점과 재시작·펜스 관측 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 명시적 환경 변수로만 실행하며 로그는 파일 대역이다. |
 | `tests/MeasurementHost.Tests/FileAnchorCopyTests.fs` | .NET 테스트 | 세대·결정 사본, CAS 재시작과 손상·중복·펜스·불확실 게시 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 게시 대역을 쓰며 플랫폼 내구성을 입증하지 않는다. |
