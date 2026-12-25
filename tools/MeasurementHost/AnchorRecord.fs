@@ -211,9 +211,9 @@ let verifyCheckpointForKey (keyId: string) (key: System.Security.Cryptography.EC
     with _ -> false
 
 // Shared canonical form for the 6b-2 record kinds: version, kind, then the listed fields in order.
-type private Field = Text of string | Number of int64
+type internal Field = Text of string | Number of int64
 
-let private canonical (kind: string) (fields: (string * Field) list) =
+let internal canonical (kind: string) (fields: (string * Field) list) =
     let strictUtf8 = System.Text.UTF8Encoding(false, true)
     use stream = new MemoryStream()
     use writer = new Utf8JsonWriter(stream)
@@ -242,17 +242,20 @@ let private decodeWith (read: JsonElement -> 'a option) (encodeBack: 'a -> byte 
         | _ -> None
     with _ -> None
 
-// Verifies the supplied test key over the domain-prefixed bytes; key trust stays with unit 12.
-let private verifyDecoded (decoded: 'a option) (signer: 'a -> string) (keyId: string) (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+// Checks a P-256 low-S signature of the supplied test key over the domain-prefixed bytes, without decoding a record kind.
+let internal verifySignature (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
     try
-        match decoded with
-        | Some value when signer value = keyId ->
-            not (isNull key) && not (isNull signature) && signature.Length = 64
-            && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
-            && isLowS signature
-            && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
-        | _ -> false
+        not (isNull key) && not (isNull bytes) && not (isNull signature) && signature.Length = 64
+        && key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+        && isLowS signature
+        && key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)
     with _ -> false
+
+// Verifies the supplied test key over the decoded record; key trust stays with unit 12.
+let private verifyDecoded (decoded: 'a option) (signer: 'a -> string) (keyId: string) (key: System.Security.Cryptography.ECDsa) (bytes: byte array) (signature: byte array) =
+    match decoded with
+    | Some value when signer value = keyId -> verifySignature key bytes signature
+    | _ -> false
 
 /// Roles from the key table of the anchor trust contract. One key serving two roles is refused by unit 12, not here.
 let keyRoles = set [ "recovery-root"; "host"; "service"; "observer"; "approver"; "installer" ]

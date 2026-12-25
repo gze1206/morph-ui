@@ -366,16 +366,16 @@ try {
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
         # 6b-2 shared helpers and key registration. "prefix-all" selects every mutation whose name starts with prefix.
-        @{ Name = 'anchor-shared-version'; File = 'AnchorRecord.fs'; After = 'let private canonical'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
-        @{ Name = 'anchor-shared-utf8'; File = 'AnchorRecord.fs'; After = 'let private canonical'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
+        @{ Name = 'anchor-shared-version'; File = 'AnchorRecord.fs'; After = 'let internal canonical'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
+        @{ Name = 'anchor-shared-utf8'; File = 'AnchorRecord.fs'; After = 'let internal canonical'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
         @{ Name = 'anchor-shared-size'; File = 'AnchorRecord.fs'; After = 'let private decodeWith'; Old = ' || bytes.Length > 65536'; New = '' }
         @{ Name = 'anchor-shared-canonical'; File = 'AnchorRecord.fs'; After = 'let private decodeWith'; Old = 'Some value when encodeBack value = bytes'; New = 'Some value' }
         @{ Name = 'anchor-shared-key'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'Some value when signer value = keyId'; New = 'Some value' }
-        @{ Name = 'anchor-shared-length'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'signature.Length = 64'; New = 'signature.Length = 63' }
-        @{ Name = 'anchor-shared-curve'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"'; New = 'true' }
-        @{ Name = 'anchor-shared-low-s'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = '&& isLowS signature'; New = '' }
-        @{ Name = 'anchor-shared-signature'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)'; New = 'true' }
-        @{ Name = 'anchor-shared-domain'; File = 'AnchorRecord.fs'; After = 'let private verifyDecoded'; Old = 'key.VerifyData(signingInput bytes, signature'; New = 'key.VerifyData(bytes, signature' }
+        @{ Name = 'anchor-shared-length'; File = 'AnchorRecord.fs'; After = 'let internal verifySignature'; Old = 'signature.Length = 64'; New = 'signature.Length = 63' }
+        @{ Name = 'anchor-shared-curve'; File = 'AnchorRecord.fs'; After = 'let internal verifySignature'; Old = 'key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"'; New = 'true' }
+        @{ Name = 'anchor-shared-low-s'; File = 'AnchorRecord.fs'; After = 'let internal verifySignature'; Old = '&& isLowS signature'; New = '' }
+        @{ Name = 'anchor-shared-signature'; File = 'AnchorRecord.fs'; After = 'let internal verifySignature'; Old = 'key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)'; New = 'true' }
+        @{ Name = 'anchor-shared-domain'; File = 'AnchorRecord.fs'; After = 'let internal verifySignature'; Old = 'key.VerifyData(signingInput bytes, signature'; New = 'key.VerifyData(bytes, signature' }
         @{ Name = 'anchor-shared-hash-length'; File = 'AnchorRecord.fs'; After = 'let private isSha256'; Old = 'value.Length = 64 && '; New = '' }
         @{ Name = 'anchor-shared-hash-alphabet'; File = 'AnchorRecord.fs'; After = 'let private isSha256'; Old = ' && isLowerHex value'; New = '' }
         @{ Name = 'anchor-keyreg-kind'; File = 'AnchorRecord.fs'; Old = 'canonical "key-registration"'; New = 'canonical "key-revocation"' }
@@ -421,6 +421,18 @@ try {
         @{ Name = 'anchor-state-sequence'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = ' || s.Sequence < 0L'; New = '' }
         @{ Name = 'anchor-state-hash'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = 'elif not (isSha256 s.Hash) then None'; New = '' }
         @{ Name = 'anchor-state-signer'; File = 'AnchorRecord.fs'; Old = '(fun (s: AnchorState) -> s.KeyId)'; New = '(fun (s: AnchorState) -> s.HostId)' }
+        # AnchorProtocol fixture records: canonical bytes, per-role test keys and the single lowercase signature form.
+        @{ Name = 'anchor-protocol-response-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "anchor-response"'; New = 'canonical "anchor-receipt"' }
+        @{ Name = 'anchor-protocol-receipt-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "anchor-receipt"'; New = 'canonical "anchor-response"' }
+        @{ Name = 'anchor-protocol-evidence-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "completion-evidence"'; New = 'canonical "anchor-receipt"' }
+        @{ Name = 'anchor-protocol-authorization-kind'; File = 'AnchorProtocol.fs'; Old = 'canonical "recovery-authorization"'; New = 'canonical "anchor-receipt"' }
+        @{ Name = 'anchor-protocol-response-hash'; File = 'AnchorProtocol.fs'; Old = 'let private responseHash (r: Request) = digest (responseBytes r)'; New = 'let private responseHash (r: Request) = digest (Encoding.UTF8.GetBytes r.Id)' }
+        @{ Name = 'anchor-protocol-receipt-hash'; File = 'AnchorProtocol.fs'; Old = 'let private receiptHash (r: Receipt) = digest (receiptBytes r)'; New = 'let private receiptHash (r: Receipt) = digest (Encoding.UTF8.GetBytes r.OperationId)' }
+        @{ Name = 'anchor-protocol-lowercase'; File = 'AnchorProtocol.fs'; Old = 'signature = signature.ToLowerInvariant() && '; New = '' }
+        @{ Name = 'anchor-protocol-receipt-verify'; File = 'AnchorProtocol.fs'; Old = 'let private receiptSigned (r: Receipt) = signedBy runnerKey receiptBytes r r.Signature'; New = 'let private receiptSigned (r: Receipt) = not (isNull r.Signature)' }
+        @{ Name = 'anchor-protocol-evidence-verify'; File = 'AnchorProtocol.fs'; Old = 'let private evidenceSigned (e: Evidence) = signedBy observerKey evidenceBytes e e.Signature'; New = 'let private evidenceSigned (e: Evidence) = not (isNull e.Signature)' }
+        @{ Name = 'anchor-protocol-authorization-verify'; File = 'AnchorProtocol.fs'; Old = 'let private authorizationSigned (a: RecoveryAuthorization) = signedBy approverKey authorizationBytes a a.Signature'; New = 'let private authorizationSigned (a: RecoveryAuthorization) = not (isNull a.Signature)' }
+        @{ Name = 'anchor-protocol-evidence-binding'; File = 'AnchorProtocol.fs'; Old = 'evidence.ReceiptHash = digest &&'; New = 'true &&' }
         @{ Name = 'anchor-checkpoint-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "checkpoint")'; New = 'writer.WriteString("kind", "decision")' }
         @{ Name = 'anchor-checkpoint-version'; File = 'AnchorRecord.fs'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-checkpoint-empty'; File = 'AnchorRecord.fs'; Old = 'String.IsNullOrWhiteSpace checkpoint.KeyId'; New = 'false' }
@@ -626,7 +638,7 @@ try {
                 $modified = $modified.Replace($mutation.Old2, $mutation.New2)
             }
             [IO.File]::WriteAllText($path, $modified)
-            $filter = if ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'anchor-protocol-*') { 'FullyQualifiedName~MeasurementHost.Anchor|FullyQualifiedName~ProtectedAnchorBoundaryTests' } elseif ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } elseif ($mutation.Name -like 'anchor-*') { 'Assert\.\w+\(\) Failure|unexpected result: |signing must produce the low-S form' } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
