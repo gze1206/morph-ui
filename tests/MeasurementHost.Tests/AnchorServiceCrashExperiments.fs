@@ -32,6 +32,24 @@ let phase = fsi.CommandLineArgs[1]
 let directory = fsi.CommandLineArgs[2]
 let headFile = fsi.CommandLineArgs[3]
 let keyFile = fsi.CommandLineArgs[4]
+let logDirectory = fsi.CommandLineArgs[5]
+let genPath sequence = Path.Combine(logDirectory, sprintf "generation-%020d.bin" sequence)
+let decisionPath sequence = Path.Combine(logDirectory, sprintf "decision-%020d.bin" sequence)
+let writeGeneration (entry: GenerationEntry) =
+    let fields = [ string entry.BasedOn.Sequence; entry.BasedOn.Hash; string entry.Previous.Sequence; entry.Previous.Hash; string entry.Head.Sequence; entry.Head.Hash; string entry.Generation; string entry.Fenced ]
+    let bytes = Encoding.UTF8.GetBytes(String.concat "|" fields)
+    use output = new FileStream(genPath entry.Head.Sequence, FileMode.CreateNew, FileAccess.Write, FileShare.Read)
+    output.Write(bytes, 0, bytes.Length)
+    output.Flush(true)
+let writeDecision (entry: DecisionEntry) =
+    let bytes = MeasurementHost.AnchorRecord.encode entry.Record
+    use output = new FileStream(decisionPath entry.Head.Sequence, FileMode.CreateNew, FileAccess.Write, FileShare.Read)
+    use writer = new BinaryWriter(output, Encoding.UTF8, true)
+    writer.Write(bytes.Length)
+    writer.Write(bytes)
+    writer.Write(entry.Signature)
+    writer.Flush()
+    output.Flush(true)
 let mark point =
     if phase = point then
         printfn "READY %d" Environment.ProcessId
@@ -57,21 +75,23 @@ let genlog = { new IGenerationLog with
                    member _.Request(basedOn, generation) =
                        let previous = readHead ()
                        let value = { BasedOn = basedOn; Previous = previous; Head = advance previous; Generation = generation; Fenced = basedOn <> previous }
+                       writeGeneration value
                        writeHead value.Head
                        lastGeneration <- Some value
                        Some value
-                   member _.Read(_) = lastGeneration }
+                   member _.Read(sequence) = lastGeneration |> Option.filter (fun value -> value.Head.Sequence = sequence && File.Exists(genPath sequence)) }
 let log = { new IDecisionLog with
                 member _.Append(record, signature) =
                     mark "before-log"
                     decisionWrites <- decisionWrites + 1
                     let previous = readHead ()
                     let value = { Previous = previous; Head = advance previous; Record = record; Signature = signature }
+                    writeDecision value
                     writeHead value.Head
                     lastDecision <- Some value
                     mark "after-log"
                     Some value
-                member _.Read(_) = lastDecision }
+                member _.Read(sequence) = lastDecision |> Option.filter (fun value -> value.Head.Sequence = sequence && File.Exists(decisionPath sequence)) }
 let store = createStore directory initialHead
 let generations = store :> IGenerationCopy
 let actual = store :> IDecisionCopy
@@ -158,7 +178,7 @@ let private observeTermination () : string list =
             File.WriteAllText(script, childScript typeof<LogHead>.Assembly.Location)
             let start argument =
                 let info = ProcessStartInfo(dotnet)
-                for item in [ "exec"; fsi; "--exec"; script; argument; local; headFile; keyFile ] do info.ArgumentList.Add(item)
+                for item in [ "exec"; fsi; "--exec"; script; argument; local; headFile; keyFile; logDirectory ] do info.ArgumentList.Add(item)
                 info.UseShellExecute <- false
                 info.RedirectStandardOutput <- true
                 info.RedirectStandardError <- true
