@@ -28,3 +28,5 @@ let ``service compares complete anchor state`` () =
     Assert.Equal(None, calculateAnchorDecision current current { next with Hash = "invalid" })
     Assert.Equal(None, calculateAnchorDecision current current { next with HostId = "other" })
     Assert.Equal(None, calculateAnchorDecision current current { next with Generation = 2L })
+    let atLimit = { current with Sequence = System.Int64.MaxValue }
+    Assert.Equal(Some NotApplied, calculateAnchorDecision atLimit atLimit { atLimit with Sequence = 0L })
