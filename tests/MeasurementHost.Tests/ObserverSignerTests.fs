@@ -355,7 +355,13 @@ let ``service does not retry its own unconfirmed decision`` () =
         let mutable sent = 0
         let lost = { new IDecisionLog with
             member _.Append(record, signature) = sent <- sent + 1; actual.Append(record, signature) |> ignore; None
-            member _.Read(sequence) = actual.Read(sequence) }
+            member _.Read(sequence) = actual.Read(sequence)
+          interface IGenerationDecisionLog with
+            member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
+            member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
+            member _.ReadForGeneration(sequence, generation) = (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation)
+          interface IDecisionPresenceLog with
+            member _.DecisionAt(sequence, generation) = (binding :> IDecisionPresenceLog).DecisionAt(sequence, generation) }
         let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
         let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let genCopy = copy :> IGenerationCopy
