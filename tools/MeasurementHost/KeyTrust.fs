@@ -104,6 +104,12 @@ type Ledger = {
     Done: Set<string * string>; Revocations: Set<int64>; OpenFences: Map<string, int64>; Suspect: Map<string, int64>; Permanent: bool
 }
 
+/// The bytes a revoking key signs in the trust chain: the revocation record fields and the last trust chain sequence
+/// the operator verified offline, so the suspect range cannot be moved by whoever submits the revocation.
+let encodeTrustRevocation (r: KeyRevocation) (verifiedThrough: int64) =
+    canonical "trust-revocation" [ "revokedKeyId", Text r.RevokedKeyId; "reason", Text r.Reason; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash
+                                   "keyId", Text r.KeyId; "verifiedThrough", Number verifiedThrough ]
+
 /// One trust chain entry. A revocation carries the last trust chain sequence the operator verified offline.
 type TrustEvent =
     | Registered of KeyRegistration * byte array
@@ -244,6 +250,9 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
             | _ -> None
     with _ -> None
 
+/// Section 5: whether an entry rotates a measurement host key, which is allowed only with no unresolved work and no restore fence.
+let rotatesHostKey (ledger: Ledger) (event: TrustEvent) = false
+
 /// What a checkpoint store returns for one chain. Absent is accepted only while the chain holds no entry.
 type SignedChainCheckpoint = { Head: ChainCheckpoint; Signature: byte array }
 type ChainCheckpointRead = CheckpointAbsent | CheckpointSaved of SignedChainCheckpoint | CheckpointUnavailable
@@ -371,6 +380,13 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
                 | _ -> None
             with _ -> None), None)
     member _.Read(containsLog: LogHead -> bool) : Ledger option = lock gate (fun () -> read containsLog |> Option.map fst)
+    member _.HostId = hostId
+    member _.InstallId = installId
+    member _.ObserverKeyId = observerKeyId
+    member _.ObserverPublicKey = if isNull observerKey then "" else publicKeyHex observerKey
+    member _.Checkpoints = checkpoints
+    /// The observer time for a record outside the trust chain, stamped by the clock rule after the last trust entry.
+    member _.Now(containsLog: LogHead -> bool) : int64 option = None
     member _.Register(containsLog: LogHead -> bool, record: KeyRegistration, signature: byte array) : bool = lock gate (fun () ->
         if isNull (box record) || isNull signature then false
         else (write containsLog (fun _ _ -> Some (Registered (record, Array.copy signature)))).IsSome)

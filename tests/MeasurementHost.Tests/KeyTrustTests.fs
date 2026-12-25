@@ -62,7 +62,8 @@ type private TrustFixture() =
     member this.Revoke(key: ECDsa, keyId: string, revoked: string, reason: string, ?through: int64) =
         let ledger = this.Ledger()
         let record: KeyRevocation = { RevokedKeyId = revoked; Reason = reason; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = keyId }
-        chain.Revoke(contains, record, sign key (encodeKeyRevocation record), defaultArg through 0L)
+        let through = defaultArg through 0L
+        chain.Revoke(contains, record, sign key (encodeTrustRevocation record through), through)
     // Root registers the approver; the approver registers the host key.
     member this.Setup() =
         Assert.True(this.Register(recovery, "root", "approver", "approver", approver))
@@ -260,6 +261,8 @@ let ``completion confirmation needs the plan approval of the same recovery withi
         Assert.Equal(None, f.Receive(f.Evidence("restore-completion", planAt, "recovery-2")))
         Assert.Equal(None, f.Receive(f.Evidence("restore-completion", planAt, ids = [ "op-1"; "op-3" ])))
         Assert.Equal(None, f.Receive(f.Evidence("restore-completion", planAt, fence = "fence-2")))
+        // The completion names the record the plan approved.
+        Assert.Equal(None, f.Receive(f.Evidence("restore-completion", planAt, subject = String.replicate 64 "f")))
         let completion = f.Receive(f.Evidence("restore-completion", planAt)) |> Option.get
         // No wait for the completion confirmation.
         Assert.True(f.Approve(f.Approver, "approver", completion))
@@ -341,6 +344,34 @@ let ``a lost approver fences every host until a release`` () =
         Assert.False(admits ledger)
         Assert.True(ledger.OpenFences.ContainsKey(revocationFence ledger.Head.Sequence))
         Assert.True(ledger.Suspect.IsEmpty))
+
+// GH-164 unit 12 review: the revoking key signs the verified-through point, so the submitter cannot narrow the suspect range.
+[<Fact>]
+let ``revocation signature binds the verified-through point`` () =
+    withTrust (fun f ->
+        f.Setup()
+        let verified = f.Ledger().Head.Sequence
+        let ledger = f.Ledger()
+        let record: KeyRevocation = { RevokedKeyId = "approver"; Reason = "compromise"; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+        // The record alone, or the record with another verified-through point, does not authorize this revocation.
+        Assert.False(f.Chain.Revoke(f.Contains, record, sign f.Recovery (encodeKeyRevocation record), 0L))
+        Assert.False(f.Chain.Revoke(f.Contains, record, sign f.Recovery (encodeTrustRevocation record 0L), verified))
+        Assert.True(f.Chain.Revoke(f.Contains, record, sign f.Recovery (encodeTrustRevocation record verified), verified))
+        Assert.Equal(Some verified, f.Ledger().Suspect.TryFind "approver"))
+
+// GH-164 unit 12 review, section 5: a host key registration and a host key rotation are host key rotations; a compromise is not.
+[<Fact>]
+let ``host key rotation is told apart from a compromise revocation`` () =
+    withTrust (fun f ->
+        f.Setup()
+        let ledger = f.Ledger()
+        let registration role: KeyRegistration = { RegisteredKeyId = "key-2"; Role = role; PublicKey = publicKeyHex f.Approver2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+        let revocation keyId reason: KeyRevocation = { RevokedKeyId = keyId; Reason = reason; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+        Assert.True(rotatesHostKey ledger (Registered (registration "host", [||])))
+        Assert.False(rotatesHostKey ledger (Registered (registration "service", [||])))
+        Assert.True(rotatesHostKey ledger (Revoked (revocation "host" "rotation", [||], 0L)))
+        Assert.False(rotatesHostKey ledger (Revoked (revocation "host" "compromise", [||], 0L)))
+        Assert.False(rotatesHostKey ledger (Revoked (revocation "approver" "rotation", [||], 0L))))
 
 [<Fact>]
 let ``a lost or leaked recovery root fences permanently`` () =
