@@ -740,3 +740,39 @@ let ``confirmed write remains protected when fence checkpoint fails`` () =
         Assert.Equal(1L, saved.Record.Sequence)
         Assert.Equal(2L, signer.Head().Value.Sequence)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a replay returns the recorded decision without appending or changing the local copy.
+[<Fact>]
+let ``replayed decision is read only and rejects altered payload`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-replay-query-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head().Value
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        let service = make ()
+        let request = { OperationId = "operation"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
+        Assert.True(service.Start(1L))
+        Assert.Equal(ReplayMissing, service.Lookup(request))
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare(request))
+        let head = signer.Head().Value
+        let local = (copy :> IDecisionCopy).ReadDecisions()
+        Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, service.Lookup(request))
+        Assert.Equal(ReplayConflict, service.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
+        Assert.Equal(Some head, signer.Head())
+        Assert.Equal(local, (copy :> IDecisionCopy).ReadDecisions())
+        let restarted = make ()
+        Assert.True(restarted.Start(2L))
+        Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, restarted.Lookup(request))
+        Assert.Equal(ReplayConflict, restarted.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
+    finally Directory.Delete(root, true)

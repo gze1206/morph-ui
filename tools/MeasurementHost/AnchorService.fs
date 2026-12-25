@@ -96,6 +96,7 @@ type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
 
 // The decision log remains an injected test boundary until the observer unit.
 type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Next: AnchorRecord.AnchorState }
+type ReplayResult = ReplayUnavailable | ReplayMissing | ReplayConflict | ReplayDecision of Decision
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
@@ -157,6 +158,7 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                     | None -> false
                 | _ -> false
         with _ -> false)
+    member _.Lookup(_request: CasRequest) : ReplayResult = ReplayUnavailable
     member _.Compare(request: CasRequest) : Decision option = lock gate (fun () ->
         let rec attempt remaining =
             if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || (history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId)) then None
