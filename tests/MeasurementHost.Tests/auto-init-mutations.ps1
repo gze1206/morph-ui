@@ -467,6 +467,13 @@ try {
         @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
         @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
         @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-service-state-generation'; File = 'AnchorService.fs'; Old = 'current.Generation = expected.Generation'; New = 'true' }
+        @{ Name = 'anchor-service-state-sequence'; File = 'AnchorService.fs'; Old = 'current.Sequence = expected.Sequence'; New = 'true' }
+        @{ Name = 'anchor-service-state-hash'; File = 'AnchorService.fs'; Old = 'current.Hash = expected.Hash'; New = 'true' }
+        @{ Name = 'anchor-service-state-next'; File = 'AnchorService.fs'; Old = 'next.Sequence = expected.Sequence + 1L'; New = 'true' }
+        @{ Name = 'anchor-service-state-next-generation'; File = 'AnchorService.fs'; Old = ' || next.Generation <> current.Generation'; New = '' }
+        @{ Name = 'anchor-service-state-next-host'; File = 'AnchorService.fs'; Old = ' || next.HostId <> current.HostId'; New = '' }
+        @{ Name = 'anchor-service-state-validation'; File = 'AnchorService.fs'; Old = 'if not (valid current && valid expected && valid next) then None'; New = 'if false then None' }
         @{ Name = 'anchor-service-current'; File = 'AnchorService.fs'; Old = 'current = request.Expected'; New = 'true' }
         @{ Name = 'anchor-service-next'; File = 'AnchorService.fs'; Old = 'request.Next = request.Expected + 1'; New = 'true' }
         @{ Name = 'anchor-service-id'; File = 'AnchorService.fs'; Old = 'String.IsNullOrWhiteSpace request.Id || '; New = '' }

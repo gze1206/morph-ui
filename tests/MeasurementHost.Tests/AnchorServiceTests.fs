@@ -24,6 +24,7 @@ let ``service compares complete anchor state`` () =
     Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Hash = String.replicate 64 "c" } next)
     Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Generation = 2L } next)
     Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Sequence = 3L } next)
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current { current with Sequence = 3L } { next with Sequence = 4L })
     Assert.Equal(Some NotApplied, calculateAnchorDecision current current { next with Sequence = 6L })
     Assert.Equal(None, calculateAnchorDecision current current { next with Hash = "invalid" })
     Assert.Equal(None, calculateAnchorDecision current current { next with HostId = "other" })
