@@ -766,6 +766,7 @@ let ``replayed decision is read only and rejects altered payload`` () =
                 member _.Read(sequence) = if readBlocked then None else (binding :> IDecisionLog).Read(sequence)
               interface IGenerationDecisionLog with
                 member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
+                member _.HeadForGeneration(generation) = (binding :> IGenerationDecisionLog).HeadForGeneration(generation)
                 member _.ReadForGeneration(sequence, generation) = if readBlocked then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation) }
         let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, decisions, initial, serviceKey, "service")
         let service = make ()

@@ -295,6 +295,7 @@ type Binding(signer: Signer) =
             if isNull (box signer) then None else signer.ReadRegistration(sequence)
     interface IGenerationDecisionLog with
         member _.IsCurrentGeneration(generation) = not (isNull (box signer)) && signer.GenerationHead(generation).IsSome
+        member _.HeadForGeneration(generation) = if isNull (box signer) then None else signer.GenerationHead(generation)
         member _.ReadForGeneration(sequence, generation) =
             if isNull (box signer) then None else signer.GenerationDecision(sequence, generation) |> Option.map snd
     interface IDecisionLog with
@@ -420,6 +421,7 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         try attempt 3 with _ -> blocked <- true; None
     interface IGenerationDecisionLog with
         member _.IsCurrentGeneration(generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationHead(generation) |> Option.map (fun head -> head, ())) |> Option.isSome)
+        member _.HeadForGeneration(generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationHead(generation) |> Option.map (fun head -> head, head)))
         member _.ReadForGeneration(sequence, generation) = lock gate (fun () -> generationRead generation (fun () -> signer.GenerationDecision(sequence, generation)))
     member _.AppendWithReceipt(record: Record, signature: byte array) =
         write (fun () -> signer.AppendWithReceipt(record, signature)) (fun receipt -> receipt.Head)

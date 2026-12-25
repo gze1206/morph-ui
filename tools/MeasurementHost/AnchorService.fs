@@ -99,6 +99,7 @@ type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Nex
 type ReplayResult = ReplayUnavailable | ReplayConflict | ReplayDecision of Decision
 type IGenerationDecisionLog =
     abstract IsCurrentGeneration: int64 -> bool
+    abstract HeadForGeneration: int64 -> LogHead option
     abstract ReadForGeneration: int64 * int64 -> DecisionEntry option
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
@@ -166,6 +167,12 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
             key.ExportSubjectPublicKeyInfo() = publicKey.ExportSubjectPublicKeyInfo() &&
             (match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)
         with _ -> false)
+    member _.Read() = lock gate (fun () ->
+        try
+            match active, localHead, log with
+            | true, Some expected, (:? IGenerationDecisionLog as generationLog) when generationLog.HeadForGeneration(serviceGeneration) = Some expected -> Some current
+            | _ -> None
+        with _ -> None)
     member _.Lookup(request: CasRequest) : ReplayResult = lock gate (fun () ->
         try
             if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || isNull (box request.Expected) || isNull (box request.Next) then ReplayUnavailable
