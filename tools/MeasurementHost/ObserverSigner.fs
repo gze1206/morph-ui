@@ -17,7 +17,7 @@ type private Event =
     | Seal of string
     | Fence
 
-type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry> }
+type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry>; Heads: Map<int64, string> }
 
 let private encodeBody (previous: LogHead) (observerKeyId: string) event =
     use output = new MemoryStream()
@@ -76,7 +76,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         try
             if isNull (box store) || isNull observerKey || isNull serviceKey || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace serviceKeyId || not (p256 observerKey && p256 serviceKey) ||
                (encodeAnchorState initial |> decodeAnchorState) <> Some initial then None else
-            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty }
+            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty; Heads = Map.ofList [0L, (genesis ()).Hash] }
             let mutable valid = true
             let mutable ended = false
             while valid && not ended && snapshot.Head.Sequence < 1000000L do
@@ -121,6 +121,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                                     snapshot <- { snapshot with Head = newHead; Anchor = replayed.State; Gate = next; LastRegistration = None; Decisions = snapshot.Decisions.Add(newHead.Sequence, logged) }
                                 | _ -> valid <- false
                             | _ -> valid <- false
+                        if valid then snapshot <- { snapshot with Heads = snapshot.Heads.Add(newHead.Sequence, newHead.Hash) }
             if valid && ended then Some snapshot else None
         with _ -> None
     let append (snapshot: Snapshot) event =
@@ -140,6 +141,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         with _ -> None
     member _.ReadGeneration(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Generations.TryFind sequence))
     member _.ReadDecision(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Decisions.TryFind sequence))
+    member _.ContainsHead(head: LogHead) = lock gate (fun () ->
+        if isNull (box head) then false else
+        read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash))
     member _.Head() : LogHead option = lock gate (fun () -> read () |> Option.map (fun s -> s.Head))
     member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = lock gate (fun () ->
         try
@@ -219,3 +223,68 @@ type Binding(signer: Signer) =
                     signer.ReadDecision(head.Sequence) |> Option.filter (fun entry -> entry.Previous = previous && entry.Record = record && entry.Signature = signature))
         member _.Read(sequence) =
             if isNull (box signer) then None else signer.ReadDecision(sequence)
+
+// The independent checkpoint store is injected; the default refuses every operation.
+type ICheckpointStore =
+    abstract Read: unit -> SignedCheckpoint option
+    abstract Advance: SignedCheckpoint * SignedCheckpoint -> bool
+
+type RefusingCheckpointStore() =
+    interface ICheckpointStore with
+        member _.Read() = None
+        member _.Advance(_, _) = false
+
+type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKey: ECDsa, observerKeyId: string, ?observe: unit -> SignedCheckpoint option) =
+    let gate = obj()
+    let mutable blocked = false
+    let binding = Binding(signer)
+    let observe = defaultArg observe (fun () -> signer.Checkpoint())
+    let verify (value: SignedCheckpoint) =
+        not (isNull (box value)) && not (isNull (box value.Record)) &&
+        verifyCheckpointForKey observerKeyId observerKey (encodeCheckpoint value.Record) value.Signature
+    let check () =
+        if blocked || isNull (box signer) || isNull (box checkpoints) || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId then None else
+        match checkpoints.Read(), observe () with
+        | Some saved, Some current when verify saved && verify current ->
+            let prior: LogHead = { Sequence = saved.Record.Sequence; Hash = saved.Record.Hash }
+            if current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) then
+                signer.Fence() |> ignore
+                blocked <- true
+                None
+            else Some saved
+        | _ -> blocked <- true; None
+    let advance saved =
+        match observe () with
+        | Some current when verify current ->
+            if current.Record.Sequence < saved.Record.Sequence ||
+               not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) then
+                signer.Fence() |> ignore
+                blocked <- true
+                false
+            elif checkpoints.Advance(saved, current) then
+                match checkpoints.Read() with
+                | Some confirmed when confirmed = current -> true
+                | _ -> blocked <- true; false
+            else blocked <- true; false
+        | _ -> blocked <- true; false
+    let write action = lock gate (fun () ->
+        try
+            match check () with
+            | Some saved ->
+                match action () with
+                | Some value when advance saved -> Some value
+                | _ -> None
+            | _ -> None
+        with _ -> blocked <- true; None)
+    let read action = lock gate (fun () ->
+        try match check () with | Some _ -> action () | _ -> None
+        with _ -> blocked <- true; None)
+    interface IGenerationLog with
+        member _.Request(head, generation) = write (fun () -> (binding :> IGenerationLog).Request(head, generation))
+        member _.Read(sequence) = read (fun () -> (binding :> IGenerationLog).Read(sequence))
+    interface IRegistrationLog with
+        member _.Register(generation) = write (fun () -> (binding :> IRegistrationLog).Register(generation))
+        member _.ReadRegistration(sequence) = read (fun () -> (binding :> IRegistrationLog).ReadRegistration(sequence))
+    interface IDecisionLog with
+        member _.Append(record, signature) = write (fun () -> (binding :> IDecisionLog).Append(record, signature))
+        member _.Read(sequence) = read (fun () -> (binding :> IDecisionLog).Read(sequence))
