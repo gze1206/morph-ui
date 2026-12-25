@@ -335,3 +335,24 @@ let validatePlanReceipt bytes = (decodePlanReceipt bytes).IsSome
 
 let verifyPlanReceiptForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodePlanReceipt bytes) (fun (r: PlanReceipt) -> r.KeyId) keyId key bytes signature
+
+/// An approver-signed approval of one received plan. The observer adds its log position and time when it writes the entry (unit 8).
+type PlanApproval = { Action: string; RecoveryId: string; PlanHash: string; ReceiptSequence: int64; ReceiptHash: string; KeyId: string }
+
+let encodePlanApproval (a: PlanApproval) =
+    canonical "plan-approval" [ "action", Text a.Action; "recoveryId", Text a.RecoveryId; "planHash", Text a.PlanHash; "receiptSequence", Number a.ReceiptSequence; "receiptHash", Text a.ReceiptHash; "keyId", Text a.KeyId ]
+
+let decodePlanApproval (bytes: byte array) : PlanApproval option =
+    bytes |> decodeWith (fun root ->
+        let a = { Action = root.GetProperty("action").GetString(); RecoveryId = root.GetProperty("recoveryId").GetString(); PlanHash = root.GetProperty("planHash").GetString()
+                  ReceiptSequence = root.GetProperty("receiptSequence").GetInt64(); ReceiptHash = root.GetProperty("receiptHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (approvalActions.Contains a.Action) then None
+        elif not (present a.RecoveryId) || not (present a.KeyId) then None
+        elif not (isSha256 a.PlanHash) || not (isSha256 a.ReceiptHash) then None
+        elif a.ReceiptSequence < 0L then None
+        else Some a) encodePlanApproval
+
+let validatePlanApproval bytes = (decodePlanApproval bytes).IsSome
+
+let verifyPlanApprovalForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodePlanApproval bytes) (fun (a: PlanApproval) -> a.KeyId) keyId key bytes signature

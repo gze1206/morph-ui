@@ -437,3 +437,13 @@ let ``plan approval canonical vector and signatures reject invalid inputs`` () =
           v.Replace(String.replicate 64 "c", String.replicate 64 "f")
           v.Replace("\"receiptSequence\":5", "\"receiptSequence\":6")
           v.Replace(String.replicate 64 "e", String.replicate 64 "f") ]
+
+// GH-164 AC-9: the typed plan approval encoder produces the fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``plan approval encoding matches fixed bytes`` () =
+    let approval: PlanApproval = { Action = "restore-plan"; RecoveryId = "recovery-1"; PlanHash = String.replicate 64 "c"; ReceiptSequence = 5L; ReceiptHash = String.replicate 64 "e"; KeyId = "approver-1" }
+    let bytes = encodePlanApproval approval
+    Assert.Equal(planApprovalVector, Encoding.UTF8.GetString bytes)
+    Assert.Equal("00901E8849C78A22BC861CA4FC5BE47C2D8F8BE8181D32CF53AE79D5C920915A", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some approval, decodePlanApproval bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodePlanApproval { approval with KeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
