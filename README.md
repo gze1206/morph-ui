@@ -160,3 +160,5 @@ morph-ui는 [Apache License 2.0](LICENSE)과 [Caffeineware License](LICENSE-CAFF
 | `games/assets/fonts/Galmuri11-Bold.ttf` | Galmuri11 Bold | SIL Open Font License 1.1 ([LICENSE.txt](games/assets/fonts/LICENSE.txt), [출처](games/assets/fonts/PROVENANCE.md)) |
 
 같은 디렉터리의 글꼴 아틀라스 PNG는 이 글꼴을 `generate.py`로 래스터화한 산출물이다. `games/assets`의 나머지 이미지와 `games/idle-rpg-godot/art/slime.png`은 Gen Forge(운영자가 쓰는 비공개 이미지 생성 도구)로 생성한 AI 이미지이거나 그 가공물이고, 확인된 수작업 부분은 체력 채움(`ui/health-fill.png`)뿐이다. 항목별 생성 모델, 프롬프트, 후처리와 수작업 여부는 [에셋 출처](games/assets/PROVENANCE.md)에 있다.
+
+앵커 결합의 첫 단계는 로컬 관찰자의 시험 키 등록을 서비스 사본에 반영하고 재시작 뒤 재생한다. 충돌 시 확인된 경쟁 결정을 재생하고 최대 세 번 다시 계산한다. 주입된 서명 체크포인트를 실제 현재 머리와 이력에 대조하고 불일치에 펜스한다. 기록 뒤에는 확인된 기록까지 전진해야 한다. 기록 확인 뒤 관찰이 오래되거나 없거나 유효하지 않거나 예외가 나면 확인된 머리를 보존하려 시도하고 펜스한다. 저장 실패나 보존 전 종료로 저장되지 않은 꼬리는 복원 뒤 체크포인트로 보호할 수 없다. 체크포인트 저장소 기본값은 거부한다. Windows 로컬 대역의 결합 종료 주입 결과는 `docs/gh-164-platform-experiment-results.md`에 기록했다. 정식 실행에는 연결하지 않는다.

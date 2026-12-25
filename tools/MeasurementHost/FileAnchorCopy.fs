@@ -106,6 +106,36 @@ let private decodeDecision (bytes: byte array) =
         | None -> None
     with _ -> None
 
+let private validRegistration (head: LogHead) (generation: int64 option) (entry: RegistrationEntry) =
+    not (isNull (box entry)) && validHead entry.Previous && validHead entry.Head &&
+    entry.Previous = head && head.Sequence < Int64.MaxValue && entry.Head.Sequence = head.Sequence + 1L &&
+    generation = Some entry.Generation && not (String.IsNullOrWhiteSpace entry.KeyId) && entry.KeyId.Length <= 256
+
+let private encodeRegistration (entry: RegistrationEntry) =
+    use output = new MemoryStream()
+    use writer = new BinaryWriter(output, UTF8Encoding(false, true), true)
+    writer.Write(3uy)
+    writer.Write(entry.Previous.Sequence); writer.Write(entry.Previous.Hash)
+    writer.Write(entry.Head.Sequence); writer.Write(entry.Head.Hash)
+    writer.Write(entry.Generation); writer.Write(entry.KeyId)
+    writer.Flush()
+    let bytes = output.ToArray()
+    Array.append bytes (SHA256.HashData bytes)
+
+let private decodeRegistration (bytes: byte array) =
+    try
+        if isNull bytes || bytes.Length < 33 || bytes.Length > 131072 then None else
+        let body = bytes[..bytes.Length-33]
+        if not (CryptographicOperations.FixedTimeEquals(SHA256.HashData body, bytes[bytes.Length-32..])) then None else
+        use stream = new MemoryStream(body)
+        use reader = new BinaryReader(stream, UTF8Encoding(false, true), true)
+        if reader.ReadByte() <> 3uy then None else
+        let previous = { Sequence = reader.ReadInt64(); Hash = reader.ReadString() }
+        let head = { Sequence = reader.ReadInt64(); Hash = reader.ReadString() }
+        let entry = { Previous = previous; Head = head; Generation = reader.ReadInt64(); KeyId = reader.ReadString() }
+        if stream.Position = stream.Length && encodeRegistration entry = bytes then Some entry else None
+    with _ -> None
+
 let private name sequence = sprintf "%020d.record" sequence
 
 // The initial head is externally supplied; this type does not establish virgin state or protect the directory.
@@ -123,6 +153,7 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
             let mutable lastDecision = None
             let mutable decisions: DecisionEntry list = []
             let mutable generation = None
+            let mutable registered = false
             for path in paths do
                 if fenced || (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 then valid <- false
                 else
@@ -132,6 +163,7 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
                         current <- entry.Head
                         fenced <- entry.Fenced
                         generation <- Some entry.Generation
+                        registered <- false
                         last <- Some entry
                         lastDecision <- None
                     | _ ->
@@ -141,7 +173,14 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
                             last <- None
                             lastDecision <- Some entry
                             decisions <- entry :: decisions
-                        | _ -> valid <- false
+                        | _ ->
+                            match decodeRegistration bytes with
+                            | Some entry when not registered && validRegistration current generation entry && Path.GetFileName(path) = name entry.Head.Sequence ->
+                                current <- entry.Head
+                                last <- None
+                                lastDecision <- None
+                                registered <- true
+                            | _ -> valid <- false
             if valid then Some(current, fenced, last, lastDecision, List.rev decisions, generation) else None
         with _ -> None
     interface IGenerationCopy with
@@ -159,6 +198,20 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
                     else
                         match read () with
                         | Some(head, fenced, last, _, _, _) when head = entry.Head && fenced = entry.Fenced && last = Some entry -> true
+                        | _ -> blocked <- true; false
+                | _ -> blocked <- true; false
+            with _ -> blocked <- true; false)
+    interface IRegistrationCopy with
+        member _.AppendRegistration(entry) = lock gate (fun () ->
+            try
+                match read () with
+                | Some(current, false, Some last, _, _, generation) when last.Head = current && validRegistration current generation entry ->
+                    if publish directory (name entry.Head.Sequence) (encodeRegistration entry) <> Durable then
+                        blocked <- true
+                        false
+                    else
+                        match read () with
+                        | Some(head, false, None, None, _, _) when head = entry.Head -> true
                         | _ -> blocked <- true; false
                 | _ -> blocked <- true; false
             with _ -> blocked <- true; false)

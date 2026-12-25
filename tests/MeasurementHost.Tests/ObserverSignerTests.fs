@@ -232,3 +232,462 @@ let ``observer signer persists stale reused generation fence`` () =
         Assert.True((restart.Append(record, signature)).IsNone)
         Assert.False(restart.RegisterServiceKey())
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: registration must be included in the service copy before the first decision.
+[<Fact>]
+let ``service copy follows observer registration before deciding`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-" + Guid.NewGuid().ToString("N"))
+    let observerDir = Path.Combine(root, "observer")
+    let copyDir = Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let generationLog = binding :> IGenerationLog
+        let decisionLog = binding :> IDecisionLog
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generationCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(generationLog, generationCopy), generationCopy, copy :> IDecisionCopy, decisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        Assert.Equal(signer.Head(), generationCopy.ReadHead())
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        let reopened = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let restartedSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restartedBinding = Binding(restartedSigner)
+        let reopenedGeneration = reopened :> IGenerationCopy
+        let restarted = DecisionService(GenerationService(restartedBinding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, restartedBinding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(restarted.Start(2L))
+        Assert.Equal(restartedSigner.Head(), reopenedGeneration.ReadHead())
+        let third = { next with Sequence = 2L; Hash = String.replicate 64 "c" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, restarted.Compare({ OperationId = "op2"; Expected = next; Next = third }))
+    finally Directory.Delete(root, true)
+
+
+// GH-164 AC-9: a competing logged decision must be replayed before recalculation.
+[<Fact>]
+let ``service recalculates after a competing decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-conflict-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let winner = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let loser = { winner with Hash = String.replicate 64 "c" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let head = signer.Head() |> Option.get
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "winner"; KeyId = "service"; Expected = state initial; Requested = state winner; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 1L }
+        Assert.True((signer.Append(record, sign serviceKey (encode record))).IsSome)
+        Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, service.Compare({ OperationId = "loser"; Expected = initial; Next = loser }))
+        Assert.Equal(signer.Head(), genCopy.ReadHead())
+    finally Directory.Delete(root, true)
+
+
+// GH-164 AC-9: no more than three conflicts are replayed for one request.
+[<Theory>]
+[<InlineData(3, true)>]
+[<InlineData(4, false)>]
+let ``service limits conflict recalculation`` (count: int) (completes: bool) =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-limit-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let mutable previous = initial
+        for i in 1..count do
+            let next = { previous with Sequence = int64 i; Hash = String.replicate 64 (string i) }
+            let head = signer.Head() |> Option.get
+            let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "winner" + string i; KeyId = "service"; Expected = state previous; Requested = state next; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 1L }
+            Assert.True((signer.Append(record, sign serviceKey (encode record))).IsSome)
+            previous <- next
+        let request = { OperationId = "loser"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
+        let result = service.Compare(request)
+        if completes then Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, result)
+        else
+            Assert.True(result.IsNone)
+            Assert.True((service.Compare({ request with OperationId = "again" })).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: loss of the response to this operation is not a competing request.
+[<Fact>]
+let ``service does not retry its own unconfirmed decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-lost-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let actual = binding :> IDecisionLog
+        let mutable sent = 0
+        let lost = { new IDecisionLog with
+            member _.Append(record, signature) = sent <- sent + 1; actual.Append(record, signature) |> ignore; None
+            member _.Read(sequence) = actual.Read(sequence) }
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, lost, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let request = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
+        Assert.True((service.Compare(request)).IsNone)
+        Assert.True((service.Compare({ request with OperationId = "later" })).IsNone)
+        Assert.Equal(1, sent)
+        Assert.Equal(3L, (signer.Head() |> Option.get).Sequence)
+        Assert.Equal(2L, (genCopy.ReadHead() |> Option.get).Sequence)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: an independently retained checkpoint must detect rollback of both copies.
+[<Fact>]
+let ``service fences when log and local copy roll back behind checkpoint`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-rollback-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let mutable stored = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some stored
+            member _.Advance(expected, current) = if expected <> stored then false else stored <- current; true }
+        let binding = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        Assert.Equal(3L, stored.Record.Sequence)
+        for sequence in 1..3 do
+            Directory.Delete(Path.Combine(observerDir, sprintf "%020d" sequence), true)
+            File.Delete(Path.Combine(copyDir, sprintf "%020d.record" sequence))
+        let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restoredBinding = CheckpointBinding(restoredSigner, checkpoints, observer, "observer")
+        let restored = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let restoredGeneration = restored :> IGenerationCopy
+        let restarted = DecisionService(GenerationService(restoredBinding :> IGenerationLog, restoredGeneration), restoredGeneration, restored :> IDecisionCopy, restoredBinding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.False(restarted.Start(1L))
+        Assert.False(restoredSigner.RegisterServiceKey())
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a same-sequence different signed hash is not a valid checkpoint ancestor.
+[<Fact>]
+let ``checkpoint guard fences same sequence different hash`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-fork-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let head = signer.Head() |> Option.get
+        let forged: Checkpoint = { Sequence = head.Sequence; Hash = String.replicate 64 "b"; KeyId = "observer" }
+        let saved = { Record = forged; Signature = sign observer (encodeCheckpoint forged) }
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(_, _) = false }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer") :> IGenerationLog
+        Assert.True((guard.Request(head, 1L)).IsNone)
+        Assert.False(signer.RegisterServiceKey())
+        Assert.True((signer.StartGeneration(signer.Head().Value, 2L)).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: verified checkpoints advance after each confirmed generation, registration and decision.
+[<Fact>]
+let ``checkpoint guard advances verified heads and refuses its default`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-valid-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head().Value
+        let refusing = CheckpointBinding(signer, RefusingCheckpointStore(), observer, "observer") :> IGenerationLog
+        Assert.True((refusing.Request(genesis, 1L)).IsNone)
+        let mutable saved = signer.Checkpoint().Value
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let binding = CheckpointBinding(signer, store, observer, "observer")
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        Assert.Equal(2L, saved.Record.Sequence)
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        Assert.Equal(3L, saved.Record.Sequence)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: invalid checkpoint signatures refuse writes without treating untrusted data as rollback evidence.
+[<Fact>]
+let ``checkpoint guard refuses altered checkpoint signatures`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-invalid-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let saved = signer.Checkpoint().Value
+        let damaged = Array.copy saved.Signature
+        damaged[0] <- damaged[0] ^^^ 1uy
+        let invalid = { saved with Signature = damaged }
+        let store = { new ICheckpointStore with
+            member _.Read() = Some invalid
+            member _.Advance(_, _) = false }
+        let guard = CheckpointBinding(signer, store, observer, "observer") :> IGenerationLog
+        let head = signer.Head().Value
+        Assert.True((guard.Request(head, 1L)).IsNone)
+        Assert.Equal(Some head, signer.Head())
+        Assert.True((guard.Request(head, 1L)).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: two concurrently invoked services cannot both apply the same prior state.
+[<Fact>]
+let ``concurrent service decisions have one applied history`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-two-services-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use key1 = ECDsa.Create(serviceKey.ExportParameters(true))
+        use key2 = ECDsa.Create(serviceKey.ExportParameters(true))
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head().Value
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let make key = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, initial, key, "service")
+        let first, second = make key1, make key2
+        Assert.True(first.Start(1L))
+        Assert.True(second.Start(2L))
+        use ready = new Threading.Barrier(2)
+        let invoke (service: DecisionService) operation value =
+            Threading.Tasks.Task.Run(fun () ->
+                ready.SignalAndWait() |> ignore
+                service.Compare({ OperationId = operation; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 value } }))
+        let one = invoke first "one" "b"
+        let two = invoke second "two" "c"
+        Threading.Tasks.Task.WaitAll([| one :> Threading.Tasks.Task; two :> Threading.Tasks.Task |])
+        Assert.Equal(None, one.Result)
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, two.Result)
+        let head = signer.Head().Value
+        let history = [ for sequence in 1L..head.Sequence do match signer.ReadDecision(sequence) with | Some entry -> yield entry | None -> () ]
+        Assert.Single(history) |> ignore
+        Assert.Equal("two", history.Head.Record.OperationId)
+        Assert.Equal("applied", history.Head.Record.Decision)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a stale signed head from an injected reader fences the live observer.
+[<Fact>]
+let ``checkpoint guard fences stale signed head`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-stale-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let stale = signer.Checkpoint().Value
+        Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsSome)
+        let latest = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some latest
+            member _.Advance(_, _) = false }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer", observe = (fun () -> Some stale)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
+        Assert.False(signer.RegisterServiceKey())
+        Assert.Equal(2L, signer.Head().Value.Sequence)
+        Assert.True((signer.StartGeneration(signer.Head().Value, 3L)).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a signed observed head absent from the verified log must fence before writing.
+[<Fact>]
+let ``checkpoint guard fences signed head outside observer history`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-future-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let mutable saved = signer.Checkpoint().Value
+        let future: Checkpoint = { Sequence = 1L; Hash = String.replicate 64 "b"; KeyId = "observer" }
+        let observed = { Record = future; Signature = sign observer (encodeCheckpoint future) }
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some observed)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
+        Assert.Equal(1L, signer.Head().Value.Sequence)
+        Assert.False(signer.RegisterServiceKey())
+        Assert.Equal(0L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a stored and observed old checkpoint cannot conceal a newer log head.
+[<Fact>]
+let ``checkpoint guard refuses matching stale saved and observed heads`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-same-stale-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsSome)
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
+        Assert.Equal(2L, signer.Head().Value.Sequence)
+        Assert.False(signer.RegisterServiceKey())
+        Assert.Equal(1L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a successful generation cannot acknowledge a checkpoint older than the write.
+[<Fact>]
+let ``checkpoint guard refuses stale observation after generation write`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-post-stale-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
+        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsNone)
+        Assert.False(signer.RegisterServiceKey())
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a rejected stale response must not erase an already confirmed generation checkpoint.
+[<Fact>]
+let ``stale response cannot permit generation reuse after both stores roll back`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-reuse-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = (fun () -> Some genesis)) :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 1L)).IsNone)
+        Assert.Equal(1L, saved.Record.Sequence)
+        // The service copy is still at genesis; restore the observer log to the same point.
+        for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
+        Assert.True((restored.Request(restoredSigner.Head().Value, 1L)).IsNone)
+        Assert.False(restoredSigner.RegisterServiceKey())
+        Assert.Equal(1L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a missing, invalid or failing post-write observation must preserve the confirmed generation.
+[<Theory>]
+[<InlineData("missing")>]
+[<InlineData("invalid")>]
+[<InlineData("exception")>]
+let ``failed post-write observation cannot permit generation reuse`` (mode: string) =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-observation-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        let genesisHead = signer.Head().Value
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let damaged = Array.copy genesis.Signature
+        damaged[0] <- damaged[0] ^^^ 1uy
+        let invalid = { genesis with Signature = damaged }
+        let mutable observations = 0
+        let observe () =
+            observations <- observations + 1
+            if observations = 1 then Some genesis
+            elif mode = "missing" then None
+            elif mode = "invalid" then Some invalid
+            else failwith "injected observation failure"
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let local = MeasurementHost.FileAnchorCopy.Store(copyDir, genesisHead, publisher) :> IGenerationCopy
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = observe) :> IGenerationLog
+        Assert.True((guard.Request(genesisHead, 1L)).IsNone)
+        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(Some genesisHead, local.ReadHead())
+        for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restoredCopy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesisHead, publisher) :> IGenerationCopy
+        Assert.Equal(Some genesisHead, restoredCopy.ReadHead())
+        let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
+        Assert.True((restored.Request(genesisHead, 1L)).IsNone)
+        Assert.False(restoredSigner.RegisterServiceKey())
+        Assert.Equal(1L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
