@@ -96,3 +96,11 @@ let ``service remains blocked when generation cannot be established`` (mode: str
 let ``service defaults refuse generation`` () =
     let service = GenerationService(RefusingGenerationLog(), RefusingGenerationCopy())
     Assert.False(service.Start(1L))
+
+// GH-164 AC-9: a valid request based on an old generation is decided not-applied.
+[<Fact>]
+let ``old anchor generation produces not applied`` () =
+    let current: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 2L; Sequence = 4L; Hash = String.replicate 64 "a"; KeyId = "key" }
+    let expected = { current with Generation = 1L }
+    let next = { expected with Sequence = 5L; Hash = String.replicate 64 "b" }
+    Assert.Equal(Some NotApplied, calculateAnchorDecision current expected next)
