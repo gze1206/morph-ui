@@ -118,3 +118,11 @@ let ``anchor decision refuses next key change`` () =
     let current: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 4L; Hash = String.replicate 64 "a"; KeyId = "key" }
     let next = { current with Sequence = 5L; Hash = String.replicate 64 "b"; KeyId = "other" }
     Assert.Equal(None, calculateAnchorDecision current current next)
+// GH-164 AC-9: the real store contract carries complete anchor states rather than fixture integers.
+[<Fact>]
+let ``anchor store contract carries complete state`` () =
+    let contract = typeof<MeasurementHost.FormalLock.IAnchorStore>
+    let decide = contract.GetMethod("Decide")
+    Assert.Equal(typeof<MeasurementHost.AnchorService.CasRequest>, (decide.GetParameters()).[0].ParameterType)
+    Assert.Equal(typeof<MeasurementHost.AnchorRecord.AnchorState option>, contract.GetMethod("Read").ReturnType)
+    Assert.NotNull(contract.GetMethod("Lookup"))
