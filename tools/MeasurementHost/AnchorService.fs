@@ -138,6 +138,12 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
     let mutable localHead: LogHead option = None
     let mutable current = initial
     let mutable history: DecisionEntry list = []
+    let receipts = defaultArg receipts Unchecked.defaultof<IReceiptStore>
+    let observerKey = defaultArg observerKey null
+    let observerKeyId = defaultArg observerKeyId ""
+    let mutable lastProof = AnchorRecord.noPreviousProof
+    let mutable receipted: Set<string> = Set.empty
+    let mutable completed: Set<string> = Set.empty
     let validHead (head: LogHead) =
         not (isNull (box head)) && head.Sequence >= 0L && not (isNull head.Hash) && head.Hash.Length = 64 &&
         (head.Hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
@@ -189,17 +195,37 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                             generationLog.HeadForGeneration(generationId) = Some head
                         | _ -> false
                     | _ -> false
+                // Receipt and completion entries in the copy must be the log's own entries at the same sequences.
+                let completions (head: LogHead) =
+                    match decisionCopy with
+                    | :? ICompletionCopy as copy ->
+                        match copy.ReadCompletions() with
+                        | Some(copyHead, stored, done') when copyHead = head ->
+                            if stored.IsEmpty && done'.IsEmpty then Some(AnchorRecord.noPreviousProof, Set.empty, Set.empty)
+                            else
+                                match log with
+                                | :? ICompletionLog as completionLog when
+                                        (stored |> List.forall (fun entry -> completionLog.ReadReceipt(entry.Head.Sequence) = Some entry)) &&
+                                        (done' |> List.forall (fun entry -> completionLog.ReadCompletion(entry.Head.Sequence) = Some entry)) ->
+                                    let proof = match List.tryLast stored with Some entry -> AnchorRecord.storageProofHash entry.Proof | None -> AnchorRecord.noPreviousProof
+                                    Some(proof, stored |> List.map (fun entry -> entry.Proof.OperationId) |> Set.ofList, done' |> List.map (fun entry -> entry.Completion.OperationId) |> Set.ofList)
+                                | _ -> None
+                        | _ -> None
+                    | _ -> Some(AnchorRecord.noPreviousProof, Set.empty, Set.empty)
                 match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
                 | Some head, Some(copyHead, entries) when head = copyHead && validHead head && bound head entries ->
-                    match replay entries with
-                    | Some anchor ->
+                    match replay entries, completions head with
+                    | Some anchor, Some(proof, stored, done') ->
+                        lastProof <- proof
+                        receipted <- stored
+                        completed <- done'
                         serviceGeneration <- generationId
                         localHead <- Some head
                         current <- anchor
                         history <- entries
                         active <- true
                         true
-                    | None -> false
+                    | _ -> false
                 | _ -> false
         with _ -> false)
     member _.MatchesService(generationId: int64, expectedKeyId: string, publicKey: System.Security.Cryptography.ECDsa) = lock gate (fun () ->
@@ -279,4 +305,59 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                     | _ -> active <- false; None
                 | _ -> None
         try attempt 3 with _ -> active <- false; None)
-    member _.Complete(_: byte array, _: byte array) : CompletionEntry option = None
+    // Section 2 steps 2-5. Any failure after the observer may have written leaves the operation pending and stops the service.
+    member _.Complete(receiptBytes: byte array, receiptSignature: byte array) : CompletionEntry option = lock gate (fun () ->
+        try
+            match log, decisionCopy with
+            | (:? ICompletionLog as completionLog), (:? ICompletionCopy as completionCopy) when
+                    active && not (isNull (box receipts)) && not (isNull observerKey) && not (String.IsNullOrWhiteSpace observerKeyId) &&
+                    not (isNull receiptBytes) && not (isNull receiptSignature) && receiptSignature.Length = 64 ->
+                let bytes = Array.copy receiptBytes
+                let signature = Array.copy receiptSignature
+                match AnchorRecord.decodeCasReceipt bytes, localHead with
+                | Some receipt, Some previous when previous.Sequence < Int64.MaxValue - 1L && receipt.HostId = current.HostId && receipt.ServiceGeneration = serviceGeneration &&
+                                                   not (receipted.Contains receipt.OperationId) && not (completed.Contains receipt.OperationId) ->
+                    match history |> List.tryFind (fun entry -> entry.Record.OperationId = receipt.OperationId) with
+                    | Some decision when decision.Head.Sequence = receipt.DecisionSequence && decision.Head.Hash = receipt.DecisionHash && decision.Record.Decision = receipt.Decision ->
+                        // Step 2: without a durable local receipt nothing is sent and the operation stays pending.
+                        if not (receipts.Save(receipt.OperationId, bytes, signature)) then None else
+                        let expectedProof (proof: AnchorRecord.StorageProof) (head: LogHead) =
+                            proof.HostId = current.HostId && proof.OperationId = receipt.OperationId && proof.ReceiptHash = AnchorRecord.receiptEnvelopeHash bytes signature &&
+                            proof.Sequence = head.Sequence && proof.PreviousHash = previous.Hash && proof.DecisionSequence = decision.Head.Sequence &&
+                            proof.PreviousProofHash = lastProof && proof.ServiceGeneration = serviceGeneration && proof.KeyId = observerKeyId
+                        let stop () = active <- false; None
+                        // Steps 3-4: the observer appends the receipt and signs the storage proof.
+                        match completionLog.AppendReceipt(bytes, signature) with
+                        | Some stored when not (isNull (box stored)) && stored.Previous = previous && validHead stored.Head && stored.Head.Sequence = previous.Sequence + 1L &&
+                                           stored.Receipt = bytes && stored.ReceiptSignature = signature && not (isNull (box stored.Proof)) && expectedProof stored.Proof stored.Head &&
+                                           AnchorRecord.verifyStorageProofForKey observerKeyId observerKey (AnchorRecord.encodeStorageProof stored.Proof) stored.ProofSignature ->
+                            match completionLog.ReadReceipt(stored.Head.Sequence) with
+                            | Some confirmed when confirmed = stored && completionCopy.AppendReceipt(stored) ->
+                                match completionCopy.ReadCompletions() with
+                                | Some(head, _, _) when head = stored.Head ->
+                                    localHead <- Some head
+                                    lastProof <- AnchorRecord.storageProofHash stored.Proof
+                                    receipted <- receipted.Add receipt.OperationId
+                                    // Step 5: the completion entry cites the verified proof; only its confirmed copy completes the operation.
+                                    let record: AnchorRecord.Completion = { HostId = current.HostId; OperationId = receipt.OperationId; ProofHash = lastProof; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = serviceGeneration; KeyId = keyId }
+                                    let completionSignature = AnchorRecord.sign key (AnchorRecord.encodeCompletion record)
+                                    match completionLog.AppendCompletion(record, Array.copy completionSignature) with
+                                    | Some entry when not (isNull (box entry)) && entry.Previous = head && validHead entry.Head && entry.Head.Sequence = record.Sequence &&
+                                                      entry.Completion = record && entry.CompletionSignature = completionSignature ->
+                                        match completionLog.ReadCompletion(entry.Head.Sequence) with
+                                        | Some confirmed when confirmed = entry && completionCopy.AppendCompletion(entry) ->
+                                            match completionCopy.ReadCompletions() with
+                                            | Some(after, _, _) when after = entry.Head ->
+                                                localHead <- Some after
+                                                completed <- completed.Add receipt.OperationId
+                                                Some entry
+                                            | _ -> stop ()
+                                        | _ -> stop ()
+                                    | _ -> stop ()
+                                | _ -> stop ()
+                            | _ -> stop ()
+                        | _ -> stop ()
+                    | _ -> None
+                | _ -> None
+            | _ -> None
+        with _ -> active <- false; None)

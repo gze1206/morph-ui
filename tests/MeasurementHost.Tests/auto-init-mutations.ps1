@@ -533,6 +533,8 @@ try {
         @{ Name = 'observer-signer-completion-duplicate'; File = 'ObserverSigner.fs'; Old = 'not (snapshot.Completed.Contains record.OperationId) && '; New = '' }
         @{ Name = 'observer-signer-resolution-set'; File = 'ObserverSigner.fs'; Old = 'Set.ofList record.ResolvedOperationIds = unresolved'; New = 'Set.isSubset (Set.ofList record.ResolvedOperationIds) unresolved' }
         @{ Name = 'observer-signer-prepared-host'; File = 'ObserverSigner.fs'; Old = 'record.HostId = hostId && record.InstallId = installId &&'; New = '' }
+        @{ Name = 'observer-signer-service-local-save'; File = 'AnchorService.fs'; Old = 'if not (receipts.Save(receipt.OperationId, bytes, signature)) then None else'; New = 'if (receipts.Save(receipt.OperationId, bytes, signature) |> ignore; false) then None else' }
+        @{ Name = 'observer-signer-service-decision-binding'; File = 'AnchorService.fs'; Old = 'decision.Head.Hash = receipt.DecisionHash && decision.Record.Decision'; New = 'decision.Record.Decision' }
         @{ Name = 'anchor-service-authenticated-log'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = '| _ -> false' + [Environment]::NewLine + '                match generationCopy.ReadHead()'; New = '| _ -> true' + [Environment]::NewLine + '                match generationCopy.ReadHead()' }
         @{ Name = 'observer-signer-current-generation'; File = 'AnchorService.fs'; Old = '(match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)'; New = 'true' }
         @{ Name = 'observer-signer-generation-decision'; File = 'ObserverSigner.fs'; After = 'member _.GenerationDecision'; Old = ' && state.Gate.Generation = Some generation'; New = '' }
