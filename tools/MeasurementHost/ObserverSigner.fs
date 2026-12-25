@@ -268,21 +268,23 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
             else Some saved
         | _ -> blocked <- true; None
     let advance saved (required: LogHead) =
-        match observe (), signer.Head() with
-        | Some current, Some actual when verify current ->
-            let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
-            if observed <> actual || current.Record.Sequence < required.Sequence || not (signer.ContainsHead(required)) ||
-               current.Record.Sequence < saved.Record.Sequence ||
-               not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) ||
-               not (signer.ContainsHead({ Sequence = current.Record.Sequence; Hash = current.Record.Hash })) then
-                rememberAndFence saved (Some required)
-                false
-            elif checkpoints.Advance(saved, current) then
-                match checkpoints.Read() with
-                | Some confirmed when confirmed = current -> true
-                | _ -> blocked <- true; false
-            else blocked <- true; false
-        | _ -> blocked <- true; false
+        try
+            match observe (), signer.Head() with
+            | Some current, Some actual when verify current ->
+                let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
+                if observed <> actual || current.Record.Sequence < required.Sequence || not (signer.ContainsHead(required)) ||
+                   current.Record.Sequence < saved.Record.Sequence ||
+                   not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) ||
+                   not (signer.ContainsHead({ Sequence = current.Record.Sequence; Hash = current.Record.Hash })) then
+                    rememberAndFence saved (Some required)
+                    false
+                elif checkpoints.Advance(saved, current) then
+                    match checkpoints.Read() with
+                    | Some confirmed when confirmed = current -> true
+                    | _ -> rememberAndFence saved (Some required); false
+                else rememberAndFence saved (Some required); false
+            | _ -> rememberAndFence saved (Some required); false
+        with _ -> rememberAndFence saved (Some required); false
     let write action headOf = lock gate (fun () ->
         try
             match check () with
