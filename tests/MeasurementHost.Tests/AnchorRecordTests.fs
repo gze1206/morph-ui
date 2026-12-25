@@ -478,3 +478,36 @@ let ``anchor state encoding matches fixed bytes`` () =
     Assert.Equal("7A5A6C7894459D69F1C942A58CA36C505EFBA6CC400191A8A545DA29783C8011", System.Convert.ToHexString(SHA256.HashData(bytes)))
     Assert.Equal(Some state, decodeAnchorState bytes)
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeAnchorState { state with HostId = System.String([| char 0xDC00 |]) } |> ignore) |> ignore
+
+// GH-164 AC-9: the AnchorProtocol fixture hashes canonical anchor-record bytes and signs them with P-256 test keys, not HMAC over %A text.
+[<Fact>]
+let ``anchor protocol fixture uses canonical records and test key signatures`` () =
+    let protocol = typeof<MeasurementHost.AnchorProtocol.FixtureIssuer>.DeclaringType
+    let flags = System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic
+    let find (name: string) = protocol.GetMethod(name, flags)
+    for name in [ "responseBytes"; "receiptBytes"; "evidenceBytes"; "authorizationBytes"; "fixtureKey" ] do
+        Assert.NotNull(find name)
+    let call name (value: obj) = (find name).Invoke(null, [| value |])
+    let text (value: obj) = Encoding.UTF8.GetString(unbox<byte array> value)
+    let request: MeasurementHost.AnchorContract.Request = { Id = "op"; Hash = String.replicate 64 "a"; Expected = 1; Next = 2 }
+    let issuer = MeasurementHost.AnchorProtocol.FixtureIssuer()
+    let receipt = issuer.IssueReceipt request
+    let evidence = issuer.IssueEvidence receipt
+    let authorization = issuer.IssueRecoveryAuthorization(request, "fence-1")
+    Assert.Equal("{\"version\":1,\"kind\":\"anchor-response\",\"operationId\":\"op\",\"requestHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"expected\":1,\"next\":2,\"decision\":\"applied\"}", text (call "responseBytes" request))
+    Assert.Equal("f5bba50d4b40a05bedd7bb727135883f9f83736a76bde789a6e9be80908ec4fd", receipt.ResponseHash)
+    Assert.Equal("{\"version\":1,\"kind\":\"anchor-receipt\",\"operationId\":\"op\",\"responseHash\":\"f5bba50d4b40a05bedd7bb727135883f9f83736a76bde789a6e9be80908ec4fd\",\"keyId\":\"fixture-runner\"}", text (call "receiptBytes" receipt))
+    Assert.Equal("b126f24a494b5995136905f381bbf5c844899a99989520756c5aca979093ccc1", evidence.ReceiptHash)
+    Assert.Equal("{\"version\":1,\"kind\":\"completion-evidence\",\"operationId\":\"op\",\"receiptHash\":\"b126f24a494b5995136905f381bbf5c844899a99989520756c5aca979093ccc1\",\"keyId\":\"fixture-observer\"}", text (call "evidenceBytes" evidence))
+    Assert.Equal("{\"version\":1,\"kind\":\"recovery-authorization\",\"operationId\":\"op\",\"requestHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"fence\":\"fence-1\",\"keyId\":\"fixture-approver\"}", text (call "authorizationBytes" authorization))
+    let check (issuerName: string) (bytes: byte array) (signature: string) =
+        Assert.Equal(128, signature.Length)
+        Assert.Equal(signature.ToLowerInvariant(), signature)
+        let raw = System.Convert.FromHexString signature
+        let key = unbox<ECDsa> (call "fixtureKey" issuerName)
+        Assert.True(scalar raw[32..] <= order / System.Numerics.BigInteger(2))
+        Assert.True(key.VerifyData(signingInput bytes, raw, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(key.VerifyData(bytes, raw, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+    check "fixture-runner" (unbox (call "receiptBytes" receipt)) receipt.Signature
+    check "fixture-observer" (unbox (call "evidenceBytes" evidence)) evidence.Signature
+    check "fixture-approver" (unbox (call "authorizationBytes" authorization)) authorization.Signature
