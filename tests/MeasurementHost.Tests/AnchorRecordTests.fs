@@ -349,3 +349,25 @@ let ``key registration encoding matches fixed bytes`` () =
     Assert.Equal("B83C455C4A3B0AAEBFF78663A11CB28127690DE12F1617B991EC9350664460A6", System.Convert.ToHexString(SHA256.HashData(bytes)))
     Assert.Equal(Some registration, decodeKeyRegistration bytes)
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeKeyRegistration { registration with RegisteredKeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+let private keyRevocationVector =
+    "{\"version\":1,\"kind\":\"key-revocation\",\"revokedKeyId\":\"approver-1\",\"reason\":\"compromise\",\"sequence\":4,\"previousHash\":\"" + String.replicate 64 "b" + "\",\"keyId\":\"root\"}"
+
+// GH-164 AC-9: a key revocation record names the revoked key, a known reason and its log position under one signature.
+[<Fact>]
+let ``key revocation canonical vector and signatures reject invalid inputs`` () =
+    let v = keyRevocationVector
+    checkSignedKind "validateKeyRevocation" "verifyKeyRevocationForKey" v "root"
+        [ v.Replace("\"kind\":\"key-revocation\"", "\"kind\":\"key-registration\"")
+          v.Replace("\"revokedKeyId\":\"approver-1\"", "\"revokedKeyId\":\"\"")
+          v.Replace("\"reason\":\"compromise\"", "\"reason\":\"expired\"")
+          v.Replace("\"reason\":\"compromise\"", "\"reason\":\"\"")
+          v.Replace("\"sequence\":4", "\"sequence\":-1")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "B")
+          v.Replace(String.replicate 64 "b", String.replicate 65 "b") ]
+        [ v.Replace("approver-1", "approver-2")
+          v.Replace("\"reason\":\"compromise\"", "\"reason\":\"rotation\"")
+          v.Replace("\"sequence\":4", "\"sequence\":5")
+          v.Replace(String.replicate 64 "b", String.replicate 64 "c") ]
+    for reason in [ "rotation"; "compromise"; "loss" ] do
+        Assert.True(unbox<bool> ((recordFunction "validateKeyRevocation").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"reason\":\"compromise\"", sprintf "\"reason\":\"%s\"" reason))) |])))
