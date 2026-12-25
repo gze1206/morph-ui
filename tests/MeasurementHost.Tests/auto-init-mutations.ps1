@@ -396,6 +396,15 @@ try {
         @{ Name = 'anchor-keyrev-sequence'; File = 'AnchorRecord.fs'; After = 'let decodeKeyRevocation'; Old = 'elif r.Sequence < 0L then None'; New = '' }
         @{ Name = 'anchor-keyrev-previous-hash'; File = 'AnchorRecord.fs'; After = 'let decodeKeyRevocation'; Old = 'elif not (isSha256 r.PreviousHash) then None'; New = '' }
         @{ Name = 'anchor-keyrev-signer'; File = 'AnchorRecord.fs'; Old = '(fun (r: KeyRevocation) -> r.KeyId)'; New = '(fun (r: KeyRevocation) -> r.RevokedKeyId)' }
+        @{ Name = 'anchor-receipt-kind'; File = 'AnchorRecord.fs'; Old = 'canonical "plan-receipt"'; New = 'canonical "plan-approval"' }
+        @{ Name = 'anchor-receipt-action'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = 'not (approvalActions.Contains r.Action)'; New = 'false' }
+        @{ Name = 'anchor-receipt-recovery-empty'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = 'not (present r.RecoveryId) || '; New = '' }
+        @{ Name = 'anchor-receipt-signer-empty'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = ' || not (present r.KeyId)'; New = '' }
+        @{ Name = 'anchor-receipt-plan-hash'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = 'not (isSha256 r.PlanHash) || '; New = '' }
+        @{ Name = 'anchor-receipt-previous-hash'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = ' || not (isSha256 r.PreviousHash)'; New = '' }
+        @{ Name = 'anchor-receipt-sequence'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = 'r.Sequence < 0L || '; New = '' }
+        @{ Name = 'anchor-receipt-time'; File = 'AnchorRecord.fs'; After = 'let decodePlanReceipt'; Old = ' || r.ObservedAt < 0L'; New = '' }
+        @{ Name = 'anchor-receipt-signer'; File = 'AnchorRecord.fs'; Old = '(fun (r: PlanReceipt) -> r.KeyId)'; New = '(fun (r: PlanReceipt) -> r.RecoveryId)' }
         @{ Name = 'anchor-checkpoint-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "checkpoint")'; New = 'writer.WriteString("kind", "decision")' }
         @{ Name = 'anchor-checkpoint-version'; File = 'AnchorRecord.fs'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-checkpoint-empty'; File = 'AnchorRecord.fs'; Old = 'String.IsNullOrWhiteSpace checkpoint.KeyId'; New = 'false' }

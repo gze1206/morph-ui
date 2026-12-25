@@ -407,3 +407,13 @@ let ``plan receipt canonical vector and signatures reject invalid inputs`` () =
           v.Replace("\"observedAt\":1798156800000", "\"observedAt\":1798156800001") ]
     for action in [ "restore-plan"; "restore-completion"; "fence-release"; "guard-removal" ] do
         Assert.True(unbox<bool> ((recordFunction "validatePlanReceipt").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"action\":\"restore-plan\"", sprintf "\"action\":\"%s\"" action))) |])))
+
+// GH-164 AC-9: the typed plan receipt encoder produces the fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``plan receipt encoding matches fixed bytes`` () =
+    let receipt: PlanReceipt = { Action = "restore-plan"; RecoveryId = "recovery-1"; PlanHash = String.replicate 64 "c"; Sequence = 5L; PreviousHash = String.replicate 64 "d"; ObservedAt = 1798156800000L; KeyId = "observer" }
+    let bytes = encodePlanReceipt receipt
+    Assert.Equal(planReceiptVector, Encoding.UTF8.GetString bytes)
+    Assert.Equal("DDEF66292164539C08B3A71670A794D8FD53398D2626FBA6B37396989C77E5E4", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some receipt, decodePlanReceipt bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodePlanReceipt { receipt with RecoveryId = System.String([| char 0xD800 |]) } |> ignore) |> ignore

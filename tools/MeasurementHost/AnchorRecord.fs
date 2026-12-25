@@ -310,3 +310,28 @@ let validateKeyRevocation bytes = (decodeKeyRevocation bytes).IsSome
 
 let verifyKeyRevocationForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodeKeyRevocation bytes) (fun (r: KeyRevocation) -> r.KeyId) keyId key bytes signature
+
+/// The four approver actions of the anchor trust contract. Waiting time and order are judged by unit 12.
+let approvalActions = set [ "restore-plan"; "restore-completion"; "fence-release"; "guard-removal" ]
+
+/// An observer-signed log entry that receives a plan. ObservedAt is the observer's clock in Unix milliseconds (UTC).
+type PlanReceipt = { Action: string; RecoveryId: string; PlanHash: string; Sequence: int64; PreviousHash: string; ObservedAt: int64; KeyId: string }
+
+let encodePlanReceipt (r: PlanReceipt) =
+    canonical "plan-receipt" [ "action", Text r.Action; "recoveryId", Text r.RecoveryId; "planHash", Text r.PlanHash; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "observedAt", Number r.ObservedAt; "keyId", Text r.KeyId ]
+
+let decodePlanReceipt (bytes: byte array) : PlanReceipt option =
+    bytes |> decodeWith (fun root ->
+        let r = { Action = root.GetProperty("action").GetString(); RecoveryId = root.GetProperty("recoveryId").GetString(); PlanHash = root.GetProperty("planHash").GetString()
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString()
+                  ObservedAt = root.GetProperty("observedAt").GetInt64(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (approvalActions.Contains r.Action) then None
+        elif not (present r.RecoveryId) || not (present r.KeyId) then None
+        elif not (isSha256 r.PlanHash) || not (isSha256 r.PreviousHash) then None
+        elif r.Sequence < 0L || r.ObservedAt < 0L then None
+        else Some r) encodePlanReceipt
+
+let validatePlanReceipt bytes = (decodePlanReceipt bytes).IsSome
+
+let verifyPlanReceiptForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodePlanReceipt bytes) (fun (r: PlanReceipt) -> r.KeyId) keyId key bytes signature
