@@ -125,6 +125,13 @@ let keyValidAt (ledger: Ledger) (keyId: string) (role: string) (sequence: int64)
     | Some key -> key.Role = role && key.RegisteredAt < sequence && (match key.RevokedAt with Some at -> sequence < at | None -> true)
     | None -> false
 
+/// A record outside the trust chain that was checked at trust head `through` needs a key registered at or before that head
+/// and not revoked by it. A later revocation does not invalidate it.
+let keyValidThrough (ledger: Ledger) (keyId: string) (role: string) (through: int64) =
+    match ledger.Keys.TryFind keyId with
+    | Some key -> key.Role = role && key.RegisteredAt <= through && (match key.RevokedAt with Some at -> through < at | None -> true)
+    | None -> false
+
 /// Entries a compromised key signed after the last offline-verified sequence and before its revocation.
 let suspect (ledger: Ledger) (keyId: string) (sequence: int64) =
     match ledger.Suspect.TryFind keyId, ledger.Keys.TryFind keyId with
@@ -137,6 +144,10 @@ let admits (ledger: Ledger) = not ledger.Permanent && ledger.OpenFences.IsEmpty
 /// Verifies a signature with a key that is valid for `role` at `sequence`.
 let verifyTrusted (ledger: Ledger) (keyId: string) (role: string) (sequence: int64) (bytes: byte array) (signature: byte array) =
     keyValidAt ledger keyId role sequence && verifiedBy ledger.Keys[keyId].PublicKey bytes signature
+
+/// Verifies a signature of a record checked at trust head `through` with a key valid for `role` there.
+let verifyTrustedThrough (ledger: Ledger) (keyId: string) (role: string) (through: int64) (bytes: byte array) (signature: byte array) =
+    keyValidThrough ledger keyId role through && verifiedBy ledger.Keys[keyId].PublicKey bytes signature
 
 /// The fence a compromise or loss revocation opens. It closes only through a fence release approval that names it.
 let revocationFence (sequence: int64) = "revocation-" + string sequence
@@ -234,7 +245,7 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
     with _ -> None
 
 /// What a checkpoint store returns for one chain. Absent is accepted only while the chain holds no entry.
-type SignedChainCheckpoint = { Record: ChainCheckpoint; Signature: byte array }
+type SignedChainCheckpoint = { Head: ChainCheckpoint; Signature: byte array }
 type ChainCheckpointRead = CheckpointAbsent | CheckpointSaved of SignedChainCheckpoint | CheckpointUnavailable
 
 /// A separately retained store of chain checkpoints. Advance replaces the expected value only.
@@ -249,7 +260,7 @@ type RefusingChainCheckpointStore() =
 
 let signChainCheckpoint (observerKey: ECDsa) (observerKeyId: string) (chain: string) (head: LogHead) =
     let record = { Chain = chain; Sequence = head.Sequence; Hash = head.Hash; KeyId = observerKeyId }
-    { Record = record; Signature = sign observerKey (encodeChainCheckpoint record) }
+    { Head = record; Signature = sign observerKey (encodeChainCheckpoint record) }
 
 /// The retained checkpoint of `chain` when the replayed heads contain it. Some None means an empty chain with no checkpoint yet.
 /// None refuses the read: a truncated chain, a missing checkpoint for a non-empty chain or an unreadable store.
@@ -257,9 +268,9 @@ let internal protectedBy (checkpoints: IChainCheckpointStore) (observerKey: ECDs
     try
         match checkpoints.Read chain with
         | CheckpointAbsent when heads.Count = 1 && heads.ContainsKey 0L -> Some None
-        | CheckpointSaved saved when not (isNull (box saved)) && not (isNull (box saved.Record)) && saved.Record.Chain = chain &&
-                                     verifyChainCheckpointForKey observerKeyId observerKey (encodeChainCheckpoint saved.Record) saved.Signature &&
-                                     heads.TryFind saved.Record.Sequence = Some saved.Record.Hash -> Some (Some saved)
+        | CheckpointSaved saved when not (isNull (box saved)) && not (isNull (box saved.Head)) && saved.Head.Chain = chain &&
+                                     verifyChainCheckpointForKey observerKeyId observerKey (encodeChainCheckpoint saved.Head) saved.Signature &&
+                                     heads.TryFind saved.Head.Sequence = Some saved.Head.Hash -> Some (Some saved)
         | _ -> None
     with _ -> None
 
@@ -268,7 +279,7 @@ let internal advanceChain (checkpoints: IChainCheckpointStore) (observerKey: ECD
     try
         let next = signChainCheckpoint observerKey observerKeyId chain head
         checkpoints.Advance(chain, saved, next) &&
-        (match checkpoints.Read chain with CheckpointSaved confirmed -> confirmed.Record = next.Record && confirmed.Signature = next.Signature | _ -> false)
+        (match checkpoints.Read chain with CheckpointSaved confirmed -> confirmed.Head = next.Head && confirmed.Signature = next.Signature | _ -> false)
     with _ -> false
 
 /// The fourth observer-signed chain: key registrations and revocations and the receipt and approval pairs of the four approver actions.

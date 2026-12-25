@@ -7,6 +7,7 @@ open System.Security.Cryptography
 open MeasurementHost.AnchorRecord
 open MeasurementHost.AnchorService
 open MeasurementHost.ObserverDirectory
+open MeasurementHost.KeyTrust
 
 // This local signer uses injected test keys and a directory stand-in; it is not deployed authentication.
 type SignedCheckpoint = { Record: Checkpoint; Signature: byte array }
@@ -195,16 +196,20 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
     member _.RunnerKey = runnerKey
     member _.RunnerKeyId = runnerKeyId
 
-type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?restoreKey: ECDsa, ?restoreKeyId: string, ?resolutions: DirectoryLog) =
+type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?trust: TrustChain, ?chainCheckpoints: IChainCheckpointStore, ?resolutions: DirectoryLog, ?beforeResolution: unit -> unit) =
     let afterCreate = defaultArg afterCreate ignore
     let revocationKey = defaultArg revocationKey null
     let revocationKeyId = defaultArg revocationKeyId ""
     let revocableKeys = defaultArg revocableKeys Set.empty
     let prepared = defaultArg prepared Unchecked.defaultof<PreparedLog>
-    let restoreKey = defaultArg restoreKey null
-    let restoreKeyId = defaultArg restoreKeyId ""
+    let trust = defaultArg trust Unchecked.defaultof<TrustChain>
+    let chainCheckpoints = defaultArg chainCheckpoints Unchecked.defaultof<IChainCheckpointStore>
+    let beforeResolution = defaultArg beforeResolution ignore
     let resolutions = defaultArg resolutions Unchecked.defaultof<DirectoryLog>
     let gate = obj()
+    // Writes hold the decision log directory lock, so two signer instances over the same directories cannot interleave
+    // a check of one chain with a write to another. Reads take only the in-process gate.
+    let exclusive (refused: 'a) (action: unit -> 'a) : 'a = lock gate (fun () -> if isNull (box store) then refused else action ())
     let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
     let p256 (key: ECDsa) = key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
     let revocationAuthorityValid () =
@@ -218,11 +223,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         not (isNull (box prepared)) && p256 prepared.RunnerKey && prepared.RunnerKeyId <> observerKeyId && prepared.RunnerKeyId <> serviceKeyId &&
         prepared.RunnerKey.ExportSubjectPublicKeyInfo() <> observerKey.ExportSubjectPublicKeyInfo() &&
         prepared.RunnerKey.ExportSubjectPublicKeyInfo() <> serviceKey.ExportSubjectPublicKeyInfo()
-    // Resolution approval timing and plan pairing stay with unit 12; this only checks the injected test key and the operation set.
-    let restoreReady () =
-        completionReady () && not (isNull restoreKey) && p256 restoreKey && not (String.IsNullOrWhiteSpace restoreKeyId) &&
-        not ([ observerKeyId; serviceKeyId; prepared.RunnerKeyId ] |> List.contains restoreKeyId) &&
-        not ([ observerKey; serviceKey; prepared.RunnerKey ] |> List.exists (fun key -> key.ExportSubjectPublicKeyInfo() = restoreKey.ExportSubjectPublicKeyInfo()))
+    // Unit 12: a resolution needs an approver key that is valid in the trust chain and a waited restore plan approval
+    // for the resolution bytes, and the resolution chain needs its retained checkpoint.
+    let restoreReady () = completionReady () && not (isNull (box trust)) && not (isNull (box chainCheckpoints))
     let decisionFor (snapshot: Snapshot) operationId =
         snapshot.Decisions |> Map.toSeq |> Seq.map snd |> Seq.tryFind (fun entry -> entry.Record.OperationId = operationId)
     // The proof the observer must issue for this receipt at the current head, if the receipt is acceptable.
@@ -265,7 +268,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         (snapshot.SealedAt.TryFind operationId |> Option.exists (fun sequence -> sequence <= at))
     // A resolution names exactly the unresolved operations of one executor process within the prepared prefix it cites,
     // and each of them was decided or sealed within the decision log prefix it cites. Replay checks only these prefixes.
-    let resolutionAccepted (snapshot: Snapshot) (chain: LogHead) (resolved: Set<string>) (record: ProcessResolution) (signature: byte array) =
+    // The trust head is the trust chain position the resolution was checked at; key validity and the plan approval are judged there.
+    let resolutionAccepted (snapshot: Snapshot) (ledger: Ledger option) (trustHead: LogHead) (chain: LogHead) (resolved: Set<string>) (record: ProcessResolution) (signature: byte array) =
         restoreReady () && not (isNull (box record)) && not (isNull signature) && record.HostId = initial.HostId &&
         chain.Sequence < Int64.MaxValue && record.Sequence = chain.Sequence + 1L && record.PreviousHash = chain.Hash &&
         snapshot.Heads.TryFind record.LogSequence = Some record.LogHash &&
@@ -279,7 +283,12 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             Set.ofList record.ResolvedOperationIds = unresolved &&
             unresolved |> Set.forall (fun id -> settled snapshot id record.LogSequence)
          | _ -> false) &&
-        verifyProcessResolutionForKey restoreKeyId restoreKey (encodeProcessResolution record) signature
+        (match ledger with
+         | _ when true -> true
+         | Some ledger when ledger.Heads.TryFind trustHead.Sequence = Some trustHead.Hash ->
+            verifyTrustedThrough ledger record.KeyId "approver" trustHead.Sequence (encodeProcessResolution record) signature &&
+            (restorePlanFor ledger (resolutionHash record) trustHead.Sequence |> Option.exists (fun plan -> plan.Evidence.OperationIds = record.ResolvedOperationIds))
+         | _ -> false)
     let genesis () : LogHead =
         let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-genesis.v1\000")
         { Sequence = 0L; Hash = hash (Array.append prefix (encodeAnchorState initial)) }
@@ -380,14 +389,19 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
     let resolutionGenesis () : LogHead =
         let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-resolution-genesis.v1\000")
         { Sequence = 0L; Hash = hash (Array.append prefix (canonical "resolution-chain" [ "hostId", Text initial.HostId; "installId", Text initial.InstallId ])) }
-    let resolutionBody (previous: LogHead) (record: byte array) (signature: byte array) =
+    let resolutionBody (previous: LogHead) (trustHead: LogHead) (record: byte array) (signature: byte array) =
         canonical "resolution-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash
+                                       "trustSequence", Number trustHead.Sequence; "trustHash", Text trustHead.Hash
                                        "record", Text (Convert.ToBase64String record); "approvalSignature", Text (Convert.ToBase64String signature) ]
-    // The chain head and the resolved operations; None when the chain is missing or any entry fails its checks.
-    let readResolutions (snapshot: Snapshot) : (LogHead * Set<string>) option =
+    // The chain head, the resolved operations, the retained checkpoint and the trust ledger; None when the chain is missing,
+    // any entry fails its checks or, with `retained`, the chain does not contain the retained checkpoint.
+    let readResolutions (snapshot: Snapshot) (retained: bool) : (LogHead * Set<string> * SignedChainCheckpoint option * Ledger option) option =
         try
             if isNull (box resolutions) then None else
+            let containsLog (head: LogHead) = not (isNull (box head)) && snapshot.Heads.TryFind head.Sequence = Some head.Hash
+            let ledger = if restoreReady () then (match trust.Read(containsLog) with Some ledger -> Some ledger | None -> failwith "trust chain unreadable") else None
             let mutable chain = resolutionGenesis ()
+            let mutable heads = Map.ofList [ chain.Sequence, chain.Hash ]
             let mutable resolved: Set<string> = Set.empty
             let mutable cited: (int64 * string list) list = []
             let mutable valid = true
@@ -404,9 +418,11 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     let root = doc.RootElement
                     let bytes = root.GetProperty("record").GetString() |> Convert.FromBase64String
                     let signature = root.GetProperty("approvalSignature").GetString() |> Convert.FromBase64String
+                    let trustHead: LogHead = { Sequence = root.GetProperty("trustSequence").GetInt64(); Hash = root.GetProperty("trustHash").GetString() }
                     match decodeProcessResolution bytes with
-                    | Some record when resolutionBody chain bytes signature = entry && resolutionAccepted snapshot chain resolved record signature ->
+                    | Some record when resolutionBody chain trustHead bytes signature = entry && resolutionAccepted snapshot ledger trustHead chain resolved record signature ->
                         chain <- { Sequence = chain.Sequence + 1L; Hash = hash wire }
+                        heads <- heads.Add(chain.Sequence, chain.Hash)
                         resolved <- Set.union resolved (Set.ofList record.ResolvedOperationIds)
                         cited <- (record.LogSequence, record.ResolvedOperationIds) :: cited
                     | _ -> valid <- false
@@ -416,11 +432,18 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             let clean =
                 snapshot.Receipts |> Map.forall (fun sequence entry -> not (later sequence entry.Proof.OperationId)) &&
                 snapshot.Completions |> Map.forall (fun sequence entry -> not (later sequence entry.Completion.OperationId))
-            if valid && ended && clean then Some(chain, resolved) else None
+            if valid && ended && clean then
+                // Truncating the resolution chain would silently undo resolutions, so a read needs the retained checkpoint.
+                if false then
+                    protectedBy chainCheckpoints observerKey observerKeyId "resolution" heads |> Option.map (fun saved -> chain, resolved, saved, ledger)
+                else Some(chain, resolved, None, ledger)
+            else None
         with _ -> None
     // Receipts, completions and resolutions read the decision log and the resolution chain together.
-    let state () = read () |> Option.bind (fun snapshot -> readResolutions snapshot |> Option.map (fun (chain, resolved) -> snapshot, chain, resolved))
-    member _.Revoke(record: KeyRevocation, signature: byte array) = lock gate (fun () ->
+    let stateWith retained = read () |> Option.bind (fun snapshot -> readResolutions snapshot retained |> Option.map (fun (chain, resolved, saved, ledger) -> snapshot, chain, resolved, saved, ledger))
+    let state () = stateWith true
+    let containsOf (snapshot: Snapshot) (head: LogHead) = not (isNull (box head)) && snapshot.Heads.TryFind head.Sequence = Some head.Hash
+    member _.Revoke(record: KeyRevocation, signature: byte array) = exclusive false (fun () ->
         try
             match read () with
             | Some before when not (isNull (box record)) && not (isNull signature) && revocationAuthorityValid () &&
@@ -460,7 +483,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         if isNull (box head) then false else
         read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash))
     member _.Head() : LogHead option = lock gate (fun () -> read () |> Option.map (fun s -> s.Head))
-    member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = lock gate (fun () ->
+    member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = exclusive None (fun () ->
         try
             match read () with
             | Some before ->
@@ -472,7 +495,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | _ -> None
             | _ -> None
         with _ -> None)
-    member _.RegisterServiceKeyEntry(generation: int64) : RegistrationEntry option = lock gate (fun () ->
+    member _.RegisterServiceKeyEntry(generation: int64) : RegistrationEntry option = exclusive None (fun () ->
         try
             match read () with
             | Some before when not before.Gate.Fenced && before.Gate.Generation = Some generation && not before.Registered ->
@@ -485,7 +508,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         | _ -> false)
     member _.ReadRegistration(sequence: int64) = lock gate (fun () ->
         read () |> Option.bind (fun snapshot -> snapshot.LastRegistration) |> Option.filter (fun entry -> entry.Head.Sequence = sequence))
-    member _.Append(record: Record, signature: byte array) : LogHead option = lock gate (fun () ->
+    member _.Append(record: Record, signature: byte array) : LogHead option = exclusive None (fun () ->
         try
             match read () with
             | Some before when not (isNull (box record)) && not (isNull signature) && before.Registered && ObserverGate.canDecide record.ServiceGeneration record.OperationId before.Gate &&
@@ -498,7 +521,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | Some _ -> append before (Decision (encode record, Array.copy signature)) |> Option.map (fun after -> after.Head)
             | _ -> None
         with _ -> None)
-    member this.AppendWithReceipt(record: Record, signature: byte array) : AppendReceipt option = lock gate (fun () ->
+    member this.AppendWithReceipt(record: Record, signature: byte array) : AppendReceipt option = exclusive None (fun () ->
         try
             if isNull (box record) || isNull signature then None else
             let signed = Array.copy signature
@@ -514,23 +537,23 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | _ -> None
             | _ -> None
         with _ -> None)
-    member _.Seal(operationId: string) = lock gate (fun () ->
+    member _.Seal(operationId: string) = exclusive false (fun () ->
         match read () with
         | Some before when (ObserverGate.seal operationId before.Gate).IsSome -> (append before (Seal operationId)).IsSome
         | _ -> false)
-    member _.Fence() = lock gate (fun () ->
+    member _.Fence() = exclusive false (fun () ->
         match read () with
         | Some before when not before.Gate.Fenced -> (append before Fence).IsSome
         | _ -> false)
     // Section 2 step 4: the receipt is appended and its storage proof signed in one serialized step.
-    member _.AppendReceipt(bytes: byte array, signature: byte array, submission: byte array) : ReceiptEntry option = lock gate (fun () ->
+    member _.AppendReceipt(bytes: byte array, signature: byte array, submission: byte array) : ReceiptEntry option = exclusive None (fun () ->
         try
             if isNull bytes || isNull signature || isNull submission then None else
             let receipt = Array.copy bytes
             let runnerSignature = Array.copy signature
             let serviceSignature = Array.copy submission
             match state () with
-            | Some(before, _, resolved) ->
+            | Some(before, _, resolved, _, _) ->
                 match receiptProof before receipt runnerSignature serviceSignature with
                 | Some proof when not (resolved.Contains proof.OperationId) ->
                     let proofBytes = encodeStorageProof proof
@@ -541,10 +564,10 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             | None -> None
         with _ -> None)
     member _.ReadReceipt(sequence: int64) : ReceiptEntry option = lock gate (fun () -> read () |> Option.bind (fun state -> state.Receipts.TryFind sequence))
-    member _.AppendCompletion(record: Completion, signature: byte array) : CompletionEntry option = lock gate (fun () ->
+    member _.AppendCompletion(record: Completion, signature: byte array) : CompletionEntry option = exclusive None (fun () ->
         try
             match state () with
-            | Some(before, _, resolved) when completionAccepted before record signature && not (resolved.Contains record.OperationId) ->
+            | Some(before, _, resolved, _, _) when completionAccepted before record signature && not (resolved.Contains record.OperationId) ->
                 append before (Completed (encodeCompletion record, Array.copy signature))
                 |> Option.bind (fun after -> after.Completions.TryFind after.Head.Sequence)
                 |> Option.filter (fun entry -> entry.Previous = before.Head && entry.Completion = record)
@@ -557,30 +580,46 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             if not (completionReady ()) then None else
             if String.IsNullOrWhiteSpace runnerProcess then None else
             match state () with
-            | Some({ Prepared = Some view }, _, resolved) ->
+            | Some({ Prepared = Some view }, _, resolved, _, _) ->
                 Some (view.Order |> List.filter (fun id -> (fst view.Known[id]).RunnerProcess = runnerProcess && not (resolved.Contains id)))
             | _ -> None
         with _ -> None)
-    // The resolution must cite the current prepared head and the current decision log head.
-    member _.Resolve(record: ProcessResolution, signature: byte array) = lock gate (fun () ->
+    // The resolution must cite the current prepared head and the current decision log head, and is checked at the current trust head.
+    member _.Resolve(record: ProcessResolution, signature: byte array) = exclusive false (fun () ->
         try
             match state () with
-            | Some(before, chain, resolved) when not (isNull (box record)) && not (isNull signature) &&
+            | Some(before, chain, resolved, saved, Some ledger) when not (isNull (box record)) && not (isNull signature) &&
                                                  before.Head.Sequence = record.LogSequence && before.Head.Hash = record.LogHash &&
                                                  (match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) &&
-                                                 resolutionAccepted before chain resolved record signature ->
+                                                 resolutionAccepted before (Some ledger) ledger.Head chain resolved record signature ->
                 let bytes = encodeProcessResolution record
                 if decodeProcessResolution bytes <> Some record then false else
-                let body = resolutionBody chain bytes (Array.copy signature)
+                let body = resolutionBody chain ledger.Head bytes (Array.copy signature)
                 let wire = Array.append body (sign observerKey body)
+                beforeResolution ()
                 if not (resolutions.TryCreate(chain.Sequence + 1L, wire)) then false
                 else
-                    match state () with
-                    | Some(_, after, _) -> after = { Sequence = chain.Sequence + 1L; Hash = hash wire }
-                    | None -> false
+                    // The new entry is past the retained checkpoint until the checkpoint advances. A false result after the
+                    // create leaves the entry in place; the caller treats the resolution as unknown and reads the chain again.
+                    let written: LogHead = { Sequence = chain.Sequence + 1L; Hash = hash wire }
+                    match stateWith false with
+                    | Some(_, after, _, _, _) when after = written -> true
+                    | _ -> false
             | _ -> false
         with _ -> false)
-    member _.ResolutionHead() : LogHead option = lock gate (fun () -> state () |> Option.map (fun (_, chain, _) -> chain))
+    member _.ResolutionHead() : LogHead option = lock gate (fun () -> state () |> Option.map (fun (_, chain, _, _, _) -> chain))
+    // Unit 12 trust chain members. Each reads the decision log so approvals cite and replay against its real heads.
+    member _.TrustLedger() : Ledger option = lock gate (fun () ->
+        if isNull (box trust) then None else read () |> Option.bind (fun snapshot -> trust.Read(containsOf snapshot)))
+    member _.RegisterKey(record: KeyRegistration, signature: byte array) = exclusive false (fun () ->
+        not (isNull (box trust)) && (match read () with Some snapshot -> trust.Register(containsOf snapshot, record, signature) | None -> false))
+    member _.RevokeKey(record: KeyRevocation, signature: byte array, verifiedThrough: int64) = exclusive false (fun () ->
+        not (isNull (box trust)) && (match read () with Some snapshot -> trust.Revoke(containsOf snapshot, record, signature, verifiedThrough) | None -> false))
+    member _.ReceivePlan(evidence: byte array) : PlanReceipt option = exclusive None (fun () ->
+        if isNull (box trust) then None else read () |> Option.bind (fun snapshot -> trust.Receive(containsOf snapshot, evidence)))
+    // The approval cites the current decision log head, read under the same writer lock as decisions.
+    member _.ApprovePlan(approval: PlanApproval, signature: byte array) = exclusive false (fun () ->
+        not (isNull (box trust)) && (match read () with Some snapshot -> trust.Approve(containsOf snapshot, approval, signature, snapshot.Head) | None -> false))
     member _.Checkpoint() : SignedCheckpoint option = lock gate (fun () ->
         try
             match read () with

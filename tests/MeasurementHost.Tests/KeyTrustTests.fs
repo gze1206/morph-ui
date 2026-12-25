@@ -147,12 +147,12 @@ let ``chain checkpoint record binds its chain name and signer`` () =
     withTrust (fun f ->
         let head: LogHead = { Sequence = 3L; Hash = String.replicate 64 "a" }
         let signed = signChainCheckpoint f.Observer "observer" "trust" head
-        let bytes = encodeChainCheckpoint signed.Record
-        Assert.Equal(Some signed.Record, decodeChainCheckpoint bytes)
+        let bytes = encodeChainCheckpoint signed.Head
+        Assert.Equal(Some signed.Head, decodeChainCheckpoint bytes)
         Assert.True(verifyChainCheckpointForKey "observer" f.Observer bytes signed.Signature)
         Assert.False(verifyChainCheckpointForKey "observer" f.Approver bytes signed.Signature)
-        Assert.False(verifyChainCheckpointForKey "observer" f.Observer (encodeChainCheckpoint { signed.Record with Chain = "resolution" }) signed.Signature)
-        Assert.Equal(None, decodeChainCheckpoint (encodeChainCheckpoint { signed.Record with Chain = "decision" }))
+        Assert.False(verifyChainCheckpointForKey "observer" f.Observer (encodeChainCheckpoint { signed.Head with Chain = "resolution" }) signed.Signature)
+        Assert.Equal(None, decodeChainCheckpoint (encodeChainCheckpoint { signed.Head with Chain = "decision" }))
         Assert.False(verifyCheckpointForKey "observer" f.Observer bytes signed.Signature))
 
 [<Fact>]
