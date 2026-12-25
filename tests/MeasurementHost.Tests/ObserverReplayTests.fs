@@ -47,3 +47,16 @@ let ``observer replay rejects a repeated stale applied decision`` () =
     Assert.True((replay start initial 7L "service" key [ { first with Head = { first.Head with Hash = String.replicate 64 "d" } } ]).IsNone)
     Assert.True((replay start initial 7L "other" key [ first ]).IsNone)
 
+// GH-164 AC-9: a previous generation's operation ID stays consumed after a restart.
+[<Fact>]
+let ``observer replay carries operation ids across generations`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let state: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 1L; Hash = String.replicate 64 "a"; KeyId = "service" }
+    let head: LogHead = { Sequence = 3L; Hash = String.replicate 64 "b" }
+    let prior: Replay = { Head = head; State = state; Operations = set [ "used" ] }
+    let expected = { state with Sequence = 0L }
+    let encodeState value = Convert.ToBase64String(encodeAnchorState value)
+    let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "used"; KeyId = "service"; Expected = encodeState expected; Requested = encodeState state; Decision = "not-applied"; Sequence = 4L; PreviousHash = head.Hash; ServiceGeneration = 8L }
+    let signature = sign key (encode record)
+    let entry: DecisionEntry = { Previous = head; Head = { Sequence = 4L; Hash = decisionHash record signature }; Record = record; Signature = signature }
+    Assert.True((replayFrom prior 8L "service" key [entry]).IsNone)

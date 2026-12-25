@@ -54,3 +54,6 @@ let replay (head: LogHead) (initial: AnchorState) (generation: int64) (keyId: st
                 previous <- entry.Head
         if valid then Some { Head = previous; State = state; Operations = operations } else None
     with _ -> None
+
+let replayFrom (previous: Replay) (generation: int64) (keyId: string) (key: ECDsa) (entries: DecisionEntry list) =
+    replay previous.Head previous.State generation keyId key entries
