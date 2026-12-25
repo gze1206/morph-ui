@@ -27,3 +27,23 @@ let ``observer replay rejects a repeated stale applied decision`` () =
     | None -> failwith "valid prefix rejected"
     Assert.True((replay start initial 7L "service" key [ first; second ]).IsNone)
 
+    let rebuild (previous: LogHead) (record: Record) =
+        let signature = sign key (encode record)
+        { Previous = previous; Head = { Sequence = record.Sequence; Hash = decisionHash record signature }; Record = record; Signature = signature }
+    let stale = rebuild first.Head { second.Record with Decision = "not-applied" }
+    match replay start initial 7L "service" key [ first; stale ] with
+    | Some result -> Assert.Equal(next, result.State); Assert.True(result.Operations = set [ "one"; "two" ])
+    | None -> failwith "valid not-applied decision rejected"
+    let duplicate = rebuild first.Head { second.Record with OperationId = "one"; Decision = "not-applied" }
+    Assert.True((replay start initial 7L "service" key [ first; duplicate ]).IsNone)
+    let wrongGeneration = rebuild start { first.Record with ServiceGeneration = 8L }
+    Assert.True((replay start initial 7L "service" key [ wrongGeneration ]).IsNone)
+    let wrongDecision = rebuild start { first.Record with Decision = "not-applied" }
+    Assert.True((replay start initial 7L "service" key [ wrongDecision ]).IsNone)
+    let damaged = Array.copy first.Signature
+    damaged[0] <- damaged[0] ^^^ 1uy
+    let tampered = { first with Signature = damaged; Head = { first.Head with Hash = decisionHash first.Record damaged } }
+    Assert.True((replay start initial 7L "service" key [ tampered ]).IsNone)
+    Assert.True((replay start initial 7L "service" key [ { first with Head = { first.Head with Hash = String.replicate 64 "d" } } ]).IsNone)
+    Assert.True((replay start initial 7L "other" key [ first ]).IsNone)
+
