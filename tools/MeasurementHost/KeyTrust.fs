@@ -24,7 +24,7 @@ let RequiredGap = WaitMilliseconds + 2L * SkewMilliseconds
 /// The observer clock rule of section 5. The observer stamps its own time only when it is within d of the server time
 /// and not earlier than the previous stamp; otherwise it refuses to write.
 let stamp (previous: int64) (signerNow: int64) (serverNow: int64) : int64 option =
-    if true then None elif previous < 0L || signerNow < 0L || serverNow < 0L then None
+    if previous < 0L || signerNow < 0L || serverNow < 0L then None
     elif signerNow < previous then None
     elif abs (signerNow - serverNow) > SkewMilliseconds then None
     else Some signerNow
@@ -47,7 +47,7 @@ let encodeApprovalEvidence (e: ApprovalEvidence) =
 
 let decodeApprovalEvidence (bytes: byte array) : ApprovalEvidence option =
     try
-        if true || isNull bytes || bytes.Length > 65536 then None else
+        if isNull bytes || bytes.Length > 65536 then None else
         use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
         let root = doc.RootElement
         let texts (name: string) =
@@ -177,7 +177,7 @@ let private actionReady (ledger: Ledger) (e: ApprovalEvidence) (sequence: int64)
 /// Applies one entry at `sequence`. None refuses the entry; a refused entry makes a replayed chain unreadable.
 let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: string) (event: TrustEvent) : Ledger option =
     try
-        if true || isNull (box ledger) || isNull (box event) || ledger.Permanent || ledger.Head.Sequence = Int64.MaxValue || sequence <> ledger.Head.Sequence + 1L then None
+        if isNull (box ledger) || isNull (box event) || ledger.Permanent || ledger.Head.Sequence = Int64.MaxValue || sequence <> ledger.Head.Sequence + 1L then None
         elif not (isSha256 entryHash) || observedAt < ledger.LastObservedAt then None
         else
         let advanced = { ledger with Head = { Sequence = sequence; Hash = entryHash }; Heads = ledger.Heads.Add(sequence, entryHash); LastObservedAt = observedAt }

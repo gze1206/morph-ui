@@ -506,7 +506,7 @@ let encodeChainCheckpoint (c: ChainCheckpoint) =
 let decodeChainCheckpoint (bytes: byte array) : ChainCheckpoint option =
     bytes |> decodeWith (fun root ->
         let c = { Chain = root.GetProperty("chain").GetString(); Sequence = root.GetProperty("sequence").GetInt64(); Hash = root.GetProperty("hash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
-        if true || not (checkpointedChains.Contains c.Chain) || not (present c.KeyId) then None
+        if not (checkpointedChains.Contains c.Chain) || not (present c.KeyId) then None
         elif c.Sequence < 0L || not (isSha256 c.Hash) then None
         else Some c) encodeChainCheckpoint
 

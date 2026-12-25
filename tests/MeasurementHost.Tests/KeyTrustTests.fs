@@ -94,6 +94,13 @@ type private TrustFixture() =
             for key in [ recovery; observer; approver; approver2; installer; host ] do key.Dispose()
             try Directory.Delete(root, true) with _ -> ()
 
+// A scanner may hold a just-written file briefly on Windows; moving the entry retries for a short time.
+let private moveDirectory (source: string) (target: string) =
+    let rec attempt remaining =
+        try Directory.Move(source, target)
+        with :? IOException | :? UnauthorizedAccessException when remaining > 0 -> Threading.Thread.Sleep(50); attempt (remaining - 1)
+    attempt 100
+
 let private withTrust (action: TrustFixture -> unit) =
     use fixture = new TrustFixture()
     action fixture
@@ -352,9 +359,9 @@ let ``trust chain read requires the retained checkpoint and intact entries`` () 
         // Truncating the tail below the checkpoint makes the chain unreadable.
         let last = entries[1]
         let saved = Path.Combine(Path.GetTempPath(), "morph-trust-saved-" + Guid.NewGuid().ToString("N"))
-        Directory.Move(last, saved)
+        moveDirectory last saved
         Assert.Equal(None, f.Chain.Read(f.Contains))
-        Directory.Move(saved, last)
+        moveDirectory saved last
         Assert.True(f.Chain.Read(f.Contains).IsSome)
         // A missing checkpoint for a non-empty chain and an unreadable store refuse the read.
         let kept = f.Checkpoints.Saved.TryFind "trust"
