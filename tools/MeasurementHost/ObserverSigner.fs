@@ -14,10 +14,11 @@ type private Event =
     | Generation of LogHead * int64 * bool
     | Registration of string * string
     | Decision of byte array * byte array
+    | Revocation of byte array * byte array
     | Seal of string
     | Fence
 
-type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry>; Heads: Map<int64, string> }
+type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry>; Heads: Map<int64, string>; Revoked: Set<string> }
 
 let private encodeBody (previous: LogHead) (observerKeyId: string) event =
     use output = new MemoryStream()
@@ -39,6 +40,10 @@ let private encodeBody (previous: LogHead) (observerKeyId: string) event =
         writer.WriteString("event", "decision")
         writer.WriteBase64String("record", ReadOnlySpan<byte>(record))
         writer.WriteBase64String("serviceSignature", ReadOnlySpan<byte>(signature))
+    | Revocation (record, signature) ->
+        writer.WriteString("event", "key-revocation")
+        writer.WriteBase64String("record", ReadOnlySpan<byte>(record))
+        writer.WriteBase64String("approvalSignature", ReadOnlySpan<byte>(signature))
     | Seal operation -> writer.WriteString("event", "seal"); writer.WriteString("operationId", operation)
     | Fence -> writer.WriteString("event", "fence")
     writer.WriteEndObject()
@@ -57,6 +62,7 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
                 Generation (basedOn, root.GetProperty("generation").GetInt64(), kind = "restore-fence")
             | "test-service-key" -> Registration (root.GetProperty("keyId").GetString(), root.GetProperty("publicKeyHash").GetString())
             | "decision" -> Decision (root.GetProperty("record").GetBytesFromBase64(), root.GetProperty("serviceSignature").GetBytesFromBase64())
+            | "key-revocation" -> Revocation (root.GetProperty("record").GetBytesFromBase64(), root.GetProperty("approvalSignature").GetBytesFromBase64())
             | "seal" -> Seal (root.GetProperty("operationId").GetString())
             | "fence" -> Fence
             | _ -> failwith "invalid event"
@@ -65,11 +71,20 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
 
 let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
 
-type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string) =
+type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>) =
     let afterCreate = defaultArg afterCreate ignore
+    let revocationKey = defaultArg revocationKey null
+    let revocationKeyId = defaultArg revocationKeyId ""
+    let revocableKeys = defaultArg revocableKeys Set.empty
     let gate = obj()
     let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
     let p256 (key: ECDsa) = key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+    let revocationAuthorityValid () =
+        not (isNull revocationKey) && not (String.IsNullOrWhiteSpace revocationKeyId) && not revocableKeys.IsEmpty &&
+        not (revocableKeys.Contains revocationKeyId || revocableKeys.Contains observerKeyId) &&
+        revocationKeyId <> observerKeyId && revocationKeyId <> serviceKeyId && p256 revocationKey &&
+        revocationKey.ExportSubjectPublicKeyInfo() <> observerKey.ExportSubjectPublicKeyInfo() &&
+        revocationKey.ExportSubjectPublicKeyInfo() <> serviceKey.ExportSubjectPublicKeyInfo()
     let genesis () : LogHead =
         let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-genesis.v1\000")
         { Sequence = 0L; Hash = hash (Array.append prefix (encodeAnchorState initial)) }
@@ -77,7 +92,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         try
             if isNull (box store) || isNull observerKey || isNull serviceKey || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace serviceKeyId || not (p256 observerKey && p256 serviceKey) ||
                (encodeAnchorState initial |> decodeAnchorState) <> Some initial then None else
-            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty; Heads = Map.ofList [0L, (genesis ()).Hash] }
+            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty; Heads = Map.ofList [0L, (genesis ()).Hash]; Revoked = Set.empty }
             let mutable valid = true
             let mutable ended = false
             while valid && not ended && snapshot.Head.Sequence < 1000000L do
@@ -103,6 +118,13 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                         | Registration (keyId, publicKeyHash) ->
                             if snapshot.Gate.Fenced || snapshot.Gate.Generation.IsNone || snapshot.Registered || keyId <> serviceKeyId || publicKeyHash <> fingerprint () then valid <- false
                             else snapshot <- { snapshot with Head = newHead; Registered = true; LastRegistration = Some { Previous = snapshot.Head; Head = newHead; Generation = snapshot.Gate.Generation.Value; KeyId = keyId } }
+                        | Revocation (bytes, signature) ->
+                            match decodeKeyRevocation bytes with
+                            | Some record when revocationAuthorityValid () && record.Sequence = newHead.Sequence && record.PreviousHash = snapshot.Head.Hash &&
+                                               revocableKeys.Contains record.RevokedKeyId && not (snapshot.Revoked.Contains record.RevokedKeyId) &&
+                                               verifyKeyRevocationForKey revocationKeyId revocationKey bytes signature ->
+                                snapshot <- { snapshot with Head = newHead; Revoked = snapshot.Revoked.Add record.RevokedKeyId; LastRegistration = None }
+                            | _ -> valid <- false
                         | Seal operation ->
                             match ObserverGate.seal operation snapshot.Gate with
                             | Some next -> snapshot <- { snapshot with Head = newHead; Gate = next; LastRegistration = None }
@@ -141,8 +163,24 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     | _ -> None
                 | _ -> None
         with _ -> None
-    member _.Revoke(_record: KeyRevocation, _signature: byte array) = false
-    member _.RevocationState(_keyIds: string list) : (LogHead * bool) option = None
+    member _.Revoke(record: KeyRevocation, signature: byte array) = lock gate (fun () ->
+        try
+            match read () with
+            | Some before when not (isNull (box record)) && not (isNull signature) && revocationAuthorityValid () &&
+                               before.Head.Sequence < Int64.MaxValue && record.Sequence = before.Head.Sequence + 1L &&
+                               record.PreviousHash = before.Head.Hash && revocableKeys.Contains record.RevokedKeyId &&
+                               not (before.Revoked.Contains record.RevokedKeyId) ->
+                let bytes = encodeKeyRevocation record
+                if decodeKeyRevocation bytes <> Some record || not (verifyKeyRevocationForKey revocationKeyId revocationKey bytes signature) then false
+                else (append before (Revocation (bytes, Array.copy signature))).IsSome
+            | _ -> false
+        with _ -> false)
+    member _.RevocationState(keyIds: string list) : (LogHead * bool) option = lock gate (fun () ->
+        try
+            if not (revocationAuthorityValid ()) || isNull (box keyIds) || keyIds.IsEmpty ||
+               (keyIds |> List.exists (fun id -> String.IsNullOrWhiteSpace id || not (revocableKeys.Contains id))) then None
+            else read () |> Option.map (fun snapshot -> snapshot.Head, (keyIds |> List.forall (fun id -> not (snapshot.Revoked.Contains id))))
+        with _ -> None)
     member _.ReadGeneration(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Generations.TryFind sequence))
     member _.ReadDecision(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Decisions.TryFind sequence))
     member _.ContainsHead(head: LogHead) = lock gate (fun () ->
@@ -310,7 +348,18 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
     let read action = lock gate (fun () ->
         try match check () with | Some _ -> action () | _ -> None
         with _ -> blocked <- true; None)
-    member _.RevocationClear(_keyIds: string list) = false
+    member _.Revoke(record: KeyRevocation, signature: byte array) =
+        write (fun () -> if signer.Revoke(record, signature) then signer.Head() else None) id |> Option.isSome
+    member _.RevocationClear(keyIds: string list) = lock gate (fun () ->
+        let rec attempt remaining =
+            if remaining <= 0 then false else
+            match check (), signer.RevocationState(keyIds) with
+            | Some saved, Some (required, _) when advance saved required ->
+                match checkpoints.Read(), signer.RevocationState(keyIds) with
+                | Some confirmed, Some (head, clear) when verify confirmed && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash -> clear
+                | _ -> attempt (remaining - 1)
+            | _ -> false
+        try attempt 3 with _ -> blocked <- true; false)
     interface IGenerationLog with
         member _.Request(head, generation) = write (fun () -> (binding :> IGenerationLog).Request(head, generation)) (fun (entry: GenerationEntry) -> entry.Head)
         member _.Read(sequence) = read (fun () -> (binding :> IGenerationLog).Read(sequence))

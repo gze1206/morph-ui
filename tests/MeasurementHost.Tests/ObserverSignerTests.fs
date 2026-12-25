@@ -806,24 +806,185 @@ let ``checkpointed log rejects revoked certificate and key`` () =
         use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
-        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver")
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"; "unrelated"])
         let mutable saved = signer.Checkpoint().Value
         let checkpoints = { new ICheckpointStore with
             member _.Read() = Some saved
             member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
         let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let defaultSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let defaultGuard = CheckpointBinding(defaultSigner, checkpoints, observer, "observer")
+        Assert.False(defaultGuard.RevocationClear(["cert"; "key"]))
+        let sharedSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = serviceKey, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"])
+        Assert.False(CheckpointBinding(sharedSigner, checkpoints, observer, "observer").RevocationClear(["cert"]))
+        let sharedId = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "service", revocableKeys = set ["cert"])
+        Assert.False(CheckpointBinding(sharedId, checkpoints, observer, "observer").RevocationClear(["cert"]))
+        Assert.False(guard.RevocationClear([]))
+        Assert.False(guard.RevocationClear(["unknown"]))
         Assert.True(guard.RevocationClear(["cert"; "key"]))
         let before = signer.Head().Value
         let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = before.Sequence + 1L; PreviousHash = before.Hash; KeyId = "approver" }
         let bytes = encodeKeyRevocation revoked
-        Assert.False(signer.Revoke(revoked, sign wrongKey bytes))
-        Assert.True(signer.Revoke(revoked, sign approver bytes))
+        let approval = sign approver bytes
+        let wrongApproval = sign wrongKey bytes
+        Assert.False(signer.Revoke(revoked, wrongApproval))
+        let unknown = { revoked with RevokedKeyId = "unknown" }
+        Assert.False(signer.Revoke(unknown, sign approver (encodeKeyRevocation unknown)))
+        let wrongSequence = { revoked with Sequence = revoked.Sequence + 1L }
+        Assert.False(signer.Revoke(wrongSequence, sign approver (encodeKeyRevocation wrongSequence)))
+        let wrongPrevious = { revoked with PreviousHash = String.replicate 64 "b" }
+        Assert.False(signer.Revoke(wrongPrevious, sign approver (encodeKeyRevocation wrongPrevious)))
+        Assert.True(guard.Revoke(revoked, approval))
+        let wire = match DirectoryLog(root).Read(1L) with | Found bytes -> bytes | _ -> failwith "missing revocation"
+        let body = System.Text.Encoding.UTF8.GetString(wire[..wire.Length-65])
+        let changed = body.Replace(Convert.ToBase64String(approval), Convert.ToBase64String(wrongApproval))
+        Assert.NotEqual(body, changed)
+        let changedBytes = System.Text.Encoding.UTF8.GetBytes(changed)
+        let forgedDir = Path.Combine(root, "forged")
+        Directory.CreateDirectory(forgedDir) |> ignore
+        Assert.True(DirectoryLog(forgedDir).TryCreate(1L, Array.append changedBytes (sign observer changedBytes)))
+        let forged = Signer(DirectoryLog(forgedDir), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"; "unrelated"])
+        Assert.True(forged.Head().IsNone)
         Assert.False(guard.RevocationClear(["cert"; "key"]))
         Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
         Assert.True(guard.RevocationClear(["unrelated"]))
-        Assert.False(signer.Revoke(revoked, sign approver bytes))
+        let duplicateHead = signer.Head().Value
+        let duplicate = { revoked with Sequence = duplicateHead.Sequence + 1L; PreviousHash = duplicateHead.Hash }
+        Assert.False(signer.Revoke(duplicate, sign approver (encodeKeyRevocation duplicate)))
+        let keyHead = signer.Head().Value
+        let revokedKey = { revoked with RevokedKeyId = "key"; Sequence = keyHead.Sequence + 1L; PreviousHash = keyHead.Hash }
+        Assert.True(signer.Revoke(revokedKey, sign approver (encodeKeyRevocation revokedKey)))
+        Assert.False(guard.RevocationClear(["key"]))
+        Assert.Equal(signer.Head().Value.Sequence, saved.Record.Sequence)
         for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
-        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver")
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"; "key"; "unrelated"])
         let restored = CheckpointBinding(restoredSigner, checkpoints, observer, "observer")
         Assert.False(restored.RevocationClear(["cert"; "key"]))
     finally Directory.Delete(root, true)
+// GH-164 AC-9: a written revocation with an unconfirmed response remains protected against rollback.
+[<Fact>]
+let ``unconfirmed revocation preserves checkpoint and fences`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-unconfirmed-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let mutable fail = true
+        let afterCreate () = if fail then fail <- false; failwith "injected read-back failure"
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", afterCreate = afterCreate, revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        let head = signer.Head().Value
+        let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+        Assert.False(guard.Revoke(revoked, sign approver (encodeKeyRevocation revoked)))
+        Assert.Equal(2L, saved.Record.Sequence)
+        Assert.False(guard.RevocationClear(["cert"]))
+        for path in Directory.GetDirectories(root) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        Assert.False(CheckpointBinding(restoredSigner, checkpoints, observer, "observer").RevocationClear(["cert"]))
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a concurrent revocation must advance the checkpoint before a connection is refused.
+[<Fact>]
+let ``concurrent revocation advances checkpoint before refusing`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-revocation-race-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["cert"])
+        let mutable saved = signer.Checkpoint().Value
+        let mutable inject = true
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) =
+                if expected <> saved then false else
+                saved <- current
+                if inject then
+                    inject <- false
+                    let head = signer.Head().Value
+                    let revoked: KeyRevocation = { RevokedKeyId = "cert"; Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+                    if not (signer.Revoke(revoked, sign approver (encodeKeyRevocation revoked))) then failwith "revocation failed"
+                true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        Assert.False(guard.RevocationClear(["cert"]))
+        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
+    finally Directory.Delete(root, true)
+// GH-164 AC-9: the TLS peer check uses the verified observer revocation checkpoint.
+[<Theory>]
+[<InlineData(false, "server")>]
+[<InlineData(true, "server")>]
+[<InlineData(true, "client")>]
+let ``TLS refuses a peer revoked in the observer log`` (revoked: bool) (target: string) : System.Threading.Tasks.Task = task {
+    let root = Path.Combine(Path.GetTempPath(), "morph-tls-revocation-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    let listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+    try
+        use caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let caRequest = System.Security.Cryptography.X509Certificates.CertificateRequest("CN=test root", caKey, HashAlgorithmName.SHA256)
+        caRequest.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true))
+        caRequest.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509KeyUsageExtension(System.Security.Cryptography.X509Certificates.X509KeyUsageFlags.KeyCertSign, true))
+        use ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
+        use serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let issue (key: ECDsa) (name: string) (usage: string) =
+            let request = System.Security.Cryptography.X509Certificates.CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256)
+            request.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(false, false, 0, true))
+            let usages = OidCollection()
+            usages.Add(Oid(usage)) |> ignore
+            request.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension(usages, true))
+            let names = System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder()
+            names.AddDnsName(name)
+            request.CertificateExtensions.Add(names.Build())
+            use publicCert = request.Create(ca, DateTimeOffset.UtcNow.AddMinutes(-10), DateTimeOffset.UtcNow.AddMinutes(10), RandomNumberGenerator.GetBytes(16))
+            use keyed = System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions.CopyWithPrivateKey(publicCert, key)
+            System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(keyed.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.UserKeySet)
+        use serverCert = issue serverKey "localhost" "1.3.6.1.5.5.7.3.1"
+        use clientCert = issue clientKey "client" "1.3.6.1.5.5.7.3.2"
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set ["server-cert"; "server-key"; "client-cert"; "client-key"])
+        let mutable saved = signer.Checkpoint().Value
+        let checkpoints = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, checkpoints, observer, "observer")
+        if revoked then
+            let head = signer.Head().Value
+            let record: KeyRevocation = { RevokedKeyId = (if target = "client" then "client-cert" else "server-cert"); Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+            Assert.True(guard.Revoke(record, sign approver (encodeKeyRevocation record)))
+        let digest (bytes: byte array) = SHA256.HashData(bytes) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+        let serverPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (serverKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.1"; RevocationClear = fun _ -> guard.RevocationClear(["server-cert"; "server-key"]) }
+        let clientPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (clientKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.2"; RevocationClear = fun _ -> guard.RevocationClear(["client-cert"; "client-key"]) }
+        use cancel = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10.))
+        listener.Start()
+        let port = (listener.LocalEndpoint :?> System.Net.IPEndPoint).Port
+        use client = new System.Net.Sockets.TcpClient()
+        let accept = listener.AcceptTcpClientAsync()
+        do! client.ConnectAsync(System.Net.IPAddress.Loopback, port)
+        use! server = accept
+        let serverTask = MeasurementHost.AnchorAuthentication.authenticateServer (server.GetStream()) serverCert clientPolicy cancel.Token
+        let clientTask = MeasurementHost.AnchorAuthentication.authenticateClient (client.GetStream()) "localhost" clientCert serverPolicy cancel.Token
+        let! actualClient = clientTask
+        let! actualServer = serverTask
+        try
+            if revoked && target = "client" then Assert.True(actualServer.IsNone)
+            elif revoked then Assert.True(actualClient.IsNone)
+            else Assert.True(actualClient.IsSome && actualServer.IsSome)
+        finally
+            actualClient |> Option.iter (fun stream -> stream.Dispose())
+            actualServer |> Option.iter (fun stream -> stream.Dispose())
+    finally
+        listener.Stop()
+        Directory.Delete(root, true)
+}
