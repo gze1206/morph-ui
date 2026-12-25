@@ -467,6 +467,14 @@ try {
         @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
         @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
         @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-service-start-confirm'; File = 'AnchorService.fs'; Old = 'match log.Read(entry.Head.Sequence) with'; New = 'match Some entry with' }
+        @{ Name = 'anchor-service-start-confirm-equality'; File = 'AnchorService.fs'; Old = 'when confirmed = entry'; New = 'when true' }
+        @{ Name = 'anchor-service-start-append'; File = 'AnchorService.fs'; Old = 'let stored = copy.Append(entry)'; New = 'let stored = true' }
+        @{ Name = 'anchor-service-start-fence'; File = 'AnchorService.fs'; Old = 'stored && not entry.Fenced'; New = 'stored' }
+        @{ Name = 'anchor-service-start-predecessor'; File = 'AnchorService.fs'; Old = 'entry.Previous = basedOn'; New = 'true' }
+        @{ Name = 'anchor-service-start-generation'; File = 'AnchorService.fs'; Old = 'entry.Generation = generation'; New = 'true' }
+        @{ Name = 'anchor-service-start-based'; File = 'AnchorService.fs'; Old = 'entry.BasedOn = basedOn'; New = 'true' }
+        @{ Name = 'anchor-service-start-sequence'; File = 'AnchorService.fs'; Old = 'entry.Head.Sequence = entry.Previous.Sequence + 1L'; New = 'true' }
         @{ Name = 'anchor-service-state-generation'; File = 'AnchorService.fs'; Old = 'current.Generation = expected.Generation'; New = 'true' }
         @{ Name = 'anchor-service-state-sequence'; File = 'AnchorService.fs'; Old = 'current.Sequence = expected.Sequence'; New = 'true' }
         @{ Name = 'anchor-service-state-hash'; File = 'AnchorService.fs'; Old = 'current.Hash = expected.Hash'; New = 'true' }

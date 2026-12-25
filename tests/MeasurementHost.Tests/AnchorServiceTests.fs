@@ -68,11 +68,17 @@ let ``service confirms and copies generation before starting`` () =
 [<InlineData("local-failure")>]
 [<InlineData("fence")>]
 [<InlineData("stale-generation")>]
+[<InlineData("bad-generation")>]
+[<InlineData("bad-based")>]
+[<InlineData("bad-sequence")>]
 let ``service remains blocked when generation cannot be established`` (mode: string) =
     let head: LogHead = { Sequence = 3L; Hash = String.replicate 64 "a" }
     let next: LogHead = { Sequence = 4L; Hash = String.replicate 64 "b" }
     let previous = if mode = "fence" || mode = "stale-generation" then { head with Hash = String.replicate 64 "c" } else head
-    let entry = { BasedOn = head; Previous = previous; Head = next; Generation = 2L; Fenced = mode = "fence" }
+    let based = if mode = "bad-based" then { head with Hash = String.replicate 64 "d" } else head
+    let finalHead = if mode = "bad-sequence" then { next with Sequence = 5L } else next
+    let generation = if mode = "bad-generation" then 3L else 2L
+    let entry = { BasedOn = based; Previous = previous; Head = finalHead; Generation = generation; Fenced = mode = "fence" }
     let mutable copied = false
     let log = { new IGenerationLog with
                     member _.Request(_, _) = if mode = "reject" then None else Some entry
@@ -83,7 +89,7 @@ let ``service remains blocked when generation cannot be established`` (mode: str
     let service = GenerationService(log, copy)
     Assert.False(service.Start(2L))
     Assert.False(service.Start(2L))
-    if mode = "reject" || mode = "unconfirmed" || mode = "changed-entry" || mode = "stale-generation" then Assert.False(copied)
+    if mode = "reject" || mode = "unconfirmed" || mode = "changed-entry" || mode = "stale-generation" || mode = "bad-generation" || mode = "bad-based" || mode = "bad-sequence" then Assert.False(copied)
 
 // GH-164 AC-9: the default log and copy do not establish a generation.
 [<Fact>]
