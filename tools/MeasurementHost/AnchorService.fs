@@ -158,6 +158,10 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                     | None -> false
                 | _ -> false
         with _ -> false)
+    member _.MatchesService(generationId: int64, expectedKeyId: string, publicKey: System.Security.Cryptography.ECDsa) = lock gate (fun () ->
+        try active && generationId = serviceGeneration && expectedKeyId = keyId && not (isNull publicKey) &&
+            key.ExportSubjectPublicKeyInfo() = publicKey.ExportSubjectPublicKeyInfo()
+        with _ -> false)
     member _.Lookup(request: CasRequest) : ReplayResult = lock gate (fun () ->
         try
             if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || isNull (box request.Expected) || isNull (box request.Next) then ReplayUnavailable

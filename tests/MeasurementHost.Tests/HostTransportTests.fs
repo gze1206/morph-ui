@@ -41,6 +41,18 @@ let private issue (root: X509Certificate2) (key: ECDsa) (name: string) (usage: s
 [<InlineData("wrong-signing-key")>]
 [<InlineData("wrong-install")>]
 [<InlineData("old-generation")>]
+[<InlineData("wrong-response-key")>]
+[<InlineData("wrong-server-pin")>]
+[<InlineData("wrong-envelope-key")>]
+[<InlineData("wrong-reply-id")>]
+[<InlineData("wrong-reply-hash")>]
+[<InlineData("wrong-reply-nonce")>]
+[<InlineData("wrong-reply-generation")>]
+[<InlineData("wrong-reply-key-id")>]
+[<InlineData("unknown-result")>]
+[<InlineData("noncanonical")>]
+[<InlineData("revoked-host")>]
+[<InlineData("revoked-server")>]
 let ``authenticated anchor client only replays matching decision`` (mode: string) : Task = task {
     let root = Path.Combine(Path.GetTempPath(), "morph-host-wire-" + Guid.NewGuid().ToString("N"))
     let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
@@ -61,8 +73,11 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         use otherHostCert = issue ca hostKey "other-host" "1.3.6.1.5.5.7.3.2"
         use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let hostCertificateId = digest hostCert.RawData
+        let serverCertificateId = digest serverCert.RawData
         let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
-        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service", revocationKey = approver, revocationKeyId = "approver", revocableKeys = set [hostCertificateId; serverCertificateId; "host-key"; "service"])
         let genesis = signer.Head().Value
         let mutable saved = signer.Checkpoint().Value
         let checkpoints = { new ICheckpointStore with
@@ -76,10 +91,15 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         Assert.True(service.Start(7L))
         let request: CasRequest = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
         Assert.Equal(Some Applied, service.Compare(request))
+        if mode = "revoked-host" || mode = "revoked-server" then
+            let head = signer.Head().Value
+            let revoked: KeyRevocation = { RevokedKeyId = (if mode = "revoked-host" then hostCertificateId else serverCertificateId); Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+            Assert.True(guard.Revoke(revoked, sign approver (encodeKeyRevocation revoked)))
         let beforeHead = signer.Head().Value
         let beforeCopy = (copy :> IDecisionCopy).ReadDecisions()
-        let hostPolicy: PeerPolicy = { Root = ca; KeyHash = digest (hostKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.2"; RevocationClear = fun _ -> true }
-        let serverPolicy: PeerPolicy = { Root = ca; KeyHash = digest (serverTlsKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.1"; RevocationClear = fun _ -> true }
+        let hostPolicy: PeerPolicy = { Root = ca; KeyHash = digest (hostKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.2"; RevocationClear = fun cert -> guard.RevocationClear([digest cert.RawData; "host-key"]) }
+        let serverPolicy: PeerPolicy = { Root = ca; KeyHash = digest (serverTlsKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.1"; RevocationClear = fun cert -> guard.RevocationClear([digest cert.RawData; "service"]) }
+        let serverPolicy = if mode = "wrong-server-pin" then { serverPolicy with KeyHash = digest (otherKey.ExportSubjectPublicKeyInfo()) } else serverPolicy
         let identity: Identity = { HostId = "host"; InstallId = (if mode = "wrong-install" then "other" else "install"); KeyId = "host-key"; PublicKeyHash = digest (hostKey.ExportSubjectPublicKeyInfo()); CertificateHash = digest hostCert.RawData; ServiceGeneration = 7L }
         use cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15.))
         listener.Start()
@@ -88,12 +108,62 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         let accepting = task {
             for _ in 1..count do
                 use! accepted = listener.AcceptTcpClientAsync(cancel.Token)
-                let! _ = serveOnce accepted serverCert hostPolicy identity service serviceKey "service" cancel.Token
-                ()
+                if mode.StartsWith("wrong-reply-") || mode = "unknown-result" then
+                    let! authenticated = authenticateServer (accepted.GetStream()) serverCert hostPolicy cancel.Token
+                    match authenticated with
+                    | None -> ()
+                    | Some stream ->
+                        use stream = stream
+                        let! input = MeasurementHost.SignerTransport.receive stream cancel.Token
+                        match input with
+                        | None -> ()
+                        | Some bytes ->
+                            use doc = System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+                            let query = doc.RootElement
+                            let operationId = if mode = "wrong-reply-id" then "other" else query.GetProperty("operationId").GetString()
+                            let requestHash = if mode = "wrong-reply-hash" then String.replicate 64 "0" else query.GetProperty("requestHash").GetString()
+                            let nonce = if mode = "wrong-reply-nonce" then String.replicate 64 "0" else query.GetProperty("nonce").GetString()
+                            let generation = if mode = "wrong-reply-generation" then 8L else 7L
+                            let keyId = if mode = "wrong-reply-key-id" then "other" else "service"
+                            let result = if mode = "unknown-result" then "unknown" else "applied"
+                            let fields = [ "operationId", Text operationId; "requestHash", Text requestHash; "nonce", Text nonce; "generation", Number generation; "result", Text result; "keyId", Text keyId ]
+                            let signature = sign serviceKey (canonical "anchor-lookup-reply" fields)
+                            let response = canonical "anchor-lookup-reply-envelope" (fields @ [ "signature", Text (Convert.ToBase64String signature) ])
+                            let! _ = MeasurementHost.SignerTransport.send stream response cancel.Token
+                            ()
+                else
+                    let! _ = serveOnce accepted serverCert hostPolicy identity service serviceKey "service" cancel.Token
+                    ()
         }
-        let client = Client(IPAddress.Loopback, port, "localhost", (if mode = "same-key-other-cert" then otherHostCert else hostCert), serverPolicy, (if mode = "wrong-signing-key" then otherKey else hostKey), "host-key", (if mode = "old-generation" then 6L else 7L), serviceKey, "service") :> IAnchorStore
+        let client = Client(IPAddress.Loopback, port, "localhost", (if mode = "same-key-other-cert" then otherHostCert else hostCert), serverPolicy, (if mode = "wrong-signing-key" then otherKey else hostKey), "host-key", (if mode = "old-generation" then 6L else 7L), (if mode = "wrong-response-key" then otherKey else serviceKey), "service", ?envelopeKey = (if mode = "wrong-envelope-key" then Some otherKey else None)) :> IAnchorStore
+        Assert.Throws<NotSupportedException>(fun () -> client.Read() |> ignore) |> ignore
+        Assert.Throws<NotSupportedException>(fun () -> client.Prepare(request) |> ignore) |> ignore
+        Assert.Throws<NotSupportedException>(fun () -> client.Decide(request) |> ignore) |> ignore
         let sent = if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } } else request
-        let result = client.Lookup(sent)
+        let result =
+            if mode = "noncanonical" then
+                let rawQuery = task {
+                    use socket = new TcpClient()
+                    do! socket.ConnectAsync(IPAddress.Loopback, port, cancel.Token)
+                    let! connected = authenticateClient (socket.GetStream()) "localhost" hostCert serverPolicy cancel.Token
+                    match connected with
+                    | None -> return ReplayUnavailable
+                    | Some stream ->
+                        use stream = stream
+                        let initial: MeasurementHost.AuthenticatedAnchorRequest.Request = { HostId = sent.Expected.HostId; InstallId = sent.Expected.InstallId; OperationId = sent.OperationId; KeyId = "host-key"; ServiceGeneration = 7L; Expected = sent.Expected; Next = sent.Next; RequestHash = ""; Signature = [||] }
+                        let hashed = { initial with RequestHash = digest (payloadBytes initial) }
+                        let signed = { hashed with Signature = sign hostKey (signingBytes hashed) }
+                        let nonce = String.replicate 64 "a"
+                        let envelope = canonical "anchor-lookup-envelope" [ "requestHash", Text signed.RequestHash; "requestSignature", Text (Convert.ToBase64String signed.Signature); "nonce", Text nonce ]
+                        let outer = sign hostKey envelope
+                        let raw = canonical "anchor-lookup-query" [ "installId", Text signed.InstallId; "hostId", Text signed.HostId; "operationId", Text signed.OperationId; "keyId", Text signed.KeyId; "generation", Number signed.ServiceGeneration; "expected", Text (Convert.ToBase64String(encodeAnchorState signed.Expected)); "next", Text (Convert.ToBase64String(encodeAnchorState signed.Next)); "requestHash", Text signed.RequestHash; "requestSignature", Text (Convert.ToBase64String signed.Signature); "nonce", Text nonce; "envelopeSignature", Text (Convert.ToBase64String outer) ]
+                        let! sent = MeasurementHost.SignerTransport.send stream raw cancel.Token
+                        if not sent then return ReplayUnavailable else
+                        let! response = MeasurementHost.SignerTransport.receive stream cancel.Token
+                        return if response.IsSome then ReplayDecision Applied else ReplayUnavailable
+                }
+                rawQuery.GetAwaiter().GetResult()
+            else client.Lookup(sent)
         if mode = "valid" then
             Assert.Equal(ReplayDecision Applied, result)
             Assert.Equal(ReplayDecision Applied, client.Lookup(sent))

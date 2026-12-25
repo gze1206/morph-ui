@@ -50,7 +50,7 @@ let private decodeResponse (bytes: byte array) =
         if receipt.Signature.Length = 64 && encodeResponse receipt = bytes then Some receipt else None
     with _ -> None
 
-let private receive (stream: Stream) (token: CancellationToken) : Task<byte array option> = task {
+let internal receive (stream: Stream) (token: CancellationToken) : Task<byte array option> = task {
     let exact length = task {
         let bytes = Array.zeroCreate<byte> length
         let mutable position = 0
@@ -67,7 +67,7 @@ let private receive (stream: Stream) (token: CancellationToken) : Task<byte arra
         let length = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(ReadOnlySpan<byte>(header))
         if length <= 0 || length > limit then return None else return! exact length
 }
-let private send (stream: Stream) (bytes: byte array) (token: CancellationToken) : Task<bool> = task {
+let internal send (stream: Stream) (bytes: byte array) (token: CancellationToken) : Task<bool> = task {
     if isNull bytes || bytes.Length = 0 || bytes.Length > limit then return false else
     let header = Array.zeroCreate<byte> 4
     System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(Span<byte>(header), bytes.Length)
@@ -76,7 +76,7 @@ let private send (stream: Stream) (bytes: byte array) (token: CancellationToken)
     do! stream.FlushAsync(token)
     return true
 }
-let private privateSocket (client: TcpClient) =
+let internal privateSocket (client: TcpClient) =
     try
         let local = client.Client.LocalEndPoint :?> IPEndPoint
         let remote = client.Client.RemoteEndPoint :?> IPEndPoint
