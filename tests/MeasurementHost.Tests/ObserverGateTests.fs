@@ -1,0 +1,26 @@
+module MeasurementHost.ObserverGateTests
+
+open Xunit
+open MeasurementHost.AnchorService
+open MeasurementHost.ObserverGate
+
+// GH-164 AC-9: generation mismatch fences and a sealed operation cannot be decided.
+[<Fact>]
+let ``observer gate rejects old generations sealed operations and fences`` () =
+    let head: LogHead = { Sequence = 1L; Hash = String.replicate 64 "a" }
+    Assert.False(canDecide 1L "op" initial)
+    let active, fenced = generation head head 1L initial |> Option.get
+    Assert.False(fenced)
+    Assert.True(canDecide 1L "op" active)
+    let next, fencedAgain = generation head head 2L active |> Option.get
+    Assert.False(fencedAgain)
+    Assert.False(canDecide 1L "op" next)
+    Assert.True(canDecide 2L "op" next)
+    let sealedState = seal "op" next |> Option.get
+    Assert.False(canDecide 2L "op" sealedState)
+    Assert.True(canDecide 2L "other" sealedState)
+    Assert.False(canDecide 2L "other" (fence sealedState))
+    let mismatch = { head with Hash = String.replicate 64 "b" }
+    let restored, wasFenced = generation head mismatch 3L next |> Option.get
+    Assert.True(wasFenced)
+    Assert.False(canDecide 3L "op" restored)
