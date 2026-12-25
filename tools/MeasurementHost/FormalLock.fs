@@ -81,8 +81,20 @@ let internal acquireExperimental (policy: unit -> bool) (anchor: unit -> bool) (
         held.Dispose()
         reraise()
 
-/// Anchor storage is intentionally unavailable until its trust model is implemented.
+/// Real anchor operations carry the complete expected and requested states.
 type IAnchorStore =
+    abstract Read: unit -> MeasurementHost.AnchorRecord.AnchorState option
+    abstract Prepare: MeasurementHost.AnchorService.CasRequest -> bool
+    abstract Decide: MeasurementHost.AnchorService.CasRequest -> MeasurementHost.AnchorContract.Decision option
+    abstract Lookup: MeasurementHost.AnchorService.CasRequest -> MeasurementHost.AnchorService.ReplayResult
+    abstract DeliverDecision: MeasurementHost.AnchorService.CasRequest -> bool
+    abstract SendReceipt: MeasurementHost.AnchorService.CasRequest -> bool
+    abstract Acknowledge: MeasurementHost.AnchorService.CasRequest * MeasurementHost.AnchorContract.Receipt * bool -> bool
+    abstract Complete: MeasurementHost.AnchorService.CasRequest * MeasurementHost.AnchorContract.Evidence * bool -> bool
+    abstract ConfirmFinalResponse: MeasurementHost.AnchorService.CasRequest -> bool
+
+/// The integer protocol remains a stand-in for existing fixture-only tests.
+type internal IFixtureAnchorStore =
     abstract Read: unit -> unit
     abstract Prepare: MeasurementHost.AnchorContract.Request -> bool
     abstract Decide: MeasurementHost.AnchorContract.Request -> MeasurementHost.AnchorContract.Decision option
@@ -94,6 +106,16 @@ type IAnchorStore =
 
 type RefusingAnchorStore() =
     interface IAnchorStore with
+        member _.Read() = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Prepare(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Decide(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Lookup(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.DeliverDecision(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.SendReceipt(_) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Acknowledge(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.Complete(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
+        member _.ConfirmFinalResponse(_) = raise (NotSupportedException("anchor storage is unavailable"))
+    interface IFixtureAnchorStore with
         member _.Read() = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Prepare(_) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Decide(_) = raise (NotSupportedException("anchor storage is unavailable"))

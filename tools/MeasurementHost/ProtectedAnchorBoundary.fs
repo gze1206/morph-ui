@@ -9,7 +9,7 @@ type internal Dependencies = {
     Verify: unit -> bool
     AcquireGuard: unit -> IDisposable
     AcquireLock: unit -> IDisposable
-    OpenStore: unit -> IAnchorStore
+    OpenStore: unit -> IFixtureAnchorStore
     Receipt: Request -> Receipt
     Evidence: Receipt -> Evidence
 }
@@ -82,6 +82,6 @@ let internal refusing () =
     Boundary({ Verify = fun () -> false
                AcquireGuard = fun () -> raise (NotSupportedException())
                AcquireLock = fun () -> raise (NotSupportedException())
-               OpenStore = fun () -> RefusingAnchorStore() :> IAnchorStore
+               OpenStore = fun () -> RefusingAnchorStore() :> IFixtureAnchorStore
                Receipt = fun _ -> raise (NotSupportedException())
                Evidence = fun _ -> raise (NotSupportedException()) })

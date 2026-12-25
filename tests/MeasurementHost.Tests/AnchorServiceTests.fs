@@ -126,3 +126,9 @@ let ``anchor store contract carries complete state`` () =
     Assert.Equal(typeof<MeasurementHost.AnchorService.CasRequest>, (decide.GetParameters()).[0].ParameterType)
     Assert.Equal(typeof<MeasurementHost.AnchorRecord.AnchorState option>, contract.GetMethod("Read").ReturnType)
     Assert.NotNull(contract.GetMethod("Lookup"))
+    Assert.False(box (MeasurementHost.AnchorProtocol.TestDouble(0)) :? MeasurementHost.FormalLock.IAnchorStore)
+    let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 7L; Sequence = 3L; Hash = String.replicate 64 "a"; KeyId = "service" }
+    let request: MeasurementHost.AnchorService.CasRequest = { OperationId = "operation"; Expected = initial; Next = { initial with Sequence = 4L; Hash = String.replicate 64 "b" } }
+    let store = MeasurementHost.FormalLock.RefusingAnchorStore() :> MeasurementHost.FormalLock.IAnchorStore
+    Assert.Throws<System.NotSupportedException>(fun () -> store.Lookup(request) |> ignore) |> ignore
+    Assert.Throws<System.NotSupportedException>(fun () -> store.Decide(request) |> ignore) |> ignore
