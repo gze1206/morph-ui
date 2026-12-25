@@ -494,6 +494,8 @@ try {
         @{ Name = 'anchor-store-contract-read'; File = 'FormalLock.fs'; After = 'interface IAnchorStore with'; Old = 'member _.Read() = raise (NotSupportedException("anchor storage is unavailable"))'; New = 'member _.Read() = None' }
         @{ Name = 'anchor-store-contract-decide'; File = 'FormalLock.fs'; After = 'interface IAnchorStore with'; Old = 'member _.Decide(_) = raise (NotSupportedException("anchor storage is unavailable"))'; New = 'member _.Decide(_) = None' }
         @{ Name = 'anchor-store-contract-lookup'; File = 'FormalLock.fs'; After = 'interface IAnchorStore with'; Old = 'member _.Lookup(_) = raise (NotSupportedException("anchor storage is unavailable"))'; New = 'member _.Lookup(_) = MeasurementHost.AnchorService.ReplayUnavailable' }
+        @{ Name = 'observer-signer-current-generation'; File = 'AnchorService.fs'; Old = '(match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)'; New = 'true' }
+        @{ Name = 'observer-signer-generation-decision'; File = 'ObserverSigner.fs'; After = 'member _.GenerationDecision'; Old = ' && state.Gate.Generation = Some generation'; New = '' }
         @{ Name = 'observer-signer-append-receipt-positive-sequence'; File = 'ObserverSigner.fs'; Old = 'record.Sequence <= 0L || '; New = '' }
         @{ Name = 'observer-signer-append-receipt-operation'; File = 'ObserverSigner.fs'; Old = 'receipt.OperationId <> record.OperationId || '; New = '' }
         @{ Name = 'observer-signer-append-receipt-generation'; File = 'ObserverSigner.fs'; Old = 'receipt.Generation <> record.ServiceGeneration || '; New = '' }

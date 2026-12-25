@@ -97,6 +97,9 @@ type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
 // The decision log remains an injected test boundary until the observer unit.
 type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Next: AnchorRecord.AnchorState }
 type ReplayResult = ReplayUnavailable | ReplayConflict | ReplayDecision of Decision
+type IGenerationDecisionLog =
+    abstract IsCurrentGeneration: int64 -> bool
+    abstract ReadForGeneration: int64 * int64 -> DecisionEntry option
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
@@ -160,7 +163,8 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
         with _ -> false)
     member _.MatchesService(generationId: int64, expectedKeyId: string, publicKey: System.Security.Cryptography.ECDsa) = lock gate (fun () ->
         try active && generationId = serviceGeneration && expectedKeyId = keyId && not (isNull publicKey) &&
-            key.ExportSubjectPublicKeyInfo() = publicKey.ExportSubjectPublicKeyInfo()
+            key.ExportSubjectPublicKeyInfo() = publicKey.ExportSubjectPublicKeyInfo() &&
+            (match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)
         with _ -> false)
     member _.Lookup(request: CasRequest) : ReplayResult = lock gate (fun () ->
         try
@@ -171,7 +175,11 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                 match history |> List.tryFind (fun entry -> entry.Record.OperationId = request.OperationId) with
                 | None -> ReplayUnavailable
                 | Some entry ->
-                    match log.Read(entry.Head.Sequence) with
+                    let confirmed =
+                        match log with
+                        | :? IGenerationDecisionLog as current -> current.ReadForGeneration(entry.Head.Sequence, serviceGeneration)
+                        | _ -> None
+                    match confirmed with
                     | Some confirmed when confirmed = entry ->
                         if entry.Record.Expected <> encoded request.Expected || entry.Record.Requested <> encoded request.Next then ReplayConflict
                         elif entry.Record.Decision = "applied" then ReplayDecision Applied

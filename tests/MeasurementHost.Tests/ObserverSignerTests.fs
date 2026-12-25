@@ -760,9 +760,13 @@ let ``replayed decision is read only and rejects altered payload`` () =
         let generations = copy :> IGenerationCopy
         let mutable readBlocked = false
         let mutable writeBlocked = false
-        let decisions = { new IDecisionLog with
-            member _.Append(record, signature) = if writeBlocked then None else (binding :> IDecisionLog).Append(record, signature)
-            member _.Read(sequence) = if readBlocked then None else (binding :> IDecisionLog).Read(sequence) }
+        let decisions =
+            { new IDecisionLog with
+                member _.Append(record, signature) = if writeBlocked then None else (binding :> IDecisionLog).Append(record, signature)
+                member _.Read(sequence) = if readBlocked then None else (binding :> IDecisionLog).Read(sequence)
+              interface IGenerationDecisionLog with
+                member _.IsCurrentGeneration(generation) = (binding :> IGenerationDecisionLog).IsCurrentGeneration(generation)
+                member _.ReadForGeneration(sequence, generation) = if readBlocked then None else (binding :> IGenerationDecisionLog).ReadForGeneration(sequence, generation) }
         let make () = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, decisions, initial, serviceKey, "service")
         let service = make ()
         let request = { OperationId = "operation"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
@@ -784,15 +788,18 @@ let ``replayed decision is read only and rejects altered payload`` () =
         Assert.Equal(ReplayUnavailable, service.Lookup({ request with OperationId = "absent" }))
         Assert.Equal(Some head, signer.Head())
         Assert.Equal(local, (copy :> IDecisionCopy).ReadDecisions())
-        writeBlocked <- true
-        let another = { request with OperationId = "unconfirmed"; Expected = request.Next; Next = { request.Next with Sequence = 2L; Hash = String.replicate 64 "d" } }
-        Assert.Equal(None, service.Compare(another))
-        Assert.Equal(ReplayUnavailable, service.Lookup(request))
-        writeBlocked <- false
         let restarted = make ()
         Assert.True(restarted.Start(2L))
+        Assert.False(service.MatchesService(1L, "service", serviceKey))
+        Assert.True(restarted.MatchesService(2L, "service", serviceKey))
+        Assert.Equal(ReplayUnavailable, service.Lookup(request))
         Assert.Equal(ReplayDecision MeasurementHost.AnchorContract.Applied, restarted.Lookup(request))
         Assert.Equal(ReplayConflict, restarted.Lookup({ request with Next = { request.Next with Hash = String.replicate 64 "c" } }))
+        writeBlocked <- true
+        let another = { request with OperationId = "unconfirmed"; Expected = request.Next; Next = { request.Next with Sequence = 2L; Hash = String.replicate 64 "d" } }
+        Assert.Equal(None, restarted.Compare(another))
+        Assert.Equal(ReplayUnavailable, restarted.Lookup(request))
+        writeBlocked <- false
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: signed revocations enter the observer log and survive checkpointed rollback checks.
