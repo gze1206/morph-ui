@@ -467,8 +467,11 @@ try {
         @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
         @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
         @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-copy-decision-generation'; File = 'FileAnchorCopy.fs'; Old = 'generation = Some entry.Record.ServiceGeneration'; New = 'true' }
+        @{ Name = 'anchor-copy-decision-duplicate'; File = 'FileAnchorCopy.fs'; Old = 'not (decisions |> List.exists (fun prior -> prior.Record.OperationId = entry.Record.OperationId))'; New = 'true' }
+        @{ Name = 'anchor-copy-decision-checksum'; File = 'FileAnchorCopy.fs'; After = 'let private decodeDecision'; Old = 'not (CryptographicOperations.FixedTimeEquals(SHA256.HashData value, checksum))'; New = 'false'; Old2 = 'encodeDecision entry <> bytes'; New2 = 'decisionBody entry <> value' }
         @{ Name = 'anchor-copy-uncertain'; File = 'FileAnchorCopy.fs'; Old = 'publish directory (name entry.Head.Sequence) (encode entry) <> Durable'; New = 'publish directory (name entry.Head.Sequence) (encode entry) = Failed' }
-        @{ Name = 'anchor-copy-fence'; File = 'FileAnchorCopy.fs'; Old = '| Some(head, false, _) -> Some head'; New = '| Some(head, _, _) -> Some head' }
+        @{ Name = 'anchor-copy-fence'; File = 'FileAnchorCopy.fs'; Old = '| Some(head, false, _, _, _, _) -> Some head'; New = '| Some(head, _, _, _, _, _) -> Some head' }
         @{ Name = 'anchor-copy-readback'; File = 'FileAnchorCopy.fs'; Old = 'last = Some entry'; New = 'true' }
         @{ Name = 'anchor-copy-blocked'; File = 'FileAnchorCopy.fs'; Old = '| _ -> blocked <- true; None)'; New = '| _ -> None)' }
         @{ Name = 'anchor-copy-based'; File = 'FileAnchorCopy.fs'; Old = 'entry.BasedOn = head'; New = 'true' }
