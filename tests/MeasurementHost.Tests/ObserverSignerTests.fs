@@ -269,3 +269,33 @@ let ``service copy follows observer registration before deciding`` () =
         Assert.Equal(Some MeasurementHost.AnchorContract.Applied, restarted.Compare({ OperationId = "op2"; Expected = next; Next = third }))
     finally Directory.Delete(root, true)
 
+
+// GH-164 AC-9: a competing logged decision must be replayed before recalculation.
+[<Fact>]
+let ``service recalculates after a competing decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-conflict-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let winner = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let loser = { winner with Hash = String.replicate 64 "c" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let head = signer.Head() |> Option.get
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "winner"; KeyId = "service"; Expected = state initial; Requested = state winner; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 1L }
+        Assert.True((signer.Append(record, sign serviceKey (encode record))).IsSome)
+        Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, service.Compare({ OperationId = "loser"; Expected = initial; Next = loser }))
+        Assert.Equal(signer.Head(), genCopy.ReadHead())
+    finally Directory.Delete(root, true)
+
