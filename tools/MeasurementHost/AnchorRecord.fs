@@ -379,3 +379,29 @@ let validateAnchorState bytes = (decodeAnchorState bytes).IsSome
 
 let verifyAnchorStateForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodeAnchorState bytes) (fun (s: AnchorState) -> s.KeyId) keyId key bytes signature
+
+// Unit 11 completion records. Key trust and the approval of a resolution stay with unit 12.
+type PreparedRequest = { HostId: string; InstallId: string; OperationId: string; RequestHash: string; RunnerProcess: string; KeyId: string }
+let encodePreparedRequest (_: PreparedRequest) : byte array = [||]
+let decodePreparedRequest (_: byte array) : PreparedRequest option = None
+let validatePreparedRequest (_: byte array) = false
+let verifyPreparedRequestForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
+let casRequestHash (_: string) (_: string) (_: string) (_: string) (_: string) = ""
+type CasReceipt = { HostId: string; OperationId: string; Decision: string; DecisionSequence: int64; DecisionHash: string; ServiceGeneration: int64; RunnerProcess: string; KeyId: string }
+let encodeCasReceipt (_: CasReceipt) : byte array = [||]
+let decodeCasReceipt (_: byte array) : CasReceipt option = None
+let validateCasReceipt (_: byte array) = false
+let verifyCasReceiptForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
+let receiptEnvelopeHash (_: byte array) (_: byte array) = ""
+let storageProofHash (_: StorageProof) = ""
+let noPreviousProof = ""
+type Completion = { HostId: string; OperationId: string; ProofHash: string; Sequence: int64; PreviousHash: string; ServiceGeneration: int64; KeyId: string }
+let encodeCompletion (_: Completion) : byte array = [||]
+let decodeCompletion (_: byte array) : Completion option = None
+let validateCompletion (_: byte array) = false
+let verifyCompletionForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
+type ProcessResolution = { HostId: string; RunnerProcess: string; ResolvedOperationIds: string list; Sequence: int64; PreviousHash: string; KeyId: string }
+let encodeProcessResolution (_: ProcessResolution) : byte array = [||]
+let decodeProcessResolution (_: byte array) : ProcessResolution option = None
+let validateProcessResolution (_: byte array) = false
+let verifyProcessResolutionForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
