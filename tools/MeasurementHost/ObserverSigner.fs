@@ -1,15 +1,185 @@
 module MeasurementHost.ObserverSigner
 
+open System
+open System.IO
+open System.Text.Json
 open System.Security.Cryptography
 open MeasurementHost.AnchorRecord
 open MeasurementHost.AnchorService
 open MeasurementHost.ObserverDirectory
 
+// This local signer uses injected test keys and a directory stand-in; it is not deployed authentication.
 type SignedCheckpoint = { Record: Checkpoint; Signature: byte array }
+type private Event =
+    | Generation of LogHead * int64 * bool
+    | Registration of string * string
+    | Decision of byte array * byte array
+    | Seal of string
+    | Fence
+
+type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool }
+
+let private encodeBody (previous: LogHead) (observerKeyId: string) event =
+    use output = new MemoryStream()
+    use writer = new Utf8JsonWriter(output)
+    writer.WriteStartObject()
+    writer.WriteNumber("version", 1)
+    writer.WriteString("kind", "observer-entry")
+    writer.WriteString("observerKeyId", observerKeyId)
+    writer.WriteNumber("sequence", previous.Sequence + 1L)
+    writer.WriteString("previousHash", previous.Hash)
+    match event with
+    | Generation (basedOn, number, fenced) ->
+        writer.WriteString("event", if fenced then "restore-fence" else "generation")
+        writer.WriteNumber("basedOnSequence", basedOn.Sequence)
+        writer.WriteString("basedOnHash", basedOn.Hash)
+        writer.WriteNumber("generation", number)
+    | Registration (keyId, fingerprint) -> writer.WriteString("event", "test-service-key"); writer.WriteString("keyId", keyId); writer.WriteString("publicKeyHash", fingerprint)
+    | Decision (record, signature) ->
+        writer.WriteString("event", "decision")
+        writer.WriteBase64String("record", ReadOnlySpan<byte>(record))
+        writer.WriteBase64String("serviceSignature", ReadOnlySpan<byte>(signature))
+    | Seal operation -> writer.WriteString("event", "seal"); writer.WriteString("operationId", operation)
+    | Fence -> writer.WriteString("event", "fence")
+    writer.WriteEndObject()
+    writer.Flush()
+    output.ToArray()
+
+let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte array) =
+    try
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = doc.RootElement
+        if root.GetProperty("observerKeyId").GetString() <> observerKeyId || previous.Sequence = Int64.MaxValue || root.GetProperty("sequence").GetInt64() <> previous.Sequence + 1L || root.GetProperty("previousHash").GetString() <> previous.Hash then None else
+        let event =
+            match root.GetProperty("event").GetString() with
+            | "generation" | "restore-fence" as kind ->
+                let basedOn: LogHead = { Sequence = root.GetProperty("basedOnSequence").GetInt64(); Hash = root.GetProperty("basedOnHash").GetString() }
+                Generation (basedOn, root.GetProperty("generation").GetInt64(), kind = "restore-fence")
+            | "test-service-key" -> Registration (root.GetProperty("keyId").GetString(), root.GetProperty("publicKeyHash").GetString())
+            | "decision" -> Decision (root.GetProperty("record").GetBytesFromBase64(), root.GetProperty("serviceSignature").GetBytesFromBase64())
+            | "seal" -> Seal (root.GetProperty("operationId").GetString())
+            | "fence" -> Fence
+            | _ -> failwith "invalid event"
+        if encodeBody previous observerKeyId event = bytes then Some event else None
+    with _ -> None
+
+let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+
 type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string) =
-    member _.Head() : LogHead option = None
-    member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = None
-    member _.RegisterServiceKey() = false
-    member _.Append(record: Record, signature: byte array) : LogHead option = None
-    member _.Seal(operationId: string) = false
-    member _.Checkpoint() : SignedCheckpoint option = None
+    let gate = obj()
+    let fingerprint () = serviceKey.ExportSubjectPublicKeyInfo() |> hash
+    let p256 (key: ECDsa) = key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"
+    let genesis () : LogHead =
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-genesis.v1\000")
+        { Sequence = 0L; Hash = hash (Array.append prefix (encodeAnchorState initial)) }
+    let read () =
+        try
+            if isNull (box store) || isNull observerKey || isNull serviceKey || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace serviceKeyId || not (p256 observerKey && p256 serviceKey) ||
+               (encodeAnchorState initial |> decodeAnchorState) <> Some initial then None else
+            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false }
+            let mutable valid = true
+            let mutable ended = false
+            while valid && not ended && snapshot.Head.Sequence < 1000000L do
+                match store.Read(snapshot.Head.Sequence + 1L) with
+                | Missing -> ended <- true
+                | Corrupt -> valid <- false
+                | Found wire ->
+                    if wire.Length <= 64 || wire.Length > 1048576 then valid <- false else
+                    let body = wire[..wire.Length - 65]
+                    let signature = wire[wire.Length - 64..]
+                    if not (verifySignature observerKey body signature) then valid <- false else
+                    match decodeBody snapshot.Head observerKeyId body with
+                    | None -> valid <- false
+                    | Some event ->
+                        let newHead: LogHead = { Sequence = snapshot.Head.Sequence + 1L; Hash = hash wire }
+                        match event with
+                        | Generation (basedOn, generation, fenced) ->
+                            match ObserverGate.generation snapshot.Head basedOn generation snapshot.Gate with
+                            | Some (next, expectedFence) when fenced = expectedFence -> snapshot <- { snapshot with Head = newHead; Gate = next; Registered = false }
+                            | _ -> valid <- false
+                        | Registration (keyId, publicKeyHash) ->
+                            if snapshot.Gate.Fenced || snapshot.Gate.Generation.IsNone || snapshot.Registered || keyId <> serviceKeyId || publicKeyHash <> fingerprint () then valid <- false
+                            else snapshot <- { snapshot with Head = newHead; Registered = true }
+                        | Seal operation ->
+                            match ObserverGate.seal operation snapshot.Gate with
+                            | Some next -> snapshot <- { snapshot with Head = newHead; Gate = next }
+                            | None -> valid <- false
+                        | Fence ->
+                            if snapshot.Gate.Fenced then valid <- false
+                            else snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate }
+                        | Decision (bytes, serviceSignature) ->
+                            match decode bytes with
+                            | Some record when snapshot.Registered && ObserverGate.canDecide record.ServiceGeneration record.OperationId snapshot.Gate ->
+                                let head: LogHead = { Sequence = record.Sequence; Hash = ObserverReplay.decisionHash record serviceSignature }
+                                let entry: DecisionEntry = { Previous = snapshot.Head; Head = head; Record = record; Signature = serviceSignature }
+                                let previous: ObserverReplay.Replay = { Head = snapshot.Head; State = snapshot.Anchor; Operations = snapshot.Gate.Decided }
+                                match ObserverReplay.replayFrom previous record.ServiceGeneration serviceKeyId serviceKey [entry], ObserverGate.decide record.ServiceGeneration record.OperationId snapshot.Gate with
+                                | Some replayed, Some next -> snapshot <- { snapshot with Head = newHead; Anchor = replayed.State; Gate = next }
+                                | _ -> valid <- false
+                            | _ -> valid <- false
+            if valid && ended then Some snapshot else None
+        with _ -> None
+    let append (snapshot: Snapshot) event =
+        try
+            if snapshot.Head.Sequence = Int64.MaxValue then None else
+            let body = encodeBody snapshot.Head observerKeyId event
+            let wire = Array.append body (sign observerKey body)
+            let sequence = snapshot.Head.Sequence + 1L
+            if not (store.TryCreate(sequence, wire)) then None
+            else
+                match store.Read sequence with
+                | Found confirmed when confirmed = wire ->
+                    match read () with
+                    | Some after when after.Head.Sequence = sequence && after.Head.Hash = hash wire -> Some after
+                    | _ -> None
+                | _ -> None
+        with _ -> None
+    member _.Head() : LogHead option = lock gate (fun () -> read () |> Option.map (fun s -> s.Head))
+    member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = lock gate (fun () ->
+        try
+            match read () with
+            | Some before ->
+                match ObserverGate.generation before.Head basedOn generation before.Gate with
+                | Some (_, fenced) ->
+                    match append before (Generation (basedOn, generation, fenced)) with
+                    | Some after -> Some { BasedOn = basedOn; Previous = before.Head; Head = after.Head; Generation = generation; Fenced = fenced }
+                    | None -> None
+                | _ -> None
+            | _ -> None
+        with _ -> None)
+    member _.RegisterServiceKey() = lock gate (fun () ->
+        try
+            match read () with
+            | Some before when not before.Gate.Fenced && before.Gate.Generation.IsSome && not before.Registered -> (append before (Registration (serviceKeyId, fingerprint ()))).IsSome
+            | _ -> false
+        with _ -> false)
+    member _.Append(record: Record, signature: byte array) : LogHead option = lock gate (fun () ->
+        try
+            match read () with
+            | Some before when not (isNull (box record)) && not (isNull signature) && before.Registered && ObserverGate.canDecide record.ServiceGeneration record.OperationId before.Gate ->
+                let decisionHead: LogHead = { Sequence = record.Sequence; Hash = ObserverReplay.decisionHash record signature }
+                let entry: DecisionEntry = { Previous = before.Head; Head = decisionHead; Record = record; Signature = signature }
+                let previous: ObserverReplay.Replay = { Head = before.Head; State = before.Anchor; Operations = before.Gate.Decided }
+                match ObserverReplay.replayFrom previous record.ServiceGeneration serviceKeyId serviceKey [entry] with
+                | None -> None
+                | Some _ -> append before (Decision (encode record, Array.copy signature)) |> Option.map (fun after -> after.Head)
+            | _ -> None
+        with _ -> None)
+    member _.Seal(operationId: string) = lock gate (fun () ->
+        match read () with
+        | Some before when (ObserverGate.seal operationId before.Gate).IsSome -> (append before (Seal operationId)).IsSome
+        | _ -> false)
+    member _.Fence() = lock gate (fun () ->
+        match read () with
+        | Some before when not before.Gate.Fenced -> (append before Fence).IsSome
+        | _ -> false)
+    member _.Checkpoint() : SignedCheckpoint option = lock gate (fun () ->
+        try
+            match read () with
+            | Some snapshot ->
+                let checkpoint: Checkpoint = { Sequence = snapshot.Head.Sequence; Hash = snapshot.Head.Hash; KeyId = observerKeyId }
+                let bytes = encodeCheckpoint checkpoint
+                if decodeCheckpoint bytes <> Some checkpoint then None
+                else Some { Record = checkpoint; Signature = sign observerKey bytes }
+            | _ -> None
+        with _ -> None)
