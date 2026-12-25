@@ -17,7 +17,7 @@ type private Event =
     | Seal of string
     | Fence
 
-type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool }
+type private Snapshot = { Head: LogHead; Anchor: AnchorState; Gate: ObserverGate.State; Registered: bool; LastRegistration: RegistrationEntry option; Generations: Map<int64, GenerationEntry>; Decisions: Map<int64, DecisionEntry> }
 
 let private encodeBody (previous: LogHead) (observerKeyId: string) event =
     use output = new MemoryStream()
@@ -76,7 +76,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         try
             if isNull (box store) || isNull observerKey || isNull serviceKey || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace serviceKeyId || not (p256 observerKey && p256 serviceKey) ||
                (encodeAnchorState initial |> decodeAnchorState) <> Some initial then None else
-            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false }
+            let mutable snapshot = { Head = genesis (); Anchor = initial; Gate = ObserverGate.initial; Registered = false; LastRegistration = None; Generations = Map.empty; Decisions = Map.empty }
             let mutable valid = true
             let mutable ended = false
             while valid && not ended && snapshot.Head.Sequence < 1000000L do
@@ -95,18 +95,20 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                         match event with
                         | Generation (basedOn, generation, fenced) ->
                             match ObserverGate.generation snapshot.Head basedOn generation snapshot.Gate with
-                            | Some (next, expectedFence) when fenced = expectedFence -> snapshot <- { snapshot with Head = newHead; Gate = next; Registered = false }
+                            | Some (next, expectedFence) when fenced = expectedFence ->
+                                let entry = { BasedOn = basedOn; Previous = snapshot.Head; Head = newHead; Generation = generation; Fenced = fenced }
+                                snapshot <- { snapshot with Head = newHead; Gate = next; Registered = false; LastRegistration = None; Generations = snapshot.Generations.Add(newHead.Sequence, entry) }
                             | _ -> valid <- false
                         | Registration (keyId, publicKeyHash) ->
                             if snapshot.Gate.Fenced || snapshot.Gate.Generation.IsNone || snapshot.Registered || keyId <> serviceKeyId || publicKeyHash <> fingerprint () then valid <- false
-                            else snapshot <- { snapshot with Head = newHead; Registered = true }
+                            else snapshot <- { snapshot with Head = newHead; Registered = true; LastRegistration = Some { Previous = snapshot.Head; Head = newHead; Generation = snapshot.Gate.Generation.Value; KeyId = keyId } }
                         | Seal operation ->
                             match ObserverGate.seal operation snapshot.Gate with
-                            | Some next -> snapshot <- { snapshot with Head = newHead; Gate = next }
+                            | Some next -> snapshot <- { snapshot with Head = newHead; Gate = next; LastRegistration = None }
                             | None -> valid <- false
                         | Fence ->
                             if snapshot.Gate.Fenced then valid <- false
-                            else snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate }
+                            else snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate; LastRegistration = None }
                         | Decision (bytes, serviceSignature) ->
                             match decode bytes with
                             | Some record when snapshot.Registered && ObserverGate.canDecide record.ServiceGeneration record.OperationId snapshot.Gate ->
@@ -114,7 +116,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                                 let entry: DecisionEntry = { Previous = snapshot.Head; Head = head; Record = record; Signature = serviceSignature }
                                 let previous: ObserverReplay.Replay = { Head = snapshot.Head; State = snapshot.Anchor; Operations = snapshot.Gate.Decided }
                                 match ObserverReplay.replayFrom previous record.ServiceGeneration serviceKeyId serviceKey [entry], ObserverGate.decide record.ServiceGeneration record.OperationId snapshot.Gate with
-                                | Some replayed, Some next -> snapshot <- { snapshot with Head = newHead; Anchor = replayed.State; Gate = next }
+                                | Some replayed, Some next ->
+                                    let logged = { entry with Head = newHead }
+                                    snapshot <- { snapshot with Head = newHead; Anchor = replayed.State; Gate = next; LastRegistration = None; Decisions = snapshot.Decisions.Add(newHead.Sequence, logged) }
                                 | _ -> valid <- false
                             | _ -> valid <- false
             if valid && ended then Some snapshot else None
@@ -134,6 +138,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     | _ -> None
                 | _ -> None
         with _ -> None
+    member _.ReadGeneration(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Generations.TryFind sequence))
+    member _.ReadDecision(sequence: int64) = lock gate (fun () -> read () |> Option.bind (fun state -> state.Decisions.TryFind sequence))
     member _.Head() : LogHead option = lock gate (fun () -> read () |> Option.map (fun s -> s.Head))
     member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = lock gate (fun () ->
         try
@@ -147,12 +153,19 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | _ -> None
             | _ -> None
         with _ -> None)
-    member _.RegisterServiceKey() = lock gate (fun () ->
+    member _.RegisterServiceKeyEntry(generation: int64) : RegistrationEntry option = lock gate (fun () ->
         try
             match read () with
-            | Some before when not before.Gate.Fenced && before.Gate.Generation.IsSome && not before.Registered -> (append before (Registration (serviceKeyId, fingerprint ()))).IsSome
-            | _ -> false
-        with _ -> false)
+            | Some before when not before.Gate.Fenced && before.Gate.Generation = Some generation && not before.Registered ->
+                append before (Registration (serviceKeyId, fingerprint ())) |> Option.bind (fun after -> after.LastRegistration)
+            | _ -> None
+        with _ -> None)
+    member this.RegisterServiceKey() = lock gate (fun () ->
+        match read () with
+        | Some before when before.Gate.Generation.IsSome -> this.RegisterServiceKeyEntry(before.Gate.Generation.Value).IsSome
+        | _ -> false)
+    member _.ReadRegistration(sequence: int64) = lock gate (fun () ->
+        read () |> Option.bind (fun snapshot -> snapshot.LastRegistration) |> Option.filter (fun entry -> entry.Head.Sequence = sequence))
     member _.Append(record: Record, signature: byte array) : LogHead option = lock gate (fun () ->
         try
             match read () with
@@ -183,3 +196,26 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 else Some { Record = checkpoint; Signature = sign observerKey bytes }
             | _ -> None
         with _ -> None)
+
+// The binding is explicit and uses only the injected local signer and test keys.
+type Binding(signer: Signer) =
+    interface IGenerationLog with
+        member _.Request(head, generation) =
+            if isNull (box signer) then None else signer.StartGeneration(head, generation)
+        member _.Read(sequence) =
+            if isNull (box signer) then None else signer.ReadGeneration(sequence)
+    interface IRegistrationLog with
+        member _.Register(generation) =
+            if isNull (box signer) then None else signer.RegisterServiceKeyEntry(generation)
+        member _.ReadRegistration(sequence) =
+            if isNull (box signer) then None else signer.ReadRegistration(sequence)
+    interface IDecisionLog with
+        member _.Append(record, signature) =
+            if isNull (box signer) then None else
+            match signer.Head() with
+            | None -> None
+            | Some previous ->
+                signer.Append(record, signature) |> Option.bind (fun head ->
+                    signer.ReadDecision(head.Sequence) |> Option.filter (fun entry -> entry.Previous = previous && entry.Record = record && entry.Signature = signature))
+        member _.Read(sequence) =
+            if isNull (box signer) then None else signer.ReadDecision(sequence)

@@ -6,7 +6,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
-| `tools/MeasurementHost/ObserverSigner.fs` | MeasurementHost 어셈블리; .NET 테스트 | 서명된 로컬 순번 로그 재생·조건부 생성과 체크포인트 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverSignerTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 시험 키와 주입된 초기 앵커를 사용한다. 제공자 보장과 키 신뢰·실제 인증은 판정하지 않으며 실행기에 연결하지 않는다. |
+| `tools/MeasurementHost/ObserverSigner.fs` | MeasurementHost 어셈블리; .NET 테스트 | 서명된 로컬 순번 로그 재생·조건부 생성과 체크포인트, 서비스 결합 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverSignerTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 시험 키와 주입된 초기 앵커를 사용한다. 등록 항목을 로컬 사본에 반영한다. 충돌 재계산과 체크포인트 펜스는 미완료다. 제공자 보장과 키 신뢰·실제 인증은 판정하지 않으며 실행기에 연결하지 않는다. |
 | `tests/MeasurementHost.Tests/ObserverSignerTests.fs` | .NET 테스트 | 세대 변경, 봉인·펜스, 경쟁, 서명과 체크포인트 확인 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 로컬 대역이며 실제 배포 서비스와 제공자 실험이 아니다. |
 | `tools/MeasurementHost/ObserverGate.fs` | MeasurementHost 어셈블리; .NET 테스트 | 세대·봉인·펜스의 순수 상태 판정 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverGateTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 시험 서명자의 재생에 사용하며 모듈 자체는 직렬화나 내구성을 보장하지 않는다. |
 | `tests/MeasurementHost.Tests/ObserverGateTests.fs` | .NET 테스트 | 세대 불일치와 봉인·펜스 뒤 결정 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 순수 상태 시험이며 서명자 통합 시험이 아니다. |

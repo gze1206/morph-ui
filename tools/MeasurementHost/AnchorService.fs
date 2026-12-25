@@ -25,6 +25,12 @@ let calculateAnchorDecision (current: AnchorRecord.AnchorState) (expected: Ancho
 type LogHead = { Sequence: int64; Hash: string }
 type GenerationEntry = { BasedOn: LogHead; Previous: LogHead; Head: LogHead; Generation: int64; Fenced: bool }
 type DecisionEntry = { Previous: LogHead; Head: LogHead; Record: AnchorRecord.Record; Signature: byte array }
+type RegistrationEntry = { Previous: LogHead; Head: LogHead; Generation: int64; KeyId: string }
+type IRegistrationLog =
+    abstract Register: int64 -> RegistrationEntry option
+    abstract ReadRegistration: int64 -> RegistrationEntry option
+type IRegistrationCopy =
+    abstract AppendRegistration: RegistrationEntry -> bool
 type IDecisionCopy =
     abstract ReadDecisions: unit -> (LogHead * DecisionEntry list) option
     abstract AppendDecision: DecisionEntry -> bool
@@ -71,7 +77,18 @@ type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
                     match log.Read(entry.Head.Sequence) with
                     | Some confirmed when confirmed = entry ->
                         let stored = copy.Append(entry)
-                        stored && not entry.Fenced
+                        if not stored || entry.Fenced then false
+                        else
+                            match log, copy with
+                            | (:? IRegistrationLog as registrations), (:? IRegistrationCopy as registrationCopy) ->
+                                match registrations.Register(generation) with
+                                | Some registered when registered.Previous = entry.Head && registered.Generation = generation && validHead registered.Head && registered.Head.Sequence = entry.Head.Sequence + 1L && not (String.IsNullOrWhiteSpace registered.KeyId) ->
+                                    match registrations.ReadRegistration(registered.Head.Sequence) with
+                                    | Some confirmed when confirmed = registered -> registrationCopy.AppendRegistration(registered)
+                                    | _ -> false
+                                | _ -> false
+                            | (:? IRegistrationLog), _ -> false
+                            | _ -> true
                     | _ -> false
                 | _ -> false
             | _ -> false

@@ -247,27 +247,25 @@ let ``service copy follows observer registration before deciding`` () =
         let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
         let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
         let genesis = signer.Head() |> Option.get
-        let generations = System.Collections.Generic.Dictionary<int64, GenerationEntry>()
-        let decisions = System.Collections.Generic.Dictionary<int64, DecisionEntry>()
-        let generationLog = { new IGenerationLog with
-            member _.Request(head, generation) =
-                signer.StartGeneration(head, generation) |> Option.map (fun entry -> generations.Add(entry.Head.Sequence, entry); entry)
-            member _.Read(sequence) = match generations.TryGetValue(sequence) with | true, value -> Some value | _ -> None }
-        let decisionLog = { new IDecisionLog with
-            member _.Append(record, signature) =
-                let before = signer.Head() |> Option.get
-                signer.Append(record, signature) |> Option.map (fun head ->
-                    let entry = { Previous = before; Head = head; Record = record; Signature = signature }
-                    decisions.Add(head.Sequence, entry)
-                    entry)
-            member _.Read(sequence) = match decisions.TryGetValue(sequence) with | true, value -> Some value | _ -> None }
+        let binding = Binding(signer)
+        let generationLog = binding :> IGenerationLog
+        let decisionLog = binding :> IDecisionLog
         let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
         let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let generationCopy = copy :> IGenerationCopy
         let service = DecisionService(GenerationService(generationLog, generationCopy), generationCopy, copy :> IDecisionCopy, decisionLog, initial, serviceKey, "service")
         Assert.True(service.Start(1L))
-        Assert.True(signer.RegisterServiceKey())
+        Assert.Equal(signer.Head(), generationCopy.ReadHead())
         let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
         Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        let reopened = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let restartedSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restartedBinding = Binding(restartedSigner)
+        let reopenedGeneration = reopened :> IGenerationCopy
+        let restarted = DecisionService(GenerationService(restartedBinding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, restartedBinding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(restarted.Start(2L))
+        Assert.Equal(restartedSigner.Head(), reopenedGeneration.ReadHead())
+        let third = { next with Sequence = 2L; Hash = String.replicate 64 "c" }
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, restarted.Compare({ OperationId = "op2"; Expected = next; Next = third }))
     finally Directory.Delete(root, true)
 
