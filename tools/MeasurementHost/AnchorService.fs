@@ -15,8 +15,10 @@ let calculateAnchorDecision (current: AnchorRecord.AnchorState) (expected: Ancho
         try AnchorRecord.encodeAnchorState state |> AnchorRecord.decodeAnchorState |> Option.isSome
         with _ -> false
     if not (valid current && valid expected && valid next) then None
-    elif current.HostId <> expected.HostId || current.InstallId <> expected.InstallId || next.HostId <> current.HostId || next.InstallId <> current.InstallId || next.Generation <> current.Generation then None
-    elif current.Generation = expected.Generation && current.Sequence = expected.Sequence && current.Hash = expected.Hash && expected.Sequence <> Int64.MaxValue && next.Sequence = expected.Sequence + 1L then Some Applied
+    elif current.HostId <> expected.HostId || current.InstallId <> expected.InstallId || next.HostId <> current.HostId || next.InstallId <> current.InstallId then None
+    elif current.Generation <> expected.Generation || current.Sequence <> expected.Sequence || current.Hash <> expected.Hash then Some NotApplied
+    elif next.Generation <> expected.Generation then None
+    elif expected.Sequence <> Int64.MaxValue && next.Sequence = expected.Sequence + 1L then Some Applied
     else Some NotApplied
 
 // Generation requests are serialized by the log implementation, not the local copy.
