@@ -113,7 +113,7 @@ type RefusingDecisionLog() =
         member _.Append(_, _) = None
         member _.Read(_) = None
 
-// Without an IGenerationDecisionLog, Start trusts the local copy. Only test stand-ins use that path; unit 11 closes it.
+// Local history is accepted only after the generation log authenticates every decision.
 type DecisionService(generation: GenerationService, generationCopy: IGenerationCopy, decisionCopy: IDecisionCopy, log: IDecisionLog, initial: AnchorRecord.AnchorState, key: System.Security.Cryptography.ECDsa, keyId: string) =
     let gate = obj()
     let mutable attempted = false
@@ -172,7 +172,7 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                             Seq.forall (fun sequence -> matches local sequence (presence.DecisionAt(sequence, generationId))) { 0L .. head.Sequence } &&
                             generationLog.HeadForGeneration(generationId) = Some head
                         | _ -> false
-                    | _ -> true
+                    | _ -> false
                 match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
                 | Some head, Some(copyHead, entries) when head = copyHead && validHead head && bound head entries ->
                     match replay entries with

@@ -157,6 +157,25 @@ let ``file copy rejects modified decision bytes`` () = inDirectory (fun director
     File.WriteAllBytes(path, bytes)
     Assert.Equal(None, (store :> IDecisionCopy).ReadDecisions()))
 
+// Test-only authenticated view of the injected decision log.
+let private authenticatedLog (getHead: unit -> LogHead) (inner: IDecisionLog) =
+    let mutable history: Map<int64, DecisionEntry> = Map.empty
+    { new IDecisionLog with
+        member _.Append(record, signature) =
+            let result = inner.Append(record, signature)
+            result |> Option.iter (fun entry -> history <- history.Add(entry.Head.Sequence, entry))
+            result
+        member _.Read(sequence) = inner.Read(sequence)
+      interface IGenerationDecisionLog with
+        member _.IsCurrentGeneration(_) = true
+        member _.HeadForGeneration(_) = Some (getHead())
+        member _.ReadForGeneration(sequence, _) = history.TryFind sequence
+      interface IDecisionPresenceLog with
+        member _.DecisionAt(sequence, _) =
+            match history.TryFind sequence with
+            | Some entry -> DecisionFound entry
+            | None -> DecisionAbsent }
+
 // GH-164 AC-9: CAS is sent only after generation confirmation and durable local copying.
 [<Fact>]
 let ``service commits a confirmed decision after generation`` () = inDirectory (fun directory ->
@@ -183,6 +202,7 @@ let ``service commits a confirmed decision after generation`` () = inDirectory (
                         logHead <- resultHead
                         Some value
                     member _.Read(_) = decisionEntry }
+    let log = authenticatedLog (fun () -> logHead) log
     let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "d"; KeyId = "key" }
     let request = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "e" } }
     use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
@@ -251,6 +271,7 @@ let ``service blocks CAS when generation log confirmation or local copy fails`` 
                         if mode = "unconfirmed" then None
                         elif mode = "changed" then decisionEntry |> Option.map (fun e -> { e with Head = { e.Head with Hash = String.replicate 64 "f" } })
                         else decisionEntry }
+    let log = authenticatedLog (fun () -> logHead) log
     let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "d"; KeyId = "key" }
     let request = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "e" } }
     use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
@@ -305,6 +326,7 @@ let ``service resumes CAS after normal restart`` () = inDirectory (fun directory
                         decisionEntry <- Some value
                         Some value
                     member _.Read(_) = decisionEntry }
+    let log = authenticatedLog (fun () -> logHead) log
     let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "key" }
     let first = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
     let second = { initial with Sequence = 2L; Hash = String.replicate 64 "c" }
@@ -356,6 +378,7 @@ let ``service fences a stale local copy after restart`` (mode: string) = inDirec
                         decisionEntry <- Some value
                         Some value
                     member _.Read(_) = decisionEntry }
+    let log = authenticatedLog (fun () -> logHead) log
     let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "key" }
     let requested = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
     let request = { OperationId = "op"; Expected = initial; Next = requested }
