@@ -356,3 +356,23 @@ let validatePlanApproval bytes = (decodePlanApproval bytes).IsSome
 
 let verifyPlanApprovalForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodePlanApproval bytes) (fun (a: PlanApproval) -> a.KeyId) keyId key bytes signature
+
+/// The protected anchor value (generation, sequence, hash) for one host and install, signed by the service key.
+type AnchorState = { HostId: string; InstallId: string; Generation: int64; Sequence: int64; Hash: string; KeyId: string }
+
+let encodeAnchorState (s: AnchorState) =
+    canonical "anchor-state" [ "hostId", Text s.HostId; "installId", Text s.InstallId; "generation", Number s.Generation; "sequence", Number s.Sequence; "hash", Text s.Hash; "keyId", Text s.KeyId ]
+
+let decodeAnchorState (bytes: byte array) : AnchorState option =
+    bytes |> decodeWith (fun root ->
+        let s = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); Generation = root.GetProperty("generation").GetInt64()
+                  Sequence = root.GetProperty("sequence").GetInt64(); Hash = root.GetProperty("hash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (present s.HostId) || not (present s.InstallId) || not (present s.KeyId) then None
+        elif s.Generation < 0L || s.Sequence < 0L then None
+        elif not (isSha256 s.Hash) then None
+        else Some s) encodeAnchorState
+
+let validateAnchorState bytes = (decodeAnchorState bytes).IsSome
+
+let verifyAnchorStateForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeAnchorState bytes) (fun (s: AnchorState) -> s.KeyId) keyId key bytes signature

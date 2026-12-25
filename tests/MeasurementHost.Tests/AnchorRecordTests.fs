@@ -468,3 +468,13 @@ let ``anchor state canonical vector and signatures reject invalid inputs`` () =
           v.Replace("\"generation\":1", "\"generation\":2")
           v.Replace("\"sequence\":7", "\"sequence\":8")
           v.Replace(String.replicate 64 "f", String.replicate 64 "0") ]
+
+// GH-164 AC-9: the typed anchor state encoder produces the fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``anchor state encoding matches fixed bytes`` () =
+    let state: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 7L; Hash = String.replicate 64 "f"; KeyId = "service" }
+    let bytes = encodeAnchorState state
+    Assert.Equal(anchorStateVector, Encoding.UTF8.GetString bytes)
+    Assert.Equal("7A5A6C7894459D69F1C942A58CA36C505EFBA6CC400191A8A545DA29783C8011", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some state, decodeAnchorState bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeAnchorState { state with HostId = System.String([| char 0xDC00 |]) } |> ignore) |> ignore

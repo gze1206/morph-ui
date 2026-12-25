@@ -413,6 +413,14 @@ try {
         @{ Name = 'anchor-approval-receipt-hash'; File = 'AnchorRecord.fs'; After = 'let decodePlanApproval'; Old = ' || not (isSha256 a.ReceiptHash)'; New = '' }
         @{ Name = 'anchor-approval-sequence'; File = 'AnchorRecord.fs'; After = 'let decodePlanApproval'; Old = 'elif a.ReceiptSequence < 0L then None'; New = '' }
         @{ Name = 'anchor-approval-signer'; File = 'AnchorRecord.fs'; Old = '(fun (a: PlanApproval) -> a.KeyId)'; New = '(fun (a: PlanApproval) -> a.RecoveryId)' }
+        @{ Name = 'anchor-state-kind'; File = 'AnchorRecord.fs'; Old = 'canonical "anchor-state"'; New = 'canonical "checkpoint"' }
+        @{ Name = 'anchor-state-host-empty'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = 'not (present s.HostId) || '; New = '' }
+        @{ Name = 'anchor-state-install-empty'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = 'not (present s.InstallId) || '; New = '' }
+        @{ Name = 'anchor-state-signer-empty'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = ' || not (present s.KeyId)'; New = '' }
+        @{ Name = 'anchor-state-generation'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = 's.Generation < 0L || '; New = '' }
+        @{ Name = 'anchor-state-sequence'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = ' || s.Sequence < 0L'; New = '' }
+        @{ Name = 'anchor-state-hash'; File = 'AnchorRecord.fs'; After = 'let decodeAnchorState'; Old = 'elif not (isSha256 s.Hash) then None'; New = '' }
+        @{ Name = 'anchor-state-signer'; File = 'AnchorRecord.fs'; Old = '(fun (s: AnchorState) -> s.KeyId)'; New = '(fun (s: AnchorState) -> s.HostId)' }
         @{ Name = 'anchor-checkpoint-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "checkpoint")'; New = 'writer.WriteString("kind", "decision")' }
         @{ Name = 'anchor-checkpoint-version'; File = 'AnchorRecord.fs'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-checkpoint-empty'; File = 'AnchorRecord.fs'; Old = 'String.IsNullOrWhiteSpace checkpoint.KeyId'; New = 'false' }
