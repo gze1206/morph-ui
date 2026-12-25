@@ -35,7 +35,8 @@ let private responseHash (r: Request) = digest (responseBytes r)
 // The receipt hash covers the signed fields and the signature itself, so evidence binds one stored receipt exactly.
 let internal receiptEnvelopeBytes (r: Receipt) =
     AnchorRecord.canonical "anchor-receipt-envelope" [ "operationId", AnchorRecord.Text r.OperationId; "responseHash", AnchorRecord.Text r.ResponseHash; "keyId", AnchorRecord.Text r.Issuer; "signature", AnchorRecord.Text r.Signature ]
-let private receiptHash (r: Receipt) = digest (receiptEnvelopeBytes r)
+// The envelope is hashed with the same domain prefix that precedes every signed anchor record.
+let private receiptHash (r: Receipt) = digest (AnchorRecord.signingInput (receiptEnvelopeBytes r))
 // ECDSA is randomized; the fixture reuses one signature per key and canonical bytes so the same record is issued identically.
 let private issued = System.Collections.Concurrent.ConcurrentDictionary<struct (ECDsa * string), string>()
 let private signWith (key: ECDsa) (bytes: byte array) =
