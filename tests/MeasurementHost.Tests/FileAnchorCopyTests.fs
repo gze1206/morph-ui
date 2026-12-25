@@ -202,6 +202,8 @@ let ``service commits a confirmed decision after generation`` () = inDirectory (
 [<InlineData("reject")>]
 [<InlineData("unconfirmed")>]
 [<InlineData("changed")>]
+[<InlineData("accepted")>]
+[<InlineData("signature")>]
 [<InlineData("local")>]
 let ``service blocks CAS when generation log confirmation or local copy fails`` (mode: string) = inDirectory (fun directory ->
     let mutable logHead = head
@@ -229,7 +231,10 @@ let ``service blocks CAS when generation log confirmation or local copy fails`` 
                         sends <- sends + 1
                         if mode = "reject" then None else
                         let after: LogHead = { Sequence = 2L; Hash = String.replicate 64 "c" }
-                        let value = { Previous = logHead; Head = after; Record = record; Signature = signature }
+                        let storedRecord = if mode = "accepted" then { record with OperationId = "changed" } else record
+                        let storedSignature = Array.copy signature
+                        if mode = "signature" then storedSignature[0] <- storedSignature[0] ^^^ 1uy
+                        let value = { Previous = logHead; Head = after; Record = storedRecord; Signature = storedSignature }
                         decisionEntry <- Some value
                         logHead <- after
                         Some value
@@ -305,7 +310,11 @@ let ``service resumes CAS after normal restart`` () = inDirectory (fun directory
     let secondService = makeService ()
     Assert.True(secondService.Start(2L))
     Assert.Equal(Some Applied, secondService.Compare({ OperationId = "op2"; Expected = first; Next = second }))
-    Assert.Equal(Some NotApplied, secondService.Compare({ OperationId = "op3"; Expected = initial; Next = first })))
+    Assert.Equal(Some NotApplied, secondService.Compare({ OperationId = "op3"; Expected = initial; Next = first }))
+    Assert.Equal("not-applied", decisionEntry.Value.Record.Decision)
+    let before = logHead
+    Assert.Equal(None, secondService.Compare({ OperationId = "op2"; Expected = first; Next = second }))
+    Assert.Equal(before, logHead))
 
 // GH-164 AC-9: both a lost local commit and an old restored snapshot cause a logged fence.
 [<Theory>]
