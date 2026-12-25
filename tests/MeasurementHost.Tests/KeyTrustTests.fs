@@ -186,6 +186,7 @@ let ``approver key cannot register or revoke approver keys`` () =
         Assert.False(f.Revoke(f.Approver, "approver", "approver", "rotation"))
         Assert.False(f.Register(f.Host, "host", "approver-2", "approver", f.Approver2))
         Assert.False(f.Register(f.Recovery, "root", "root-2", "recovery-root", f.Approver2))
+        Assert.False(f.Register(f.Approver, "approver", "root-2", "recovery-root", f.Approver2))
         Assert.True(f.Register(f.Recovery, "root", "approver-2", "approver", f.Approver2))
         Assert.True(f.Register(f.Recovery, "root", "installer", "installer", f.Installer))
         Assert.True(f.Revoke(f.Approver2, "approver-2", "host", "rotation"))
@@ -390,6 +391,8 @@ let ``trust chain read requires the retained checkpoint and intact entries`` () 
 let ``trust chain write that cannot advance its checkpoint is not confirmed`` () =
     withTrust (fun f ->
         Assert.True(f.Register(f.Recovery, "root", "approver", "approver", f.Approver))
+        // A confirmed write leaves the retained checkpoint at the new head.
+        Assert.Equal(Some 1L, f.Checkpoints.Saved.TryFind "trust" |> Option.map (fun saved -> saved.Head.Sequence))
         f.Checkpoints.RefuseAdvance <- true
         Assert.False(f.Register(f.Approver, "approver", "host", "host", f.Host))
         f.Checkpoints.RefuseAdvance <- false

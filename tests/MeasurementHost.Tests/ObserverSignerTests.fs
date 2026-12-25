@@ -1519,7 +1519,9 @@ let ``observer resolution names every unresolved operation of the process`` () =
     started fixture signer 1L
     Assert.Equal(Some [ "op-1"; "op-2" ], signer.Unresolved("process-1"))
     // An operation that is neither decided nor sealed cannot be resolved.
+    // Each refused record below has its own waited plan approval, so the refusal comes from the record check itself.
     let undecided, undecidedSignature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
+    Assert.True(fixture.ApproveResolution(signer, undecided))
     Assert.False(signer.Resolve(undecided, undecidedSignature))
     let decided = fixture.Decide(signer, "op-1", 1L)
     Assert.True(signer.Seal("op-2"))
@@ -1531,14 +1533,19 @@ let ``observer resolution names every unresolved operation of the process`` () =
     fixture.Decide(signer, "op-9", 1L) |> ignore
     for ids in [ [ "op-1" ]; [ "op-1"; "op-2"; "op-3" ]; [ "op-1"; "op-9" ] ] do
         let partial, partialSignature = fixture.Resolution(signer, prepared, ids)
+        Assert.True(fixture.ApproveResolution(signer, partial))
         Assert.False(signer.Resolve(partial, partialSignature))
     let record, signature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(record, sign fixture.Service (encodeProcessResolution record)))
-    Assert.False(signer.Resolve({ record with Sequence = record.Sequence + 1L }, sign fixture.Approver (encodeProcessResolution { record with Sequence = record.Sequence + 1L })))
+    let skipped = { record with Sequence = record.Sequence + 1L }
+    Assert.True(fixture.ApproveResolution(signer, skipped))
+    Assert.False(signer.Resolve(skipped, sign fixture.Approver (encodeProcessResolution skipped)))
     // A resolution must cite the current heads even when an earlier prefix would also settle every operation.
     let staleLog = { record with LogSequence = settledLog.Sequence; LogHash = settledLog.Hash }
+    Assert.True(fixture.ApproveResolution(signer, staleLog))
     Assert.False(signer.Resolve(staleLog, sign fixture.Approver (encodeProcessResolution staleLog)))
     let stalePrepared = { record with PreparedSequence = settledPrepared.Sequence; PreparedHash = settledPrepared.Hash }
+    Assert.True(fixture.ApproveResolution(signer, stalePrepared))
     Assert.False(signer.Resolve(stalePrepared, sign fixture.Approver (encodeProcessResolution stalePrepared)))
     // Without the trust chain the signer refuses the resolution; with it, a resolution needs the waited plan approval.
     Assert.False(fixture.NewSigner().Resolve(record, signature))
