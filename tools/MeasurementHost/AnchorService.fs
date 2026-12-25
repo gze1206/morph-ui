@@ -149,8 +149,18 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
             if isNull (box generation) || isNull (box generationCopy) || isNull (box decisionCopy) || isNull (box log) || isNull key || String.IsNullOrWhiteSpace keyId || generationId <= 0L then false
             elif not (generation.Start(generationId)) then false
             else
+                // The local copy has only an unkeyed checksum, so a matching head does not authenticate its decisions.
+                // With an authenticated log, every sequence up to the head must hold the same decision on both sides.
+                let bound (head: LogHead) (entries: DecisionEntry list) =
+                    match log with
+                    | :? IGenerationDecisionLog as generationLog ->
+                        let local = entries |> List.map (fun entry -> entry.Head.Sequence, entry) |> Map.ofList
+                        generationLog.HeadForGeneration(generationId) = Some head && local.Count = entries.Length &&
+                        Seq.forall (fun sequence -> generationLog.ReadForGeneration(sequence, generationId) = local.TryFind sequence) { 0L .. head.Sequence } &&
+                        generationLog.HeadForGeneration(generationId) = Some head
+                    | _ -> true
                 match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
-                | Some head, Some(copyHead, entries) when head = copyHead && validHead head ->
+                | Some head, Some(copyHead, entries) when head = copyHead && validHead head && bound head entries ->
                     match replay entries with
                     | Some anchor ->
                         serviceGeneration <- generationId
