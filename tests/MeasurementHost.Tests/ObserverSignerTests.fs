@@ -1188,3 +1188,56 @@ let ``generation verification fences after repeated head changes`` () =
         Assert.Equal(signer.Head().Value.Hash, saved.Record.Hash)
         Assert.True(signer.StartGeneration(signer.Head().Value, 2L).IsNone)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a replaced local decision that keeps the final head is not accepted as current history.
+[<Theory>]
+[<InlineData("intact")>]
+[<InlineData("forged-generation")>]
+let ``restart binds the local history to the observer decisions`` (mode: string) =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-forged-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(7L))
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op"; Expected = initial; Next = next }))
+        let _, decisions = (copy :> IDecisionCopy).ReadDecisions() |> Option.get
+        let applied = List.exactlyOne decisions
+        if mode = "forged-generation" then
+            // The forged file uses the copy's unkeyed checksum and keeps the decision head.
+            use output = new MemoryStream()
+            use writer = new BinaryWriter(output, Text.UTF8Encoding(false, true), true)
+            let writeHead (head: LogHead) = writer.Write(head.Sequence); writer.Write(head.Hash)
+            writer.Write(1uy)
+            writeHead applied.Previous
+            writeHead applied.Previous
+            writeHead applied.Head
+            writer.Write(7L)
+            writer.Write(0uy)
+            writer.Flush()
+            let body = output.ToArray()
+            File.WriteAllBytes(Path.Combine(copyDir, sprintf "%020d.record" applied.Head.Sequence), Array.append body (SHA256.HashData body))
+            Assert.Equal(Some applied.Head, (MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher) :> IGenerationCopy).ReadHead())
+        let reopened = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let reopenedGeneration = reopened :> IGenerationCopy
+        let restarted = DecisionService(GenerationService(binding :> IGenerationLog, reopenedGeneration), reopenedGeneration, reopened :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        let started = restarted.Start(8L)
+        if mode = "intact" then
+            Assert.True(started)
+            Assert.Equal(Some next, restarted.Read())
+        else
+            Assert.False(started)
+            Assert.Equal(None, restarted.Read())
+            Assert.Equal(MeasurementHost.AnchorService.ReplayUnavailable, restarted.Lookup({ OperationId = "op"; Expected = initial; Next = next }))
+    finally Directory.Delete(root, true)
