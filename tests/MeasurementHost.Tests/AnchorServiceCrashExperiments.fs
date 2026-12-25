@@ -144,7 +144,9 @@ let private observeTermination () : string list =
         [ for phase, expected in phases do
             let caseDir = Path.Combine(root, phase)
             let local = Path.Combine(caseDir, "local")
+            let logDirectory = Path.Combine(caseDir, "log")
             let temp = Path.Combine(caseDir, "temp")
+            Directory.CreateDirectory(logDirectory) |> ignore
             Directory.CreateDirectory(local) |> ignore
             Directory.CreateDirectory(temp) |> ignore
             let headFile = Path.Combine(caseDir, "log-head.txt")
@@ -183,6 +185,19 @@ let private observeTermination () : string list =
                     if not child.HasExited then child.Kill(true)
                     if not (child.WaitForExit(30000)) then cleanable <- false
                 with _ -> cleanable <- false; reraise()
+            Assert.True(File.Exists(Path.Combine(logDirectory, "generation-00000000000000000001.bin")), "generation log record is missing")
+            let decisionPath = Path.Combine(logDirectory, "decision-00000000000000000002.bin")
+            let hasDecision = phase <> "before-calc" && phase <> "before-log"
+            Assert.Equal(hasDecision, File.Exists(decisionPath))
+            if hasDecision then
+                use input = new BinaryReader(File.OpenRead(decisionPath))
+                let length = input.ReadInt32()
+                Assert.InRange(length, 1, 65536)
+                let bytes = input.ReadBytes(length)
+                let signature = input.ReadBytes(64)
+                Assert.Equal(input.BaseStream.Length, input.BaseStream.Position)
+                Assert.True(MeasurementHost.AnchorRecord.verifyForKey "key" key bytes signature)
+                Assert.Equal("op1", (MeasurementHost.AnchorRecord.decode bytes).Value.OperationId)
             use verify = start ("verify-" + expected)
             let verifyErrors = verify.StandardError.ReadToEndAsync()
             let output = verify.StandardOutput.ReadToEndAsync()
