@@ -330,7 +330,7 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                         let submission = AnchorRecord.sign key (AnchorRecord.encodeReceiptSubmission current.HostId receipt.OperationId (AnchorRecord.receiptEnvelopeHash bytes signature) serviceGeneration keyId)
                         match completionLog.AppendReceipt(bytes, signature, Array.copy submission) with
                         | Some stored when not (isNull (box stored)) && stored.Previous = previous && validHead stored.Head && stored.Head.Sequence = previous.Sequence + 1L &&
-                                           stored.Receipt = bytes && stored.ReceiptSignature = signature && not (isNull (box stored.Proof)) && expectedProof stored.Proof stored.Head &&
+                                           stored.Receipt = bytes && stored.ReceiptSignature = signature && stored.ServiceSignature = submission && not (isNull (box stored.Proof)) && expectedProof stored.Proof stored.Head &&
                                            AnchorRecord.verifyStorageProofForKey observerKeyId observerKey (AnchorRecord.encodeStorageProof stored.Proof) stored.ProofSignature ->
                             match completionLog.ReadReceipt(stored.Head.Sequence) with
                             | Some confirmed when confirmed = stored && completionCopy.AppendReceipt(stored) ->

@@ -1685,9 +1685,11 @@ let ``service keeps running across a process resolution`` () =
         let record, signature = h.Fixture.Resolution(h.Signer, h.Prepared, [ "op-1" ])
         Assert.True(h.Signer.Resolve(record, signature))
         Assert.Equal(head, h.Signer.Head())
-        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
-        Assert.Equal(head, h.Signer.Head())
         decideThroughService h "op-2" |> ignore
+        // The observer refuses a receipt for the resolved operation; the refusal leaves the log head where the service left it.
+        let decided = h.Signer.Head()
+        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
+        Assert.Equal(decided, h.Signer.Head())
         let restarted = h.Restart 2L
         Assert.True(restarted.Read().IsSome))
 
