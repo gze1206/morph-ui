@@ -22,7 +22,7 @@ let ``signed request binds host install payload and generation`` () =
     let initial: Request = { HostId = "host"; InstallId = "install"; OperationId = "operation"; KeyId = "key"; ServiceGeneration = 7L; Expected = state; Next = { state with Sequence = 1L; Hash = String.replicate 64 "b" }; RequestHash = ""; Signature = [||] }
     let hashed = { initial with RequestHash = digest (payloadBytes initial) }
     let signed = { hashed with Signature = sign key (signingBytes hashed) }
-    let identity: Identity = { HostId = "host"; InstallId = "install"; KeyId = "key"; PublicKeyHash = digest (key.ExportSubjectPublicKeyInfo()); ServiceGeneration = 7L }
+    let identity: Identity = { HostId = "host"; InstallId = "install"; KeyId = "key"; PublicKeyHash = digest (key.ExportSubjectPublicKeyInfo()); CertificateHash = digest cert.RawData; ServiceGeneration = 7L }
     Assert.True(verify identity cert signed)
     Assert.False(verify identity sameKeyOtherCert signed)
     Assert.False(verify identity otherCert signed)
