@@ -323,7 +323,13 @@ let ``service resumes CAS after normal restart`` () = inDirectory (fun directory
     Assert.Equal("not-applied", decisionEntry.Value.Record.Decision)
     let before = logHead
     Assert.Equal(None, secondService.Compare({ OperationId = "op2"; Expected = first; Next = second }))
-    Assert.Equal(before, logHead))
+    Assert.Equal(before, logHead)
+    let third = { second with Sequence = 3L; Hash = String.replicate 64 "e" }
+    Assert.Equal(Some NotApplied, secondService.Compare({ OperationId = "stale-key"; Expected = { second with KeyId = "other" }; Next = third }))
+    Assert.Equal("not-applied", decisionEntry.Value.Record.Decision)
+    let thirdService = makeService ()
+    Assert.True(thirdService.Start(3L))
+    Assert.Equal(Some Applied, thirdService.Compare({ OperationId = "op5"; Expected = second; Next = third })))
 
 // GH-164 AC-9: both a lost local commit and an old restored snapshot cause a logged fence.
 [<Theory>]
