@@ -29,3 +29,10 @@ let validatePeer (policy: PeerPolicy) (certificate: X509Certificate2) (errors: S
             chain.ChainPolicy.ApplicationPolicy.Add(Oid(policy.Eku)) |> ignore
             chain.Build(certificate) && chain.ChainElements.Count > 1 && policy.RevocationClear certificate
     with _ -> false
+
+open System.IO
+open System.Threading
+open System.Threading.Tasks
+
+let authenticateClient (_stream: Stream) (_targetHost: string) (_clientCertificate: X509Certificate2) (_policy: PeerPolicy) (_cancellation: CancellationToken) : Task<SslStream option> = Task.FromResult None
+let authenticateServer (_stream: Stream) (_serverCertificate: X509Certificate2) (_policy: PeerPolicy) (_cancellation: CancellationToken) : Task<SslStream option> = Task.FromResult None
