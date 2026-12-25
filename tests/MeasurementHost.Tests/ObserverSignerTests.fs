@@ -1827,10 +1827,12 @@ let ``recovery root loss refuses resolutions and fences the resolution chain`` (
     let prepared = fixture.NewPrepared()
     let signer = fixture.NewSigner(true)
     started fixture signer 1L
-    for operation, runnerProcess in [ "op-1", "process-1"; "op-2", "process-2"; "op-3", "process-3" ] do
+    let prepare (operation: string) (runnerProcess: string) =
         let request, requestSignature = fixture.Prepare(prepared, operation, runnerProcess)
         prepared.Prepare(request, requestSignature) |> ignore
+    prepare "op-1" "process-1"
     fixture.Decide(signer, "op-1", 1L) |> ignore
+    prepare "op-2" "process-2"
     fixture.Decide(signer, "op-2", 1L) |> ignore
     let first, firstSignature = fixture.Resolution(signer, prepared, [ "op-1" ])
     Assert.True(fixture.ApproveResolution(signer, first))
@@ -1844,6 +1846,7 @@ let ``recovery root loss refuses resolutions and fences the resolution chain`` (
     Assert.False(signer.Resolve(second, secondSignature))
     Assert.Equal(None, signer.ResolutionHead())
     Assert.Equal(None, signer.Unresolved("process-2"))
+    prepare "op-3" "process-3"
     Assert.Equal(None, fixture.TryDecide(signer, "op-3", 1L)))
 
 // GH-164 unit 12 review: a loss revocation fences every host; new decisions wait for the fence release, while a resolution

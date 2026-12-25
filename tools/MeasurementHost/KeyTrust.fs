@@ -158,10 +158,13 @@ let verifyTrustedThrough (ledger: Ledger) (keyId: string) (role: string) (throug
 /// The fence a compromise or loss revocation opens. It closes only through a fence release approval that names it.
 let revocationFence (sequence: int64) = "revocation-" + string sequence
 
-/// The approved restore plan for a subject, approved no later than `through`.
-let restorePlanFor (ledger: Ledger) (subjectHash: string) (through: int64) =
+/// The approved restore plans for a subject, approved no later than `through`.
+let restorePlansFor (ledger: Ledger) (subjectHash: string) (through: int64) =
     ledger.Approvals |> Map.toSeq |> Seq.map snd
-    |> Seq.tryFind (fun a -> a.Approval.Action = "restore-plan" && a.Evidence.SubjectHash = subjectHash && a.Sequence <= through)
+    |> Seq.filter (fun a -> a.Approval.Action = "restore-plan" && a.Evidence.SubjectHash = subjectHash && a.Sequence <= through)
+
+/// The first approved restore plan for a subject, approved no later than `through`.
+let restorePlanFor (ledger: Ledger) (subjectHash: string) (through: int64) = restorePlansFor ledger subjectHash through |> Seq.tryHead
 
 let private cited (ledger: Ledger) (e: ApprovalEvidence) (action: string) =
     match ledger.Approvals.TryFind e.Cites with
@@ -173,7 +176,8 @@ let private cited (ledger: Ledger) (e: ApprovalEvidence) (action: string) =
 let private predecessorReady (ledger: Ledger) (e: ApprovalEvidence) =
     match e.Action with
     | "restore-plan" -> true
-    | "restore-completion" -> cited ledger e "restore-plan" |> Option.exists (fun plan -> Set.isSubset (Set.ofList e.OperationIds) (Set.ofList plan.Evidence.OperationIds))
+    | "restore-completion" ->
+        cited ledger e "restore-plan" |> Option.exists (fun plan -> plan.Evidence.SubjectHash = e.SubjectHash && Set.isSubset (Set.ofList e.OperationIds) (Set.ofList plan.Evidence.OperationIds))
     | "fence-release" -> (cited ledger e "restore-completion").IsSome
     | "guard-removal" -> (cited ledger e "restore-completion").IsSome && ledger.Done.Contains(e.RecoveryId, "fence-release")
     | _ -> false
@@ -198,8 +202,9 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
         elif not (isSha256 entryHash) || observedAt < ledger.LastObservedAt then None
         else
         let advanced = { ledger with Head = { Sequence = sequence; Hash = entryHash }; Heads = ledger.Heads.Add(sequence, entryHash); LastObservedAt = observedAt }
-        let byApprover (keyId: string) (bytes: byte array) (signature: byte array) =
-            not (suspect ledger keyId sequence) && verifyTrusted ledger keyId "approver" sequence bytes signature
+        // A suspect range lies before the revocation, and keyValidAt already refuses a revoked key for a new entry,
+        // so a new entry cannot be signed inside a suspect range; suspect entries are refused where they are cited.
+        let byApprover (keyId: string) (bytes: byte array) (signature: byte array) = verifyTrusted ledger keyId "approver" sequence bytes signature
         let byRoot (keyId: string) (bytes: byte array) (signature: byte array) = keyId = ledger.RootKeyId && verifiedBy ledger.RootKey bytes signature
         match event with
         | Registered (r, signature) ->
@@ -213,8 +218,8 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
                 Some { advanced with Keys = advanced.Keys.Add(r.RegisteredKeyId, { Role = r.Role; PublicKey = r.PublicKey; RegisteredAt = sequence; RevokedAt = None }) }
             else None
         | Revoked (r, signature, verifiedThrough) ->
-            let bytes = encodeKeyRevocation r
-            let shaped = decodeKeyRevocation bytes = Some r && r.Sequence = sequence && r.PreviousHash = ledger.Head.Hash && verifiedThrough >= 0L && verifiedThrough < sequence
+            let bytes = encodeTrustRevocation r verifiedThrough
+            let shaped = decodeKeyRevocation (encodeKeyRevocation r) = Some r && r.Sequence = sequence && r.PreviousHash = ledger.Head.Hash && verifiedThrough >= 0L && verifiedThrough < sequence
             let signer = byRoot r.KeyId bytes signature || (r.KeyId <> ledger.RootKeyId && byApprover r.KeyId bytes signature)
             if not (shaped && signer) then None
             elif r.RevokedKeyId = ledger.RootKeyId then
@@ -251,7 +256,11 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
     with _ -> None
 
 /// Section 5: whether an entry rotates a measurement host key, which is allowed only with no unresolved work and no restore fence.
-let rotatesHostKey (ledger: Ledger) (event: TrustEvent) = false
+let rotatesHostKey (ledger: Ledger) (event: TrustEvent) =
+    match event with
+    | Registered (r, _) -> not (isNull (box r)) && r.Role = "host"
+    | Revoked (r, _, _) -> not (isNull (box r)) && r.Reason = "rotation" && (ledger.Keys.TryFind r.RevokedKeyId |> Option.exists (fun key -> key.Role = "host"))
+    | _ -> false
 
 /// What a checkpoint store returns for one chain. Absent is accepted only while the chain holds no entry.
 type SignedChainCheckpoint = { Head: ChainCheckpoint; Signature: byte array }
@@ -386,7 +395,12 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
     member _.ObserverPublicKey = if isNull observerKey then "" else publicKeyHex observerKey
     member _.Checkpoints = checkpoints
     /// The observer time for a record outside the trust chain, stamped by the clock rule after the last trust entry.
-    member _.Now(containsLog: LogHead -> bool) : int64 option = None
+    member _.Now(containsLog: LogHead -> bool) : int64 option = lock gate (fun () ->
+        try
+            match read containsLog with
+            | Some (ledger, _) -> let signerNow, serverNow = clock () in stamp ledger.LastObservedAt signerNow serverNow
+            | None -> None
+        with _ -> None)
     member _.Register(containsLog: LogHead -> bool, record: KeyRegistration, signature: byte array) : bool = lock gate (fun () ->
         if isNull (box record) || isNull signature then false
         else (write containsLog (fun _ _ -> Some (Registered (record, Array.copy signature)))).IsSome)
