@@ -371,3 +371,13 @@ let ``key revocation canonical vector and signatures reject invalid inputs`` () 
           v.Replace(String.replicate 64 "b", String.replicate 64 "c") ]
     for reason in [ "rotation"; "compromise"; "loss" ] do
         Assert.True(unbox<bool> ((recordFunction "validateKeyRevocation").Invoke(null, [| box (Encoding.UTF8.GetBytes(v.Replace("\"reason\":\"compromise\"", sprintf "\"reason\":\"%s\"" reason))) |])))
+
+// GH-164 AC-9: the typed key revocation encoder produces the fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``key revocation encoding matches fixed bytes`` () =
+    let revocation: KeyRevocation = { RevokedKeyId = "approver-1"; Reason = "compromise"; Sequence = 4L; PreviousHash = String.replicate 64 "b"; KeyId = "root" }
+    let bytes = encodeKeyRevocation revocation
+    Assert.Equal(keyRevocationVector, Encoding.UTF8.GetString bytes)
+    Assert.Equal("7F85F89B4273B00950FC4306C74D2849354168C59C3383461B855F1C5836FD60", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some revocation, decodeKeyRevocation bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeKeyRevocation { revocation with Reason = System.String([| char 0xDC00 |]) } |> ignore) |> ignore

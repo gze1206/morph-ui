@@ -286,3 +286,27 @@ let validateKeyRegistration bytes = (decodeKeyRegistration bytes).IsSome
 
 let verifyKeyRegistrationForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodeKeyRegistration bytes) (fun (r: KeyRegistration) -> r.KeyId) keyId key bytes signature
+
+/// Reasons a key leaves service. The suspect range after a compromise is judged by unit 12.
+let revocationReasons = set [ "rotation"; "compromise"; "loss" ]
+
+/// A log entry that revokes a key. KeyId is the signing key, RevokedKeyId the key taken out of service.
+type KeyRevocation = { RevokedKeyId: string; Reason: string; Sequence: int64; PreviousHash: string; KeyId: string }
+
+let encodeKeyRevocation (r: KeyRevocation) =
+    canonical "key-revocation" [ "revokedKeyId", Text r.RevokedKeyId; "reason", Text r.Reason; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
+
+let decodeKeyRevocation (bytes: byte array) : KeyRevocation option =
+    bytes |> decodeWith (fun root ->
+        let r = { RevokedKeyId = root.GetProperty("revokedKeyId").GetString(); Reason = root.GetProperty("reason").GetString()
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (present r.RevokedKeyId) || not (present r.KeyId) then None
+        elif not (revocationReasons.Contains r.Reason) then None
+        elif r.Sequence < 0L then None
+        elif not (isSha256 r.PreviousHash) then None
+        else Some r) encodeKeyRevocation
+
+let validateKeyRevocation bytes = (decodeKeyRevocation bytes).IsSome
+
+let verifyKeyRevocationForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeKeyRevocation bytes) (fun (r: KeyRevocation) -> r.KeyId) keyId key bytes signature
