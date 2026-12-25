@@ -76,3 +76,17 @@ type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
                 | _ -> false
             | _ -> false
         with _ -> false)
+
+// The decision log remains an injected test boundary until the observer unit.
+type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Next: AnchorRecord.AnchorState }
+type IDecisionLog =
+    abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
+    abstract Read: int64 -> DecisionEntry option
+type RefusingDecisionLog() =
+    interface IDecisionLog with
+        member _.Append(_, _) = None
+        member _.Read(_) = None
+
+type DecisionService(_generation: GenerationService, _generationCopy: IGenerationCopy, _decisionCopy: IDecisionCopy, _log: IDecisionLog, _initial: AnchorRecord.AnchorState, _key: System.Security.Cryptography.ECDsa, _keyId: string) =
+    member _.Start(_generationId: int64) = false
+    member _.Compare(_request: CasRequest) : Decision option = None

@@ -4,6 +4,7 @@ open System
 open System.IO
 open Xunit
 open MeasurementHost.AnchorService
+open MeasurementHost.AnchorContract
 open MeasurementHost.FileAnchorCopy
 open MeasurementHost.FormalAttempt
 
@@ -155,3 +156,42 @@ let ``file copy rejects modified decision bytes`` () = inDirectory (fun director
     bytes[position + 2] <- byte 'q'
     File.WriteAllBytes(path, bytes)
     Assert.Equal(None, (store :> IDecisionCopy).ReadDecisions()))
+
+// GH-164 AC-9: CAS is sent only after generation confirmation and durable local copying.
+[<Fact>]
+let ``service commits a confirmed decision after generation`` () = inDirectory (fun directory ->
+    let store = Store(directory, head, publish)
+    let generationCopy = store :> IGenerationCopy
+    let decisionCopy = store :> IDecisionCopy
+    let mutable logHead = head
+    let mutable generationEntry: GenerationEntry option = None
+    let mutable decisionEntry: DecisionEntry option = None
+    let mutable sends = 0
+    let generationLog = { new IGenerationLog with
+                              member _.Request(basedOn, generation) =
+                                  let value = { BasedOn = basedOn; Previous = logHead; Head = next; Generation = generation; Fenced = false }
+                                  logHead <- next
+                                  generationEntry <- Some value
+                                  Some value
+                              member _.Read(_) = generationEntry }
+    let log = { new IDecisionLog with
+                    member _.Append(record, signature) =
+                        sends <- sends + 1
+                        let resultHead: LogHead = { Sequence = logHead.Sequence + 1L; Hash = String.replicate 64 "c" }
+                        let value = { Previous = logHead; Head = resultHead; Record = record; Signature = signature }
+                        decisionEntry <- Some value
+                        logHead <- resultHead
+                        Some value
+                    member _.Read(_) = decisionEntry }
+    let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "d"; KeyId = "key" }
+    let request = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "e" } }
+    use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    let service = DecisionService(GenerationService(generationLog, generationCopy), generationCopy, decisionCopy, log, initial, key, "key")
+    Assert.Equal(None, service.Compare(request))
+    Assert.Equal(0, sends)
+    Assert.True(service.Start(1L))
+    Assert.Equal(Some Applied, service.Compare(request))
+    Assert.Equal(1, sends)
+    let savedHead, savedDecisions = decisionCopy.ReadDecisions().Value
+    Assert.Equal(logHead, savedHead)
+    Assert.Single(savedDecisions) |> ignore)
