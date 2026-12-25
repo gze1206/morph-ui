@@ -476,6 +476,7 @@ try {
         @{ Name = 'observer-gate-generation'; File = 'ObserverGate.fs'; Old = 'state.Generation = Some generation'; New = 'true' }
         @{ Name = 'observer-gate-seal'; File = 'ObserverGate.fs'; Old = 'not (state.Sealed.Contains operationId)'; New = 'true' }
         @{ Name = 'observer-gate-fence'; File = 'ObserverGate.fs'; Old = 'not state.Fenced && state.Generation'; New = 'true && state.Generation' }
+        @{ Name = 'observer-replay-prior-operations'; File = 'ObserverReplay.fs'; Old = 'Set.intersect previous.Operations result.Operations |> Set.isEmpty'; New = 'true' }
         @{ Name = 'observer-replay-signature'; File = 'ObserverReplay.fs'; Old = 'let signatureValid = verifyForKey keyId key bytes entry.Signature'; New = 'let signatureValid = true' }
         @{ Name = 'observer-replay-generation'; File = 'ObserverReplay.fs'; Old = 'record.ServiceGeneration <> generation'; New = 'false' }
         @{ Name = 'observer-replay-duplicate'; File = 'ObserverReplay.fs'; Old = 'operations.Contains record.OperationId'; New = 'false' }

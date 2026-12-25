@@ -60,3 +60,12 @@ let ``observer replay carries operation ids across generations`` () =
     let signature = sign key (encode record)
     let entry: DecisionEntry = { Previous = head; Head = { Sequence = 4L; Hash = decisionHash record signature }; Record = record; Signature = signature }
     Assert.True((replayFrom prior 8L "service" key [entry]).IsNone)
+    let newRecord = { record with OperationId = "new" }
+    let newSignature = sign key (encode newRecord)
+    let newEntry = { entry with Record = newRecord; Signature = newSignature; Head = { entry.Head with Hash = decisionHash newRecord newSignature } }
+    match replayFrom prior 8L "service" key [newEntry] with
+    | Some result -> Assert.True(result.Operations = set [ "used"; "new" ])
+    | None -> failwith "new operation rejected"
+    match replayFrom prior 8L "service" key [] with
+    | Some result -> Assert.True(result.Operations = prior.Operations)
+    | None -> failwith "empty segment rejected"

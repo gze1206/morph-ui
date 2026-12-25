@@ -56,4 +56,10 @@ let replay (head: LogHead) (initial: AnchorState) (generation: int64) (keyId: st
     with _ -> None
 
 let replayFrom (previous: Replay) (generation: int64) (keyId: string) (key: ECDsa) (entries: DecisionEntry list) =
-    replay previous.Head previous.State generation keyId key entries
+    try
+        if isNull (box previous) || isNull (box previous.Operations) || (previous.Operations |> Set.exists String.IsNullOrWhiteSpace) then None else
+        match replay previous.Head previous.State generation keyId key entries with
+        | Some result when Set.intersect previous.Operations result.Operations |> Set.isEmpty ->
+            Some { result with Operations = Set.union previous.Operations result.Operations }
+        | _ -> None
+    with _ -> None
