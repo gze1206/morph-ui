@@ -299,3 +299,72 @@ let ``service recalculates after a competing decision`` () =
         Assert.Equal(signer.Head(), genCopy.ReadHead())
     finally Directory.Delete(root, true)
 
+
+// GH-164 AC-9: no more than three conflicts are replayed for one request.
+[<Theory>]
+[<InlineData(3, true)>]
+[<InlineData(4, false)>]
+let ``service limits conflict recalculation`` (count: int) (completes: bool) =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-limit-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, binding :> IDecisionLog, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let mutable previous = initial
+        for i in 1..count do
+            let next = { previous with Sequence = int64 i; Hash = String.replicate 64 (string i) }
+            let head = signer.Head() |> Option.get
+            let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "winner" + string i; KeyId = "service"; Expected = state previous; Requested = state next; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 1L }
+            Assert.True((signer.Append(record, sign serviceKey (encode record))).IsSome)
+            previous <- next
+        let request = { OperationId = "loser"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
+        let result = service.Compare(request)
+        if completes then Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, result)
+        else
+            Assert.True(result.IsNone)
+            Assert.True((service.Compare({ request with OperationId = "again" })).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 AC-9: loss of the response to this operation is not a competing request.
+[<Fact>]
+let ``service does not retry its own unconfirmed decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-binding-lost-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        let binding = Binding(signer)
+        let actual = binding :> IDecisionLog
+        let mutable sent = 0
+        let lost = { new IDecisionLog with
+            member _.Append(record, signature) = sent <- sent + 1; actual.Append(record, signature) |> ignore; None
+            member _.Read(sequence) = actual.Read(sequence) }
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let genCopy = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, genCopy), genCopy, copy :> IDecisionCopy, lost, initial, serviceKey, "service")
+        Assert.True(service.Start(1L))
+        let request = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
+        Assert.True((service.Compare(request)).IsNone)
+        Assert.True((service.Compare({ request with OperationId = "later" })).IsNone)
+        Assert.Equal(1, sent)
+        Assert.Equal(3L, (signer.Head() |> Option.get).Sequence)
+        Assert.Equal(2L, (genCopy.ReadHead() |> Option.get).Sequence)
+    finally Directory.Delete(root, true)

@@ -472,6 +472,9 @@ try {
         @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
+        @{ Name = 'observer-signer-conflict-own'; File = 'AnchorService.fs'; Old = 'other.Record.OperationId <> request.OperationId &&'; New = 'true &&' }
+        @{ Name = 'observer-signer-conflict-limit'; File = 'AnchorService.fs'; Old = 'try attempt 3 with _ -> active <- false; None)'; New = 'try attempt 4 with _ -> active <- false; None)' }
+        @{ Name = 'observer-signer-conflict-replay'; File = 'AnchorService.fs'; Old = 'current <- next'; New = '()' }
         @{ Name = 'observer-signer-binding-registration'; File = 'AnchorService.fs'; Old = 'Some confirmed when confirmed = registered -> registrationCopy.AppendRegistration(registered)'; New = 'Some confirmed when confirmed = registered -> true' }
         @{ Name = 'observer-signer-binding-confirm'; File = 'AnchorService.fs'; Old = 'Some confirmed when confirmed = registered -> registrationCopy.AppendRegistration(registered)'; New = 'Some confirmed when confirmed = registered -> false' }
         @{ Name = 'observer-signer-fence'; File = 'ObserverSigner.fs'; Old = 'snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate; LastRegistration = None }'; New = 'snapshot <- { snapshot with Head = newHead; LastRegistration = None }' }

@@ -158,7 +158,7 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                 | _ -> false
         with _ -> false)
     member _.Compare(request: CasRequest) : Decision option = lock gate (fun () ->
-        try
+        let rec attempt remaining =
             if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || (history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId)) then None
             else
                 match localHead, calculateAnchorDecision current request.Expected request.Next with
@@ -180,6 +180,25 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                                     Some decision
                                 | _ -> active <- false; None
                         | _ -> active <- false; None
+                    | None when remaining > 0 ->
+                        // A rejected write is a conflict only if the next confirmed decision can be replayed.
+                        match log.Read(previous.Sequence + 1L) with
+                        | Some other when not (isNull (box other)) && other.Previous = previous && validHead other.Head &&
+                                          other.Head.Sequence = previous.Sequence + 1L && not (isNull (box other.Record)) &&
+                                          other.Record.Sequence = other.Head.Sequence && other.Record.PreviousHash = previous.Hash &&
+                                          other.Record.ServiceGeneration = serviceGeneration && other.Record.OperationId <> request.OperationId &&
+                                          not (history |> List.exists (fun entry -> entry.Record.OperationId = other.Record.OperationId)) ->
+                            match replay (history @ [other]) with
+                            | Some next when decisionCopy.AppendDecision(other) ->
+                                match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
+                                | Some head, Some(copyHead, entries) when head = other.Head && copyHead = head && entries = history @ [other] ->
+                                    localHead <- Some head
+                                    history <- entries
+                                    current <- next
+                                    attempt (remaining - 1)
+                                | _ -> active <- false; None
+                            | _ -> active <- false; None
+                        | _ -> active <- false; None
                     | _ -> active <- false; None
                 | _ -> None
-        with _ -> active <- false; None)
+        try attempt 3 with _ -> active <- false; None)
