@@ -473,6 +473,7 @@ try {
         @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
         @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
         @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
+        @{ Name = 'observer-signer-checkpoint-observed'; File = 'ObserverSigner.fs'; Old = ' || not (signer.ContainsHead(observed))'; New = '' }
         @{ Name = 'observer-signer-checkpoint-stale'; File = 'ObserverSigner.fs'; Old = 'current.Record.Sequence < prior.Sequence || '; New = '' }
         @{ Name = 'observer-signer-checkpoint-ancestor'; File = 'ObserverSigner.fs'; Old = 'read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash)'; New = 'true' }
         @{ Name = 'observer-signer-checkpoint-signature'; File = 'ObserverSigner.fs'; Old = 'Some saved, Some current when verify saved && verify current ->'; New = 'Some saved, Some current when verify current ->' }

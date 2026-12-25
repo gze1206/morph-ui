@@ -247,7 +247,8 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         match checkpoints.Read(), observe () with
         | Some saved, Some current when verify saved && verify current ->
             let prior: LogHead = { Sequence = saved.Record.Sequence; Hash = saved.Record.Hash }
-            if current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) then
+            let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
+            if current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) || not (signer.ContainsHead(observed)) then
                 signer.Fence() |> ignore
                 blocked <- true
                 None
@@ -257,7 +258,8 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         match observe () with
         | Some current when verify current ->
             if current.Record.Sequence < saved.Record.Sequence ||
-               not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) then
+               not (signer.ContainsHead({ Sequence = saved.Record.Sequence; Hash = saved.Record.Hash })) ||
+               not (signer.ContainsHead({ Sequence = current.Record.Sequence; Hash = current.Record.Hash })) then
                 signer.Fence() |> ignore
                 blocked <- true
                 false
