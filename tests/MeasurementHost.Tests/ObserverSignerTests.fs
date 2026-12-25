@@ -644,3 +644,50 @@ let ``stale response cannot permit generation reuse after both stores roll back`
         Assert.False(restoredSigner.RegisterServiceKey())
         Assert.Equal(1L, saved.Record.Sequence)
     finally Directory.Delete(root, true)
+
+// GH-164 AC-9: a missing, invalid or failing post-write observation must preserve the confirmed generation.
+[<Theory>]
+[<InlineData("missing")>]
+[<InlineData("invalid")>]
+[<InlineData("exception")>]
+let ``failed post-write observation cannot permit generation reuse`` (mode: string) =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-observation-" + Guid.NewGuid().ToString("N"))
+    let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
+    Directory.CreateDirectory(observerDir) |> ignore
+    Directory.CreateDirectory(copyDir) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Checkpoint().Value
+        let genesisHead = signer.Head().Value
+        let mutable saved = genesis
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let damaged = Array.copy genesis.Signature
+        damaged[0] <- damaged[0] ^^^ 1uy
+        let invalid = { genesis with Signature = damaged }
+        let mutable observations = 0
+        let observe () =
+            observations <- observations + 1
+            if observations = 1 then Some genesis
+            elif mode = "missing" then None
+            elif mode = "invalid" then Some invalid
+            else failwith "injected observation failure"
+        let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+        let local = MeasurementHost.FileAnchorCopy.Store(copyDir, genesisHead, publisher) :> IGenerationCopy
+        let guard = CheckpointBinding(signer, store, observer, "observer", observe = observe) :> IGenerationLog
+        Assert.True((guard.Request(genesisHead, 1L)).IsNone)
+        Assert.Equal(1L, saved.Record.Sequence)
+        Assert.Equal(Some genesisHead, local.ReadHead())
+        for path in Directory.GetDirectories(observerDir) do Directory.Delete(path, true)
+        let restoredSigner = Signer(DirectoryLog(observerDir), initial, observer, "observer", serviceKey, "service")
+        let restoredCopy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesisHead, publisher) :> IGenerationCopy
+        Assert.Equal(Some genesisHead, restoredCopy.ReadHead())
+        let restored = CheckpointBinding(restoredSigner, store, observer, "observer") :> IGenerationLog
+        Assert.True((restored.Request(genesisHead, 1L)).IsNone)
+        Assert.False(restoredSigner.RegisterServiceKey())
+        Assert.Equal(1L, saved.Record.Sequence)
+    finally Directory.Delete(root, true)
