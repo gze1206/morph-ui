@@ -13,6 +13,8 @@ let ``signed request binds host install payload and generation`` () =
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let certRequest = CertificateRequest("CN=test host", key, HashAlgorithmName.SHA256)
     use cert = certRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
+    let duplicateRequest = CertificateRequest("CN=other host same key", key, HashAlgorithmName.SHA256)
+    use sameKeyOtherCert = duplicateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
     use otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let otherRequest = CertificateRequest("CN=other host", otherKey, HashAlgorithmName.SHA256)
     use otherCert = otherRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
@@ -22,6 +24,7 @@ let ``signed request binds host install payload and generation`` () =
     let signed = { hashed with Signature = sign key (signingBytes hashed) }
     let identity: Identity = { HostId = "host"; InstallId = "install"; KeyId = "key"; PublicKeyHash = digest (key.ExportSubjectPublicKeyInfo()); ServiceGeneration = 7L }
     Assert.True(verify identity cert signed)
+    Assert.False(verify identity sameKeyOtherCert signed)
     Assert.False(verify identity otherCert signed)
     Assert.False(verify { identity with HostId = "other" } cert signed)
     Assert.False(verify { identity with InstallId = "other" } cert signed)
