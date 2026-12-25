@@ -86,7 +86,14 @@ let private decodeBody (previous: LogHead) (observerKeyId: string) (bytes: byte 
 
 let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
 
-type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>) =
+// Prepared records stay in their own observer-signed chain so executor writes do not move the decision log head.
+type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observerKey: ECDsa, observerKeyId: string, runnerKey: ECDsa, runnerKeyId: string) =
+    member _.Prepare(_: PreparedRequest, _: byte array) : LogHead option = None
+    member _.Find(_: string) : PreparedRequest option = None
+    member _.ForProcess(_: string) : string list option = None
+    member _.VerifyReceipt(_: byte array, _: byte array) : CasReceipt option = None
+
+type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?restoreKey: ECDsa, ?restoreKeyId: string) =
     let afterCreate = defaultArg afterCreate ignore
     let revocationKey = defaultArg revocationKey null
     let revocationKeyId = defaultArg revocationKeyId ""
@@ -279,6 +286,12 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         match read () with
         | Some before when not before.Gate.Fenced -> (append before Fence).IsSome
         | _ -> false)
+    member _.AppendReceipt(_: byte array, _: byte array) : ReceiptEntry option = None
+    member _.ReadReceipt(_: int64) : ReceiptEntry option = None
+    member _.AppendCompletion(_: Completion, _: byte array) : CompletionEntry option = None
+    member _.ReadCompletion(_: int64) : CompletionEntry option = None
+    member _.Unresolved(_: string) : string list option = None
+    member _.Resolve(_: ProcessResolution, _: byte array) = false
     member _.Checkpoint() : SignedCheckpoint option = lock gate (fun () ->
         try
             match read () with

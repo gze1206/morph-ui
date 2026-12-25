@@ -108,6 +108,14 @@ type IDecisionPresenceLog =
 type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
+// Unit 11 completion entries. A receipt entry carries the executor receipt and the observer storage proof.
+type ReceiptEntry = { Previous: LogHead; Head: LogHead; Receipt: byte array; ReceiptSignature: byte array; Proof: AnchorRecord.StorageProof; ProofSignature: byte array }
+type CompletionEntry = { Previous: LogHead; Head: LogHead; Completion: AnchorRecord.Completion; CompletionSignature: byte array }
+type ICompletionLog =
+    abstract AppendReceipt: byte array * byte array -> ReceiptEntry option
+    abstract ReadReceipt: int64 -> ReceiptEntry option
+    abstract AppendCompletion: AnchorRecord.Completion * byte array -> CompletionEntry option
+    abstract ReadCompletion: int64 -> CompletionEntry option
 type RefusingDecisionLog() =
     interface IDecisionLog with
         member _.Append(_, _) = None
