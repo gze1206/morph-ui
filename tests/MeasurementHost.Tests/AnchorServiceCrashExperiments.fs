@@ -240,3 +240,169 @@ let private observeTermination () : string list =
 let ``anchor service process termination preserves the log boundary`` () =
     let expected = [ "before-calc:initial"; "before-log:initial"; "after-log:fenced"; "before-copy:fenced"; "after-copy:advanced"; "before-response:advanced"; "after-response:advanced" ]
     Assert.Equal<string list>(expected, observeTermination())
+
+[<AttributeUsage(AttributeTargets.Method)>]
+type CoupledCrashFactAttribute() as this =
+    inherit FactAttribute()
+    do
+        let ci = not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")))
+        if not (shouldRun (OperatingSystem.IsWindows()) (Environment.GetEnvironmentVariable("GH164_COUPLED_CRASH_EXPERIMENT") = "1") ci) then
+            this.Skip <- "coupled crash experiment requires Windows, explicit opt-in and a non-CI environment"
+
+let private coupledChildScript (assembly: string) =
+    (sprintf "#r %A\n" (assembly.Replace("\\", "/"))) + """
+open System
+open System.IO
+open System.Security.Cryptography
+open MeasurementHost.AnchorService
+open MeasurementHost.AnchorContract
+open MeasurementHost.AnchorRecord
+open MeasurementHost.ObserverSigner
+open MeasurementHost.ObserverDirectory
+open MeasurementHost.FileAnchorCopy
+
+let phase, local, logDir = fsi.CommandLineArgs[1], fsi.CommandLineArgs[2], fsi.CommandLineArgs[3]
+let observerFile, serviceFile, genesisHash = fsi.CommandLineArgs[4], fsi.CommandLineArgs[5], fsi.CommandLineArgs[6]
+let key path =
+    let result = ECDsa.Create()
+    let mutable consumed = 0
+    result.ImportPkcs8PrivateKey(ReadOnlySpan<byte>(File.ReadAllBytes(path)), &consumed)
+    result
+use observer = key observerFile
+use serviceKey = key serviceFile
+let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+let first = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+let second = { first with Sequence = 2L; Hash = String.replicate 64 "c" }
+let third = { second with Sequence = 3L; Hash = String.replicate 64 "d" }
+let signer = Signer(DirectoryLog(logDir), initial, observer, "observer", serviceKey, "service")
+let binding = Binding(signer)
+let mark point =
+    if phase = point then
+        printfn "READY %d" Environment.ProcessId
+        Console.Out.Flush()
+        Threading.Thread.Sleep(Threading.Timeout.Infinite)
+let actualLog = binding :> IDecisionLog
+let log = { new IDecisionLog with
+    member _.Append(record, signature) =
+        mark "before-log"
+        let value = actualLog.Append(record, signature)
+        mark "after-log"
+        value
+    member _.Read(sequence) = actualLog.Read(sequence) }
+let genesis: LogHead = { Sequence = 0L; Hash = genesisHash }
+let copy = createStore local genesis
+let generations = copy :> IGenerationCopy
+let actualCopy = copy :> IDecisionCopy
+let decisions = { new IDecisionCopy with
+    member _.ReadDecisions() = actualCopy.ReadDecisions()
+    member _.AppendDecision(entry) =
+        mark "before-copy"
+        let result = actualCopy.AppendDecision(entry)
+        mark "after-copy"
+        result }
+let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, decisions, log, initial, serviceKey, "service")
+let generation = if phase = "verify-third" then 3L elif phase.StartsWith("verify-") || phase = "kill-second" then 2L else 1L
+let started = service.Start(generation)
+if phase = "verify-fenced" then
+    if started || service.Compare({ OperationId = "blocked"; Expected = initial; Next = first }).IsSome then failwith "fence missing"
+    printfn "RESULT fenced"
+else
+    if not started then failwith "service did not start"
+    let expected, next =
+        if phase = "verify-advanced" || phase = "kill-second" then first, second
+        elif phase = "verify-third" then second, third
+        else initial, first
+    let operation = if generation = 1L then "op1" elif generation = 2L then "op2" else "op3"
+    if service.Compare({ OperationId = operation; Expected = expected; Next = next }) <> Some Applied then failwith "decision not applied"
+    if phase = "kill-second" then
+        printfn "READY %d" Environment.ProcessId
+        Console.Out.Flush()
+        Threading.Thread.Sleep(Threading.Timeout.Infinite)
+    elif phase.StartsWith("verify-") then printfn "RESULT applied"
+    else failwith "termination point not reached"
+"""
+
+// GH-164 AC-9: forced termination observes the coupled local signer and service history.
+[<CoupledCrashFact>]
+let ``coupled service and observer survive injected termination`` () =
+    let root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "gh164-coupled-kill-" + Guid.NewGuid().ToString("N")))
+    let tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + string Path.DirectorySeparatorChar
+    if not (root.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)) || not (Path.GetFileName(root).StartsWith("gh164-coupled-kill-", StringComparison.Ordinal)) then failwith "invalid experiment root"
+    Directory.CreateDirectory(root) |> ignore
+    let mutable cleanable = true
+    let runtime = Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()
+    let dotnetRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."))
+    let dotnet = Path.Combine(dotnetRoot, "dotnet.exe")
+    let fsi = Path.Combine(dotnetRoot, "sdk", "11.0.100", "FSharp", "fsi.dll")
+    try
+        Assert.True(File.Exists(fsi))
+        for phase, expected in [ "before-log", "initial"; "after-log", "fenced"; "before-copy", "fenced"; "after-copy", "advanced" ] do
+            let caseDir = Path.Combine(root, phase)
+            let local, logDir, temp = Path.Combine(caseDir, "local"), Path.Combine(caseDir, "log"), Path.Combine(caseDir, "temp")
+            Directory.CreateDirectory(local) |> ignore
+            Directory.CreateDirectory(logDir) |> ignore
+            Directory.CreateDirectory(temp) |> ignore
+            use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+            use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+            let observerFile, serviceFile, script = Path.Combine(caseDir, "observer-key"), Path.Combine(caseDir, "service-key"), Path.Combine(caseDir, "child.fsx")
+            File.WriteAllBytes(observerFile, observer.ExportPkcs8PrivateKey())
+            File.WriteAllBytes(serviceFile, serviceKey.ExportPkcs8PrivateKey())
+            File.WriteAllText(script, coupledChildScript typeof<LogHead>.Assembly.Location)
+            let initial: MeasurementHost.AnchorRecord.AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+            let signer = MeasurementHost.ObserverSigner.Signer(MeasurementHost.ObserverDirectory.DirectoryLog(logDir), initial, observer, "observer", serviceKey, "service")
+            let genesis = signer.Head().Value
+            let start argument =
+                let info = ProcessStartInfo(dotnet)
+                for item in [ "exec"; fsi; "--exec"; script; argument; local; logDir; observerFile; serviceFile; genesis.Hash ] do info.ArgumentList.Add(item)
+                info.UseShellExecute <- false
+                info.RedirectStandardOutput <- true
+                info.RedirectStandardError <- true
+                info.Environment["TEMP"] <- temp
+                info.Environment["TMP"] <- temp
+                info.Environment["DOTNET_EnableDiagnostics"] <- "0"
+                Process.Start(info)
+            let stopAt argument =
+                use child = start argument
+                let errors = child.StandardError.ReadToEndAsync()
+                try
+                    let line = child.StandardOutput.ReadLineAsync()
+                    Assert.True(line.Wait(TimeSpan.FromSeconds(60.0)), "coupled service did not reach termination point")
+                    if isNull line.Result then
+                        Assert.True(child.WaitForExit(30000))
+                        failwithf "coupled service exited at %s: %s" argument (errors.GetAwaiter().GetResult())
+                    Assert.Equal(sprintf "READY %d" child.Id, line.Result)
+                    child.Kill(true)
+                    Assert.True(child.WaitForExit(30000), "coupled termination was not confirmed")
+                finally
+                    try
+                        if not child.HasExited then child.Kill(true)
+                        if not (child.WaitForExit(30000)) then cleanable <- false
+                    with _ -> cleanable <- false; reraise()
+            let verify argument result =
+                use child = start argument
+                let errors = child.StandardError.ReadToEndAsync()
+                let output = child.StandardOutput.ReadToEndAsync()
+                try
+                    Assert.True(child.WaitForExit(60000), "coupled restart timed out")
+                    if child.ExitCode <> 0 then failwithf "coupled restart failed at %s: %s" argument (errors.GetAwaiter().GetResult())
+                    Assert.Equal("RESULT " + result, output.GetAwaiter().GetResult().Trim())
+                finally
+                    try
+                        if not child.HasExited then child.Kill(true)
+                        if not (child.WaitForExit(30000)) then cleanable <- false
+                    with _ -> cleanable <- false; reraise()
+            stopAt phase
+            let firstDecision = signer.ReadDecision(3L)
+            Assert.Equal(phase <> "before-log", firstDecision.IsSome)
+            if firstDecision.IsSome then Assert.Equal("applied", firstDecision.Value.Record.Decision)
+            if phase = "after-copy" then
+                stopAt "kill-second"
+                verify "verify-third" "applied"
+            else verify ("verify-" + expected) (if expected = "fenced" then "fenced" else "applied")
+            let head = signer.Head().Value
+            let decisions = [ for sequence in 1L..head.Sequence do match signer.ReadDecision(sequence) with | Some entry -> yield entry | None -> () ]
+            Assert.Equal(decisions.Length, (decisions |> List.map (fun entry -> entry.Record.OperationId) |> Set.ofList |> Set.count))
+            Assert.True(decisions |> List.forall (fun entry -> entry.Record.Decision = "applied"))
+            printfn "OBSERVED coupled %s:%s decisions=%d" phase expected decisions.Length
+    finally
+        if not (cleanupRoot root cleanable) then failwith "coupled experiment cleanup did not complete"
