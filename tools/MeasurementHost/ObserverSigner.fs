@@ -530,6 +530,11 @@ type Binding(signer: Signer) =
         member _.DecisionAt(sequence, generation) =
             if isNull (box signer) then DecisionUnavailable
             else signer.GenerationDecisionAt(sequence, generation) |> Option.map snd |> Option.defaultValue DecisionUnavailable
+    interface ICompletionLog with
+        member _.AppendReceipt(bytes, signature) = if isNull (box signer) then None else signer.AppendReceipt(bytes, signature)
+        member _.ReadReceipt(sequence) = if isNull (box signer) then None else signer.ReadReceipt(sequence)
+        member _.AppendCompletion(record, signature) = if isNull (box signer) then None else signer.AppendCompletion(record, signature)
+        member _.ReadCompletion(sequence) = if isNull (box signer) then None else signer.ReadCompletion(sequence)
     interface IDecisionLog with
         member _.Append(record, signature) =
             if isNull (box signer) then None else

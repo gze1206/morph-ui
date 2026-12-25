@@ -116,13 +116,21 @@ type ICompletionLog =
     abstract ReadReceipt: int64 -> ReceiptEntry option
     abstract AppendCompletion: AnchorRecord.Completion * byte array -> CompletionEntry option
     abstract ReadCompletion: int64 -> CompletionEntry option
+// Section 2 step 2: the service keeps each receipt durably before asking the observer.
+type IReceiptStore =
+    abstract Save: string * byte array * byte array -> bool
+// The local copy keeps receipt and completion entries in the same sequence chain as decisions.
+type ICompletionCopy =
+    abstract ReadCompletions: unit -> (LogHead * ReceiptEntry list * CompletionEntry list) option
+    abstract AppendReceipt: ReceiptEntry -> bool
+    abstract AppendCompletion: CompletionEntry -> bool
 type RefusingDecisionLog() =
     interface IDecisionLog with
         member _.Append(_, _) = None
         member _.Read(_) = None
 
 // Local history is accepted only after the generation log authenticates every decision.
-type DecisionService(generation: GenerationService, generationCopy: IGenerationCopy, decisionCopy: IDecisionCopy, log: IDecisionLog, initial: AnchorRecord.AnchorState, key: System.Security.Cryptography.ECDsa, keyId: string) =
+type DecisionService(generation: GenerationService, generationCopy: IGenerationCopy, decisionCopy: IDecisionCopy, log: IDecisionLog, initial: AnchorRecord.AnchorState, key: System.Security.Cryptography.ECDsa, keyId: string, ?receipts: IReceiptStore, ?observerKey: System.Security.Cryptography.ECDsa, ?observerKeyId: string) =
     let gate = obj()
     let mutable attempted = false
     let mutable active = false
@@ -271,3 +279,4 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                     | _ -> active <- false; None
                 | _ -> None
         try attempt 3 with _ -> active <- false; None)
+    member _.Complete(_: byte array, _: byte array) : CompletionEntry option = None

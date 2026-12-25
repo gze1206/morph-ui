@@ -235,6 +235,11 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
                 | _ -> blocked <- true; false
             with _ -> blocked <- true; false)
 
+// Receipts are kept one file per operation before the service asks the observer.
+type ReceiptStore(directory: string, publish: string -> string -> byte array -> Publication) =
+    interface IReceiptStore with
+        member _.Save(_, _, _) = false
+
 // Production publication remains explicit; no formal runner uses this store.
 let createStore directory initial = Store(directory, initial, FilePublication.Publish)
 let create directory initial = createStore directory initial :> IGenerationCopy

@@ -1433,3 +1433,159 @@ let ``observer resolution names every unresolved operation of the process`` () =
     let restarted = fixture.NewSigner(true)
     Assert.Equal(signer.Head(), restarted.Head())
     Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
+
+// A completion log wrapper that can lose responses or alter proofs after the signer has written.
+type private CompletionLogMode = Pass | LoseReceipt | LoseCompletion | AlterProof
+
+let private completionLog (binding: Binding) (mode: unit -> CompletionLogMode) =
+    let decisions = binding :> IDecisionLog
+    let generations = binding :> IGenerationDecisionLog
+    let presence = binding :> IDecisionPresenceLog
+    let completions = binding :> ICompletionLog
+    { new IDecisionLog with
+        member _.Append(record, signature) = decisions.Append(record, signature)
+        member _.Read(sequence) = decisions.Read(sequence)
+      interface IGenerationDecisionLog with
+        member _.IsCurrentGeneration(generation) = generations.IsCurrentGeneration(generation)
+        member _.HeadForGeneration(generation) = generations.HeadForGeneration(generation)
+        member _.ReadForGeneration(sequence, generation) = generations.ReadForGeneration(sequence, generation)
+      interface IDecisionPresenceLog with
+        member _.DecisionAt(sequence, generation) = presence.DecisionAt(sequence, generation)
+      interface ICompletionLog with
+        member _.AppendReceipt(bytes, signature) =
+            let result = completions.AppendReceipt(bytes, signature)
+            match mode () with
+            | LoseReceipt -> None
+            | AlterProof -> result |> Option.map (fun entry -> { entry with Proof = { entry.Proof with PreviousProofHash = String.replicate 64 "f" } })
+            | _ -> result
+        member _.ReadReceipt(sequence) = completions.ReadReceipt(sequence)
+        member _.AppendCompletion(record, signature) =
+            let result = completions.AppendCompletion(record, signature)
+            if mode () = LoseCompletion then None else result
+        member _.ReadCompletion(sequence) = completions.ReadCompletion(sequence) }
+
+type private ServiceHarness = { Fixture: CompletionFixture; Signer: Signer; Prepared: PreparedLog; Service: DecisionService; Copy: MeasurementHost.FileAnchorCopy.Store; Restart: int64 -> DecisionService }
+
+let private withService (mode: unit -> CompletionLogMode) (save: unit -> bool) (action: ServiceHarness -> unit) = withCompletion (fun fixture ->
+    let signer = fixture.NewSigner()
+    let genesis = signer.Head() |> Option.get
+    let binding = Binding(signer)
+    let log = completionLog binding mode
+    let copyDir = Path.Combine(fixture.PreparedDir, "..", "copy") |> Path.GetFullPath
+    let receiptDir = Path.Combine(fixture.PreparedDir, "..", "receipts") |> Path.GetFullPath
+    Directory.CreateDirectory(copyDir) |> ignore
+    Directory.CreateDirectory(receiptDir) |> ignore
+    let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+    let receipts = MeasurementHost.FileAnchorCopy.ReceiptStore(receiptDir, (fun dir name bytes -> if save () then publisher dir name bytes else MeasurementHost.FormalAttempt.Failed))
+    let create generation =
+        let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+        let generations = copy :> IGenerationCopy
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, log, fixture.Initial, fixture.Service, "service", receipts = receipts, observerKey = fixture.Observer, observerKeyId = "observer")
+        Assert.True(service.Start(generation))
+        copy, service
+    let copy, service = create 1L
+    action { Fixture = fixture; Signer = signer; Prepared = fixture.NewPrepared(); Service = service; Copy = copy; Restart = (fun generation -> snd (create generation)) })
+
+let private decideThroughService (h: ServiceHarness) operation =
+    let record, signature = h.Fixture.Prepare(h.Prepared, operation)
+    Assert.True((h.Prepared.Prepare(record, signature)).IsSome)
+    let expected = h.Fixture.State
+    let next = { expected with Sequence = expected.Sequence + 1L; Hash = String.replicate 64 "b" }
+    Assert.Equal(Some MeasurementHost.AnchorContract.Applied, h.Service.Compare({ OperationId = operation; Expected = expected; Next = next }))
+    h.Fixture.State <- next
+    let _, decisions = (h.Copy :> IDecisionCopy).ReadDecisions() |> Option.get
+    decisions |> List.find (fun entry -> entry.Record.OperationId = operation)
+
+let private completionsIn (signer: Signer) =
+    let head = signer.Head() |> Option.get
+    [ for sequence in 1L .. head.Sequence do match signer.ReadCompletion(sequence) with Some entry -> yield entry.Completion.OperationId | None -> () ]
+
+// GH-164 AC-9: completion follows a durable local receipt, a verified storage proof and a confirmed completion entry.
+[<Fact>]
+let ``service completes after local receipt storage proof and confirmed completion`` () =
+    withService (fun () -> Pass) (fun () -> true) (fun h ->
+        let decision = decideThroughService h "op-1"
+        let completed = h.Service.Complete(h.Fixture.Receipt decision) |> Option.get
+        Assert.Equal("op-1", completed.Completion.OperationId)
+        Assert.Equal([ "op-1" ], completionsIn h.Signer)
+        Assert.Equal(h.Signer.Head(), (h.Copy :> IGenerationCopy).ReadHead())
+        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
+        let restarted = h.Restart 2L
+        let next = { h.Fixture.State with Sequence = h.Fixture.State.Sequence + 1L; Hash = String.replicate 64 "b" }
+        let record, signature = h.Fixture.Prepare(h.Prepared, "op-2")
+        Assert.True((h.Prepared.Prepare(record, signature)).IsSome)
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, restarted.Compare({ OperationId = "op-2"; Expected = h.Fixture.State; Next = next }))
+        let second = h.Signer.ReadDecision((h.Signer.Head() |> Option.get).Sequence) |> Option.get
+        Assert.True((restarted.Complete(h.Fixture.Receipt second)).IsSome)
+        let proofs = [ for sequence in 1L .. (h.Signer.Head() |> Option.get).Sequence do match h.Signer.ReadReceipt(sequence) with Some entry -> yield entry.Proof | None -> () ]
+        Assert.Equal(2, proofs.Length)
+        Assert.Equal(storageProofHash proofs[0], proofs[1].PreviousProofHash)
+        Assert.Equal(2L, proofs[1].ServiceGeneration))
+
+// GH-164 AC-9: a failed local receipt save leaves the operation pending without an observer entry.
+[<Fact>]
+let ``service local receipt failure leaves the operation pending`` () =
+    let mutable saving = false
+    withService (fun () -> Pass) (fun () -> saving) (fun h ->
+        let decision = decideThroughService h "op-1"
+        let head = h.Signer.Head()
+        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
+        Assert.Equal(head, h.Signer.Head())
+        Assert.Empty(completionsIn h.Signer)
+        saving <- true
+        Assert.True((h.Service.Complete(h.Fixture.Receipt decision)).IsSome))
+
+// GH-164 AC-9: lost observer responses and invalid proofs never complete, and the service stops issuing results.
+[<Theory>]
+[<InlineData("lose-receipt")>]
+[<InlineData("lose-completion")>]
+[<InlineData("alter-proof")>]
+let ``service observer failure does not complete`` (failure: string) =
+    let mode = match failure with "lose-receipt" -> LoseReceipt | "lose-completion" -> LoseCompletion | _ -> AlterProof
+    let mutable current = Pass
+    withService (fun () -> current) (fun () -> true) (fun h ->
+        let decision = decideThroughService h "op-1"
+        current <- mode
+        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
+        if mode <> LoseCompletion then Assert.Empty(completionsIn h.Signer)
+        current <- Pass
+        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
+        let record, signature = h.Fixture.Prepare(h.Prepared, "op-2")
+        h.Prepared.Prepare(record, signature) |> ignore
+        Assert.Equal(None, h.Service.Compare({ OperationId = "op-2"; Expected = h.Fixture.State; Next = { h.Fixture.State with Sequence = h.Fixture.State.Sequence + 1L } })))
+
+// GH-164 AC-9: a receipt that does not name the service's own confirmed decision is refused before any write.
+[<Fact>]
+let ``service refuses receipts not bound to its decision`` () =
+    withService (fun () -> Pass) (fun () -> true) (fun h ->
+        let decision = decideThroughService h "op-1"
+        let head = h.Signer.Head()
+        let bytes, _ = h.Fixture.Receipt decision
+        let receipt = (decodeCasReceipt bytes).Value
+        for changed in [ { receipt with DecisionHash = String.replicate 64 "f" }; { receipt with DecisionSequence = receipt.DecisionSequence + 1L }; { receipt with Decision = "not-applied" }; { receipt with ServiceGeneration = 2L }; { receipt with OperationId = "other" } ] do
+            let changedBytes = encodeCasReceipt changed
+            Assert.Equal(None, h.Service.Complete(changedBytes, sign h.Fixture.Runner changedBytes))
+        Assert.Equal(head, h.Signer.Head())
+        Assert.True((h.Service.Complete(h.Fixture.Receipt decision)).IsSome))
+
+// GH-164 AC-9: without the completion log, receipt store and observer key the service refuses completion.
+[<Fact>]
+let ``service completion refuses by default`` () = withCompletion (fun fixture ->
+    let signer = fixture.NewSigner()
+    let genesis = signer.Head() |> Option.get
+    let binding = Binding(signer)
+    let copyDir = Path.Combine(fixture.PreparedDir, "..", "copy") |> Path.GetFullPath
+    Directory.CreateDirectory(copyDir) |> ignore
+    let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
+    let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
+    let generations = copy :> IGenerationCopy
+    let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, binding :> IDecisionLog, fixture.Initial, fixture.Service, "service")
+    Assert.True(service.Start(1L))
+    let prepared = fixture.NewPrepared()
+    let record, signature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(record, signature) |> ignore
+    let next = { fixture.Initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+    Assert.Equal(Some MeasurementHost.AnchorContract.Applied, service.Compare({ OperationId = "op-1"; Expected = fixture.Initial; Next = next }))
+    let decision = signer.ReadDecision((signer.Head() |> Option.get).Sequence) |> Option.get
+    Assert.Equal(None, service.Complete(fixture.Receipt decision))
+    Assert.Empty(completionsIn signer))
