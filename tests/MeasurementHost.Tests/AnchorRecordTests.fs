@@ -135,3 +135,134 @@ let ``oversized records are rejected`` () =
 let ``encoding rejects an unpaired surrogate`` () =
     let record = { HostId = System.String([| char 0xD800 |]); InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = "old"; Requested = "new"; Decision = "applied"; Sequence = 1L; PreviousHash = String.replicate 64 "a"; ServiceGeneration = 1L }
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encode record |> ignore) |> ignore
+
+// GH-164 AC-9: storage proofs have a fixed canonical byte representation.
+[<Fact>]
+let ``storage proof accepts fixed canonical vector`` () =
+    let vector = "{\"version\":1,\"kind\":\"storage-proof\",\"hostId\":\"host\",\"operationId\":\"op\",\"receiptHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sequence\":2,\"previousHash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"decisionSequence\":1,\"previousProofHash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"serviceGeneration\":1,\"keyId\":\"key\"}"
+    let methodInfo = typeof<Record>.DeclaringType.GetMethod("validateStorageProof")
+    Assert.NotNull(methodInfo)
+    Assert.True(unbox<bool> (methodInfo.Invoke(null, [| box (Encoding.UTF8.GetBytes vector) |])))
+
+// GH-164 AC-9: the storage proof signature binds every field and the record kind.
+[<Fact>]
+let ``storage proof signatures bind all fields`` () =
+    let proof: StorageProof = { HostId = "host"; OperationId = "op"; ReceiptHash = String.replicate 64 "a"; Sequence = 2L; PreviousHash = String.replicate 64 "b"; DecisionSequence = 1L; PreviousProofHash = String.replicate 64 "c"; ServiceGeneration = 1L; KeyId = "key" }
+    let bytes = encodeStorageProof proof
+    Assert.Equal("F44499701F14D52433BD51ED5C254526EE70FEF9C2EDB05817567266AC304554", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal(Some proof, decodeStorageProof bytes)
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyStorageProofForKey "key" key bytes signature)
+    let altered = [ { proof with HostId = "other" }; { proof with OperationId = "other" }; { proof with ReceiptHash = String.replicate 64 "d" }; { proof with Sequence = 3L }; { proof with PreviousHash = String.replicate 64 "d" }; { proof with DecisionSequence = 2L }; { proof with PreviousProofHash = String.replicate 64 "d" }; { proof with ServiceGeneration = 2L }; { proof with KeyId = "other" } ]
+    for changed in altered do
+        Assert.False(verifyStorageProofForKey changed.KeyId key (encodeStorageProof changed) signature)
+    Assert.False(verifyStorageProofForKey "other" key bytes signature)
+    Assert.False(verifyStorageProofForKey "key" key bytes (Array.append signature [| 0uy |]))
+    let high = Array.append signature[..31] (field (order - scalar signature[32..]))
+    Assert.False(verifyStorageProofForKey "key" key bytes high)
+    for changed in [ Encoding.UTF8.GetString(bytes).Replace("storage-proof", "checkpoint"); Encoding.UTF8.GetString(bytes) + " "; Encoding.UTF8.GetString(bytes).Replace("\"keyId\":\"key\"", "\"keyId\":\"\"") ] do
+        Assert.Equal(None, decodeStorageProof (Encoding.UTF8.GetBytes changed))
+
+type private CheckpointWrongCurve() =
+    inherit ECDsa()
+    override _.SignHash(_) = failwith "not used"
+    override _.VerifyHash(_: byte array, _: byte array) = true
+    override _.ExportParameters(_) = ECParameters(Curve = ECCurve.NamedCurves.nistP384)
+
+// GH-164 AC-9: checkpoints use one canonical representation and bind the signed log head.
+[<Fact>]
+let ``checkpoint canonical vector and signatures reject invalid inputs`` () =
+    let vector = "{\"version\":1,\"kind\":\"checkpoint\",\"sequence\":42,\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"keyId\":\"observer\"}"
+    let bytes = Encoding.UTF8.GetBytes vector
+    let validate = typeof<Record>.DeclaringType.GetMethod("validateCheckpoint")
+    let verify = typeof<Record>.DeclaringType.GetMethod("verifyCheckpointForKey")
+    Assert.NotNull(validate)
+    Assert.NotNull(verify)
+    let valid input = unbox<bool> (validate.Invoke(null, [| box input |]))
+    let verifyWith id key input signature = unbox<bool> (verify.Invoke(null, [| box id; box key; box input; box signature |]))
+    Assert.True(valid bytes)
+    for bad in [ "{"; "{}"; vector.Replace("\"version\":1", "\"version\":2"); vector.Replace("\"version\":1", "\"version\":1,\"version\":1"); vector.Replace("\"version\":1", "\"version\":1,\"extra\":0"); vector.Replace("\"kind\":\"checkpoint\"", "\"kind\":\"decision\""); vector.Replace("\"sequence\":42", "\"sequence\":-1"); vector.Replace("\"keyId\":\"observer\"", "\"keyId\":\"\""); vector.Replace(String.replicate 64 "a", String.replicate 64 "A"); vector.Replace(String.replicate 64 "a", "abc"); vector + " " ] do
+        Assert.False(valid (Encoding.UTF8.GetBytes bad))
+    Assert.False(valid (Array.zeroCreate<byte> 65537))
+    Assert.False(valid (Encoding.UTF8.GetBytes(vector.Replace("observer", String.replicate 65536 "x"))))
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyWith "observer" key bytes signature)
+    Assert.False(verifyWith "other" key bytes signature)
+    Assert.False(verifyWith "observer" wrongKey bytes signature)
+    use wrongCurve = new CheckpointWrongCurve()
+    Assert.False(verifyWith "observer" wrongCurve bytes signature)
+    Assert.False(verifyWith "observer" key bytes (null: byte array))
+    Assert.False(verifyWith "observer" (null: ECDsa) bytes signature)
+    for changed in [ vector.Replace("\"sequence\":42", "\"sequence\":43"); vector.Replace(String.replicate 64 "a", String.replicate 64 "b"); vector.Replace("\"observer\"", "\"other\"") ] do
+        Assert.False(verifyWith (if changed.Contains("\"other\"") then "other" else "observer") key (Encoding.UTF8.GetBytes changed) signature)
+    Assert.False(verifyWith "observer" key bytes signature[..62])
+    Assert.False(verifyWith "observer" key bytes (Array.append signature [| 0uy |]))
+    Assert.False(verifyWith "observer" key bytes (Array.append signature[..31] (field (order - scalar signature[32..]))))
+    Assert.False(verifyWith "observer" key bytes (signLowS key bytes))
+
+// GH-164 AC-9: checkpoint encoding has a fixed vector and rejects invalid Unicode.
+[<Fact>]
+let ``checkpoint encoding matches fixed bytes`` () =
+    let checkpoint: Checkpoint = { Sequence = 42L; Hash = String.replicate 64 "a"; KeyId = "observer" }
+    let bytes = encodeCheckpoint checkpoint
+    let expected = "{\"version\":1,\"kind\":\"checkpoint\",\"sequence\":42,\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"keyId\":\"observer\"}"
+    Assert.Equal(expected, Encoding.UTF8.GetString bytes)
+    Assert.Equal("88BCA2F65E77E827527236B385CCA886C277AA0C71002370629FD64D6EBF8E7B", System.Convert.ToHexString(SHA256.HashData(bytes)))
+    Assert.Equal("83E7B95BDB31F6838E1D6D69C2BAECF23747E4C9002EB24CE9329156D7BAC488", System.Convert.ToHexString(SHA256.HashData(signingInput bytes)))
+    Assert.Equal(Some checkpoint, decodeCheckpoint bytes)
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeCheckpoint { checkpoint with KeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+let private storageProof: StorageProof = { HostId = "host"; OperationId = "op"; ReceiptHash = String.replicate 64 "a"; Sequence = 2L; PreviousHash = String.replicate 64 "b"; DecisionSequence = 1L; PreviousProofHash = String.replicate 64 "c"; ServiceGeneration = 1L; KeyId = "key" }
+
+// GH-164 AC-9: the storage proof decoder rejects each malformed input on its own path, not only through the checkpoint tests.
+[<Fact>]
+let ``storage proof rejects malformed inputs`` () =
+    let bytes = encodeStorageProof storageProof
+    let vector = Encoding.UTF8.GetString bytes
+    let cases = [
+        "{"; "{}"; "[]"
+        vector.Replace("\"version\":1", "\"version\":2")
+        vector.Replace("\"version\":1", "\"version\":1,\"version\":1")
+        vector.Replace("\"version\":1", "\"version\":1,\"extra\":0")
+        vector.Replace("\"sequence\":2", "\"sequence\":-1")
+        vector.Replace("\"decisionSequence\":1", "\"decisionSequence\":-1")
+        vector.Replace("\"serviceGeneration\":1", "\"serviceGeneration\":-1")
+        vector.Replace("\"hostId\":\"host\"", "\"hostId\":\"\"")
+        vector.Replace("\"operationId\":\"op\"", "\"operationId\":\" \"")
+        vector.Replace(String.replicate 64 "a", String.replicate 64 "A")
+        vector.Replace(String.replicate 64 "b", "abc")
+        vector.Replace(String.replicate 64 "c", String.replicate 64 "C")
+        vector.Replace(String.replicate 64 "c", String.replicate 63 "c") ]
+    Assert.Equal(Some storageProof, decodeStorageProof bytes)
+    for bad in cases do
+        Assert.Equal(None, decodeStorageProof (Encoding.UTF8.GetBytes bad))
+    Assert.Equal(None, decodeStorageProof bytes[0..bytes.Length-2])
+    Assert.Equal(None, decodeStorageProof (Array.zeroCreate<byte> 65537))
+    Assert.Equal(None, decodeStorageProof (encodeStorageProof { storageProof with HostId = String.replicate 65536 "x" }))
+    Assert.ThrowsAny<System.ArgumentException>(fun () -> encodeStorageProof { storageProof with HostId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+// GH-164 AC-9: a storage proof signature must cover the anchor-record domain and come from a P-256 key in the fixed low-S form.
+[<Fact>]
+let ``storage proof signatures reject wrong domain key and curve`` () =
+    let bytes = encodeStorageProof storageProof
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let signature = sign key bytes
+    Assert.True(verifyStorageProofForKey "key" key bytes signature)
+    Assert.False(verifyStorageProofForKey "key" wrongKey bytes signature)
+    use wrongCurve = new CheckpointWrongCurve()
+    Assert.False(verifyStorageProofForKey "key" wrongCurve bytes signature)
+    Assert.False(verifyStorageProofForKey "key" (null: ECDsa) bytes signature)
+    Assert.False(verifyStorageProofForKey "key" key bytes (null: byte array))
+    Assert.False(verifyStorageProofForKey "key" key bytes [||])
+    Assert.False(verifyStorageProofForKey "key" key bytes signature[..62])
+    let otherDomain = Encoding.ASCII.GetBytes "morph-ui.gh-164.anchor-checkpoint.v1\000"
+    for input in [ bytes; Array.append otherDomain bytes ] do
+        let unbound = signLowS key input
+        Assert.True(key.VerifyData(input, unbound, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        Assert.False(verifyStorageProofForKey "key" key bytes unbound)
+    let negative = encodeStorageProof { storageProof with Sequence = -1L }
+    Assert.False(verifyStorageProofForKey "key" key negative (sign key negative))

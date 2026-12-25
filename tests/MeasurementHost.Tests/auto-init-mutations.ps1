@@ -365,6 +365,43 @@ try {
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
     $publicationMutations = @(
+        @{ Name = 'anchor-checkpoint-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "checkpoint")'; New = 'writer.WriteString("kind", "decision")' }
+        @{ Name = 'anchor-checkpoint-version'; File = 'AnchorRecord.fs'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
+        @{ Name = 'anchor-checkpoint-empty'; File = 'AnchorRecord.fs'; Old = 'String.IsNullOrWhiteSpace checkpoint.KeyId'; New = 'false' }
+        @{ Name = 'anchor-checkpoint-sequence'; File = 'AnchorRecord.fs'; Old = 'checkpoint.Sequence < 0L'; New = 'false' }
+        @{ Name = 'anchor-checkpoint-hash'; File = 'AnchorRecord.fs'; Old = 'isNull checkpoint.Hash || checkpoint.Hash.Length <> 64 || not (checkpoint.Hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = 'false' }
+        @{ Name = 'anchor-checkpoint-canonical'; File = 'AnchorRecord.fs'; Old = 'encodeCheckpoint checkpoint <> bytes'; New = 'false' }
+        @{ Name = 'anchor-checkpoint-size'; File = 'AnchorRecord.fs'; Old = 'isNull bytes || (bytes.Length > 65536)'; New = 'isNull bytes' }
+        @{ Name = 'anchor-checkpoint-utf8'; File = 'AnchorRecord.fs'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
+        @{ Name = 'anchor-checkpoint-key'; File = 'AnchorRecord.fs'; Old = 'checkpoint.KeyId = keyId'; New = 'true' }
+        @{ Name = 'anchor-checkpoint-length'; File = 'AnchorRecord.fs'; Old = '(signature.Length = 64)'; New = '(signature.Length = 63)' }
+        @{ Name = 'anchor-checkpoint-curve'; File = 'AnchorRecord.fs'; Old = '(key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7")'; New = 'true' }
+        @{ Name = 'anchor-checkpoint-low-s'; File = 'AnchorRecord.fs'; Old = '(isLowS signature)'; New = 'true' }
+        @{ Name = 'anchor-checkpoint-signature'; File = 'AnchorRecord.fs'; Old = '(key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation))'; New = 'true' }
+        @{ Name = 'anchor-checkpoint-domain'; File = 'AnchorRecord.fs'; Old = '(key.VerifyData(signingInput bytes, signature,'; New = '(key.VerifyData(bytes, signature,' }
+        @{ Name = 'anchor-proof-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "storage-proof")'; New = 'writer.WriteString("kind", "checkpoint")' }
+        @{ Name = 'anchor-proof-canonical'; File = 'AnchorRecord.fs'; Old = 'encodeStorageProof proof <> bytes'; New = 'false' }
+        @{ Name = 'anchor-proof-key'; File = 'AnchorRecord.fs'; Old = 'proof.KeyId = keyId'; New = 'true' }
+        # Storage-proof checks repeat text from the decision and checkpoint paths, so After limits a mutation to the first match after that text.
+        @{ Name = 'anchor-proof-sequence'; File = 'AnchorRecord.fs'; Old = 'proof.Sequence < 0L || '; New = '' }
+        @{ Name = 'anchor-proof-decision-sequence'; File = 'AnchorRecord.fs'; Old = ' || proof.DecisionSequence < 0L'; New = '' }
+        @{ Name = 'anchor-proof-generation'; File = 'AnchorRecord.fs'; Old = ' || proof.ServiceGeneration < 0L'; New = '' }
+        @{ Name = 'anchor-proof-empty'; File = 'AnchorRecord.fs'; Old = '[proof.HostId; proof.OperationId; proof.KeyId] |> List.exists String.IsNullOrWhiteSpace'; New = 'false' }
+        @{ Name = 'anchor-proof-empty-host'; File = 'AnchorRecord.fs'; Old = '[proof.HostId; proof.OperationId; proof.KeyId]'; New = '[proof.OperationId; proof.KeyId]' }
+        @{ Name = 'anchor-proof-empty-operation'; File = 'AnchorRecord.fs'; Old = '[proof.HostId; proof.OperationId; proof.KeyId]'; New = '[proof.HostId; proof.KeyId]' }
+        @{ Name = 'anchor-proof-receipt-hash'; File = 'AnchorRecord.fs'; Old = '[proof.ReceiptHash; proof.PreviousHash; proof.PreviousProofHash]'; New = '[proof.PreviousHash; proof.PreviousProofHash]' }
+        @{ Name = 'anchor-proof-previous-hash'; File = 'AnchorRecord.fs'; Old = '[proof.ReceiptHash; proof.PreviousHash; proof.PreviousProofHash]'; New = '[proof.ReceiptHash; proof.PreviousProofHash]' }
+        @{ Name = 'anchor-proof-previous-proof-hash'; File = 'AnchorRecord.fs'; Old = '[proof.ReceiptHash; proof.PreviousHash; proof.PreviousProofHash]'; New = '[proof.ReceiptHash; proof.PreviousHash]' }
+        @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
+        @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
+        @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-proof-utf8'; File = 'AnchorRecord.fs'; After = 'let encodeStorageProof'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
+        @{ Name = 'anchor-proof-version'; File = 'AnchorRecord.fs'; After = 'let encodeStorageProof'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
+        @{ Name = 'anchor-proof-length'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = 'signature.Length = 64'; New = 'signature.Length = 63' }
+        @{ Name = 'anchor-proof-curve'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = 'key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7"'; New = 'true' }
+        @{ Name = 'anchor-proof-low-s'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = '&& isLowS signature'; New = '' }
+        @{ Name = 'anchor-proof-signature'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = 'key.VerifyData(signingInput bytes, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation)'; New = 'true' }
+        @{ Name = 'anchor-proof-domain'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = 'key.VerifyData(signingInput bytes, signature'; New = 'key.VerifyData(bytes, signature' }
         @{ Name = 'anchor-empty'; File = 'AnchorRecord.fs'; Old = 'List.exists String.IsNullOrWhiteSpace'; New = 'List.exists (fun _ -> false)' }
         @{ Name = 'anchor-size'; File = 'AnchorRecord.fs'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
         @{ Name = 'anchor-utf8'; File = 'AnchorRecord.fs'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
@@ -523,15 +560,17 @@ try {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
         $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)
-        if (-not $original.Contains($mutation.Old)) { throw "Mutation did not match: $($mutation.Name)" }
+        $start = if ($mutation.After) { $original.IndexOf($mutation.After, [StringComparison]::Ordinal) } else { 0 }
+        $at = if ($start -lt 0) { -1 } else { $original.IndexOf($mutation.Old, $start, [StringComparison]::Ordinal) }
+        if ($at -lt 0) { throw "Mutation did not match: $($mutation.Name)" }
         try {
-            $modified = $original.Replace($mutation.Old, $mutation.New)
+            $modified = if ($mutation.After) { $original.Substring(0, $at) + $mutation.New + $original.Substring($at + $mutation.Old.Length) } else { $original.Replace($mutation.Old, $mutation.New) }
             if ($mutation.Old2) {
                 if (-not $modified.Contains($mutation.Old2)) { throw "Secondary mutation did not match: $($mutation.Name)" }
                 $modified = $modified.Replace($mutation.Old2, $mutation.New2)
             }
             [IO.File]::WriteAllText($path, $modified)
-            $filter = if ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } elseif ($mutation.Name -like 'anchor-*') { 'Assert\.\w+\(\) Failure|unexpected result: |signing must produce the low-S form' } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
