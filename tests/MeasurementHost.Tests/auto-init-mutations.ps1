@@ -467,6 +467,10 @@ try {
         @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
         @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
         @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-service-current'; File = 'AnchorService.fs'; Old = 'current = request.Expected'; New = 'true' }
+        @{ Name = 'anchor-service-next'; File = 'AnchorService.fs'; Old = 'request.Next = request.Expected + 1'; New = 'true' }
+        @{ Name = 'anchor-service-id'; File = 'AnchorService.fs'; Old = 'String.IsNullOrWhiteSpace request.Id || '; New = '' }
+        @{ Name = 'anchor-service-hash'; File = 'AnchorService.fs'; Old = ' || String.IsNullOrWhiteSpace request.Hash'; New = '' }
         @{ Name = 'anchor-proof-utf8'; File = 'AnchorRecord.fs'; After = 'let encodeStorageProof'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
         @{ Name = 'anchor-proof-version'; File = 'AnchorRecord.fs'; After = 'let encodeStorageProof'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-proof-length'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = 'signature.Length = 64'; New = 'signature.Length = 63' }
@@ -642,7 +646,7 @@ try {
                 $modified = $modified.Replace($mutation.Old2, $mutation.New2)
             }
             [IO.File]::WriteAllText($path, $modified)
-            $filter = if ($mutation.Name -like 'anchor-protocol-*') { 'FullyQualifiedName~MeasurementHost.Anchor|FullyQualifiedName~ProtectedAnchorBoundaryTests' } elseif ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'anchor-service-*') { 'FullyQualifiedName~AnchorServiceTests' } elseif ($mutation.Name -like 'anchor-protocol-*') { 'FullyQualifiedName~MeasurementHost.Anchor|FullyQualifiedName~ProtectedAnchorBoundaryTests' } elseif ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } elseif ($mutation.Name -like 'anchor-*') { 'Assert\.\w+\(\) Failure|unexpected result: |signing must produce the low-S form' } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }
