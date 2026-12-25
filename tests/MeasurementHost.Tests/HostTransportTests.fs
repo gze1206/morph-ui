@@ -53,6 +53,7 @@ let private issue (root: X509Certificate2) (key: ECDsa) (name: string) (usage: s
 [<InlineData("noncanonical")>]
 [<InlineData("revoked-host")>]
 [<InlineData("revoked-server")>]
+[<InlineData("retired-service")>]
 let ``authenticated anchor client only replays matching decision`` (mode: string) : Task = task {
     let root = Path.Combine(Path.GetTempPath(), "morph-host-wire-" + Guid.NewGuid().ToString("N"))
     let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
@@ -91,6 +92,9 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         Assert.True(service.Start(7L))
         let request: CasRequest = { OperationId = "op"; Expected = initial; Next = { initial with Sequence = 1L; Hash = String.replicate 64 "b" } }
         Assert.Equal(Some Applied, service.Compare(request))
+        if mode = "retired-service" then
+            let newer = DecisionService(GenerationService(guard :> IGenerationLog, generations), generations, copy :> IDecisionCopy, guard :> IDecisionLog, initial, serviceKey, "service")
+            Assert.True(newer.Start(8L))
         if mode = "revoked-host" || mode = "revoked-server" then
             let head = signer.Head().Value
             let revoked: KeyRevocation = { RevokedKeyId = (if mode = "revoked-host" then hostCertificateId else serverCertificateId); Reason = "compromise"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
