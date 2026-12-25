@@ -467,6 +467,49 @@ try {
         @{ Name = 'anchor-proof-hash-length'; File = 'AnchorRecord.fs'; Old = 'hash.Length = 64 && '; New = '' }
         @{ Name = 'anchor-proof-hash-alphabet'; File = 'AnchorRecord.fs'; Old = ' && (hash |> Seq.forall (fun c -> (c >= ''0'' && c <= ''9'') || (c >= ''a'' && c <= ''f'')))'; New = '' }
         @{ Name = 'anchor-proof-size'; File = 'AnchorRecord.fs'; After = 'let decodeStorageProof'; Old = 'isNull bytes || bytes.Length > 65536'; New = 'isNull bytes' }
+        @{ Name = 'anchor-crash-write-generation'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'writeGeneration value'; New = '()'; Evidence = 'initial service failed|generation log record is missing' }
+        @{ Name = 'anchor-crash-write-decision'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'writeDecision value'; New = '()'; Evidence = 'CAS did not resume|Assert\.Equal\(\) Failure' }
+        @{ Name = 'anchor-crash-restore-fence'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; OptIn = $true; Old = 'Fenced = basedOn <> previous'; New = 'Fenced = false'; Evidence = 'restart failed at after-log' }
+        @{ Name = 'anchor-crash-ci-guard'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'ShouldRunPublishLockExperiment(isWindows, enabled, ci)'; New = 'ShouldRunPublishLockExperiment(isWindows, enabled, false)' }
+        @{ Name = 'anchor-crash-cleanup'; File = 'AnchorServiceCrashExperiments.fs'; TestFile = $true; Old = 'if cleanable then Directory.Delete(root, true)'; New = 'if false then Directory.Delete(root, true)' }
+        @{ Name = 'anchor-service-cas-replay-signature'; File = 'AnchorService.fs'; Old = 'AnchorRecord.verifyForKey keyId key (AnchorRecord.encode record) entry.Signature'; New = 'true' }
+        @{ Name = 'anchor-service-cas-generation'; File = 'AnchorService.fs'; Old = 'not (generation.Start(generationId))'; New = '(generation.Start(generationId) |> ignore; false)' }
+        @{ Name = 'anchor-service-cas-log-confirm'; File = 'AnchorService.fs'; Old = 'match log.Read(accepted.Head.Sequence) with'; New = 'match Some accepted with' }
+        @{ Name = 'anchor-service-cas-record'; File = 'AnchorService.fs'; Old = 'accepted.Record = record'; New = 'true' }
+        @{ Name = 'anchor-service-cas-signature'; File = 'AnchorService.fs'; Old = 'accepted.Signature = signature'; New = 'true' }
+        @{ Name = 'anchor-service-cas-duplicate'; File = 'AnchorService.fs'; Old = '(history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId))'; New = 'false' }
+        @{ Name = 'anchor-service-cas-decision'; File = 'AnchorService.fs'; Old = '(if decision = Applied then "applied" else "not-applied")'; New = '"applied"' }
+        @{ Name = 'anchor-copy-decision-generation'; File = 'FileAnchorCopy.fs'; Old = 'generation = Some entry.Record.ServiceGeneration'; New = 'true' }
+        @{ Name = 'anchor-copy-decision-duplicate'; File = 'FileAnchorCopy.fs'; Old = 'not (decisions |> List.exists (fun prior -> prior.Record.OperationId = entry.Record.OperationId))'; New = 'true' }
+        @{ Name = 'anchor-copy-decision-checksum'; File = 'FileAnchorCopy.fs'; After = 'let private decodeDecision'; Old = 'not (CryptographicOperations.FixedTimeEquals(SHA256.HashData value, checksum))'; New = 'false'; Old2 = 'encodeDecision entry <> bytes'; New2 = 'decisionBody entry <> value' }
+        @{ Name = 'anchor-copy-uncertain'; File = 'FileAnchorCopy.fs'; Old = 'publish directory (name entry.Head.Sequence) (encode entry) <> Durable'; New = 'publish directory (name entry.Head.Sequence) (encode entry) = Failed' }
+        @{ Name = 'anchor-copy-fence'; File = 'FileAnchorCopy.fs'; Old = '| Some(head, false, _, _, _, _) -> Some head'; New = '| Some(head, _, _, _, _, _) -> Some head' }
+        @{ Name = 'anchor-copy-readback'; File = 'FileAnchorCopy.fs'; Old = 'last = Some entry'; New = 'true' }
+        @{ Name = 'anchor-copy-blocked'; File = 'FileAnchorCopy.fs'; Old = '| _ -> blocked <- true; None)'; New = '| _ -> None)' }
+        @{ Name = 'anchor-copy-based'; File = 'FileAnchorCopy.fs'; Old = 'entry.BasedOn = head'; New = 'true' }
+        @{ Name = 'anchor-copy-name'; File = 'FileAnchorCopy.fs'; Old = 'Path.GetFileName(path) = name entry.Head.Sequence'; New = 'true' }
+        @{ Name = 'anchor-copy-checksum'; File = 'FileAnchorCopy.fs'; Old = 'not (CryptographicOperations.FixedTimeEquals(SHA256.HashData value, checksum))'; New = 'false'; Old2 = 'encode entry <> bytes'; New2 = 'body entry <> value' }
+        @{ Name = 'anchor-service-start-confirm'; File = 'AnchorService.fs'; Old = 'match log.Read(entry.Head.Sequence) with'; New = 'match Some entry with' }
+        @{ Name = 'anchor-service-start-confirm-equality'; File = 'AnchorService.fs'; Old = 'when confirmed = entry'; New = 'when true' }
+        @{ Name = 'anchor-service-start-append'; File = 'AnchorService.fs'; Old = 'let stored = copy.Append(entry)'; New = 'let stored = true' }
+        @{ Name = 'anchor-service-start-fence'; File = 'AnchorService.fs'; Old = 'stored && not entry.Fenced'; New = 'stored' }
+        @{ Name = 'anchor-service-start-predecessor'; File = 'AnchorService.fs'; Old = 'entry.Previous = basedOn'; New = 'true' }
+        @{ Name = 'anchor-service-start-generation'; File = 'AnchorService.fs'; Old = 'entry.Generation = generation'; New = 'true' }
+        @{ Name = 'anchor-service-start-based'; File = 'AnchorService.fs'; Old = 'entry.BasedOn = basedOn'; New = 'true' }
+        @{ Name = 'anchor-service-start-sequence'; File = 'AnchorService.fs'; Old = 'entry.Head.Sequence = entry.Previous.Sequence + 1L'; New = 'true' }
+        @{ Name = 'anchor-service-state-key-expected'; File = 'AnchorService.fs'; Old = ' || current.KeyId <> expected.KeyId'; New = '' }
+        @{ Name = 'anchor-service-state-key-next'; File = 'AnchorService.fs'; Old = ' || next.KeyId <> expected.KeyId'; New = '' }
+        @{ Name = 'anchor-service-state-generation'; File = 'AnchorService.fs'; Old = 'current.Generation <> expected.Generation || '; New = '' }
+        @{ Name = 'anchor-service-state-sequence'; File = 'AnchorService.fs'; Old = 'current.Sequence <> expected.Sequence || '; New = '' }
+        @{ Name = 'anchor-service-state-hash'; File = 'AnchorService.fs'; Old = 'current.Hash <> expected.Hash'; New = 'false' }
+        @{ Name = 'anchor-service-state-next'; File = 'AnchorService.fs'; Old = 'next.Sequence = expected.Sequence + 1L'; New = 'true' }
+        @{ Name = 'anchor-service-state-next-generation'; File = 'AnchorService.fs'; Old = 'next.Generation <> expected.Generation || '; New = '' }
+        @{ Name = 'anchor-service-state-next-host'; File = 'AnchorService.fs'; Old = ' || next.HostId <> current.HostId'; New = '' }
+        @{ Name = 'anchor-service-state-validation'; File = 'AnchorService.fs'; Old = 'if not (valid current && valid expected && valid next) then None'; New = 'if false then None' }
+        @{ Name = 'anchor-service-current'; File = 'AnchorService.fs'; Old = 'current = request.Expected'; New = 'true' }
+        @{ Name = 'anchor-service-next'; File = 'AnchorService.fs'; Old = 'request.Next = request.Expected + 1'; New = 'true' }
+        @{ Name = 'anchor-service-id'; File = 'AnchorService.fs'; Old = 'String.IsNullOrWhiteSpace request.Id || '; New = '' }
+        @{ Name = 'anchor-service-hash'; File = 'AnchorService.fs'; Old = ' || String.IsNullOrWhiteSpace request.Hash'; New = '' }
         @{ Name = 'anchor-proof-utf8'; File = 'AnchorRecord.fs'; After = 'let encodeStorageProof'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
         @{ Name = 'anchor-proof-version'; File = 'AnchorRecord.fs'; After = 'let encodeStorageProof'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-proof-length'; File = 'AnchorRecord.fs'; After = 'let verifyStorageProofForKey'; Old = 'signature.Length = 64'; New = 'signature.Length = 63' }
@@ -629,7 +672,9 @@ try {
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
         if ($OnlyRecoveryMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyPublicationMutation -and $OnlyPublicationMutation -ne 'all' -and $mutation.Name -ne $OnlyPublicationMutation -and -not ($OnlyPublicationMutation -like '*-all' -and $mutation.Name -like ($OnlyPublicationMutation.Substring(0, $OnlyPublicationMutation.Length - 3) + '*')))) { continue }
-        if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
+        if ($mutation.OptIn -and $mutation.Name -like 'anchor-crash-*') {
+            if ($env:GH164_ANCHOR_CRASH_EXPERIMENT -ne '1' -or $env:CI -or [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'The anchor crash mutation requires Windows, explicit GH164_ANCHOR_CRASH_EXPERIMENT=1 and a non-CI host' }
+        } elseif (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and ($env:GH164_REGISTRY_CRASH_EXPERIMENT -ne '1' -or $env:CI)) { throw 'The registry process restart mutation requires Windows, explicit GH164_REGISTRY_CRASH_EXPERIMENT=1 and a non-CI host' }
         $path = Join-Path $(if ($mutation.TestFile) { $test } else { $source }) $mutation.File
         $original = [IO.File]::ReadAllText($path)
         $start = if ($mutation.After) { $original.IndexOf($mutation.After, [StringComparison]::Ordinal) } else { 0 }
@@ -642,7 +687,7 @@ try {
                 $modified = $modified.Replace($mutation.Old2, $mutation.New2)
             }
             [IO.File]::WriteAllText($path, $modified)
-            $filter = if ($mutation.Name -like 'anchor-protocol-*') { 'FullyQualifiedName~MeasurementHost.Anchor|FullyQualifiedName~ProtectedAnchorBoundaryTests' } elseif ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
+            $filter = if ($mutation.Name -like 'anchor-crash-*') { 'FullyQualifiedName~AnchorServiceCrashExperiments' } elseif ($mutation.Name -like 'anchor-service-cas-*') { 'FullyQualifiedName~FileAnchorCopyTests' } elseif ($mutation.Name -like 'anchor-copy-*') { 'FullyQualifiedName~FileAnchorCopyTests' } elseif ($mutation.Name -like 'anchor-service-state-key-*') { 'FullyQualifiedName~AnchorServiceTests|FullyQualifiedName~FileAnchorCopyTests' } elseif ($mutation.Name -like 'anchor-service-*') { 'FullyQualifiedName~AnchorServiceTests' } elseif ($mutation.Name -like 'anchor-protocol-*') { 'FullyQualifiedName~MeasurementHost.Anchor|FullyQualifiedName~ProtectedAnchorBoundaryTests' } elseif ($mutation.Name -like 'anchor-checkpoint-*') { 'FullyQualifiedName~checkpoint' } elseif ($mutation.Name -like 'anchor-proof-*') { 'FullyQualifiedName~storage proof' } elseif ($mutation.Name -like 'anchor-*') { 'FullyQualifiedName~AnchorRecordTests' } elseif ($mutation.Name -like 'fixed-*') { 'FullyQualifiedName~FixedInputChecksTests' } elseif ($mutation.Name -like 'registry-*') { 'FullyQualifiedName~FileRootRegistryTests' } elseif ($mutation.Name -like 'barrier-*') { 'FullyQualifiedName~FileBarrierLedgerTests' } elseif ($mutation.Name -like 'store-*') { 'FullyQualifiedName~FilePublicationTests' } else { 'FullyQualifiedName~FormalPublicationTests|FullyQualifiedName~CollectionAdapterTests' }
             $output = Invoke-MutationTest (Join-Path $test 'MeasurementHost.Tests.fsproj') $filter
             if ($mutation.Name -eq 'registry-process-restart') { Write-Host $output }
             $evidence = if ($mutation.Evidence) { $mutation.Evidence } elseif ($mutation.Name -like 'anchor-*') { 'Assert\.\w+\(\) Failure|unexpected result: |signing must produce the low-S form' } else { 'Assert\.\w+\(\) Failure|unexpected result: ' }

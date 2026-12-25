@@ -1,0 +1,168 @@
+module MeasurementHost.AnchorService
+
+open System
+open MeasurementHost.AnchorContract
+
+// The service remains disconnected from the formal runner.
+let calculateDecision (current: int) (request: Request) : Decision option =
+    if String.IsNullOrWhiteSpace request.Id || String.IsNullOrWhiteSpace request.Hash then None
+    elif current = request.Expected && request.Expected <> Int32.MaxValue && request.Next = request.Expected + 1 then Some Applied
+    else Some NotApplied
+
+// The persisted anchor value has its own canonical record.
+let calculateAnchorDecision (current: AnchorRecord.AnchorState) (expected: AnchorRecord.AnchorState) (next: AnchorRecord.AnchorState) : Decision option =
+    let valid state =
+        try AnchorRecord.encodeAnchorState state |> AnchorRecord.decodeAnchorState |> Option.isSome
+        with _ -> false
+    if not (valid current && valid expected && valid next) then None
+    elif current.HostId <> expected.HostId || current.InstallId <> expected.InstallId || next.HostId <> current.HostId || next.InstallId <> current.InstallId then None
+    elif current.Generation <> expected.Generation || current.Sequence <> expected.Sequence || current.Hash <> expected.Hash || current.KeyId <> expected.KeyId then Some NotApplied
+    elif next.Generation <> expected.Generation || next.KeyId <> expected.KeyId then None
+    elif expected.Sequence <> Int64.MaxValue && next.Sequence = expected.Sequence + 1L then Some Applied
+    else Some NotApplied
+
+// Generation requests are serialized by the log implementation, not the local copy.
+type LogHead = { Sequence: int64; Hash: string }
+type GenerationEntry = { BasedOn: LogHead; Previous: LogHead; Head: LogHead; Generation: int64; Fenced: bool }
+type DecisionEntry = { Previous: LogHead; Head: LogHead; Record: AnchorRecord.Record; Signature: byte array }
+type IDecisionCopy =
+    abstract ReadDecisions: unit -> (LogHead * DecisionEntry list) option
+    abstract AppendDecision: DecisionEntry -> bool
+type IGenerationLog =
+    abstract Request: LogHead * int64 -> GenerationEntry option
+    abstract Read: int64 -> GenerationEntry option
+type IGenerationCopy =
+    abstract ReadHead: unit -> LogHead option
+    abstract Append: GenerationEntry -> bool
+
+type RefusingDecisionCopy() =
+    interface IDecisionCopy with
+        member _.ReadDecisions() = None
+        member _.AppendDecision(_) = false
+
+type RefusingGenerationLog() =
+    interface IGenerationLog with
+        member _.Request(_, _) = None
+        member _.Read(_) = None
+
+type RefusingGenerationCopy() =
+    interface IGenerationCopy with
+        member _.ReadHead() = None
+        member _.Append(_) = false
+
+type GenerationService(log: IGenerationLog, copy: IGenerationCopy) =
+    let gate = obj()
+    let mutable attempted = false
+    let validHead head =
+        not (isNull (box head)) && head.Sequence >= 0L && not (isNull head.Hash) && head.Hash.Length = 64 &&
+        (head.Hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+    member _.Start(generation: int64) = lock gate (fun () ->
+        if attempted then false else
+        attempted <- true
+        try
+            if isNull (box log) || isNull (box copy) || generation <= 0L then false else
+            match copy.ReadHead() with
+            | Some basedOn when validHead basedOn ->
+                match log.Request(basedOn, generation) with
+                | Some entry when not (isNull (box entry)) && entry.BasedOn = basedOn && entry.Generation = generation &&
+                                  validHead entry.Previous && validHead entry.Head && entry.Previous.Sequence < Int64.MaxValue &&
+                                  entry.Head.Sequence = entry.Previous.Sequence + 1L &&
+                                  (entry.Fenced || entry.Previous = basedOn) ->
+                    match log.Read(entry.Head.Sequence) with
+                    | Some confirmed when confirmed = entry ->
+                        let stored = copy.Append(entry)
+                        stored && not entry.Fenced
+                    | _ -> false
+                | _ -> false
+            | _ -> false
+        with _ -> false)
+
+// The decision log remains an injected test boundary until the observer unit.
+type CasRequest = { OperationId: string; Expected: AnchorRecord.AnchorState; Next: AnchorRecord.AnchorState }
+type IDecisionLog =
+    abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
+    abstract Read: int64 -> DecisionEntry option
+type RefusingDecisionLog() =
+    interface IDecisionLog with
+        member _.Append(_, _) = None
+        member _.Read(_) = None
+
+type DecisionService(generation: GenerationService, generationCopy: IGenerationCopy, decisionCopy: IDecisionCopy, log: IDecisionLog, initial: AnchorRecord.AnchorState, key: System.Security.Cryptography.ECDsa, keyId: string) =
+    let gate = obj()
+    let mutable attempted = false
+    let mutable active = false
+    let mutable serviceGeneration = 0L
+    let mutable localHead: LogHead option = None
+    let mutable current = initial
+    let mutable history: DecisionEntry list = []
+    let validHead (head: LogHead) =
+        not (isNull (box head)) && head.Sequence >= 0L && not (isNull head.Hash) && head.Hash.Length = 64 &&
+        (head.Hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+    let encoded state = AnchorRecord.encodeAnchorState state |> Convert.ToBase64String
+    let decodeState (value: string) =
+        try
+            let bytes = Convert.FromBase64String value
+            if Convert.ToBase64String(bytes) <> value then None else AnchorRecord.decodeAnchorState bytes
+        with _ -> None
+    let replay entries =
+        try
+            let mutable value = initial
+            let mutable valid = (AnchorRecord.encodeAnchorState initial |> AnchorRecord.decodeAnchorState) = Some initial
+            for entry in entries do
+                let record = entry.Record
+                match decodeState record.Expected, decodeState record.Requested with
+                | Some expected, Some next when record.HostId = value.HostId && record.InstallId = value.InstallId &&
+                                                AnchorRecord.verifyForKey keyId key (AnchorRecord.encode record) entry.Signature ->
+                    match calculateAnchorDecision value expected next, record.Decision with
+                    | Some Applied, "applied" -> value <- next
+                    | Some NotApplied, "not-applied" -> ()
+                    | _ -> valid <- false
+                | _ -> valid <- false
+            if valid then Some value else None
+        with _ -> None
+    member _.Start(generationId: int64) = lock gate (fun () ->
+        if attempted then false else
+        attempted <- true
+        try
+            if isNull (box generation) || isNull (box generationCopy) || isNull (box decisionCopy) || isNull (box log) || isNull key || String.IsNullOrWhiteSpace keyId || generationId <= 0L then false
+            elif not (generation.Start(generationId)) then false
+            else
+                match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
+                | Some head, Some(copyHead, entries) when head = copyHead && validHead head ->
+                    match replay entries with
+                    | Some anchor ->
+                        serviceGeneration <- generationId
+                        localHead <- Some head
+                        current <- anchor
+                        history <- entries
+                        active <- true
+                        true
+                    | None -> false
+                | _ -> false
+        with _ -> false)
+    member _.Compare(request: CasRequest) : Decision option = lock gate (fun () ->
+        try
+            if not active || isNull (box request) || String.IsNullOrWhiteSpace request.OperationId || (history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId)) then None
+            else
+                match localHead, calculateAnchorDecision current request.Expected request.Next with
+                | Some previous, Some decision when previous.Sequence < Int64.MaxValue ->
+                    let record: AnchorRecord.Record = { HostId = current.HostId; InstallId = current.InstallId; OperationId = request.OperationId; KeyId = keyId; Expected = encoded request.Expected; Requested = encoded request.Next; Decision = (if decision = Applied then "applied" else "not-applied"); Sequence = previous.Sequence + 1L; PreviousHash = previous.Hash; ServiceGeneration = serviceGeneration }
+                    let bytes = AnchorRecord.encode record
+                    let signature = AnchorRecord.sign key bytes
+                    match log.Append(record, Array.copy signature) with
+                    | Some accepted when not (isNull (box accepted)) && accepted.Previous = previous && validHead accepted.Head && accepted.Head.Sequence = record.Sequence && accepted.Record = record && accepted.Signature = signature ->
+                        match log.Read(accepted.Head.Sequence) with
+                        | Some confirmed when confirmed = accepted ->
+                            if not (decisionCopy.AppendDecision(accepted)) then active <- false; None
+                            else
+                                match generationCopy.ReadHead(), decisionCopy.ReadDecisions() with
+                                | Some head, Some(copyHead, entries) when head = accepted.Head && copyHead = head && entries = history @ [accepted] ->
+                                    localHead <- Some head
+                                    history <- entries
+                                    if decision = Applied then current <- request.Next
+                                    Some decision
+                                | _ -> active <- false; None
+                        | _ -> active <- false; None
+                    | _ -> active <- false; None
+                | _ -> None
+        with _ -> active <- false; None)
