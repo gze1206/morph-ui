@@ -6,6 +6,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 | 파일 | 실행 위치 | 산출물 | 소비자 | 이식 또는 유지 근거 |
 | --- | --- | --- | --- | --- |
+| `tools/MeasurementHost/ObserverGate.fs` | MeasurementHost 어셈블리; .NET 테스트 | 세대·봉인·펜스의 순수 상태 판정 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverGateTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 기록 게시·재생과 연결하지 않아 직렬화나 내구성을 보장하지 않는다. |
+| `tests/MeasurementHost.Tests/ObserverGateTests.fs` | .NET 테스트 | 세대 불일치와 봉인·펜스 뒤 결정 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 순수 상태 시험이며 서명자 통합 시험이 아니다. |
 | `tools/MeasurementHost/ObserverReplay.fs` | MeasurementHost 어셈블리; .NET 테스트 | 결정 전용 접두부 재생과 시험 키 서명 검증 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverReplayTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 호출자가 신뢰한 초기 머리와 단일 세대를 전제한다. 세대 간 작업 ID 추적, 서명자 직렬화와 정식 실행에는 연결하지 않는다. |
 | `tests/MeasurementHost.Tests/ObserverReplayTests.fs` | .NET 테스트 | 유효한 결정 재생, 오래된 적용 결정과 변조·중복 거부 | `tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj`; `tools/verify.mjs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 시험 키와 대역 기록을 쓰며 외부 저장소를 검증하지 않는다. |
 | `tools/MeasurementHost/ObserverDirectory.fs` | MeasurementHost 어셈블리; .NET 테스트 | 순번 디렉터리 독점 생성 및 손상 감지 대역 | `tools/MeasurementHost/MeasurementHost.fsproj`; `tests/MeasurementHost.Tests/ObserverDirectoryTests.fs`; `tests/MeasurementHost.Tests/auto-init-mutations.ps1` | 유지: 단위 8의 일부다. 관찰자 서명자와 내구성·접근 제어를 구현하지 않으며 실행기에 연결하지 않는다. |

@@ -24,3 +24,9 @@ let ``observer gate rejects old generations sealed operations and fences`` () =
     let restored, wasFenced = generation head mismatch 3L next |> Option.get
     Assert.True(wasFenced)
     Assert.False(canDecide 3L "op" restored)
+    Assert.True((generation head head 1L next).IsNone)
+    Assert.True((generation head head 3L restored).IsNone)
+    let decided = decide 2L "done" next |> Option.get
+    Assert.False(canDecide 2L "done" decided)
+    Assert.True((seal "done" decided).IsNone)
+    Assert.True((seal "op" sealedState).IsNone)
