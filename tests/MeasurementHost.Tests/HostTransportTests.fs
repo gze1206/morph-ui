@@ -54,6 +54,10 @@ let private issue (root: X509Certificate2) (key: ECDsa) (name: string) (usage: s
 [<InlineData("revoked-host")>]
 [<InlineData("revoked-server")>]
 [<InlineData("retired-service")>]
+[<InlineData("lookup-wrong-host")>]
+[<InlineData("lookup-wrong-install")>]
+[<InlineData("lookup-wrong-next-host")>]
+[<InlineData("lookup-wrong-next-install")>]
 [<InlineData("read-wrong-host")>]
 [<InlineData("read-wrong-install")>]
 [<InlineData("read-old-generation")>]
@@ -124,9 +128,12 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         let port = (listener.LocalEndpoint :?> IPEndPoint).Port
         let count = if mode = "valid" then 3 else 1
         let mutable served = false
+        let mutable acceptedConnection = false
         let accepting = task {
+          try
             for _ in 1..count do
                 use! accepted = listener.AcceptTcpClientAsync(cancel.Token)
+                acceptedConnection <- true
                 if mode.StartsWith("read-reply-") then
                     let! authenticated = authenticateServer (accepted.GetStream()) serverCert hostPolicy cancel.Token
                     match authenticated with
@@ -173,12 +180,17 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
                 else
                     let! sent = serveOnce accepted serverCert hostPolicy identity service serviceKey "service" cancel.Token
                     served <- sent
+          with :? OperationCanceledException -> ()
         }
-        let client = Client(IPAddress.Loopback, port, "localhost", (if mode = "same-key-other-cert" || mode = "read-wrong-cert" then otherHostCert else hostCert), serverPolicy, (if mode = "wrong-signing-key" || mode = "read-wrong-key" then otherKey else hostKey), "host-key", (if mode = "old-generation" || mode = "read-old-generation" then 6L else 7L), (if mode = "wrong-response-key" then otherKey else serviceKey), "service", (if mode = "read-wrong-host" then "other" else "host"), (if mode = "read-wrong-install" then "other" else "install"), ?envelopeKey = (if mode = "wrong-envelope-key" then Some otherKey else None)) :> IAnchorStore
+        let client = Client(IPAddress.Loopback, port, "localhost", (if mode = "same-key-other-cert" || mode = "read-wrong-cert" then otherHostCert else hostCert), serverPolicy, (if mode = "wrong-signing-key" || mode = "read-wrong-key" then otherKey else hostKey), "host-key", (if mode = "old-generation" || mode = "read-old-generation" then 6L else 7L), (if mode = "wrong-response-key" then otherKey else serviceKey), "service", (if mode = "read-wrong-host" || mode = "lookup-wrong-host" then "other" else "host"), (if mode = "read-wrong-install" || mode = "lookup-wrong-install" then "other" else "install"), ?envelopeKey = (if mode = "wrong-envelope-key" then Some otherKey else None)) :> IAnchorStore
         if mode = "valid" then Assert.Equal(Some request.Next, client.Read())
         Assert.Throws<NotSupportedException>(fun () -> client.Prepare(request) |> ignore) |> ignore
         Assert.Throws<NotSupportedException>(fun () -> client.Decide(request) |> ignore) |> ignore
-        let sent = if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } } else request
+        let sent =
+            if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } }
+            elif mode = "lookup-wrong-next-host" then { request with Next = { request.Next with HostId = "other" } }
+            elif mode = "lookup-wrong-next-install" then { request with Next = { request.Next with InstallId = "other" } }
+            else request
         let result =
             if mode.StartsWith("read-") then
                 if client.Read().IsNone then ReplayUnavailable else ReplayDecision Applied
@@ -205,12 +217,14 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
                 }
                 rawQuery.GetAwaiter().GetResult()
             else client.Lookup(sent)
+        if mode.StartsWith("lookup-wrong-") then cancel.Cancel()
         if mode = "valid" then
             Assert.Equal(ReplayDecision Applied, result)
             Assert.Equal(ReplayDecision Applied, client.Lookup(sent))
         elif mode = "conflict" then Assert.Equal(ReplayConflict, result)
         else Assert.Equal(ReplayUnavailable, result)
         do! accepting
+        if mode.StartsWith("lookup-wrong-") then Assert.False(acceptedConnection)
         if mode = "read-wrong-host" || mode = "read-wrong-install" || mode = "read-wrong-cert" || mode = "read-wrong-key" || mode = "read-stale-head" then Assert.False(served)
         Assert.Equal(Some beforeHead, signer.Head())
         Assert.Equal(beforeCopy, (copy :> IDecisionCopy).ReadDecisions())
