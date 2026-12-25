@@ -211,7 +211,7 @@ let verifyCheckpointForKey (keyId: string) (key: System.Security.Cryptography.EC
     with _ -> false
 
 // Shared canonical form for the 6b-2 record kinds: version, kind, then the listed fields in order.
-type internal Field = Text of string | Number of int64
+type internal Field = Text of string | Number of int64 | Texts of string list
 
 let internal canonical (kind: string) (fields: (string * Field) list) =
     let strictUtf8 = System.Text.UTF8Encoding(false, true)
@@ -224,6 +224,10 @@ let internal canonical (kind: string) (fields: (string * Field) list) =
         match value with
         | Text text -> strictUtf8.GetByteCount(text) |> ignore; writer.WriteString(name, text)
         | Number number -> writer.WriteNumber(name, number)
+        | Texts texts ->
+            writer.WriteStartArray(name)
+            for text in texts do strictUtf8.GetByteCount(text) |> ignore; writer.WriteStringValue(text)
+            writer.WriteEndArray()
     writer.WriteEndObject()
     writer.Flush()
     stream.ToArray()
@@ -381,27 +385,103 @@ let verifyAnchorStateForKey (keyId: string) key (bytes: byte array) (signature: 
     verifyDecoded (decodeAnchorState bytes) (fun (s: AnchorState) -> s.KeyId) keyId key bytes signature
 
 // Unit 11 completion records. Key trust and the approval of a resolution stay with unit 12.
+let private sha256Hex (bytes: byte array) = System.Security.Cryptography.SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+
+/// An executor-signed registration of one CAS request before the service decides. RunnerProcess names one executor process.
 type PreparedRequest = { HostId: string; InstallId: string; OperationId: string; RequestHash: string; RunnerProcess: string; KeyId: string }
-let encodePreparedRequest (_: PreparedRequest) : byte array = [||]
-let decodePreparedRequest (_: byte array) : PreparedRequest option = None
-let validatePreparedRequest (_: byte array) = false
-let verifyPreparedRequestForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
-let casRequestHash (_: string) (_: string) (_: string) (_: string) (_: string) = ""
+
+let encodePreparedRequest (r: PreparedRequest) =
+    canonical "prepared-request" [ "hostId", Text r.HostId; "installId", Text r.InstallId; "operationId", Text r.OperationId; "requestHash", Text r.RequestHash; "runnerProcess", Text r.RunnerProcess; "keyId", Text r.KeyId ]
+
+let decodePreparedRequest (bytes: byte array) : PreparedRequest option =
+    bytes |> decodeWith (fun root ->
+        let r = { HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString(); OperationId = root.GetProperty("operationId").GetString()
+                  RequestHash = root.GetProperty("requestHash").GetString(); RunnerProcess = root.GetProperty("runnerProcess").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if [ r.HostId; r.InstallId; r.OperationId; r.RunnerProcess; r.KeyId ] |> List.exists (present >> not) then None
+        elif not (isSha256 r.RequestHash) then None
+        else Some r) encodePreparedRequest
+
+let validatePreparedRequest bytes = (decodePreparedRequest bytes).IsSome
+
+let verifyPreparedRequestForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodePreparedRequest bytes) (fun (r: PreparedRequest) -> r.KeyId) keyId key bytes signature
+
+/// The request hash a prepared record carries: the decision record fields that identify one CAS request.
+let casRequestHash (hostId: string) (installId: string) (operationId: string) (expected: string) (requested: string) =
+    canonical "cas-request" [ "hostId", Text hostId; "installId", Text installId; "operationId", Text operationId; "expected", Text expected; "requested", Text requested ]
+    |> signingInput |> sha256Hex
+
+/// An executor-signed receipt of one CAS response. It names the decision entry and the executor process that received it.
 type CasReceipt = { HostId: string; OperationId: string; Decision: string; DecisionSequence: int64; DecisionHash: string; ServiceGeneration: int64; RunnerProcess: string; KeyId: string }
-let encodeCasReceipt (_: CasReceipt) : byte array = [||]
-let decodeCasReceipt (_: byte array) : CasReceipt option = None
-let validateCasReceipt (_: byte array) = false
-let verifyCasReceiptForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
-let receiptEnvelopeHash (_: byte array) (_: byte array) = ""
-let storageProofHash (_: StorageProof) = ""
-let noPreviousProof = ""
+
+let encodeCasReceipt (r: CasReceipt) =
+    canonical "cas-receipt" [ "hostId", Text r.HostId; "operationId", Text r.OperationId; "decision", Text r.Decision; "decisionSequence", Number r.DecisionSequence; "decisionHash", Text r.DecisionHash; "serviceGeneration", Number r.ServiceGeneration; "runnerProcess", Text r.RunnerProcess; "keyId", Text r.KeyId ]
+
+let decodeCasReceipt (bytes: byte array) : CasReceipt option =
+    bytes |> decodeWith (fun root ->
+        let r = { HostId = root.GetProperty("hostId").GetString(); OperationId = root.GetProperty("operationId").GetString(); Decision = root.GetProperty("decision").GetString()
+                  DecisionSequence = root.GetProperty("decisionSequence").GetInt64(); DecisionHash = root.GetProperty("decisionHash").GetString()
+                  ServiceGeneration = root.GetProperty("serviceGeneration").GetInt64(); RunnerProcess = root.GetProperty("runnerProcess").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if [ r.HostId; r.OperationId; r.RunnerProcess; r.KeyId ] |> List.exists (present >> not) then None
+        elif r.Decision <> "applied" && r.Decision <> "not-applied" then None
+        elif r.DecisionSequence <= 0L || r.ServiceGeneration <= 0L || not (isSha256 r.DecisionHash) then None
+        else Some r) encodeCasReceipt
+
+let validateCasReceipt bytes = (decodeCasReceipt bytes).IsSome
+
+let verifyCasReceiptForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeCasReceipt bytes) (fun (r: CasReceipt) -> r.KeyId) keyId key bytes signature
+
+/// The receipt hash in a storage proof covers the domain-prefixed receipt bytes and the executor signature.
+let receiptEnvelopeHash (bytes: byte array) (signature: byte array) = Array.append (signingInput bytes) signature |> sha256Hex
+
+/// The hash the next storage proof of the same host carries as PreviousProofHash.
+let storageProofHash (proof: StorageProof) = encodeStorageProof proof |> signingInput |> sha256Hex
+
+/// PreviousProofHash of the first storage proof of a host.
+let noPreviousProof = String.replicate 64 "0"
+
+/// A service-signed completion entry that cites the storage proof of one receipt.
 type Completion = { HostId: string; OperationId: string; ProofHash: string; Sequence: int64; PreviousHash: string; ServiceGeneration: int64; KeyId: string }
-let encodeCompletion (_: Completion) : byte array = [||]
-let decodeCompletion (_: byte array) : Completion option = None
-let validateCompletion (_: byte array) = false
-let verifyCompletionForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
+
+let encodeCompletion (r: Completion) =
+    canonical "completion" [ "hostId", Text r.HostId; "operationId", Text r.OperationId; "proofHash", Text r.ProofHash; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "serviceGeneration", Number r.ServiceGeneration; "keyId", Text r.KeyId ]
+
+let decodeCompletion (bytes: byte array) : Completion option =
+    bytes |> decodeWith (fun root ->
+        let r = { HostId = root.GetProperty("hostId").GetString(); OperationId = root.GetProperty("operationId").GetString(); ProofHash = root.GetProperty("proofHash").GetString()
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString()
+                  ServiceGeneration = root.GetProperty("serviceGeneration").GetInt64(); KeyId = root.GetProperty("keyId").GetString() }
+        if [ r.HostId; r.OperationId; r.KeyId ] |> List.exists (present >> not) then None
+        elif not (isSha256 r.ProofHash && isSha256 r.PreviousHash) then None
+        elif r.Sequence <= 0L || r.ServiceGeneration <= 0L then None
+        else Some r) encodeCompletion
+
+let validateCompletion bytes = (decodeCompletion bytes).IsSome
+
+let verifyCompletionForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeCompletion bytes) (fun (r: Completion) -> r.KeyId) keyId key bytes signature
+
+/// An approver-signed record that resolves all unresolved operations of one executor process. Identifiers are unique and in ordinal order.
 type ProcessResolution = { HostId: string; RunnerProcess: string; ResolvedOperationIds: string list; Sequence: int64; PreviousHash: string; KeyId: string }
-let encodeProcessResolution (_: ProcessResolution) : byte array = [||]
-let decodeProcessResolution (_: byte array) : ProcessResolution option = None
-let validateProcessResolution (_: byte array) = false
-let verifyProcessResolutionForKey (_: string) (_: System.Security.Cryptography.ECDsa) (_: byte array) (_: byte array) = false
+
+let encodeProcessResolution (r: ProcessResolution) =
+    canonical "process-resolution" [ "hostId", Text r.HostId; "runnerProcess", Text r.RunnerProcess; "resolvedOperationIds", Texts r.ResolvedOperationIds; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
+
+let decodeProcessResolution (bytes: byte array) : ProcessResolution option =
+    bytes |> decodeWith (fun root ->
+        let ids = root.GetProperty("resolvedOperationIds")
+        if ids.ValueKind <> JsonValueKind.Array then None else
+        let r = { HostId = root.GetProperty("hostId").GetString(); RunnerProcess = root.GetProperty("runnerProcess").GetString()
+                  ResolvedOperationIds = [ for id in ids.EnumerateArray() -> (if id.ValueKind = JsonValueKind.String then id.GetString() else failwith "operation id") ]
+                  Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        let ordered = r.ResolvedOperationIds |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
+        if [ r.HostId; r.RunnerProcess; r.KeyId ] |> List.exists (present >> not) then None
+        elif r.ResolvedOperationIds.IsEmpty || (r.ResolvedOperationIds |> List.exists (present >> not)) || not ordered then None
+        elif r.Sequence <= 0L || not (isSha256 r.PreviousHash) then None
+        else Some r) encodeProcessResolution
+
+let validateProcessResolution bytes = (decodeProcessResolution bytes).IsSome
+
+let verifyProcessResolutionForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeProcessResolution bytes) (fun (r: ProcessResolution) -> r.KeyId) keyId key bytes signature

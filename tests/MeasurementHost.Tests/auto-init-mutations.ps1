@@ -515,6 +515,13 @@ try {
         @{ Name = 'observer-signer-read-current'; File = 'ObserverSigner.fs'; After = 'let read action'; Old = ' && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash'; New = '' }
         @{ Name = 'observer-signer-generation-current-head'; File = 'ObserverSigner.fs'; After = 'let generationRead'; Old = ' && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash'; New = '' }
         @{ Name = 'observer-signer-generation-advance'; File = 'ObserverSigner.fs'; After = 'let generationRead'; Old = 'if not (advance saved prior) then None else'; New = 'if false then None else' }
+        @{ Name = 'anchor-completion-record-prepared-hash'; File = 'AnchorRecord.fs'; Old = 'elif not (isSha256 r.RequestHash) then None'; New = 'elif false then None' }
+        @{ Name = 'anchor-completion-record-request-hash-field'; File = 'AnchorRecord.fs'; Old = '"operationId", Text operationId; "expected", Text expected'; New = '"expected", Text expected' }
+        @{ Name = 'anchor-completion-record-receipt-decision'; File = 'AnchorRecord.fs'; Old = 'elif r.Decision <> "applied" && r.Decision <> "not-applied" then None'; New = 'elif false then None' }
+        @{ Name = 'anchor-completion-record-receipt-signature-hash'; File = 'AnchorRecord.fs'; Old = 'Array.append (signingInput bytes) signature |> sha256Hex'; New = 'signingInput bytes |> sha256Hex' }
+        @{ Name = 'anchor-completion-record-completion-position'; File = 'AnchorRecord.fs'; Old = 'elif r.Sequence <= 0L || r.ServiceGeneration <= 0L then None'; New = 'elif false then None' }
+        @{ Name = 'anchor-completion-record-resolution-order'; File = 'AnchorRecord.fs'; Old = ' || not ordered then None'; New = ' then None' }
+        @{ Name = 'anchor-completion-record-resolution-empty'; File = 'AnchorRecord.fs'; Old = 'r.ResolvedOperationIds.IsEmpty || '; New = '' }
         @{ Name = 'anchor-service-authenticated-log'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = '| _ -> false' + [Environment]::NewLine + '                match generationCopy.ReadHead()'; New = '| _ -> true' + [Environment]::NewLine + '                match generationCopy.ReadHead()' }
         @{ Name = 'observer-signer-current-generation'; File = 'AnchorService.fs'; Old = '(match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)'; New = 'true' }
         @{ Name = 'observer-signer-generation-decision'; File = 'ObserverSigner.fs'; After = 'member _.GenerationDecision'; Old = ' && state.Gate.Generation = Some generation'; New = '' }
