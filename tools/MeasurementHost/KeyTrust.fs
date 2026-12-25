@@ -1,0 +1,381 @@
+module MeasurementHost.KeyTrust
+
+// Unit 12: key trust judged by log position, the observer clock rule and the four approver actions.
+// Keys are injected test keys and the chain is a local directory stand-in; nothing here is deployed or connected to the formal runner.
+open System
+open System.IO
+open System.Text.Json
+open System.Security.Cryptography
+open MeasurementHost.AnchorRecord
+open MeasurementHost.AnchorService
+open MeasurementHost.ObserverDirectory
+
+/// Decision 19: allowed difference d between the observer clock and the storage server time. A policy value, not a measurement.
+[<Literal>]
+let SkewMilliseconds = 300000L
+
+/// Decisions 6 and 20: the waiting time of the restore plan approval and the fence release approval.
+[<Literal>]
+let WaitMilliseconds = 86400000L
+
+/// The observer-stamped gap that leaves at least 24 hours of real time: 24 hours plus 2d.
+let RequiredGap = WaitMilliseconds + 2L * SkewMilliseconds
+
+/// The observer clock rule of section 5. The observer stamps its own time only when it is within d of the server time
+/// and not earlier than the previous stamp; otherwise it refuses to write.
+let stamp (previous: int64) (signerNow: int64) (serverNow: int64) : int64 option =
+    if true then None elif previous < 0L || signerNow < 0L || serverNow < 0L then None
+    elif signerNow < previous then None
+    elif abs (signerNow - serverNow) > SkewMilliseconds then None
+    else Some signerNow
+
+let private isLowerHex (value: string) = not (isNull value) && value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+let private isSha256 (value: string) = not (isNull value) && value.Length = 64 && isLowerHex value
+let private present (value: string) = not (String.IsNullOrWhiteSpace value)
+let private sha256Hex (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+let private strictlyOrdered (ids: string list) = ids |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
+
+/// The evidence one receipt entry binds. The receipt's plan hash is the hash of these bytes.
+/// Cites is the trust chain sequence of the approval of the preceding action (0 for a restore plan).
+/// SubjectHash is the record the action approves: the batch restore record for a plan, the completion record for a completion,
+/// the fence for a release and the recovery record for a guard removal. DetailHashes carries the remaining evidence hashes.
+type ApprovalEvidence = { Action: string; RecoveryId: string; FenceId: string; FenceGeneration: int64; Cites: int64; SubjectHash: string; OperationIds: string list; DetailHashes: string list; ExpiresAt: int64 }
+
+let encodeApprovalEvidence (e: ApprovalEvidence) =
+    canonical "approval-evidence" [ "action", Text e.Action; "recoveryId", Text e.RecoveryId; "fenceId", Text e.FenceId; "fenceGeneration", Number e.FenceGeneration
+                                    "cites", Number e.Cites; "subjectHash", Text e.SubjectHash; "operationIds", Texts e.OperationIds; "detailHashes", Texts e.DetailHashes; "expiresAt", Number e.ExpiresAt ]
+
+let decodeApprovalEvidence (bytes: byte array) : ApprovalEvidence option =
+    try
+        if true || isNull bytes || bytes.Length > 65536 then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = doc.RootElement
+        let texts (name: string) =
+            let value = root.GetProperty(name)
+            if value.ValueKind <> JsonValueKind.Array then failwith name
+            [ for item in value.EnumerateArray() -> if item.ValueKind = JsonValueKind.String then item.GetString() else failwith name ]
+        let e = { Action = root.GetProperty("action").GetString(); RecoveryId = root.GetProperty("recoveryId").GetString(); FenceId = root.GetProperty("fenceId").GetString()
+                  FenceGeneration = root.GetProperty("fenceGeneration").GetInt64(); Cites = root.GetProperty("cites").GetInt64(); SubjectHash = root.GetProperty("subjectHash").GetString()
+                  OperationIds = texts "operationIds"; DetailHashes = texts "detailHashes"; ExpiresAt = root.GetProperty("expiresAt").GetInt64() }
+        let plan = e.Action = "restore-plan"
+        if not (approvalActions.Contains e.Action) then None
+        elif not (present e.RecoveryId && present e.FenceId) || e.FenceGeneration < 0L then None
+        elif (plan && e.Cites <> 0L) || (not plan && e.Cites <= 0L) then None
+        elif (plan && e.ExpiresAt <= 0L) || (not plan && e.ExpiresAt <> 0L) then None
+        elif not (isSha256 e.SubjectHash) || not (List.forall isSha256 e.DetailHashes) then None
+        elif List.exists (present >> not) e.OperationIds || not (strictlyOrdered e.OperationIds) then None
+        elif (plan || e.Action = "restore-completion") && e.OperationIds.IsEmpty then None
+        elif encodeApprovalEvidence e <> bytes then None
+        else Some e
+    with _ -> None
+
+/// The plan hash of a receipt: the domain-prefixed evidence bytes.
+let evidenceHash (bytes: byte array) = signingInput bytes |> sha256Hex
+
+/// The subject hash a restore plan carries for the batch restore record it approves.
+let resolutionHash (record: ProcessResolution) = encodeProcessResolution record |> signingInput |> sha256Hex
+
+/// An uncompressed SEC1 P-256 point in lowercase hex, the form key registrations carry.
+let publicKeyHex (key: ECDsa) =
+    let parameters = key.ExportParameters(false)
+    "04" + Convert.ToHexString(parameters.Q.X).ToLowerInvariant() + Convert.ToHexString(parameters.Q.Y).ToLowerInvariant()
+
+let private importPoint (hex: string) : ECDsa option =
+    try
+        let raw = Convert.FromHexString hex
+        if raw.Length <> 65 || raw[0] <> 4uy then None
+        else Some (ECDsa.Create(ECParameters(Curve = ECCurve.NamedCurves.nistP256, Q = ECPoint(X = raw[1..32], Y = raw[33..]))))
+    with _ -> None
+
+let private verifiedBy (hex: string) (bytes: byte array) (signature: byte array) =
+    match importPoint hex with
+    | Some key -> (try verifySignature key bytes signature finally key.Dispose())
+    | None -> false
+
+type TrustKey = { Role: string; PublicKey: string; RegisteredAt: int64; RevokedAt: int64 option }
+type ReceivedPlan = { Receipt: PlanReceipt; Evidence: ApprovalEvidence; EntryHash: string }
+type ApprovedPlan = { Approval: PlanApproval; Evidence: ApprovalEvidence; Sequence: int64; ObservedAt: int64; Log: LogHead }
+
+/// The replayed trust chain. Every judgement uses log sequences; times are observer stamps.
+type Ledger = {
+    RootKeyId: string; RootKey: string; ObserverKeyId: string; ObserverKey: string
+    Head: LogHead; Heads: Map<int64, string>; LastObservedAt: int64
+    Keys: Map<string, TrustKey>; Receipts: Map<int64, ReceivedPlan>; Approvals: Map<int64, ApprovedPlan>; Approved: Set<int64>
+    Done: Set<string * string>; Revocations: Set<int64>; OpenFences: Map<string, int64>; Suspect: Map<string, int64>; Permanent: bool
+}
+
+/// One trust chain entry. A revocation carries the last trust chain sequence the operator verified offline.
+type TrustEvent =
+    | Registered of KeyRegistration * byte array
+    | Revoked of KeyRevocation * byte array * int64
+    | Received of PlanReceipt * byte array
+    | Approved of PlanApproval * byte array * LogHead
+
+let start (rootKeyId: string) (rootKey: string) (observerKeyId: string) (observerKey: string) (genesis: LogHead) : Ledger option =
+    let point hex = match importPoint hex with Some key -> key.Dispose(); true | None -> false
+    if not (present rootKeyId && present observerKeyId) || rootKeyId = observerKeyId || rootKey = observerKey || not (point rootKey && point observerKey) then None
+    elif isNull (box genesis) || genesis.Sequence <> 0L || not (isSha256 genesis.Hash) then None
+    else Some { RootKeyId = rootKeyId; RootKey = rootKey; ObserverKeyId = observerKeyId; ObserverKey = observerKey; Head = genesis; Heads = Map.ofList [ 0L, genesis.Hash ]; LastObservedAt = 0L
+                Keys = Map.empty; Receipts = Map.empty; Approvals = Map.empty; Approved = Set.empty; Done = Set.empty; Revocations = Set.empty
+                OpenFences = Map.empty; Suspect = Map.empty; Permanent = false }
+
+/// A key signs an entry at `sequence` only when its registration entry is earlier and its revocation entry, if any, is later.
+let keyValidAt (ledger: Ledger) (keyId: string) (role: string) (sequence: int64) =
+    match ledger.Keys.TryFind keyId with
+    | Some key -> key.Role = role && key.RegisteredAt < sequence && (match key.RevokedAt with Some at -> sequence < at | None -> true)
+    | None -> false
+
+/// Entries a compromised key signed after the last offline-verified sequence and before its revocation.
+let suspect (ledger: Ledger) (keyId: string) (sequence: int64) =
+    match ledger.Suspect.TryFind keyId, ledger.Keys.TryFind keyId with
+    | Some from, Some key -> sequence > from && (match key.RevokedAt with Some at -> sequence < at | None -> true)
+    | _ -> false
+
+/// New children are allowed only while no revocation fence is open and the recovery root is intact.
+let admits (ledger: Ledger) = not ledger.Permanent && ledger.OpenFences.IsEmpty
+
+/// Verifies a signature with a key that is valid for `role` at `sequence`.
+let verifyTrusted (ledger: Ledger) (keyId: string) (role: string) (sequence: int64) (bytes: byte array) (signature: byte array) =
+    keyValidAt ledger keyId role sequence && verifiedBy ledger.Keys[keyId].PublicKey bytes signature
+
+/// The fence a compromise or loss revocation opens. It closes only through a fence release approval that names it.
+let revocationFence (sequence: int64) = "revocation-" + string sequence
+
+/// The approved restore plan for a subject, approved no later than `through`.
+let restorePlanFor (ledger: Ledger) (subjectHash: string) (through: int64) =
+    ledger.Approvals |> Map.toSeq |> Seq.map snd
+    |> Seq.tryFind (fun a -> a.Approval.Action = "restore-plan" && a.Evidence.SubjectHash = subjectHash && a.Sequence <= through)
+
+let private cited (ledger: Ledger) (e: ApprovalEvidence) (action: string) =
+    match ledger.Approvals.TryFind e.Cites with
+    | Some a when a.Approval.Action = action && a.Approval.RecoveryId = e.RecoveryId && a.Evidence.FenceId = e.FenceId &&
+                  a.Evidence.FenceGeneration = e.FenceGeneration && not (suspect ledger a.Approval.KeyId a.Sequence) -> Some a
+    | _ -> None
+
+// The preceding approval of the same recovery must already be in the log; checked at receipt and again at approval.
+let private predecessorReady (ledger: Ledger) (e: ApprovalEvidence) =
+    match e.Action with
+    | "restore-plan" -> true
+    | "restore-completion" -> cited ledger e "restore-plan" |> Option.exists (fun plan -> Set.isSubset (Set.ofList e.OperationIds) (Set.ofList plan.Evidence.OperationIds))
+    | "fence-release" -> (cited ledger e "restore-completion").IsSome
+    | "guard-removal" -> (cited ledger e "restore-completion").IsSome && ledger.Done.Contains(e.RecoveryId, "fence-release")
+    | _ -> false
+
+let private waited (action: string) (receivedAt: int64) (approvedAt: int64) =
+    if action = "restore-plan" || action = "fence-release" then approvedAt - receivedAt >= RequiredGap else true
+
+let private actionReady (ledger: Ledger) (e: ApprovalEvidence) (sequence: int64) (observedAt: int64) (log: LogHead) =
+    match e.Action with
+    | "restore-plan" -> observedAt < e.ExpiresAt
+    | "fence-release" ->
+        // No key revocation and no new decision between the completion confirmation and the release.
+        match cited ledger e "restore-completion" with
+        | Some completion -> completion.Log = log && not (ledger.Revocations |> Set.exists (fun at -> at > completion.Sequence && at < sequence))
+        | None -> false
+    | _ -> predecessorReady ledger e
+
+/// Applies one entry at `sequence`. None refuses the entry; a refused entry makes a replayed chain unreadable.
+let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: string) (event: TrustEvent) : Ledger option =
+    try
+        if true || isNull (box ledger) || isNull (box event) || ledger.Permanent || ledger.Head.Sequence = Int64.MaxValue || sequence <> ledger.Head.Sequence + 1L then None
+        elif not (isSha256 entryHash) || observedAt < ledger.LastObservedAt then None
+        else
+        let advanced = { ledger with Head = { Sequence = sequence; Hash = entryHash }; Heads = ledger.Heads.Add(sequence, entryHash); LastObservedAt = observedAt }
+        let byApprover (keyId: string) (bytes: byte array) (signature: byte array) =
+            not (suspect ledger keyId sequence) && verifyTrusted ledger keyId "approver" sequence bytes signature
+        let byRoot (keyId: string) (bytes: byte array) (signature: byte array) = keyId = ledger.RootKeyId && verifiedBy ledger.RootKey bytes signature
+        match event with
+        | Registered (r, signature) ->
+            let bytes = encodeKeyRegistration r
+            // Approver and installer keys come only from the recovery root, so an approver key cannot replace itself.
+            let authority = if r.Role = "approver" || r.Role = "installer" then byRoot r.KeyId bytes signature else byApprover r.KeyId bytes signature
+            let fresh =
+                not ([ ledger.RootKeyId; ledger.ObserverKeyId ] |> List.contains r.RegisteredKeyId) && not (ledger.Keys.ContainsKey r.RegisteredKeyId) &&
+                r.PublicKey <> ledger.RootKey && r.PublicKey <> ledger.ObserverKey && not (ledger.Keys |> Map.exists (fun _ key -> key.PublicKey = r.PublicKey))
+            if decodeKeyRegistration bytes = Some r && r.Sequence = sequence && r.PreviousHash = ledger.Head.Hash && r.Role <> "recovery-root" && fresh && authority then
+                Some { advanced with Keys = advanced.Keys.Add(r.RegisteredKeyId, { Role = r.Role; PublicKey = r.PublicKey; RegisteredAt = sequence; RevokedAt = None }) }
+            else None
+        | Revoked (r, signature, verifiedThrough) ->
+            let bytes = encodeKeyRevocation r
+            let shaped = decodeKeyRevocation bytes = Some r && r.Sequence = sequence && r.PreviousHash = ledger.Head.Hash && verifiedThrough >= 0L && verifiedThrough < sequence
+            let signer = byRoot r.KeyId bytes signature || (r.KeyId <> ledger.RootKeyId && byApprover r.KeyId bytes signature)
+            if not (shaped && signer) then None
+            elif r.RevokedKeyId = ledger.RootKeyId then
+                // A lost or leaked recovery root leaves every host fenced for good; rotation needs a new install generation.
+                if r.Reason = "rotation" then None else Some { advanced with Permanent = true; Revocations = advanced.Revocations.Add sequence }
+            else
+                match ledger.Keys.TryFind r.RevokedKeyId with
+                | Some key when key.RevokedAt.IsNone && (r.KeyId = ledger.RootKeyId || not (key.Role = "approver" || key.Role = "installer")) ->
+                    let fences = if r.Reason = "rotation" then advanced.OpenFences else advanced.OpenFences.Add(revocationFence sequence, sequence)
+                    let suspects = if r.Reason = "compromise" then advanced.Suspect.Add(r.RevokedKeyId, verifiedThrough) else advanced.Suspect
+                    Some { advanced with Keys = advanced.Keys.Add(r.RevokedKeyId, { key with RevokedAt = Some sequence }); OpenFences = fences; Suspect = suspects
+                                         Revocations = advanced.Revocations.Add sequence }
+                | _ -> None
+        | Received (receipt, evidenceBytes) ->
+            match decodeApprovalEvidence evidenceBytes with
+            | Some e when decodePlanReceipt (encodePlanReceipt receipt) = Some receipt && receipt.Sequence = sequence && receipt.PreviousHash = ledger.Head.Hash &&
+                          receipt.ObservedAt = observedAt && receipt.KeyId = ledger.ObserverKeyId && receipt.PlanHash = evidenceHash evidenceBytes &&
+                          receipt.Action = e.Action && receipt.RecoveryId = e.RecoveryId && not (ledger.Done.Contains(e.RecoveryId, e.Action)) && predecessorReady ledger e ->
+                Some { advanced with Receipts = advanced.Receipts.Add(sequence, { Receipt = receipt; Evidence = e; EntryHash = entryHash }) }
+            | _ -> None
+        | Approved (a, signature, log) ->
+            let bytes = encodePlanApproval a
+            match ledger.Receipts.TryFind a.ReceiptSequence with
+            | Some received when decodePlanApproval bytes = Some a && not (ledger.Approved.Contains a.ReceiptSequence) && received.EntryHash = a.ReceiptHash &&
+                                 received.Receipt.Action = a.Action && received.Receipt.RecoveryId = a.RecoveryId && received.Receipt.PlanHash = a.PlanHash &&
+                                 not (ledger.Done.Contains(a.RecoveryId, a.Action)) && byApprover a.KeyId bytes signature &&
+                                 not (isNull (box log)) && log.Sequence >= 0L && isSha256 log.Hash &&
+                                 waited a.Action received.Receipt.ObservedAt observedAt && actionReady ledger received.Evidence sequence observedAt log ->
+                let entry = { Approval = a; Evidence = received.Evidence; Sequence = sequence; ObservedAt = observedAt; Log = log }
+                let fences = if a.Action = "fence-release" then advanced.OpenFences.Remove received.Evidence.FenceId else advanced.OpenFences
+                Some { advanced with Approvals = advanced.Approvals.Add(sequence, entry); Approved = advanced.Approved.Add a.ReceiptSequence
+                                     Done = advanced.Done.Add(a.RecoveryId, a.Action); OpenFences = fences }
+            | _ -> None
+    with _ -> None
+
+/// What a checkpoint store returns for one chain. Absent is accepted only while the chain holds no entry.
+type SignedChainCheckpoint = { Record: ChainCheckpoint; Signature: byte array }
+type ChainCheckpointRead = CheckpointAbsent | CheckpointSaved of SignedChainCheckpoint | CheckpointUnavailable
+
+/// A separately retained store of chain checkpoints. Advance replaces the expected value only.
+type IChainCheckpointStore =
+    abstract Read: string -> ChainCheckpointRead
+    abstract Advance: string * SignedChainCheckpoint option * SignedChainCheckpoint -> bool
+
+type RefusingChainCheckpointStore() =
+    interface IChainCheckpointStore with
+        member _.Read(_) = CheckpointUnavailable
+        member _.Advance(_, _, _) = false
+
+let signChainCheckpoint (observerKey: ECDsa) (observerKeyId: string) (chain: string) (head: LogHead) =
+    let record = { Chain = chain; Sequence = head.Sequence; Hash = head.Hash; KeyId = observerKeyId }
+    { Record = record; Signature = sign observerKey (encodeChainCheckpoint record) }
+
+/// The retained checkpoint of `chain` when the replayed heads contain it. Some None means an empty chain with no checkpoint yet.
+/// None refuses the read: a truncated chain, a missing checkpoint for a non-empty chain or an unreadable store.
+let internal protectedBy (checkpoints: IChainCheckpointStore) (observerKey: ECDsa) (observerKeyId: string) (chain: string) (heads: Map<int64, string>) : SignedChainCheckpoint option option =
+    try
+        match checkpoints.Read chain with
+        | CheckpointAbsent when heads.Count = 1 && heads.ContainsKey 0L -> Some None
+        | CheckpointSaved saved when not (isNull (box saved)) && not (isNull (box saved.Record)) && saved.Record.Chain = chain &&
+                                     verifyChainCheckpointForKey observerKeyId observerKey (encodeChainCheckpoint saved.Record) saved.Signature &&
+                                     heads.TryFind saved.Record.Sequence = Some saved.Record.Hash -> Some (Some saved)
+        | _ -> None
+    with _ -> None
+
+/// Moves the retained checkpoint to `head` and confirms the stored value.
+let internal advanceChain (checkpoints: IChainCheckpointStore) (observerKey: ECDsa) (observerKeyId: string) (chain: string) (saved: SignedChainCheckpoint option) (head: LogHead) =
+    try
+        let next = signChainCheckpoint observerKey observerKeyId chain head
+        checkpoints.Advance(chain, saved, next) &&
+        (match checkpoints.Read chain with CheckpointSaved confirmed -> confirmed.Record = next.Record && confirmed.Signature = next.Signature | _ -> false)
+    with _ -> false
+
+/// The fourth observer-signed chain: key registrations and revocations and the receipt and approval pairs of the four approver actions.
+/// It stays outside the decision log for the same reason as the unit 11 chains. Approval entries cite the decision log head.
+/// Every read checks the observer signature of each entry, replays the ledger and requires the retained chain checkpoint.
+/// Writes stamp the observer time by the clock rule, take the directory writer lock and advance the checkpoint.
+type TrustChain(store: DirectoryLog, hostId: string, installId: string, observerKey: ECDsa, observerKeyId: string, rootKeyId: string, rootKey: ECDsa, clock: unit -> int64 * int64, checkpoints: IChainCheckpointStore) =
+    let gate = obj()
+    let p256 (key: ECDsa) = not (isNull key) && (try key.ExportParameters(false).Curve.Oid.Value = "1.2.840.10045.3.1.7" with _ -> false)
+    let configured () =
+        not (isNull (box store)) && not (isNull (box checkpoints)) && not (isNull (box clock)) && p256 observerKey && p256 rootKey &&
+        present hostId && present installId && present observerKeyId && present rootKeyId && observerKeyId <> rootKeyId &&
+        publicKeyHex observerKey <> publicKeyHex rootKey
+    let genesis () : LogHead =
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-trust-genesis.v1\000")
+        let identity = canonical "trust-chain" [ "hostId", Text hostId; "installId", Text installId; "rootKeyId", Text rootKeyId; "rootKey", Text (publicKeyHex rootKey) ]
+        { Sequence = 0L; Hash = sha256Hex (Array.append prefix identity) }
+    let body (previous: LogHead) (observedAt: int64) (event: TrustEvent) =
+        let kind, record, signature, evidence, log, through =
+            match event with
+            | Registered (r, s) -> "key-registration", encodeKeyRegistration r, s, [||], None, 0L
+            | Revoked (r, s, t) -> "key-revocation", encodeKeyRevocation r, s, [||], None, t
+            | Received (r, e) -> "plan-receipt", encodePlanReceipt r, [||], e, None, 0L
+            | Approved (a, s, l) -> "plan-approval", encodePlanApproval a, s, [||], Some l, 0L
+        canonical "trust-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash; "observedAt", Number observedAt
+                                  "event", Text kind; "record", Text (Convert.ToBase64String record); "signature", Text (Convert.ToBase64String signature)
+                                  "evidence", Text (Convert.ToBase64String evidence); "logSequence", Number (match log with Some l -> l.Sequence | None -> -1L)
+                                  "logHash", Text (match log with Some l -> l.Hash | None -> ""); "verifiedThrough", Number through ]
+    let decodeEvent (root: JsonElement) =
+        let bytes (name: string) = root.GetProperty(name).GetString() |> Convert.FromBase64String
+        match root.GetProperty("event").GetString() with
+        | "key-registration" -> decodeKeyRegistration (bytes "record") |> Option.map (fun r -> Registered (r, bytes "signature"))
+        | "key-revocation" -> decodeKeyRevocation (bytes "record") |> Option.map (fun r -> Revoked (r, bytes "signature", root.GetProperty("verifiedThrough").GetInt64()))
+        | "plan-receipt" -> decodePlanReceipt (bytes "record") |> Option.map (fun r -> Received (r, bytes "evidence"))
+        | "plan-approval" ->
+            let log: LogHead = { Sequence = root.GetProperty("logSequence").GetInt64(); Hash = root.GetProperty("logHash").GetString() }
+            decodePlanApproval (bytes "record") |> Option.map (fun a -> Approved (a, bytes "signature", log))
+        | _ -> None
+    let replay (containsLog: LogHead -> bool) : Ledger option =
+        try
+            if not (configured ()) || isNull (box containsLog) then None else
+            match start rootKeyId (publicKeyHex rootKey) observerKeyId (publicKeyHex observerKey) (genesis ()) with
+            | None -> None
+            | Some initial ->
+                let mutable ledger = initial
+                let mutable valid = true
+                let mutable ended = false
+                while valid && not ended && ledger.Head.Sequence < 1000000L do
+                    match store.Read(ledger.Head.Sequence + 1L) with
+                    | Missing -> ended <- true
+                    | Corrupt -> valid <- false
+                    | Found wire ->
+                        if wire.Length <= 64 || wire.Length > 1048576 then valid <- false else
+                        let entry = wire[..wire.Length - 65]
+                        if not (verifySignature observerKey entry wire[wire.Length - 64..]) then valid <- false else
+                        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(entry))
+                        let root = doc.RootElement
+                        let observedAt = root.GetProperty("observedAt").GetInt64()
+                        match decodeEvent root with
+                        | Some event when body ledger.Head observedAt event = entry && (match event with Approved (_, _, log) -> containsLog log | _ -> true) ->
+                            match apply ledger (ledger.Head.Sequence + 1L) observedAt (sha256Hex wire) event with
+                            | Some next -> ledger <- next
+                            | None -> valid <- false
+                        | _ -> valid <- false
+                if valid && ended then Some ledger else None
+        with _ -> None
+    let read (containsLog: LogHead -> bool) : (Ledger * SignedChainCheckpoint option) option =
+        replay containsLog |> Option.bind (fun ledger -> protectedBy checkpoints observerKey observerKeyId "trust" ledger.Heads |> Option.map (fun saved -> ledger, saved))
+    // Stamps, checks the entry against the replayed ledger, creates it, re-reads it and advances the checkpoint.
+    let write (containsLog: LogHead -> bool) (make: Ledger -> int64 -> TrustEvent option) : Ledger option =
+        if not (configured ()) then None else
+        store.Exclusive((fun () ->
+            try
+                match read containsLog with
+                | Some (ledger, saved) when ledger.Head.Sequence < Int64.MaxValue ->
+                    let signerNow, serverNow = clock ()
+                    match stamp ledger.LastObservedAt signerNow serverNow |> Option.bind (fun observedAt -> make ledger observedAt |> Option.map (fun event -> observedAt, event)) with
+                    | Some (observedAt, event) ->
+                        let entry = body ledger.Head observedAt event
+                        let wire = Array.append entry (sign observerKey entry)
+                        let next: LogHead = { Sequence = ledger.Head.Sequence + 1L; Hash = sha256Hex wire }
+                        if (apply ledger next.Sequence observedAt next.Hash event).IsNone || not (store.TryCreate(next.Sequence, wire)) then None
+                        else
+                            // The new entry is past the retained checkpoint until the checkpoint advances.
+                            match replay containsLog with
+                            | Some after when after.Head = next && advanceChain checkpoints observerKey observerKeyId "trust" saved next -> Some after
+                            | _ -> None
+                    | None -> None
+                | _ -> None
+            with _ -> None), None)
+    member _.Read(containsLog: LogHead -> bool) : Ledger option = lock gate (fun () -> read containsLog |> Option.map fst)
+    member _.Register(containsLog: LogHead -> bool, record: KeyRegistration, signature: byte array) : bool = lock gate (fun () ->
+        if isNull (box record) || isNull signature then false
+        else (write containsLog (fun _ _ -> Some (Registered (record, Array.copy signature)))).IsSome)
+    member _.Revoke(containsLog: LogHead -> bool, record: KeyRevocation, signature: byte array, verifiedThrough: int64) : bool = lock gate (fun () ->
+        if isNull (box record) || isNull signature then false
+        else (write containsLog (fun _ _ -> Some (Revoked (record, Array.copy signature, verifiedThrough)))).IsSome)
+    /// The observer receives an evidence document and stamps the receipt; the waiting time counts from this stamp.
+    member _.Receive(containsLog: LogHead -> bool, evidence: byte array) : PlanReceipt option = lock gate (fun () ->
+        if isNull evidence then None else
+        let bytes = Array.copy evidence
+        write containsLog (fun ledger observedAt ->
+            decodeApprovalEvidence bytes |> Option.map (fun e ->
+                Received ({ Action = e.Action; RecoveryId = e.RecoveryId; PlanHash = evidenceHash bytes; Sequence = ledger.Head.Sequence + 1L
+                            PreviousHash = ledger.Head.Hash; ObservedAt = observedAt; KeyId = observerKeyId }, bytes)))
+        |> Option.bind (fun after -> after.Receipts.TryFind after.Head.Sequence |> Option.map (fun received -> received.Receipt)))
+    /// `log` is the decision log head the approval cites; the caller passes its current head.
+    member _.Approve(containsLog: LogHead -> bool, approval: PlanApproval, signature: byte array, log: LogHead) : bool = lock gate (fun () ->
+        if isNull (box approval) || isNull signature || isNull (box log) || not (containsLog log) then false
+        else (write containsLog (fun _ _ -> Some (Approved (approval, Array.copy signature, log)))).IsSome)

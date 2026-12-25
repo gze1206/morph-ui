@@ -20,6 +20,30 @@ module private Native =
 
 type DirectoryLog(root: string) =
     let path (sequence: int64) = Path.Combine(root, sequence.ToString("D20", Globalization.CultureInfo.InvariantCulture))
+    let sync = obj()
+    let mutable depth = 0
+    // One writer at a time across instances: an exclusive handle on a lock file inside the log directory.
+    // A reader never takes it. Nested calls on the same instance reuse the held handle.
+    member _.Exclusive(action: unit -> 'a, refused: 'a) : 'a =
+        lock sync (fun () ->
+            if depth > 0 then
+                depth <- depth + 1
+                try action () finally depth <- depth - 1
+            else
+                let deadline = DateTime.UtcNow.AddSeconds(10.)
+                let mutable handle: FileStream = null
+                let mutable trying = Directory.Exists root
+                while trying do
+                    try
+                        handle <- new FileStream(Path.Combine(root, ".writer"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+                        trying <- false
+                    with
+                    | :? IOException when DateTime.UtcNow < deadline -> Threading.Thread.Sleep(5)
+                    | _ -> trying <- false
+                if isNull handle then refused
+                else
+                    depth <- 1
+                    try action () finally depth <- 0; handle.Dispose())
     member _.TryCreate(sequence: int64, bytes: byte array) =
         try
             if sequence <= 0L || isNull bytes || bytes.Length = 0 || bytes.Length > 1048576 || not (Directory.Exists root) then false
