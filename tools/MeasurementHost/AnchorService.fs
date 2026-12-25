@@ -16,8 +16,8 @@ let calculateAnchorDecision (current: AnchorRecord.AnchorState) (expected: Ancho
         with _ -> false
     if not (valid current && valid expected && valid next) then None
     elif current.HostId <> expected.HostId || current.InstallId <> expected.InstallId || next.HostId <> current.HostId || next.InstallId <> current.InstallId then None
-    elif current.Generation <> expected.Generation || current.Sequence <> expected.Sequence || current.Hash <> expected.Hash then Some NotApplied
-    elif next.Generation <> expected.Generation then None
+    elif current.Generation <> expected.Generation || current.Sequence <> expected.Sequence || current.Hash <> expected.Hash || current.KeyId <> expected.KeyId then Some NotApplied
+    elif next.Generation <> expected.Generation || next.KeyId <> expected.KeyId then None
     elif expected.Sequence <> Int64.MaxValue && next.Sequence = expected.Sequence + 1L then Some Applied
     else Some NotApplied
 

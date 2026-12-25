@@ -194,7 +194,16 @@ let ``service commits a confirmed decision after generation`` () = inDirectory (
     Assert.Equal(1, sends)
     let savedHead, savedDecisions = decisionCopy.ReadDecisions().Value
     Assert.Equal(logHead, savedHead)
-    Assert.Single(savedDecisions) |> ignore)
+    Assert.Single(savedDecisions) |> ignore
+    let current = request.Next
+    let next = { current with Sequence = current.Sequence + 1L; Hash = String.replicate 64 "f" }
+    let stale = { OperationId = "stale-key"; Expected = { current with KeyId = "other" }; Next = next }
+    Assert.Equal(Some NotApplied, service.Compare(stale))
+    Assert.Equal("not-applied", decisionEntry.Value.Record.Decision)
+    Assert.Equal(2, sends)
+    let changed = { OperationId = "changed-key"; Expected = current; Next = { next with KeyId = "other" } }
+    Assert.Equal(None, service.Compare(changed))
+    Assert.Equal(2, sends))
 
 // GH-164 AC-9: a refused or unconfirmed log write and a failed local commit cannot return a decision.
 [<Theory>]
