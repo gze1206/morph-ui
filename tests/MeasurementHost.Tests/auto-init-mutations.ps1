@@ -521,6 +521,7 @@ try {
         @{ Name = 'anchor-completion-record-receipt-signature-hash'; File = 'AnchorRecord.fs'; Old = 'Array.append (signingInput bytes) signature |> sha256Hex'; New = 'signingInput bytes |> sha256Hex' }
         @{ Name = 'anchor-completion-record-completion-position'; File = 'AnchorRecord.fs'; Old = 'elif r.Sequence <= 0L || r.ServiceGeneration <= 0L then None'; New = 'elif false then None' }
         @{ Name = 'anchor-completion-record-resolution-order'; File = 'AnchorRecord.fs'; Old = ' || not ordered then None'; New = ' then None' }
+        @{ Name = 'anchor-completion-record-resolution-heads'; File = 'AnchorRecord.fs'; Old = 'elif r.PreparedSequence < 0L || r.LogSequence < 0L || not (isSha256 r.PreparedHash && isSha256 r.LogHash) then None'; New = 'elif false then None' }
         @{ Name = 'anchor-completion-record-resolution-empty'; File = 'AnchorRecord.fs'; Old = 'r.ResolvedOperationIds.IsEmpty || '; New = '' }
         @{ Name = 'observer-signer-receipt-process'; File = 'ObserverSigner.fs'; Old = 'request.RunnerProcess = receipt.RunnerProcess &&'; New = '' }
         @{ Name = 'observer-signer-receipt-request-hash'; File = 'ObserverSigner.fs'; Old = 'request.RequestHash = casRequestHash'; New = 'true || request.RequestHash = casRequestHash' }
@@ -535,7 +536,7 @@ try {
         @{ Name = 'observer-signer-prepared-host'; File = 'ObserverSigner.fs'; Old = 'record.HostId = hostId && record.InstallId = installId &&'; New = '' }
         @{ Name = 'observer-signer-service-local-save'; File = 'AnchorService.fs'; Old = 'if not (receipts.Save(receipt.OperationId, bytes, signature)) then None else'; New = 'if (receipts.Save(receipt.OperationId, bytes, signature) |> ignore; false) then None else' }
         @{ Name = 'observer-signer-service-decision-binding'; File = 'AnchorService.fs'; Old = 'decision.Head.Hash = receipt.DecisionHash && decision.Record.Decision'; New = 'decision.Record.Decision' }
-        @{ Name = 'anchor-service-authenticated-log'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = '| _ -> false' + [Environment]::NewLine + '                match generationCopy.ReadHead()'; New = '| _ -> true' + [Environment]::NewLine + '                match generationCopy.ReadHead()' }
+        @{ Name = 'anchor-service-authenticated-log'; File = 'AnchorService.fs'; After = 'let bound (head: LogHead)'; Old = '| _ -> false' + [Environment]::NewLine + '                // Receipt and completion entries'; New = '| _ -> true' + [Environment]::NewLine + '                // Receipt and completion entries' }
         @{ Name = 'observer-signer-current-generation'; File = 'AnchorService.fs'; Old = '(match log with | :? IGenerationDecisionLog as current -> current.IsCurrentGeneration(serviceGeneration) | _ -> false)'; New = 'true' }
         @{ Name = 'observer-signer-generation-decision'; File = 'ObserverSigner.fs'; After = 'member _.GenerationDecision'; Old = ' && state.Gate.Generation = Some generation'; New = '' }
         @{ Name = 'observer-signer-append-receipt-positive-sequence'; File = 'ObserverSigner.fs'; Old = 'record.Sequence <= 0L || '; New = '' }

@@ -463,10 +463,11 @@ let verifyCompletionForKey (keyId: string) key (bytes: byte array) (signature: b
     verifyDecoded (decodeCompletion bytes) (fun (r: Completion) -> r.KeyId) keyId key bytes signature
 
 /// An approver-signed record that resolves all unresolved operations of one executor process. Identifiers are unique and in ordinal order.
+/// It cites the prepared chain head and the decision log head it was checked against; Sequence and PreviousHash place it in the resolution chain.
 type ProcessResolution = { HostId: string; RunnerProcess: string; ResolvedOperationIds: string list; PreparedSequence: int64; PreparedHash: string; LogSequence: int64; LogHash: string; Sequence: int64; PreviousHash: string; KeyId: string }
 
 let encodeProcessResolution (r: ProcessResolution) =
-    canonical "process-resolution" [ "hostId", Text r.HostId; "runnerProcess", Text r.RunnerProcess; "resolvedOperationIds", Texts r.ResolvedOperationIds; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
+    canonical "process-resolution" [ "hostId", Text r.HostId; "runnerProcess", Text r.RunnerProcess; "resolvedOperationIds", Texts r.ResolvedOperationIds; "preparedSequence", Number r.PreparedSequence; "preparedHash", Text r.PreparedHash; "logSequence", Number r.LogSequence; "logHash", Text r.LogHash; "sequence", Number r.Sequence; "previousHash", Text r.PreviousHash; "keyId", Text r.KeyId ]
 
 let decodeProcessResolution (bytes: byte array) : ProcessResolution option =
     bytes |> decodeWith (fun root ->
@@ -474,12 +475,14 @@ let decodeProcessResolution (bytes: byte array) : ProcessResolution option =
         if ids.ValueKind <> JsonValueKind.Array then None else
         let r = { HostId = root.GetProperty("hostId").GetString(); RunnerProcess = root.GetProperty("runnerProcess").GetString()
                   ResolvedOperationIds = [ for id in ids.EnumerateArray() -> (if id.ValueKind = JsonValueKind.String then id.GetString() else failwith "operation id") ]
-                  PreparedSequence = 0L; PreparedHash = ""; LogSequence = 0L; LogHash = ""
+                  PreparedSequence = root.GetProperty("preparedSequence").GetInt64(); PreparedHash = root.GetProperty("preparedHash").GetString()
+                  LogSequence = root.GetProperty("logSequence").GetInt64(); LogHash = root.GetProperty("logHash").GetString()
                   Sequence = root.GetProperty("sequence").GetInt64(); PreviousHash = root.GetProperty("previousHash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
         let ordered = r.ResolvedOperationIds |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
         if [ r.HostId; r.RunnerProcess; r.KeyId ] |> List.exists (present >> not) then None
         elif r.ResolvedOperationIds.IsEmpty || (r.ResolvedOperationIds |> List.exists (present >> not)) || not ordered then None
         elif r.Sequence <= 0L || not (isSha256 r.PreviousHash) then None
+        elif r.PreparedSequence < 0L || r.LogSequence < 0L || not (isSha256 r.PreparedHash && isSha256 r.LogHash) then None
         else Some r) encodeProcessResolution
 
 let validateProcessResolution bytes = (decodeProcessResolution bytes).IsSome
@@ -487,4 +490,6 @@ let validateProcessResolution bytes = (decodeProcessResolution bytes).IsSome
 let verifyProcessResolutionForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
     verifyDecoded (decodeProcessResolution bytes) (fun (r: ProcessResolution) -> r.KeyId) keyId key bytes signature
 
-let encodeReceiptSubmission (_: string) (_: string) (_: string) (_: int64) (_: string) : byte array = [||]
+/// The bytes the service signs when it submits a receipt to the observer, so the observer accepts receipts only through the service.
+let encodeReceiptSubmission (hostId: string) (operationId: string) (receiptHash: string) (serviceGeneration: int64) (keyId: string) =
+    canonical "receipt-submission" [ "hostId", Text hostId; "operationId", Text operationId; "receiptHash", Text receiptHash; "serviceGeneration", Number serviceGeneration; "keyId", Text keyId ]
