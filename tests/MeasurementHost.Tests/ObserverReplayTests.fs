@@ -69,3 +69,18 @@ let ``observer replay carries operation ids across generations`` () =
     match replayFrom prior 8L "service" key [] with
     | Some result -> Assert.True(result.Operations = prior.Operations)
     | None -> failwith "empty segment rejected"
+
+// GH-164 AC-9: a signed not-applied decision must be accepted when the expected anchor is stale.
+[<Fact>]
+let ``observer replay accepts signed not applied`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let current: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 1L; Hash = String.replicate 64 "a"; KeyId = "service" }
+    let expected = { current with Sequence = 0L }
+    let head: LogHead = { Sequence = 3L; Hash = String.replicate 64 "b" }
+    let state value = Convert.ToBase64String(encodeAnchorState value)
+    let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "service"; Expected = state expected; Requested = state current; Decision = "not-applied"; Sequence = 4L; PreviousHash = head.Hash; ServiceGeneration = 8L }
+    let signature = sign key (encode record)
+    let entry: DecisionEntry = { Previous = head; Head = { Sequence = 4L; Hash = decisionHash record signature }; Record = record; Signature = signature }
+    let result = replay head current 8L "service" key [entry]
+    Assert.True(result.IsSome)
+    Assert.Equal(current, result.Value.State)
