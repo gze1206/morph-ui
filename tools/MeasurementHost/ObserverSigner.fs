@@ -10,6 +10,8 @@ open MeasurementHost.ObserverDirectory
 
 // This local signer uses injected test keys and a directory stand-in; it is not deployed authentication.
 type SignedCheckpoint = { Record: Checkpoint; Signature: byte array }
+type AppendReceipt = { OperationId: string; RecordHash: string; Generation: int64; Head: LogHead; ObserverKeyId: string; Signature: byte array }
+let verifyAppendReceipt (_observerKey: ECDsa) (_observerKeyId: string) (_record: Record) (_signature: byte array) (_receipt: AppendReceipt) = false
 type private Event =
     | Generation of LogHead * int64 * bool
     | Registration of string * string
@@ -224,6 +226,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | Some _ -> append before (Decision (encode record, Array.copy signature)) |> Option.map (fun after -> after.Head)
             | _ -> None
         with _ -> None)
+    member _.AppendWithReceipt(_record: Record, _signature: byte array) : AppendReceipt option = None
     member _.Seal(operationId: string) = lock gate (fun () ->
         match read () with
         | Some before when (ObserverGate.seal operationId before.Gate).IsSome -> (append before (Seal operationId)).IsSome

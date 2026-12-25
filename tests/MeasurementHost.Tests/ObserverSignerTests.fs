@@ -988,3 +988,35 @@ let ``TLS refuses a peer revoked in the observer log`` (revoked: bool) (target: 
         listener.Stop()
         Directory.Delete(root, true)
 }
+
+// GH-164 AC-9: the signer confirms the exact service-signed decision and log head.
+[<Fact>]
+let ``observer append receipt binds exact signed decision`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-append-receipt-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use otherObserver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True((signer.StartGeneration(signer.Head().Value, 7L)).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let head = signer.Head().Value
+        let requested = { initial with Sequence = 1L; Hash = String.replicate 64 "b" }
+        let state value = Convert.ToBase64String(encodeAnchorState value)
+        let record: Record = { HostId = "host"; InstallId = "install"; OperationId = "operation"; KeyId = "service"; Expected = state initial; Requested = state requested; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = 7L }
+        let signature = sign serviceKey (encode record)
+        let receipt = signer.AppendWithReceipt(record, signature)
+        Assert.True(receipt.IsSome)
+        let receipt = receipt.Value
+        Assert.True(verifyAppendReceipt observer "observer" record signature receipt)
+        Assert.False(verifyAppendReceipt otherObserver "observer" record signature receipt)
+        Assert.False(verifyAppendReceipt observer "other" record signature receipt)
+        Assert.False(verifyAppendReceipt observer "observer" { record with OperationId = "other" } signature receipt)
+        Assert.False(verifyAppendReceipt observer "observer" { record with ServiceGeneration = 8L } signature receipt)
+        let altered = Array.copy signature
+        altered[0] <- altered[0] ^^^ 1uy
+        Assert.False(verifyAppendReceipt observer "observer" record altered receipt)
+        Assert.False(verifyAppendReceipt observer "observer" record signature { receipt with Head = { receipt.Head with Hash = String.replicate 64 "b" } })
+    finally Directory.Delete(root, true)
