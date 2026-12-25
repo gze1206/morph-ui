@@ -447,3 +447,24 @@ let ``plan approval encoding matches fixed bytes`` () =
     Assert.Equal("00901E8849C78A22BC861CA4FC5BE47C2D8F8BE8181D32CF53AE79D5C920915A", System.Convert.ToHexString(SHA256.HashData(bytes)))
     Assert.Equal(Some approval, decodePlanApproval bytes)
     Assert.ThrowsAny<System.ArgumentException>(fun () -> encodePlanApproval { approval with KeyId = System.String([| char 0xD800 |]) } |> ignore) |> ignore
+
+let private anchorStateVector =
+    "{\"version\":1,\"kind\":\"anchor-state\",\"hostId\":\"host\",\"installId\":\"install\",\"generation\":1,\"sequence\":7,\"hash\":\"" + String.replicate 64 "f" + "\",\"keyId\":\"service\"}"
+
+// GH-164 AC-9: the anchor value (generation, sequence, hash) of one host and install has one canonical signed form.
+[<Fact>]
+let ``anchor state canonical vector and signatures reject invalid inputs`` () =
+    let v = anchorStateVector
+    checkSignedKind "validateAnchorState" "verifyAnchorStateForKey" v "service"
+        [ v.Replace("\"kind\":\"anchor-state\"", "\"kind\":\"checkpoint\"")
+          v.Replace("\"hostId\":\"host\"", "\"hostId\":\"\"")
+          v.Replace("\"installId\":\"install\"", "\"installId\":\" \"")
+          v.Replace("\"generation\":1", "\"generation\":-1")
+          v.Replace("\"sequence\":7", "\"sequence\":-1")
+          v.Replace(String.replicate 64 "f", String.replicate 64 "F")
+          v.Replace(String.replicate 64 "f", String.replicate 63 "f") ]
+        [ v.Replace("\"hostId\":\"host\"", "\"hostId\":\"other\"")
+          v.Replace("\"installId\":\"install\"", "\"installId\":\"other\"")
+          v.Replace("\"generation\":1", "\"generation\":2")
+          v.Replace("\"sequence\":7", "\"sequence\":8")
+          v.Replace(String.replicate 64 "f", String.replicate 64 "0") ]
