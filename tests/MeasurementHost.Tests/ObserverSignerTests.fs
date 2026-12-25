@@ -1273,7 +1273,9 @@ type private CompletionFixture(root: string) =
     let logDir = Path.Combine(root, "log")
     let preparedDir = Path.Combine(root, "prepared")
     do Directory.CreateDirectory(logDir) |> ignore
+    let resolutionDir = Path.Combine(root, "resolutions")
     do Directory.CreateDirectory(preparedDir) |> ignore
+    do Directory.CreateDirectory(resolutionDir) |> ignore
     let mutable state = initial
     member _.Observer = observer
     member _.Service = service
@@ -1281,23 +1283,32 @@ type private CompletionFixture(root: string) =
     member _.Approver = approver
     member _.Initial = initial
     member _.PreparedDir = preparedDir
+    member _.ResolutionDir = resolutionDir
     member _.NewPrepared() = PreparedLog(DirectoryLog(preparedDir), "host", "install", observer, "observer", runner, "runner")
     member this.NewSigner(?withApprover: bool) =
-        if defaultArg withApprover false then Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), restoreKey = approver, restoreKeyId = "approver")
-        else Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared())
+        if defaultArg withApprover false then Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = DirectoryLog(resolutionDir), restoreKey = approver, restoreKeyId = "approver")
+        else Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = DirectoryLog(resolutionDir))
     member _.State with get () = state and set value = state <- value
     member _.Encode(value: AnchorState) = Convert.ToBase64String(encodeAnchorState value)
     member this.Prepare(prepared: PreparedLog, operation: string, ?runnerProcess: string, ?requested: AnchorState) =
         let next = defaultArg requested { state with Sequence = state.Sequence + 1L; Hash = String.replicate 64 "b" }
         let record: PreparedRequest = { HostId = "host"; InstallId = "install"; OperationId = operation; RequestHash = casRequestHash "host" "install" operation (this.Encode state) (this.Encode next); RunnerProcess = defaultArg runnerProcess "process-1"; KeyId = "runner" }
         record, sign runner (encodePreparedRequest record)
-    member this.Decide(signer: Signer, operation: string, generation: int64) =
+    member this.TryDecide(signer: Signer, operation: string, generation: int64) =
         let head = signer.Head() |> Option.get
         let next = { state with Sequence = state.Sequence + 1L; Hash = String.replicate 64 "b" }
         let record: Record = { HostId = "host"; InstallId = "install"; OperationId = operation; KeyId = "service"; Expected = this.Encode state; Requested = this.Encode next; Decision = "applied"; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = generation }
-        let logged = signer.Append(record, sign service (encode record)) |> Option.get
-        state <- next
-        signer.ReadDecision(logged.Sequence) |> Option.get
+        match signer.Append(record, sign service (encode record)) with
+        | Some logged ->
+            state <- next
+            signer.ReadDecision(logged.Sequence)
+        | None -> None
+    member this.Decide(signer: Signer, operation: string, generation: int64) = this.TryDecide(signer, operation, generation) |> Option.get
+    // The service-signed submission of an executor receipt; the observer refuses receipts without it.
+    member _.Submit(signer: Signer, (bytes: byte array, signature: byte array), ?key: ECDsa) =
+        let receipt = (decodeCasReceipt bytes).Value
+        let submission = encodeReceiptSubmission "host" receipt.OperationId (receiptEnvelopeHash bytes signature) receipt.ServiceGeneration "service"
+        signer.AppendReceipt(bytes, signature, sign (defaultArg key service) submission)
     member _.Receipt(entry: DecisionEntry, ?runnerProcess: string) =
         let receipt: CasReceipt = { HostId = "host"; OperationId = entry.Record.OperationId; Decision = entry.Record.Decision; DecisionSequence = entry.Head.Sequence; DecisionHash = entry.Head.Hash; ServiceGeneration = entry.Record.ServiceGeneration; RunnerProcess = defaultArg runnerProcess "process-1"; KeyId = "runner" }
         let bytes = encodeCasReceipt receipt
@@ -1306,9 +1317,11 @@ type private CompletionFixture(root: string) =
         let head = signer.Head() |> Option.get
         let record: Completion = { HostId = "host"; OperationId = proof.OperationId; ProofHash = defaultArg proofHash (storageProofHash proof); Sequence = head.Sequence + 1L; PreviousHash = head.Hash; ServiceGeneration = proof.ServiceGeneration; KeyId = "service" }
         record, sign service (encodeCompletion record)
-    member _.Resolution(signer: Signer, ids: string list, ?runnerProcess: string) =
-        let head = signer.Head() |> Option.get
-        let record: ProcessResolution = { HostId = "host"; RunnerProcess = defaultArg runnerProcess "process-1"; ResolvedOperationIds = ids; PreparedSequence = 0L; PreparedHash = ""; LogSequence = 0L; LogHash = ""; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "approver" }
+    member _.Resolution(signer: Signer, prepared: PreparedLog, ids: string list, ?runnerProcess: string) =
+        let log = signer.Head() |> Option.get
+        let preparedHead = prepared.Head() |> Option.get
+        let chain = signer.ResolutionHead() |> Option.get
+        let record: ProcessResolution = { HostId = "host"; RunnerProcess = defaultArg runnerProcess "process-1"; ResolvedOperationIds = ids; PreparedSequence = preparedHead.Sequence; PreparedHash = preparedHead.Hash; LogSequence = log.Sequence; LogHash = log.Hash; Sequence = chain.Sequence + 1L; PreviousHash = chain.Hash; KeyId = "approver" }
         record, sign approver (encodeProcessResolution record)
     interface IDisposable with
         member _.Dispose() = observer.Dispose(); service.Dispose(); runner.Dispose(); approver.Dispose()
@@ -1358,18 +1371,21 @@ let ``observer issues storage proofs only for prepared confirmed decisions`` () 
     let signer = fixture.NewSigner()
     let prepared = fixture.NewPrepared()
     started fixture signer 1L
-    let unprepared = fixture.Decide(signer, "unprepared", 1L)
-    Assert.Equal(None, signer.AppendReceipt(fixture.Receipt unprepared))
+    // With a prepared chain, a decision needs its prepared record and the same request hash.
+    Assert.Equal(None, fixture.TryDecide(signer, "unprepared", 1L))
     let record, signature = fixture.Prepare(prepared, "op-1")
     prepared.Prepare(record, signature) |> ignore
     let decision = fixture.Decide(signer, "op-1", 1L)
     let bytes, runnerSignature = fixture.Receipt decision
-    Assert.Equal(None, signer.AppendReceipt(fixture.Receipt(decision, runnerProcess = "process-2")))
-    Assert.Equal(None, signer.AppendReceipt(bytes, sign fixture.Service bytes))
+    Assert.Equal(None, fixture.Submit(signer, fixture.Receipt(decision, runnerProcess = "process-2")))
+    Assert.Equal(None, fixture.Submit(signer, (bytes, sign fixture.Service bytes)))
     let wrongHash = encodeCasReceipt { (decodeCasReceipt bytes).Value with DecisionHash = String.replicate 64 "f" }
-    Assert.Equal(None, signer.AppendReceipt(wrongHash, sign fixture.Runner wrongHash))
+    Assert.Equal(None, fixture.Submit(signer, (wrongHash, sign fixture.Runner wrongHash)))
+    // The executor cannot obtain a proof without the service signature on the submission.
+    Assert.Equal(None, signer.AppendReceipt(bytes, runnerSignature, sign fixture.Runner (encodeReceiptSubmission "host" "op-1" (receiptEnvelopeHash bytes runnerSignature) 1L "service")))
+    Assert.Equal(None, fixture.Submit(signer, (bytes, runnerSignature), fixture.Runner))
     let before = signer.Head() |> Option.get
-    let entry = signer.AppendReceipt(bytes, runnerSignature) |> Option.get
+    let entry = fixture.Submit(signer, (bytes, runnerSignature)) |> Option.get
     let proof = entry.Proof
     Assert.Equal(before, entry.Previous)
     Assert.Equal(before.Sequence + 1L, entry.Head.Sequence)
@@ -1379,11 +1395,10 @@ let ``observer issues storage proofs only for prepared confirmed decisions`` () 
     Assert.Equal(before.Hash, proof.PreviousHash)
     Assert.Equal(noPreviousProof, proof.PreviousProofHash)
     Assert.Equal(Some entry, signer.ReadReceipt(entry.Head.Sequence))
-    Assert.Equal(None, signer.AppendReceipt(bytes, runnerSignature))
+    Assert.Equal(None, fixture.Submit(signer, (bytes, runnerSignature)))
     let mismatched, mismatchedSignature = fixture.Prepare(prepared, "op-2", requested = { fixture.State with Sequence = fixture.State.Sequence + 5L; Hash = String.replicate 64 "c" })
     prepared.Prepare(mismatched, mismatchedSignature) |> ignore
-    let mismatchedDecision = fixture.Decide(signer, "op-2", 1L)
-    Assert.Equal(None, signer.AppendReceipt(fixture.Receipt mismatchedDecision))
+    Assert.Equal(None, fixture.TryDecide(signer, "op-2", 1L))
     let wrong, wrongSignature = fixture.Completion(signer, proof, String.replicate 64 "e")
     Assert.Equal(None, signer.AppendCompletion(wrong, wrongSignature))
     let completion, completionSignature = fixture.Completion(signer, proof)
@@ -1396,7 +1411,7 @@ let ``observer issues storage proofs only for prepared confirmed decisions`` () 
     let third, thirdSignature = fixture.Prepare(prepared, "op-3")
     prepared.Prepare(third, thirdSignature) |> ignore
     let thirdDecision = fixture.Decide(signer, "op-3", 1L)
-    let next = signer.AppendReceipt(fixture.Receipt thirdDecision) |> Option.get
+    let next = fixture.Submit(signer, fixture.Receipt thirdDecision) |> Option.get
     Assert.Equal(storageProofHash proof, next.Proof.PreviousProofHash)
     let restarted = fixture.NewSigner()
     Assert.Equal(signer.Head(), restarted.Head())
@@ -1405,7 +1420,39 @@ let ``observer issues storage proofs only for prepared confirmed decisions`` () 
     let stale, staleSignature = fixture.Completion(restarted, next.Proof)
     Assert.Equal(None, restarted.AppendCompletion(stale, staleSignature)))
 
-// GH-164 AC-9: one resolution record must name every unresolved operation of one executor process.
+// GH-164 AC-9: a fenced log accepts neither receipts nor completions.
+[<Fact>]
+let ``observer refuses receipts and completions after a fence`` () = withCompletion (fun fixture ->
+    let signer = fixture.NewSigner()
+    let prepared = fixture.NewPrepared()
+    started fixture signer 1L
+    let decide operation =
+        let record, signature = fixture.Prepare(prepared, operation)
+        prepared.Prepare(record, signature) |> ignore
+        fixture.Decide(signer, operation, 1L)
+    let first = decide "op-1"
+    let second = decide "op-2"
+    let stored = fixture.Submit(signer, fixture.Receipt first) |> Option.get
+    let completion, completionSignature = fixture.Completion(signer, stored.Proof)
+    Assert.True(signer.Fence())
+    Assert.Equal(None, fixture.Submit(signer, fixture.Receipt second))
+    let fenced, fencedSignature = fixture.Completion(signer, stored.Proof)
+    Assert.Equal(None, signer.AppendCompletion(fenced, fencedSignature))
+    Assert.NotEqual(completion.Sequence, fenced.Sequence)
+    ignore completionSignature)
+
+// GH-164 AC-9: the prepared chain refuses a second entry for the same operation even when the entry is observer-signed.
+[<Fact>]
+let ``prepared chain rejects a stored duplicate operation`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let record, signature = fixture.Prepare(prepared, "op-1")
+    let head = prepared.Prepare(record, signature) |> Option.get
+    let body = canonical "prepared-entry" [ "observerKeyId", Text "observer"; "sequence", Number (head.Sequence + 1L); "previousHash", Text head.Hash
+                                            "record", Text (Convert.ToBase64String(encodePreparedRequest record)); "runnerSignature", Text (Convert.ToBase64String signature) ]
+    Assert.True(DirectoryLog(fixture.PreparedDir).TryCreate(head.Sequence + 1L, Array.append body (sign fixture.Observer body)))
+    Assert.Equal(None, fixture.NewPrepared().Find("op-1")))
+
+// GH-164 AC-9: one resolution record must name every unresolved operation of one executor process, each decided or sealed.
 [<Fact>]
 let ``observer resolution names every unresolved operation of the process`` () = withCompletion (fun fixture ->
     let prepared = fixture.NewPrepared()
@@ -1414,25 +1461,82 @@ let ``observer resolution names every unresolved operation of the process`` () =
         Assert.True((prepared.Prepare(record, signature)).IsSome)
     let other, otherSignature = fixture.Prepare(prepared, "op-9", runnerProcess = "process-2")
     Assert.True((prepared.Prepare(other, otherSignature)).IsSome)
-    let refusing = fixture.NewSigner()
-    let record, signature = fixture.Resolution(refusing, [ "op-1"; "op-2" ])
-    Assert.False(refusing.Resolve(record, signature))
     let signer = fixture.NewSigner(true)
+    started fixture signer 1L
     Assert.Equal(Some [ "op-1"; "op-2" ], signer.Unresolved("process-1"))
+    // An operation that is neither decided nor sealed cannot be resolved.
+    let undecided, undecidedSignature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
+    Assert.False(signer.Resolve(undecided, undecidedSignature))
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    Assert.True(signer.Seal("op-2"))
     for ids in [ [ "op-1" ]; [ "op-1"; "op-2"; "op-3" ]; [ "op-1"; "op-9" ] ] do
-        let partial, partialSignature = fixture.Resolution(signer, ids)
+        let partial, partialSignature = fixture.Resolution(signer, prepared, ids)
         Assert.False(signer.Resolve(partial, partialSignature))
-    let record, signature = fixture.Resolution(signer, [ "op-1"; "op-2" ])
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(record, sign fixture.Service (encodeProcessResolution record)))
     Assert.False(signer.Resolve({ record with Sequence = record.Sequence + 1L }, sign fixture.Approver (encodeProcessResolution { record with Sequence = record.Sequence + 1L })))
+    let staleLog = { record with LogSequence = record.LogSequence - 1L; LogHash = (signer.Head() |> Option.get).Hash }
+    Assert.False(signer.Resolve(staleLog, sign fixture.Approver (encodeProcessResolution staleLog)))
+    let stalePrepared = { record with PreparedSequence = record.PreparedSequence - 1L }
+    Assert.False(signer.Resolve(stalePrepared, sign fixture.Approver (encodeProcessResolution stalePrepared)))
+    // Without the restore key the signer refuses the resolution.
+    Assert.False(fixture.NewSigner().Resolve(record, signature))
+    let logHead = signer.Head()
     Assert.True(signer.Resolve(record, signature))
+    // The resolution chain is separate, so the decision log head does not move.
+    Assert.Equal(logHead, signer.Head())
     Assert.Equal(Some ([]: string list), signer.Unresolved("process-1"))
     Assert.Equal(Some [ "op-9" ], signer.Unresolved("process-2"))
-    let again, againSignature = fixture.Resolution(signer, [ "op-1"; "op-2" ])
+    let again, againSignature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(again, againSignature))
+    // A resolved operation gets no receipt and no later decision.
+    let decided = signer.ReadDecision((signer.Head() |> Option.get).Sequence - 1L) |> Option.get
+    Assert.Equal("op-1", decided.Record.OperationId)
+    Assert.Equal(None, fixture.Submit(signer, fixture.Receipt decided))
+    Assert.Equal(None, fixture.TryDecide(signer, "op-2", 1L))
     let restarted = fixture.NewSigner(true)
     Assert.Equal(signer.Head(), restarted.Head())
+    Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
     Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
+
+// GH-164 AC-9: preparing again under a resolved executor process keeps every chain readable.
+[<Fact>]
+let ``prepare after resolution keeps the logs readable`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let record, signature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(record, signature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let resolution, resolutionSignature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(signer.Resolve(resolution, resolutionSignature))
+    let next, nextSignature = fixture.Prepare(prepared, "op-2")
+    Assert.True((prepared.Prepare(next, nextSignature)).IsSome)
+    Assert.True(signer.Head().IsSome)
+    Assert.True(signer.ResolutionHead().IsSome)
+    let restarted = fixture.NewSigner(true)
+    Assert.Equal(signer.Head(), restarted.Head())
+    Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
+    Assert.Equal(Some [ "op-2" ], restarted.Unresolved("process-1")))
+
+// GH-164 AC-9: removing the prepared entry of a decided operation makes the decision log unreadable.
+[<Fact>]
+let ``prepared chain truncation under a decision is detected`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    for operation in [ "op-1"; "op-2"; "op-3" ] do
+        let record, signature = fixture.Prepare(prepared, operation)
+        prepared.Prepare(record, signature) |> ignore
+        if operation <> "op-3" then fixture.Decide(signer, operation, 1L) |> ignore
+    let entries = Directory.GetDirectories(fixture.PreparedDir) |> Array.sort
+    // The undecided tail can be removed unnoticed, but that operation can then no longer be decided.
+    Directory.Delete(entries[2], true)
+    Assert.True(fixture.NewSigner(true).Head().IsSome)
+    Assert.Equal(Some [ "op-1"; "op-2" ], fixture.NewSigner(true).Unresolved("process-1"))
+    Assert.Equal(None, fixture.TryDecide(fixture.NewSigner(true), "op-3", 1L))
+    Directory.Delete(entries[1], true)
+    Assert.Equal(None, fixture.NewSigner(true).Head()))
 
 // A completion log wrapper that can lose responses or alter proofs after the signer has written.
 type private CompletionLogMode = Pass | LoseReceipt | LoseCompletion | AlterProof
@@ -1452,8 +1556,8 @@ let private completionLog (binding: Binding) (mode: unit -> CompletionLogMode) =
       interface IDecisionPresenceLog with
         member _.DecisionAt(sequence, generation) = presence.DecisionAt(sequence, generation)
       interface ICompletionLog with
-        member _.AppendReceipt(bytes, signature) =
-            let result = completions.AppendReceipt(bytes, signature)
+        member _.AppendReceipt(bytes, signature, submission) =
+            let result = completions.AppendReceipt(bytes, signature, submission)
             match mode () with
             | LoseReceipt -> None
             | AlterProof -> result |> Option.map (fun entry -> { entry with Proof = { entry.Proof with PreviousProofHash = String.replicate 64 "f" } })
@@ -1464,10 +1568,10 @@ let private completionLog (binding: Binding) (mode: unit -> CompletionLogMode) =
             if mode () = LoseCompletion then None else result
         member _.ReadCompletion(sequence) = completions.ReadCompletion(sequence) }
 
-type private ServiceHarness = { Fixture: CompletionFixture; Signer: Signer; Prepared: PreparedLog; Service: DecisionService; Copy: MeasurementHost.FileAnchorCopy.Store; Restart: int64 -> DecisionService }
+type private ServiceHarness = { Fixture: CompletionFixture; Signer: Signer; Prepared: PreparedLog; Service: DecisionService; Copy: MeasurementHost.FileAnchorCopy.Store; Restart: int64 -> DecisionService; RestartWith: (IDecisionCopy -> IDecisionCopy) -> int64 -> bool }
 
 let private withService (mode: unit -> CompletionLogMode) (save: unit -> bool) (action: ServiceHarness -> unit) = withCompletion (fun fixture ->
-    let signer = fixture.NewSigner()
+    let signer = fixture.NewSigner(true)
     let genesis = signer.Head() |> Option.get
     let binding = Binding(signer)
     let log = completionLog binding mode
@@ -1477,14 +1581,18 @@ let private withService (mode: unit -> CompletionLogMode) (save: unit -> bool) (
     Directory.CreateDirectory(receiptDir) |> ignore
     let publisher dir name (bytes: byte array) = File.WriteAllBytes(Path.Combine(dir, name), bytes); MeasurementHost.FormalAttempt.Durable
     let receipts = MeasurementHost.FileAnchorCopy.ReceiptStore(receiptDir, (fun dir name bytes -> if save () then publisher dir name bytes else MeasurementHost.FormalAttempt.Failed))
-    let create generation =
+    let build (wrap: IDecisionCopy -> IDecisionCopy) generation =
         let copy = MeasurementHost.FileAnchorCopy.Store(copyDir, genesis, publisher)
         let generations = copy :> IGenerationCopy
-        let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, copy :> IDecisionCopy, log, fixture.Initial, fixture.Service, "service", receipts = receipts, observerKey = fixture.Observer, observerKeyId = "observer")
-        Assert.True(service.Start(generation))
+        let service = DecisionService(GenerationService(binding :> IGenerationLog, generations), generations, wrap (copy :> IDecisionCopy), log, fixture.Initial, fixture.Service, "service", receipts = receipts, observerKey = fixture.Observer, observerKeyId = "observer")
+        copy, service, service.Start(generation)
+    let create generation =
+        let copy, service, started = build id generation
+        Assert.True(started)
         copy, service
     let copy, service = create 1L
-    action { Fixture = fixture; Signer = signer; Prepared = fixture.NewPrepared(); Service = service; Copy = copy; Restart = (fun generation -> snd (create generation)) })
+    action { Fixture = fixture; Signer = signer; Prepared = fixture.NewPrepared(); Service = service; Copy = copy; Restart = (fun generation -> snd (create generation))
+             RestartWith = (fun wrap generation -> let _, _, started = build wrap generation in started) })
 
 let private decideThroughService (h: ServiceHarness) operation =
     let record, signature = h.Fixture.Prepare(h.Prepared, operation)
@@ -1567,6 +1675,44 @@ let ``service refuses receipts not bound to its decision`` () =
             Assert.Equal(None, h.Service.Complete(changedBytes, sign h.Fixture.Runner changedBytes))
         Assert.Equal(head, h.Signer.Head())
         Assert.True((h.Service.Complete(h.Fixture.Receipt decision)).IsSome))
+
+// GH-164 AC-9: a process resolution lives outside the decision log, so the running service keeps deciding and restarts.
+[<Fact>]
+let ``service keeps running across a process resolution`` () =
+    withService (fun () -> Pass) (fun () -> true) (fun h ->
+        let decision = decideThroughService h "op-1"
+        let head = h.Signer.Head()
+        let record, signature = h.Fixture.Resolution(h.Signer, h.Prepared, [ "op-1" ])
+        Assert.True(h.Signer.Resolve(record, signature))
+        Assert.Equal(head, h.Signer.Head())
+        Assert.Equal(None, h.Service.Complete(h.Fixture.Receipt decision))
+        Assert.Equal(head, h.Signer.Head())
+        decideThroughService h "op-2" |> ignore
+        let restarted = h.Restart 2L
+        Assert.True(restarted.Read().IsSome))
+
+// GH-164 AC-9: restart compares every receipt and completion entry of the local copy with the observer's entries.
+[<Fact>]
+let ``service restart refuses a copy whose completion entries differ from the log`` () =
+    withService (fun () -> Pass) (fun () -> true) (fun h ->
+        let decision = decideThroughService h "op-1"
+        Assert.True((h.Service.Complete(h.Fixture.Receipt decision)).IsSome)
+        let altered (alterReceipt: bool) (inner: IDecisionCopy) =
+            let completions = inner :?> ICompletionCopy
+            let flip (bytes: byte array) = let copy = Array.copy bytes in copy[0] <- copy[0] ^^^ 1uy; copy
+            { new IDecisionCopy with
+                member _.ReadDecisions() = inner.ReadDecisions()
+                member _.AppendDecision(entry) = inner.AppendDecision(entry)
+              interface ICompletionCopy with
+                member _.ReadCompletions() =
+                    completions.ReadCompletions() |> Option.map (fun (head, stored, done') ->
+                        if alterReceipt then head, stored |> List.map (fun entry -> { entry with ProofSignature = flip entry.ProofSignature }), done'
+                        else head, stored, done' |> List.map (fun entry -> { entry with CompletionSignature = flip entry.CompletionSignature }))
+                member _.AppendReceipt(entry) = completions.AppendReceipt(entry)
+                member _.AppendCompletion(entry) = completions.AppendCompletion(entry) }
+        Assert.False(h.RestartWith (altered true) 2L)
+        Assert.False(h.RestartWith (altered false) 3L)
+        Assert.True(h.RestartWith id 4L))
 
 // GH-164 AC-9: without the completion log, receipt store and observer key the service refuses completion.
 [<Fact>]

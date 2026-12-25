@@ -170,7 +170,8 @@ let private encodeReceipt (entry: ReceiptEntry) =
         writeBytes writer entry.Receipt
         writeBytes writer entry.ReceiptSignature
         writeBytes writer (MeasurementHost.AnchorRecord.encodeStorageProof entry.Proof)
-        writeBytes writer entry.ProofSignature)
+        writeBytes writer entry.ProofSignature
+        writeBytes writer entry.ServiceSignature)
 let private decodeReceipt (bytes: byte array) =
     unchecksummed 4uy bytes (fun reader ->
         let previous = readHead reader
@@ -178,7 +179,8 @@ let private decodeReceipt (bytes: byte array) =
         let receipt = readBytes reader 65536
         let receiptSignature = readBytes reader 64
         let proof = readBytes reader 65536 |> MeasurementHost.AnchorRecord.decodeStorageProof |> Option.get
-        { Previous = previous; Head = head; Receipt = receipt; ReceiptSignature = receiptSignature; Proof = proof; ProofSignature = readBytes reader 64 }) encodeReceipt
+        let proofSignature = readBytes reader 64
+        { Previous = previous; Head = head; Receipt = receipt; ReceiptSignature = receiptSignature; Proof = proof; ProofSignature = proofSignature; ServiceSignature = readBytes reader 64 }) encodeReceipt
 let private encodeCompletion (entry: CompletionEntry) =
     checksummed 5uy (fun writer ->
         writeHead writer entry.Previous
@@ -202,7 +204,7 @@ let private validReceipt (view: View) (entry: ReceiptEntry) =
     try
         let proof = entry.Proof
         not (isNull (box entry)) && chained view entry.Previous entry.Head && not (isNull entry.ReceiptSignature) && entry.ReceiptSignature.Length = 64 &&
-        not (isNull entry.ProofSignature) && entry.ProofSignature.Length = 64 && not (isNull (box proof)) &&
+        not (isNull entry.ProofSignature) && entry.ProofSignature.Length = 64 && not (isNull entry.ServiceSignature) && entry.ServiceSignature.Length = 64 && not (isNull (box proof)) &&
         (MeasurementHost.AnchorRecord.encodeStorageProof proof |> MeasurementHost.AnchorRecord.decodeStorageProof) = Some proof &&
         proof.Sequence = entry.Head.Sequence && proof.PreviousHash = entry.Previous.Hash && proof.PreviousProofHash = view.LastProof &&
         view.Generation = Some proof.ServiceGeneration && proof.ReceiptHash = MeasurementHost.AnchorRecord.receiptEnvelopeHash entry.Receipt entry.ReceiptSignature &&
@@ -317,7 +319,7 @@ type Store internal (directory: string, initial: LogHead, publish: string -> str
             | _ -> blocked <- true; None)
         member _.AppendReceipt(input) = lock gate (fun () ->
             try
-                let entry = { input with Receipt = Array.copy input.Receipt; ReceiptSignature = Array.copy input.ReceiptSignature; ProofSignature = Array.copy input.ProofSignature }
+                let entry = { input with Receipt = Array.copy input.Receipt; ReceiptSignature = Array.copy input.ReceiptSignature; ProofSignature = Array.copy input.ProofSignature; ServiceSignature = Array.copy input.ServiceSignature }
                 match read () with
                 | Some view when not view.Fenced && validReceipt view entry ->
                     publishEntry entry.Head (encodeReceipt entry) (fun after -> List.tryLast after.Receipts = Some entry)

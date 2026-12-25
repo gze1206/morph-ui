@@ -109,10 +109,10 @@ type IDecisionLog =
     abstract Append: AnchorRecord.Record * byte array -> DecisionEntry option
     abstract Read: int64 -> DecisionEntry option
 // Unit 11 completion entries. A receipt entry carries the executor receipt and the observer storage proof.
-type ReceiptEntry = { Previous: LogHead; Head: LogHead; Receipt: byte array; ReceiptSignature: byte array; Proof: AnchorRecord.StorageProof; ProofSignature: byte array }
+type ReceiptEntry = { Previous: LogHead; Head: LogHead; Receipt: byte array; ReceiptSignature: byte array; Proof: AnchorRecord.StorageProof; ProofSignature: byte array; ServiceSignature: byte array }
 type CompletionEntry = { Previous: LogHead; Head: LogHead; Completion: AnchorRecord.Completion; CompletionSignature: byte array }
 type ICompletionLog =
-    abstract AppendReceipt: byte array * byte array -> ReceiptEntry option
+    abstract AppendReceipt: byte array * byte array * byte array -> ReceiptEntry option
     abstract ReadReceipt: int64 -> ReceiptEntry option
     abstract AppendCompletion: AnchorRecord.Completion * byte array -> CompletionEntry option
     abstract ReadCompletion: int64 -> CompletionEntry option
@@ -327,7 +327,8 @@ type DecisionService(generation: GenerationService, generationCopy: IGenerationC
                             proof.PreviousProofHash = lastProof && proof.ServiceGeneration = serviceGeneration && proof.KeyId = observerKeyId
                         let stop () = active <- false; None
                         // Steps 3-4: the observer appends the receipt and signs the storage proof.
-                        match completionLog.AppendReceipt(bytes, signature) with
+                        let submission = AnchorRecord.sign key (AnchorRecord.encodeReceiptSubmission current.HostId receipt.OperationId (AnchorRecord.receiptEnvelopeHash bytes signature) serviceGeneration keyId)
+                        match completionLog.AppendReceipt(bytes, signature, Array.copy submission) with
                         | Some stored when not (isNull (box stored)) && stored.Previous = previous && validHead stored.Head && stored.Head.Sequence = previous.Sequence + 1L &&
                                            stored.Receipt = bytes && stored.ReceiptSignature = signature && not (isNull (box stored.Proof)) && expectedProof stored.Proof stored.Head &&
                                            AnchorRecord.verifyStorageProofForKey observerKeyId observerKey (AnchorRecord.encodeStorageProof stored.Proof) stored.ProofSignature ->

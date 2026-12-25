@@ -189,10 +189,11 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
             | Some receipt when receipt.HostId = hostId && verifyCasReceiptForKey runnerKeyId runnerKey bytes signature -> Some receipt
             | _ -> None
         with _ -> None
+    member _.Head() : LogHead option = None
     member _.RunnerKey = runnerKey
     member _.RunnerKeyId = runnerKeyId
 
-type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?restoreKey: ECDsa, ?restoreKeyId: string) =
+type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?restoreKey: ECDsa, ?restoreKeyId: string, ?resolutions: DirectoryLog) =
     let afterCreate = defaultArg afterCreate ignore
     let revocationKey = defaultArg revocationKey null
     let revocationKeyId = defaultArg revocationKeyId ""
@@ -305,7 +306,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                             match receiptProof snapshot receipt runnerSignature, decodeStorageProof proofBytes with
                             | Some expected, Some proof when proof = expected && encodeStorageProof expected = proofBytes &&
                                                              verifyStorageProofForKey observerKeyId observerKey proofBytes proofSignature ->
-                                let entry = { Previous = snapshot.Head; Head = newHead; Receipt = receipt; ReceiptSignature = runnerSignature; Proof = proof; ProofSignature = proofSignature }
+                                let entry = { Previous = snapshot.Head; Head = newHead; Receipt = receipt; ReceiptSignature = runnerSignature; Proof = proof; ProofSignature = proofSignature; ServiceSignature = [||] }
                                 snapshot <- { snapshot with Head = newHead; LastRegistration = None; Receipts = snapshot.Receipts.Add(newHead.Sequence, entry)
                                                             Proofs = snapshot.Proofs.Add(proof.OperationId, proof); LastProof = storageProofHash proof }
                             | _ -> valid <- false
@@ -456,7 +457,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         | Some before when not before.Gate.Fenced -> (append before Fence).IsSome
         | _ -> false)
     // Section 2 step 4: the receipt is appended and its storage proof signed in one serialized step.
-    member _.AppendReceipt(bytes: byte array, signature: byte array) : ReceiptEntry option = lock gate (fun () ->
+    member _.AppendReceipt(bytes: byte array, signature: byte array, _submission: byte array) : ReceiptEntry option = lock gate (fun () ->
         try
             if isNull bytes || isNull signature then None else
             let receipt = Array.copy bytes
@@ -498,6 +499,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 (append before (Resolved (encodeProcessResolution record, Array.copy signature))).IsSome
             | _ -> false
         with _ -> false)
+    member _.ResolutionHead() : LogHead option = None
     member _.Checkpoint() : SignedCheckpoint option = lock gate (fun () ->
         try
             match read () with
@@ -531,7 +533,7 @@ type Binding(signer: Signer) =
             if isNull (box signer) then DecisionUnavailable
             else signer.GenerationDecisionAt(sequence, generation) |> Option.map snd |> Option.defaultValue DecisionUnavailable
     interface ICompletionLog with
-        member _.AppendReceipt(bytes, signature) = if isNull (box signer) then None else signer.AppendReceipt(bytes, signature)
+        member _.AppendReceipt(bytes, signature, submission) = if isNull (box signer) then None else signer.AppendReceipt(bytes, signature, submission)
         member _.ReadReceipt(sequence) = if isNull (box signer) then None else signer.ReadReceipt(sequence)
         member _.AppendCompletion(record, signature) = if isNull (box signer) then None else signer.AppendCompletion(record, signature)
         member _.ReadCompletion(sequence) = if isNull (box signer) then None else signer.ReadCompletion(sequence)
