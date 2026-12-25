@@ -513,8 +513,8 @@ try {
         @{ Name = 'observer-signer-revocation-write-signature'; File = 'ObserverSigner.fs'; After = 'member _.Revoke(record: KeyRevocation'; Old = 'not (verifyKeyRevocationForKey revocationKeyId revocationKey bytes signature)'; New = 'false' }
         @{ Name = 'observer-signer-revocation-allowlist'; File = 'ObserverSigner.fs'; After = 'member _.RevocationState'; Old = ' || not (revocableKeys.Contains id)'; New = '' }
         @{ Name = 'observer-signer-revocation-clear'; File = 'ObserverSigner.fs'; After = 'member _.RevocationState'; Old = 'not (snapshot.Revoked.Contains id)'; New = 'true' }
-        @{ Name = 'observer-signer-revocation-checkpoint'; File = 'ObserverSigner.fs'; After = 'member _.RevocationClear'; Old = 'when advance saved required'; New = 'when true' }
-        @{ Name = 'observer-signer-revocation-current'; File = 'ObserverSigner.fs'; After = 'member _.RevocationClear'; Old = ' && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash'; New = '' }
+        @{ Name = 'observer-signer-revocation-checkpoint'; File = 'ObserverSigner.fs'; After = 'let generationRead'; Old = 'if not (advance saved prior) then None else'; New = 'if false then None else' }
+        @{ Name = 'observer-signer-revocation-current'; File = 'ObserverSigner.fs'; After = 'let generationRead'; Old = ' && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash'; New = '' }
         @{ Name = 'observer-signer-replay-lookup-id'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = 'entry.Record.OperationId = request.OperationId'; New = 'true' }
         @{ Name = 'observer-signer-replay-lookup-log'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = '| Some confirmed when confirmed = entry ->'; New = '| _ ->' }
         @{ Name = 'observer-signer-replay-lookup-next'; File = 'AnchorService.fs'; After = 'member _.Lookup(request: CasRequest)'; Old = ' || entry.Record.Requested <> encoded request.Next'; New = '' }

@@ -426,15 +426,8 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
     member _.Revoke(record: KeyRevocation, signature: byte array) =
         write (fun () -> if signer.Revoke(record, signature) then signer.Head() else None) id |> Option.isSome
     member _.RevocationClear(keyIds: string list) = lock gate (fun () ->
-        let rec attempt remaining =
-            if remaining <= 0 then false else
-            match check (), signer.RevocationState(keyIds) with
-            | Some saved, Some (required, _) when advance saved required ->
-                match checkpoints.Read(), signer.RevocationState(keyIds) with
-                | Some confirmed, Some (head, clear) when verify confirmed && confirmed.Record.Sequence = head.Sequence && confirmed.Record.Hash = head.Hash -> clear
-                | _ -> attempt (remaining - 1)
-            | _ -> false
-        try attempt 3 with _ -> blocked <- true; false)
+        try generationRead 0L (fun () -> signer.RevocationState(keyIds)) |> Option.defaultValue false
+        with _ -> blocked <- true; false)
     interface IGenerationLog with
         member _.Request(head, generation) = write (fun () -> (binding :> IGenerationLog).Request(head, generation)) (fun (entry: GenerationEntry) -> entry.Head)
         member _.Read(sequence) = read (fun () -> (binding :> IGenerationLog).Read(sequence))
