@@ -983,7 +983,7 @@ try {
         @{ Name = 'host-qual-observed'; File = 'HostQualification.fs'; Old = 'observationOf r = observed'; New = 'true' }
         @{ Name = 'host-qual-precheck'; File = 'FormalLock.fs'; Old = 'if isNull (box source) || not (qualifiedBy source ()) then raise'; New = 'if isNull (box source) then raise' }
         @{ Name = 'host-qual-recheck'; File = 'FormalLock.fs'; Old = '        if not (qualifiedBy source ()) then raise (NotSupportedException("host evidence does not qualify this host"))'; New = '' }
-        @{ Name = 'host-qual-release'; File = 'FormalLock.fs'; Old = 'held.Dispose()'; New = '()'; After = 'let acquireFormal' }
+        @{ Name = 'host-qual-release'; File = 'FormalLock.fs'; Old = 'held.Dispose()'; New = '()'; After = 'let acquireFormal'; Evidence = 'a refusal left the OS lock held' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }

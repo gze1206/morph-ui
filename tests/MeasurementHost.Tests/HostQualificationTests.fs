@@ -86,8 +86,8 @@ let private refused (source: IQualificationSource) =
         if not (isNull granted) then granted.Dispose()
         Assert.IsType<NotSupportedException>(error) |> ignore
         // A refusal never leaves the OS lock held.
-        use again = observedAcquire path
-        ()
+        let free = try (observedAcquire path).Dispose(); true with :? IOException -> false
+        Assert.True(free, "a refusal left the OS lock held")
     finally try File.Delete(path) with _ -> ()
 
 let private acquires (source: IQualificationSource) =
