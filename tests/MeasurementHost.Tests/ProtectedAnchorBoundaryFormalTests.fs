@@ -423,3 +423,40 @@ let ``a failure of another boundary of the directory stops a running operation``
     Assert.Equal(None, FormalBoundary(deps).Execute(fixture.Next "op-1"))
     Assert.Equal(None, other)
     Assert.Equal(Some fixture.State, fixture.Service.Read()))
+
+// GH-164 unit 16: the process-wide block follows the file identity of the management directory, so a failure seen under
+// one spelling blocks every other spelling that opens the same directory: the `\\?\` prefix, the `\\localhost\C$` share,
+// case and trailing separator changes and a parent junction. A junction as the directory itself is refused by the guard.
+[<Fact>]
+let ``a failure blocks every spelling of the management directory`` () =
+    let aliases: (string * (string -> string)) list =
+        [ "extended", (fun m -> @"\\?\" + m)
+          "unc", (fun m -> sprintf @"\\localhost\%c$%s" m[0] (m.Substring 2))
+          "case-separator", (fun m -> m.ToUpperInvariant() + string Path.DirectorySeparatorChar)
+          "parent-junction", (fun m -> Path.Combine(Path.GetDirectoryName(m) + "-link", Path.GetFileName m)) ]
+    let junction (management: string) =
+        let parent = Path.GetDirectoryName management
+        let link = parent + "-link"
+        let started = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", sprintf "/c mklink /J \"%s\" \"%s\"" link parent, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true))
+        started.WaitForExit()
+        Assert.Equal(0, started.ExitCode)
+        link
+    for name, alias in aliases do
+        for aliasFirst in [ false; true ] do
+            withFixture false (fun fixture ->
+                let link = if name = "parent-junction" then Some (junction fixture.Management) else None
+                try
+                    let spelled = alias fixture.Management
+                    Assert.True(Directory.Exists spelled, sprintf "%s: %s is not reachable" name spelled)
+                    let faults = Faults(Fault = "prepare")
+                    let failing = faulty fixture faults
+                    let first = if aliasFirst then { failing with Directory = spelled } else failing
+                    Assert.True((FormalBoundary(first).Execute(fixture.Next "op-1")).IsNone, sprintf "%s %b: prepare was not refused" name aliasFirst)
+                    faults.Fault <- ""
+                    let calls = faults.Calls
+                    let clean = faulty fixture faults
+                    let second = if aliasFirst then clean else { clean with Directory = spelled }
+                    Assert.True((FormalBoundary(second).Execute(fixture.Next "op-2")).IsNone, sprintf "%s %b: another spelling was not refused" name aliasFirst)
+                    Assert.True((calls = faults.Calls), sprintf "%s %b: a blocked directory called a dependency" name aliasFirst)
+                    Assert.Equal(Some fixture.State, fixture.Service.Read())
+                finally link |> Option.iter Directory.Delete)
