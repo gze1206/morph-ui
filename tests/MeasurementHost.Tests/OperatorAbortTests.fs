@@ -19,10 +19,11 @@ let private bytesOf record = match serialize record with Ok bytes -> bytes | Err
 let private text record = Encoding.UTF8.GetString(bytesOf record)
 let private utf8 (s: string) = Encoding.UTF8.GetBytes(s)
 let private assertBytes (expected: byte array, actual: byte array) = Assert.True((expected = actual))
-let internal fixture () =
-    let anchor = TestDouble.Restore({ TestDouble(0).Snapshot() with Baselines = Some recoveryBaseline })
+let internal fixtureWith (trust: unit -> MeasurementHost.KeyTrust.Ledger option) =
+    let anchor = TestDouble.Restore({ TestDouble(0).Snapshot() with Baselines = Some recoveryBaseline }, trust = trust)
     let recovery = MeasurementHost.Recovery.Fixture(anchor, [genesis; active], evidence)
     anchor, recovery, Fixture(anchor, recovery)
+let internal fixture () = fixtureWith (fun () -> None)
 
 // GH-164 AC-9: the operator abort record is a separately versioned v2 schema with exact canonical bytes.
 [<Fact>]
@@ -216,7 +217,8 @@ let ``operator abort never releases the cleanup barrier even after child exit`` 
 // GH-164 AC-9: abort keeps the restore fence untouched and an aborted run stays stopped after verified recovery.
 [<Fact>]
 let ``operator abort keeps the restore fence and survives recovery`` () =
-    let anchor, recovery, service = fixture ()
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, recovery, service = fixtureWith trust.Source
     Assert.True(recovery.Fence("recovery"))
     let fenced = anchor.Snapshot()
     Assert.True(service.Abort("fixture-operator", abortRecord, abortEvidence, true, recoveryNow, "none"))
@@ -225,14 +227,14 @@ let ``operator abort keeps the restore fence and survives recovery`` () =
     Assert.False(service.CanStartChild "formal-other")
     Assert.True(recovery.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.False(service.CanStartChild "formal-other")
-    Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     Assert.False(service.CanStartChild "formal-run")
     Assert.True(service.CanStartChild "formal-other")
     let savedAnchor = anchor.Snapshot()
     let savedRecovery = recovery.Snapshot()
     let savedAbort = service.Snapshot()
     let reconnect (abortState: Snapshot) =
-        let restoredAnchor = TestDouble.Restore(savedAnchor)
+        let restoredAnchor = TestDouble.Restore(savedAnchor, trust = trust.Source)
         let restoredRecovery = MeasurementHost.Recovery.Fixture.Restore(restoredAnchor, savedRecovery, evidence)
         Fixture.Restore(restoredAnchor, restoredRecovery, abortState)
     let restored = reconnect savedAbort
@@ -252,10 +254,11 @@ let ``operator abort keeps the restore fence and survives recovery`` () =
 // Another run is admitted because the barrier holds no active record; child start records are not modeled here.
 [<Fact>]
 let ``operator abort after barrier resolution keeps the chain and blocks only that run`` () =
-    let anchor, recovery, service = fixture ()
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, recovery, service = fixtureWith trust.Source
     Assert.True(recovery.Fence("recovery"))
     Assert.True(recovery.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
-    Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, MeasurementHost.Recovery.releaseSignature approval releaseEvidence, "none"))
+    Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     Assert.True(service.CanStartChild "formal-run")
     let anchorBefore = anchor.Snapshot()
     let barrierBefore = recovery.Snapshot().Barrier

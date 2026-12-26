@@ -398,9 +398,12 @@ let ``service fences a stale local copy after restart`` (mode: string) = inDirec
     Assert.Equal(None, restarted.Compare({ request with OperationId = "another" }))
     Assert.Equal(1, sends))
 
-// GH-164 AC-9: replay does not trust a decision signed by a different test key.
-[<Fact>]
-let ``service rejects a decision signed by a different test key on restart`` () = inDirectory (fun directory ->
+// GH-164 AC-9: replay does not trust a decision signed by a different test key,
+// even when the authenticated log holds the same entry at the same sequence.
+[<Theory>]
+[<InlineData("same")>]
+[<InlineData("other")>]
+let ``service rejects a decision signed by a different test key on restart`` (signer: string) = inDirectory (fun directory ->
     let store = Store(directory, head, publish)
     let generations = store :> IGenerationCopy
     let decisions = store :> IDecisionCopy
@@ -412,8 +415,9 @@ let ``service rejects a decision signed by a different test key on restart`` () 
     let record: MeasurementHost.AnchorRecord.Record = { HostId = "host"; InstallId = "install"; OperationId = "op"; KeyId = "key"; Expected = encoded initial; Requested = encoded requested; Decision = "applied"; Sequence = 2L; PreviousHash = next.Hash; ServiceGeneration = 1L }
     use key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
     use other = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
-    let signed = MeasurementHost.AnchorRecord.sign other (MeasurementHost.AnchorRecord.encode record)
-    Assert.True(decisions.AppendDecision({ Previous = next; Head = after; Record = record; Signature = signed }))
+    let signed = MeasurementHost.AnchorRecord.sign (if signer = "same" then key else other) (MeasurementHost.AnchorRecord.encode record)
+    let decision = { Previous = next; Head = after; Record = record; Signature = signed }
+    Assert.True(decisions.AppendDecision(decision))
     let finalHead: LogHead = { Sequence = 3L; Hash = String.replicate 64 "d" }
     let generation = { BasedOn = after; Previous = after; Head = finalHead; Generation = 2L; Fenced = false }
     let genlog = { new IGenerationLog with
@@ -422,10 +426,17 @@ let ``service rejects a decision signed by a different test key on restart`` () 
     let mutable sends = 0
     let log = { new IDecisionLog with
                     member _.Append(_, _) = sends <- sends + 1; None
-                    member _.Read(_) = None }
+                    member _.Read(_) = None
+                  interface IGenerationDecisionLog with
+                    member _.IsCurrentGeneration(_) = true
+                    member _.HeadForGeneration(_) = Some finalHead
+                    member _.ReadForGeneration(sequence, _) = if sequence = after.Sequence then Some decision else None
+                  interface IDecisionPresenceLog with
+                    member _.DecisionAt(sequence, _) = if sequence = after.Sequence then DecisionFound decision else DecisionAbsent }
     let service = DecisionService(GenerationService(genlog, generations), generations, decisions, log, initial, key, "key")
-    Assert.False(service.Start(2L))
-    Assert.Equal(None, service.Compare({ OperationId = "another"; Expected = initial; Next = requested }))
+    Assert.Equal((signer = "same"), service.Start(2L))
+    if signer = "other" then
+        Assert.Equal(None, service.Compare({ OperationId = "another"; Expected = initial; Next = requested }))
     Assert.Equal(0, sends))
 
 // GH-164 AC-9: replay rejects a signed applied record whose state key differs or changes.
