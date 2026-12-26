@@ -13,19 +13,75 @@ open System.Text.Json
 open MeasurementHost.AnchorRecord
 open MeasurementHost.HostQualification
 
+let private text (root: JsonElement) (name: string) = root.GetProperty(name).GetString()
+
 /// The canonical bytes of a host evidence record given as JSON, with the verified flags its evidence supports.
 let canonicalRecord (json: string) : byte array option =
-    None
+    try
+        use doc = JsonDocument.Parse(json)
+        let root = doc.RootElement
+        let evidence = root.GetProperty("evidence")
+        if evidence.ValueKind <> JsonValueKind.Array then None else
+        let items =
+            [ for item in evidence.EnumerateArray() ->
+                let passed = item.GetProperty("passed")
+                if passed.ValueKind <> JsonValueKind.True && passed.ValueKind <> JsonValueKind.False then failwith "passed"
+                { Name = text item "name"; Passed = passed.GetBoolean(); Hash = text item "hash" } ]
+        let r: HostEvidence =
+            { ScopeVersion = text root "scopeVersion"; HostId = text root "hostId"; InstallId = text root "installId"; OsBuild = text root "osBuild"
+              FileSystem = text root "fileSystem"; Volume = text root "volume"; Device = text root "device"; Runtime = text root "runtime"
+              ManagementPath = text root "managementPath"; Acl = text root "acl"; ServiceVersion = text root "serviceVersion"; ObserverVersion = text root "observerVersion"
+              Evidence = items; Verified = hostFlags items; KeyId = text root "keyId" }
+        let bytes = encodeHostEvidence r
+        decodeHostEvidence bytes |> Option.map (fun _ -> bytes)
+    with _ -> None
+
+/// The key id prefix the tool requires; it marks the key as a test key in every record the tool signs.
+[<Literal>]
+let TestKeyPrefix = "test-"
 
 /// Signs the canonical record with the approver key when the record names `keyId` and `keyId` is a test key id. None refuses.
 let signRecord (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array) option =
-    None
+    try
+        if isNull key || String.IsNullOrWhiteSpace keyId || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal)) || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
+        match canonicalRecord json with
+        | Some bytes ->
+            let signature = sign key bytes
+            if verifyHostEvidenceForKey keyId key bytes signature then Some (bytes, signature) else None
+        | None -> None
+    with _ -> None
 
 /// The observation as JSON with the record's field names.
 let observationJson (o: HostObservation) : string =
-    ""
+    use stream = new MemoryStream()
+    (
+        use writer = new Utf8JsonWriter(stream)
+        writer.WriteStartObject()
+        for name, value in [ "osBuild", o.OsBuild; "fileSystem", o.FileSystem; "volume", o.Volume; "device", o.Device; "runtime", o.Runtime
+                             "managementPath", o.ManagementPath; "acl", o.Acl; "serviceVersion", o.ServiceVersion; "observerVersion", o.ObserverVersion ] do
+            writer.WriteString(name, value)
+        writer.WriteEndObject()
+    )
+    Text.Encoding.UTF8.GetString(stream.ToArray())
 
 /// `host-observe <directory> <service version> <observer version>` and
-/// `host-evidence-sign <key.pem> <key id> <record.json>`. Exit code 1 and `host-qualification-refused` on any refusal.
+/// `host-evidence-sign <key.pem> <key id> <record.json>`. Exit code 1 and `host-qualification-refused` on any refusal,
+/// including a signing run without GH164_HOST_EVIDENCE_TEST_SIGNING=1.
 let command (name: string) (args: string array) : int =
-    Console.Error.Write("host-qualification-refused\n"); 1
+    let refuse () = Console.Error.Write("host-qualification-refused\n"); 1
+    try
+        match name, args with
+        | "host-observe", [| directory; serviceVersion; observerVersion |] ->
+            match observeWindows directory serviceVersion observerVersion with
+            | Some observed -> Console.Write(observationJson observed + "\n"); 0
+            | None -> refuse ()
+        | "host-evidence-sign", [| keyPath; keyId; recordPath |] when Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING") = "1" ->
+            use key = ECDsa.Create()
+            key.ImportFromPem(File.ReadAllText keyPath)
+            match signRecord key keyId (File.ReadAllText recordPath) with
+            | Some (bytes, signature) ->
+                Console.Write(sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}\n" (Convert.ToBase64String bytes) (Convert.ToBase64String signature))
+                0
+            | None -> refuse ()
+        | _ -> refuse ()
+    with _ -> refuse ()

@@ -22,9 +22,13 @@ type RefusingQualificationSource() =
 /// observation of the management directory. Every call reads the file, the chain and the host again.
 type FileQualificationSource(recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string) =
     interface IQualificationSource with
-        member _.Record() = raise (NotSupportedException("host evidence is unavailable"))
+        member _.Record() =
+            if FileInfo(recordPath).Length > 262144L then raise (IOException("host evidence file is too large"))
+            use doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes recordPath |> ReadOnlyMemory<byte>)
+            let field (name: string) = doc.RootElement.GetProperty(name).GetString() |> Convert.FromBase64String
+            field "record", field "signature"
         member _.Trust() = trust ()
-        member _.Observe() = None
+        member _.Observe() = MeasurementHost.HostQualification.observeWindows directory serviceVersion observerVersion
 
 // Reads the source again on every call; any refusal or error is false.
 
