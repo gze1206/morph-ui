@@ -493,3 +493,22 @@ let verifyProcessResolutionForKey (keyId: string) key (bytes: byte array) (signa
 /// The bytes the service signs when it submits a receipt to the observer, so the observer accepts receipts only through the service.
 let encodeReceiptSubmission (hostId: string) (operationId: string) (receiptHash: string) (serviceGeneration: int64) (keyId: string) =
     canonical "receipt-submission" [ "hostId", Text hostId; "operationId", Text operationId; "receiptHash", Text receiptHash; "serviceGeneration", Number serviceGeneration; "keyId", Text keyId ]
+
+/// Chains outside the decision log that carry an observer-signed checkpoint.
+let checkpointedChains = set [ "trust"; "resolution" ]
+
+/// An observer-signed head of one chain outside the decision log. The chain name keeps it apart from decision log checkpoints.
+type ChainCheckpoint = { Chain: string; Sequence: int64; Hash: string; KeyId: string }
+
+let encodeChainCheckpoint (c: ChainCheckpoint) =
+    canonical "chain-checkpoint" [ "chain", Text c.Chain; "sequence", Number c.Sequence; "hash", Text c.Hash; "keyId", Text c.KeyId ]
+
+let decodeChainCheckpoint (bytes: byte array) : ChainCheckpoint option =
+    bytes |> decodeWith (fun root ->
+        let c = { Chain = root.GetProperty("chain").GetString(); Sequence = root.GetProperty("sequence").GetInt64(); Hash = root.GetProperty("hash").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (checkpointedChains.Contains c.Chain) || not (present c.KeyId) then None
+        elif c.Sequence < 0L || not (isSha256 c.Hash) then None
+        else Some c) encodeChainCheckpoint
+
+let verifyChainCheckpointForKey (keyId: string) key (bytes: byte array) (signature: byte array) =
+    verifyDecoded (decodeChainCheckpoint bytes) (fun (c: ChainCheckpoint) -> c.KeyId) keyId key bytes signature

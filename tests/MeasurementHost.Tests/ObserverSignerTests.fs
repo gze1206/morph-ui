@@ -8,6 +8,8 @@ open MeasurementHost.AnchorService
 open MeasurementHost.AnchorRecord
 open MeasurementHost.ObserverDirectory
 open MeasurementHost.ObserverSigner
+open MeasurementHost.KeyTrust
+open MeasurementHost.KeyTrustTests
 
 // GH-164 AC-9: the signer persists and replays decisions across generation changes.
 [<Fact>]
@@ -433,6 +435,31 @@ let ``checkpoint guard fences same sequence different hash`` () =
         Assert.True((guard.Request(head, 1L)).IsNone)
         Assert.False(signer.RegisterServiceKey())
         Assert.True((signer.StartGeneration(signer.Head().Value, 2L)).IsNone)
+    finally Directory.Delete(root, true)
+
+// GH-164 unit 12 carry-forward: a saved checkpoint that forks below the head is not an ancestor, even when the store would advance.
+[<Fact>]
+let ``checkpoint guard refuses a forked saved checkpoint with an advancing store`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-checkpoint-fork-cas-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        Assert.True((signer.StartGeneration(signer.Head().Value, 1L)).IsSome)
+        Assert.True(signer.RegisterServiceKey())
+        let forged: Checkpoint = { Sequence = 1L; Hash = String.replicate 64 "b"; KeyId = "observer" }
+        let mutable saved = { Record = forged; Signature = sign observer (encodeCheckpoint forged) }
+        let store = { new ICheckpointStore with
+            member _.Read() = Some saved
+            member _.Advance(expected, current) = if expected <> saved then false else saved <- current; true }
+        let guard = CheckpointBinding(signer, store, observer, "observer") :> IGenerationLog
+        Assert.True((guard.Request(signer.Head().Value, 2L)).IsNone)
+        // The guard fenced instead of writing the generation, and kept the verified head it could confirm.
+        Assert.Equal(3L, signer.Head().Value.Sequence)
+        Assert.True((signer.ReadGeneration 3L).IsNone)
+        Assert.False(signer.RegisterServiceKey())
     finally Directory.Delete(root, true)
 
 // GH-164 AC-9: verified checkpoints advance after each confirmed generation, registration and decision.
@@ -1269,8 +1296,13 @@ type private CompletionFixture(root: string) =
     let service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let runner = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let recovery = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
     let logDir = Path.Combine(root, "log")
+    let trustDir = Path.Combine(root, "trust")
+    do Directory.CreateDirectory(trustDir) |> ignore
+    let checkpoints = MemoryChainCheckpoints()
+    let mutable now = 1_800_000_000_000L
     let preparedDir = Path.Combine(root, "prepared")
     do Directory.CreateDirectory(logDir) |> ignore
     let resolutionDir = Path.Combine(root, "resolutions")
@@ -1284,11 +1316,43 @@ type private CompletionFixture(root: string) =
     member _.Initial = initial
     member _.PreparedDir = preparedDir
     member _.ResolutionDir = resolutionDir
+    member _.Checkpoints = checkpoints
+    member _.Recovery = recovery
+    member _.LogDir = logDir
+    member _.Now = now
+    member _.Wait(milliseconds: int64) = now <- now + milliseconds
     member _.NewPrepared() = PreparedLog(DirectoryLog(preparedDir), "host", "install", observer, "observer", runner, "runner")
-    member this.NewSigner(?withApprover: bool, ?resolutions: string) =
+    member this.NewTrust(?store: IChainCheckpointStore, ?hostId: string, ?directory: string) =
+        TrustChain(DirectoryLog(defaultArg directory trustDir), defaultArg hostId "host", "install", observer, "observer", "root", recovery, (fun () -> now, now), defaultArg store (checkpoints :> IChainCheckpointStore))
+    // With the approver, the signer has the trust chain and a chain checkpoint store, and the recovery root registers the approver key once.
+    member this.NewSigner(?withApprover: bool, ?resolutions: string, ?store: IChainCheckpointStore, ?beforeResolution: unit -> unit) =
         let resolutions = DirectoryLog(defaultArg resolutions resolutionDir)
-        if defaultArg withApprover false then Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = resolutions, restoreKey = approver, restoreKeyId = "approver")
+        if defaultArg withApprover false then
+            let store = defaultArg store (checkpoints :> IChainCheckpointStore)
+            let signer = Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), trust = this.NewTrust(store), chainCheckpoints = store, resolutions = resolutions, beforeResolution = defaultArg beforeResolution ignore)
+            match signer.TrustLedger() with
+            | Some ledger when not (ledger.Keys.ContainsKey "approver") ->
+                let record: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex approver; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+                Assert.True(signer.RegisterKey(record, sign recovery (encodeKeyRegistration record)))
+            | _ -> ()
+            signer
         else Signer(DirectoryLog(logDir), initial, observer, "observer", service, "service", prepared = this.NewPrepared(), resolutions = resolutions)
+    // Receives one approval evidence document, waits when the action needs it and approves it with the given approver key.
+    member _.ApproveEvidence(signer: Signer, e: ApprovalEvidence, ?key: ECDsa, ?keyId: string) =
+        match signer.ReceivePlan(encodeApprovalEvidence e) with
+        | None -> false
+        | Some receipt ->
+            if e.Action = "restore-plan" || e.Action = "fence-release" then now <- now + RequiredGap
+            let ledger = signer.TrustLedger() |> Option.get
+            let approval: PlanApproval = { Action = receipt.Action; RecoveryId = receipt.RecoveryId; PlanHash = receipt.PlanHash; ReceiptSequence = receipt.Sequence; ReceiptHash = ledger.Heads[receipt.Sequence]; KeyId = defaultArg keyId "approver" }
+            signer.ApprovePlan(approval, sign (defaultArg key approver) (encodePlanApproval approval))
+    // A restore plan for the exact resolution bytes, received, waited 24 hours plus 2d and approved with the approver key.
+    member this.ApproveResolution(signer: Signer, record: ProcessResolution, ?key: ECDsa, ?keyId: string, ?expires: int64, ?recoveryId: string, ?fence: string) =
+        let e = { Action = "restore-plan"; RecoveryId = defaultArg recoveryId ("recovery-" + Guid.NewGuid().ToString("N")); FenceId = defaultArg fence "fence-1"; FenceGeneration = 1L; Cites = 0L
+                  SubjectHash = resolutionHash record; OperationIds = record.ResolvedOperationIds; DetailHashes = []; ExpiresAt = defaultArg expires (now + 10L * WaitMilliseconds) }
+        this.ApproveEvidence(signer, e, defaultArg key approver, defaultArg keyId "approver")
+    member _.ApprovalSequence(signer: Signer, action: string, recoveryId: string) =
+        (signer.TrustLedger() |> Option.get).Approvals |> Map.toSeq |> Seq.find (fun (_, a) -> a.Approval.Action = action && a.Approval.RecoveryId = recoveryId) |> fst
     member _.State with get () = state and set value = state <- value
     member _.Encode(value: AnchorState) = Convert.ToBase64String(encodeAnchorState value)
     member this.Prepare(prepared: PreparedLog, operation: string, ?runnerProcess: string, ?requested: AnchorState) =
@@ -1325,7 +1389,7 @@ type private CompletionFixture(root: string) =
         let record: ProcessResolution = { HostId = "host"; RunnerProcess = defaultArg runnerProcess "process-1"; ResolvedOperationIds = ids; PreparedSequence = preparedHead.Sequence; PreparedHash = preparedHead.Hash; LogSequence = log.Sequence; LogHash = log.Hash; Sequence = chain.Sequence + 1L; PreviousHash = chain.Hash; KeyId = "approver" }
         record, sign approver (encodeProcessResolution record)
     interface IDisposable with
-        member _.Dispose() = observer.Dispose(); service.Dispose(); runner.Dispose(); approver.Dispose()
+        member _.Dispose() = observer.Dispose(); service.Dispose(); runner.Dispose(); approver.Dispose(); recovery.Dispose()
 
 let private withCompletion (action: CompletionFixture -> unit) =
     let root = Path.Combine(Path.GetTempPath(), "morph-completion-" + Guid.NewGuid().ToString("N"))
@@ -1464,7 +1528,9 @@ let ``observer resolution names every unresolved operation of the process`` () =
     started fixture signer 1L
     Assert.Equal(Some [ "op-1"; "op-2" ], signer.Unresolved("process-1"))
     // An operation that is neither decided nor sealed cannot be resolved.
+    // Each refused record below has its own waited plan approval, so the refusal comes from the record check itself.
     let undecided, undecidedSignature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
+    Assert.True(fixture.ApproveResolution(signer, undecided))
     Assert.False(signer.Resolve(undecided, undecidedSignature))
     let decided = fixture.Decide(signer, "op-1", 1L)
     Assert.True(signer.Seal("op-2"))
@@ -1476,17 +1542,24 @@ let ``observer resolution names every unresolved operation of the process`` () =
     fixture.Decide(signer, "op-9", 1L) |> ignore
     for ids in [ [ "op-1" ]; [ "op-1"; "op-2"; "op-3" ]; [ "op-1"; "op-9" ] ] do
         let partial, partialSignature = fixture.Resolution(signer, prepared, ids)
+        Assert.True(fixture.ApproveResolution(signer, partial))
         Assert.False(signer.Resolve(partial, partialSignature))
     let record, signature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
     Assert.False(signer.Resolve(record, sign fixture.Service (encodeProcessResolution record)))
-    Assert.False(signer.Resolve({ record with Sequence = record.Sequence + 1L }, sign fixture.Approver (encodeProcessResolution { record with Sequence = record.Sequence + 1L })))
+    let skipped = { record with Sequence = record.Sequence + 1L }
+    Assert.True(fixture.ApproveResolution(signer, skipped))
+    Assert.False(signer.Resolve(skipped, sign fixture.Approver (encodeProcessResolution skipped)))
     // A resolution must cite the current heads even when an earlier prefix would also settle every operation.
     let staleLog = { record with LogSequence = settledLog.Sequence; LogHash = settledLog.Hash }
+    Assert.True(fixture.ApproveResolution(signer, staleLog))
     Assert.False(signer.Resolve(staleLog, sign fixture.Approver (encodeProcessResolution staleLog)))
     let stalePrepared = { record with PreparedSequence = settledPrepared.Sequence; PreparedHash = settledPrepared.Hash }
+    Assert.True(fixture.ApproveResolution(signer, stalePrepared))
     Assert.False(signer.Resolve(stalePrepared, sign fixture.Approver (encodeProcessResolution stalePrepared)))
-    // Without the restore key the signer refuses the resolution.
+    // Without the trust chain the signer refuses the resolution; with it, a resolution needs the waited plan approval.
     Assert.False(fixture.NewSigner().Resolve(record, signature))
+    Assert.False(signer.Resolve(record, signature))
+    Assert.True(fixture.ApproveResolution(signer, record))
     let logHead = signer.Head()
     Assert.True(signer.Resolve(record, signature))
     // The resolution chain is separate, so the decision log head does not move.
@@ -1518,15 +1591,20 @@ let ``observer refuses receipts and completions for resolved operations`` () = w
     let second = decide "op-2"
     let stored = fixture.Submit(signer, fixture.Receipt first) |> Option.get
     let record, signature = fixture.Resolution(signer, prepared, [ "op-1"; "op-2" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
     Assert.True(signer.Resolve(record, signature))
     let completion, completionSignature = fixture.Completion(signer, stored.Proof)
     Assert.Equal(None, signer.AppendCompletion(completion, completionSignature))
     Assert.Equal(None, fixture.Submit(signer, fixture.Receipt second))
     let chain = signer.ResolutionHead()
-    // A signer pointed at an empty resolution directory does not know the resolution and accepts the receipt.
+    // A signer pointed at an empty resolution directory finds the chain shorter than its retained checkpoint and refuses the receipt.
     let elsewhere = Path.Combine(fixture.ResolutionDir, "..", "elsewhere") |> Path.GetFullPath
     Directory.CreateDirectory(elsewhere) |> ignore
-    Assert.True((fixture.Submit(fixture.NewSigner(true, elsewhere), fixture.Receipt second)).IsSome)
+    Assert.Equal(None, fixture.Submit(fixture.NewSigner(true, elsewhere), fixture.Receipt second))
+    // Only a signer whose checkpoint store has also lost the resolution accepts it, the residual case of section 3.
+    let forgotten = MemoryChainCheckpoints()
+    forgotten.Replace("trust", fixture.Checkpoints.Saved.TryFind "trust")
+    Assert.True((fixture.Submit(fixture.NewSigner(true, elsewhere, forgotten), fixture.Receipt second)).IsSome)
     let restarted = fixture.NewSigner(true)
     Assert.True(restarted.Head().IsSome)
     Assert.True(chain.IsSome)
@@ -1542,16 +1620,35 @@ let ``resolution chain rejects an entry citing heads outside the logs`` () = wit
     prepared.Prepare(request, requestSignature) |> ignore
     fixture.Decide(signer, "op-1", 1L) |> ignore
     let record, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let changes = [ record; { record with LogHash = String.replicate 64 "d" }; { record with PreparedHash = String.replicate 64 "d" } ]
     let path = Path.Combine(fixture.ResolutionDir, "..", "crafted") |> Path.GetFullPath
+    let mutable trustHead = (signer.TrustLedger() |> Option.get).Head
+    let mutable observedAt = (signer.TrustLedger() |> Option.get).LastObservedAt
     let write (changed: ProcessResolution) =
         if Directory.Exists path then Directory.Delete(path, true)
         Directory.CreateDirectory(path) |> ignore
         let bytes = encodeProcessResolution changed
         let body = canonical "resolution-entry" [ "observerKeyId", Text "observer"; "sequence", Number 1L; "previousHash", Text changed.PreviousHash
+                                                  "trustSequence", Number trustHead.Sequence; "trustHash", Text trustHead.Hash; "observedAt", Number observedAt
                                                   "record", Text (Convert.ToBase64String bytes); "approvalSignature", Text (Convert.ToBase64String(sign fixture.Approver bytes)) ]
-        Assert.True(DirectoryLog(path).TryCreate(1L, Array.append body (sign fixture.Observer body)))
-        fixture.NewSigner(true, path).ResolutionHead()
+        let wire = Array.append body (sign fixture.Observer body)
+        Assert.True(DirectoryLog(path).TryCreate(1L, wire))
+        let store = MemoryChainCheckpoints()
+        store.Replace("trust", fixture.Checkpoints.Saved.TryFind "trust")
+        store.Replace("resolution", Some (signChainCheckpoint fixture.Observer "observer" "resolution" { Sequence = 1L; Hash = SHA256.HashData wire |> Convert.ToHexString |> fun v -> v.ToLowerInvariant() }))
+        fixture.NewSigner(true, path, store).ResolutionHead()
+    // Replay refuses an entry with no approved plan at its trust head.
+    Assert.Equal(None, write record)
+    // Every variant has its own approved plan, so only the cited heads differ.
+    for changed in changes do Assert.True(fixture.ApproveResolution(signer, changed))
+    trustHead <- (signer.TrustLedger() |> Option.get).Head
+    observedAt <- (signer.TrustLedger() |> Option.get).LastObservedAt
     Assert.True((write record).IsSome)
+    // An entry stamped before its plan approval does not read.
+    let stamped = observedAt
+    observedAt <- 0L
+    Assert.Equal(None, write record)
+    observedAt <- stamped
     Assert.Equal(None, write { record with LogHash = String.replicate 64 "d" })
     Assert.Equal(None, write { record with PreparedHash = String.replicate 64 "d" }))
 
@@ -1565,6 +1662,7 @@ let ``prepare after resolution keeps the logs readable`` () = withCompletion (fu
     prepared.Prepare(record, signature) |> ignore
     fixture.Decide(signer, "op-1", 1L) |> ignore
     let resolution, resolutionSignature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, resolution))
     Assert.True(signer.Resolve(resolution, resolutionSignature))
     let next, nextSignature = fixture.Prepare(prepared, "op-2")
     Assert.True((prepared.Prepare(next, nextSignature)).IsSome)
@@ -1574,6 +1672,451 @@ let ``prepare after resolution keeps the logs readable`` () = withCompletion (fu
     Assert.Equal(signer.Head(), restarted.Head())
     Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
     Assert.Equal(Some [ "op-2" ], restarted.Unresolved("process-1")))
+
+// GH-164 unit 12: a batch restore record needs a waited restore plan approval for its exact bytes and an approver key
+// that the trust chain holds valid at the position the resolution is checked.
+[<Fact>]
+let ``resolution needs a waited plan approval and a trusted approver key`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    // A plan approved before the wait is refused, so the resolution stays refused.
+    let evidence = encodeApprovalEvidence { Action = "restore-plan"; RecoveryId = "early"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L; SubjectHash = resolutionHash record
+                                            OperationIds = [ "op-1" ]; DetailHashes = []; ExpiresAt = 1_900_000_000_000L }
+    let receipt = signer.ReceivePlan(evidence) |> Option.get
+    fixture.Wait(RequiredGap - 1L)
+    let ledger = signer.TrustLedger() |> Option.get
+    let early: PlanApproval = { Action = "restore-plan"; RecoveryId = "early"; PlanHash = receipt.PlanHash; ReceiptSequence = receipt.Sequence; ReceiptHash = ledger.Heads[receipt.Sequence]; KeyId = "approver" }
+    Assert.False(signer.ApprovePlan(early, sign fixture.Approver (encodePlanApproval early)))
+    Assert.False(signer.Resolve(record, signature))
+    // A plan for other bytes does not cover this record, and a key other than the registered approver key cannot approve.
+    let other = { record with ResolvedOperationIds = [ "op-1"; "op-x" ] }
+    Assert.True(fixture.ApproveResolution(signer, other))
+    Assert.False(signer.Resolve(record, signature))
+    Assert.False(fixture.ApproveResolution(signer, record, fixture.Runner))
+    Assert.False(signer.Resolve(record, signature))
+    // A plan for another record with the same operation ids, and a plan for this record that names other operation ids,
+    // do not cover this record either.
+    Assert.True(fixture.ApproveResolution(signer, { record with Sequence = record.Sequence + 5L }))
+    Assert.False(signer.Resolve(record, signature))
+    let otherIds = { Action = "restore-plan"; RecoveryId = "recovery-other-ids"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L; SubjectHash = resolutionHash record
+                     OperationIds = [ "op-9" ]; DetailHashes = []; ExpiresAt = fixture.Now + 10L * WaitMilliseconds }
+    Assert.True(fixture.ApproveEvidence(signer, otherIds))
+    Assert.False(signer.Resolve(record, signature))
+    Assert.True(fixture.ApproveResolution(signer, record))
+    // The approval cites the decision log head current at approval time.
+    let approved = (signer.TrustLedger() |> Option.get).Approvals |> Map.toSeq |> Seq.map snd |> Seq.find (fun a -> a.Evidence.SubjectHash = resolutionHash record)
+    Assert.Equal(signer.Head(), Some approved.Log)
+    // A resolution signed by a key that is not a registered approver is refused even with the approved plan.
+    Assert.False(signer.Resolve(record, sign fixture.Service (encodeProcessResolution record)))
+    // After the recovery root revokes the approver, its resolution is refused at the new trust position.
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "rotation"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    Assert.False(signer.Resolve(record, signature))
+    Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1")))
+
+// GH-164 unit 12: a plan approval signed after the last verified point by a key later revoked as compromised is not a basis for a resolution.
+[<Fact>]
+let ``resolution refuses a plan approved by a later compromised approver`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let verified = (signer.TrustLedger() |> Option.get).Head.Sequence
+    let original, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let record = { original with KeyId = "approver-2" }
+    Assert.True(fixture.ApproveResolution(signer, record))
+    let ledger = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "compromise"; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation verified), verified))
+    let after = signer.TrustLedger() |> Option.get
+    use approver2 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let registration: KeyRegistration = { RegisteredKeyId = "approver-2"; Role = "approver"; PublicKey = publicKeyHex approver2; Sequence = after.Head.Sequence + 1L; PreviousHash = after.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
+    let resolutionSignature = sign approver2 (encodeProcessResolution record)
+    Assert.False(signer.Resolve(record, resolutionSignature))
+    // A trusted plan for the same record that names other operation ids, or that has expired, does not let the suspect
+    // matching plan through: the match, the expiry and the suspect range are judged on one plan.
+    let mismatched = { Action = "restore-plan"; RecoveryId = "recovery-mismatched"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L; SubjectHash = resolutionHash record
+                       OperationIds = [ "op-9" ]; DetailHashes = []; ExpiresAt = fixture.Now + 10L * WaitMilliseconds }
+    Assert.True(fixture.ApproveEvidence(signer, mismatched, approver2, "approver-2"))
+    Assert.False(signer.Resolve(record, resolutionSignature))
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2", expires = fixture.Now + RequiredGap + 1000L))
+    fixture.Wait(1000L)
+    Assert.False(signer.Resolve(record, resolutionSignature))
+    Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1"))
+    // A matching, unexpired plan from the trusted approver resolves it.
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2"))
+    Assert.True(signer.Resolve(record, resolutionSignature)))
+
+// GH-164 unit 12: a resolution that the trust chain judged at an earlier position stays readable after the key is revoked.
+[<Fact>]
+let ``resolution judged before a revocation stays readable`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "rotation"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    let restarted = fixture.NewSigner(true)
+    Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
+    Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
+
+// GH-164 unit 12 delta review: a resolution written on a plan whose approver is later revoked as compromised stays readable;
+// the suspect range refuses new resolutions only, and the revocation fence holds new decisions.
+[<Fact>]
+let ``resolution written before a compromise of its plan approver stays readable`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "compromise"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    let restarted = fixture.NewSigner(true)
+    Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
+    Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
+
+// GH-164 unit 12 carry-forward: truncating the resolution chain below its retained checkpoint fails closed.
+[<Fact>]
+let ``resolution chain truncation below its checkpoint is refused`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let decide operation =
+        let record, signature = fixture.Prepare(prepared, operation)
+        prepared.Prepare(record, signature) |> ignore
+        fixture.Decide(signer, operation, 1L)
+    let first = decide "op-1"
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    let entry = Directory.GetDirectories(fixture.ResolutionDir) |> Array.exactlyOne
+    let rec remove remaining =
+        try Directory.Delete(entry, true)
+        with :? IOException | :? UnauthorizedAccessException when remaining > 0 -> Threading.Thread.Sleep(50); remove (remaining - 1)
+    remove 100
+    // The resolution is not silently undone: receipts, completions and the unresolved list are refused instead.
+    Assert.Equal(None, fixture.Submit(signer, fixture.Receipt first))
+    Assert.Equal(None, signer.Unresolved("process-1"))
+    Assert.Equal(None, signer.ResolutionHead()))
+
+// GH-164 unit 12 carry-forward: two signer instances over the same directories serialize the resolution check and write.
+[<Fact>]
+let ``resolution check and write exclude another signer instance`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let other = fixture.NewSigner(true)
+    started fixture other 1L
+    let decide operation =
+        let record, signature = fixture.Prepare(prepared, operation)
+        prepared.Prepare(record, signature) |> ignore
+        fixture.Decide(other, operation, 1L)
+    let decided = decide "op-1"
+    let mutable racing: Threading.Tasks.Task<ReceiptEntry option> = null
+    let mutable finishedEarly = true
+    let signer = fixture.NewSigner(true, beforeResolution = (fun () ->
+        racing <- Threading.Tasks.Task.Run(fun () -> fixture.Submit(other, fixture.Receipt decided))
+        finishedEarly <- racing.Wait(300)))
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    // The other instance waited for the writer lock and then saw the resolution, so the chain stays readable.
+    Assert.False(finishedEarly)
+    Assert.Equal(None, racing.Result)
+    Assert.Equal(Some ([]: string list), other.Unresolved("process-1"))
+    Assert.True(other.ResolutionHead().IsSome))
+
+// GH-164 unit 12: before unit 12 the default signer refuses all four approver actions and every resolution.
+[<Fact>]
+let ``signer without a trust chain refuses every approval`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner()
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    for action in [ "restore-plan"; "restore-completion"; "fence-release"; "guard-removal" ] do
+        let plan = action = "restore-plan"
+        let evidence = encodeApprovalEvidence { Action = action; RecoveryId = "recovery-1"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = (if plan then 0L else 1L); SubjectHash = resolutionHash record
+                                                OperationIds = (if plan || action = "restore-completion" then [ "op-1" ] else []); DetailHashes = []; ExpiresAt = (if plan then 1_900_000_000_000L else 0L) }
+        Assert.Equal(None, signer.ReceivePlan(evidence))
+        let approval: PlanApproval = { Action = action; RecoveryId = "recovery-1"; PlanHash = evidenceHash evidence; ReceiptSequence = 1L; ReceiptHash = String.replicate 64 "a"; KeyId = "approver" }
+        Assert.False(signer.ApprovePlan(approval, sign fixture.Approver (encodePlanApproval approval)))
+    let registration: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex fixture.Approver; Sequence = 1L; PreviousHash = String.replicate 64 "a"; KeyId = "root" }
+    Assert.False(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
+    Assert.Equal(None, signer.TrustLedger())
+    Assert.False(signer.Resolve(record, signature)))
+
+// GH-164 unit 12 review: a recovery root revoked for compromise or loss fences every host for good, so no resolution is accepted
+// and an existing resolution chain no longer reads.
+[<Fact>]
+let ``recovery root loss refuses resolutions and fences the resolution chain`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let prepare (operation: string) (runnerProcess: string) =
+        let request, requestSignature = fixture.Prepare(prepared, operation, runnerProcess)
+        prepared.Prepare(request, requestSignature) |> ignore
+    prepare "op-1" "process-1"
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    prepare "op-2" "process-2"
+    fixture.Decide(signer, "op-2", 1L) |> ignore
+    let first, firstSignature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, first))
+    Assert.True(signer.Resolve(first, firstSignature))
+    let second, secondSignature = fixture.Resolution(signer, prepared, [ "op-2" ], "process-2")
+    Assert.True(fixture.ApproveResolution(signer, second))
+    let ledger = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "root"; Reason = "compromise"; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    Assert.True((signer.TrustLedger() |> Option.get).Permanent)
+    Assert.False(signer.Resolve(second, secondSignature))
+    Assert.Equal(None, signer.ResolutionHead())
+    Assert.Equal(None, signer.Unresolved("process-2"))
+    prepare "op-3" "process-3"
+    Assert.Equal(None, fixture.TryDecide(signer, "op-3", 1L)))
+
+// GH-164 unit 12 review: a loss revocation fences every host; new decisions wait for the fence release, while a resolution
+// approved by the newly registered approver resolves the outstanding work.
+[<Fact>]
+let ``an open revocation fence refuses new decisions until its release`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "loss"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    let fence = revocationFence revocation.Sequence
+    let other, otherSignature = fixture.Prepare(prepared, "op-2", "process-2")
+    prepared.Prepare(other, otherSignature) |> ignore
+    Assert.Equal(None, fixture.TryDecide(signer, "op-2", 1L))
+    use approver2 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let registration: KeyRegistration = { RegisteredKeyId = "approver-2"; Role = "approver"; PublicKey = publicKeyHex approver2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
+    let original, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let record = { original with KeyId = "approver-2" }
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2", recoveryId = "recovery-1", fence = fence))
+    Assert.True(signer.Resolve(record, sign approver2 (encodeProcessResolution record)))
+    Assert.Equal(None, fixture.TryDecide(signer, "op-2", 1L))
+    let plan = fixture.ApprovalSequence(signer, "restore-plan", "recovery-1")
+    let completion = { Action = "restore-completion"; RecoveryId = "recovery-1"; FenceId = fence; FenceGeneration = 1L; Cites = plan; SubjectHash = resolutionHash record
+                       OperationIds = [ "op-1" ]; DetailHashes = []; ExpiresAt = 0L }
+    Assert.True(fixture.ApproveEvidence(signer, completion, approver2, "approver-2"))
+    let release = { completion with Action = "fence-release"; Cites = fixture.ApprovalSequence(signer, "restore-completion", "recovery-1"); OperationIds = [] }
+    Assert.True(fixture.ApproveEvidence(signer, release, approver2, "approver-2"))
+    Assert.True((fixture.TryDecide(signer, "op-2", 1L)).IsSome))
+
+// GH-164 unit 12 delta review: a revocation fence opened when no work is outstanding is released through a review
+// operation: the operator prepares it, seals it, resolves it under a plan naming the fence, confirms the completion
+// and approves the release. Without that restore cycle the fence stays open and new decisions stay refused.
+[<Fact>]
+let ``a revocation fence with no outstanding work is released through a sealed review operation`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "loss"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    let fence = revocationFence revocation.Sequence
+    use approver2 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let registration: KeyRegistration = { RegisteredKeyId = "approver-2"; Role = "approver"; PublicKey = publicKeyHex approver2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
+    let review, reviewSignature = fixture.Prepare(prepared, "review-1", "review")
+    Assert.True((prepared.Prepare(review, reviewSignature)).IsSome)
+    Assert.Equal(None, fixture.TryDecide(signer, "review-1", 1L))
+    Assert.True(signer.Seal("review-1"))
+    let original, _ = fixture.Resolution(signer, prepared, [ "review-1" ], "review")
+    let record = { original with KeyId = "approver-2" }
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2", recoveryId = "recovery-review", fence = fence))
+    Assert.True(signer.Resolve(record, sign approver2 (encodeProcessResolution record)))
+    let completion = { Action = "restore-completion"; RecoveryId = "recovery-review"; FenceId = fence; FenceGeneration = 1L; Cites = fixture.ApprovalSequence(signer, "restore-plan", "recovery-review")
+                       SubjectHash = resolutionHash record; OperationIds = [ "review-1" ]; DetailHashes = []; ExpiresAt = 0L }
+    Assert.True(fixture.ApproveEvidence(signer, completion, approver2, "approver-2"))
+    Assert.False(admits (signer.TrustLedger() |> Option.get))
+    let release = { completion with Action = "fence-release"; Cites = fixture.ApprovalSequence(signer, "restore-completion", "recovery-review"); OperationIds = [] }
+    Assert.True(fixture.ApproveEvidence(signer, release, approver2, "approver-2"))
+    Assert.True(admits (signer.TrustLedger() |> Option.get))
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    Assert.True((fixture.TryDecide(signer, "op-1", 1L)).IsSome))
+
+// GH-164 unit 12 review, section 5: a measurement host key is rotated only with no unresolved work and no restore fence.
+// A compromise revocation is never held back.
+[<Fact>]
+let ``host key rotation needs resolved work and no fence`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    use host1 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use host2 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use host3 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let register (keyId: string) (key: ECDsa) =
+        let ledger = signer.TrustLedger() |> Option.get
+        let record: KeyRegistration = { RegisteredKeyId = keyId; Role = "host"; PublicKey = publicKeyHex key; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+        signer.RegisterKey(record, sign fixture.Approver (encodeKeyRegistration record))
+    let revoke (keyId: string) (reason: string) =
+        let ledger = signer.TrustLedger() |> Option.get
+        let record: KeyRevocation = { RevokedKeyId = keyId; Reason = reason; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+        signer.RevokeKey(record, sign fixture.Approver (encodeTrustRevocation record 0L), 0L)
+    Assert.True(register "host-1" host1)
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    Assert.False(register "host-2" host2)
+    Assert.False(revoke "host-1" "rotation")
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    Assert.True(register "host-2" host2)
+    Assert.True(revoke "host-1" "rotation")
+    // A loss revocation of another key opens a revocation fence; the host key waits for its release.
+    use other = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let service: KeyRegistration = { RegisteredKeyId = "service-2"; Role = "service"; PublicKey = publicKeyHex other; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+    Assert.True(signer.RegisterKey(service, sign fixture.Approver (encodeKeyRegistration service)))
+    Assert.True(revoke "service-2" "loss")
+    Assert.False(register "host-3" host3)
+    Assert.False(revoke "host-2" "rotation")
+    Assert.True(revoke "host-2" "compromise"))
+
+// GH-164 unit 12 review, section 5: a fenced decision log is a restore fence, so no host key rotation is accepted.
+[<Fact>]
+let ``host key rotation waits while the decision log is fenced`` () = withCompletion (fun fixture ->
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    use host1 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let record: KeyRegistration = { RegisteredKeyId = "host-1"; Role = "host"; PublicKey = publicKeyHex host1; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+    Assert.True(signer.Fence())
+    Assert.False(signer.RegisterKey(record, sign fixture.Approver (encodeKeyRegistration record))))
+
+// GH-164 unit 12 review, section 6: an approver key must differ from the service, executor and observer keys even when the
+// trust chain registered it, so a resolution signed with the executor key is refused.
+[<Fact>]
+let ``approver key must differ from the service runner and observer keys`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let registration (keyId: string) (key: ECDsa) =
+        let ledger = signer.TrustLedger() |> Option.get
+        let record: KeyRegistration = { RegisteredKeyId = keyId; Role = "approver"; PublicKey = publicKeyHex key; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+        record, sign fixture.Recovery (encodeKeyRegistration record)
+    for key in [ fixture.Runner; fixture.Service ] do
+        Assert.False(signer.RegisterKey(registration "approver-2" key))
+    // The trust chain alone does not know the executor key, so the signer checks again where the key is used.
+    let record, signature = registration "approver-2" fixture.Runner
+    Assert.True(fixture.NewTrust().Register(signer.ContainsHead, record, signature))
+    let original, originalSignature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    // A plan approved with the executor key through the trust chain is no basis for a resolution signed by the approver.
+    let e = { Action = "restore-plan"; RecoveryId = "recovery-runner"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L
+              SubjectHash = resolutionHash original; OperationIds = original.ResolvedOperationIds; DetailHashes = []; ExpiresAt = fixture.Now + 10L * WaitMilliseconds }
+    let receipt = signer.ReceivePlan(encodeApprovalEvidence e) |> Option.get
+    fixture.Wait(RequiredGap)
+    let ledger = signer.TrustLedger() |> Option.get
+    let approval: PlanApproval = { Action = receipt.Action; RecoveryId = receipt.RecoveryId; PlanHash = receipt.PlanHash; ReceiptSequence = receipt.Sequence; ReceiptHash = ledger.Heads[receipt.Sequence]; KeyId = "approver-2" }
+    Assert.True(fixture.NewTrust().Approve(signer.ContainsHead, approval, sign fixture.Runner (encodePlanApproval approval), signer.Head() |> Option.get))
+    Assert.False(signer.Resolve(original, originalSignature))
+    let byRunner = { original with KeyId = "approver-2" }
+    Assert.False(fixture.ApproveResolution(signer, byRunner, fixture.Runner, "approver-2"))
+    Assert.True(fixture.ApproveResolution(signer, byRunner))
+    Assert.False(signer.Resolve(byRunner, sign fixture.Runner (encodeProcessResolution byRunner)))
+    Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1")))
+
+// GH-164 unit 12 review: a completion confirmation names a resolution entry that the resolution chain actually holds.
+[<Fact>]
+let ``completion confirmation needs the written resolution entry`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let unwritten = { record with ResolvedOperationIds = [ "op-1"; "op-x" ] }
+    Assert.True(fixture.ApproveResolution(signer, unwritten, recoveryId = "recovery-unwritten"))
+    Assert.True(fixture.ApproveResolution(signer, record, recoveryId = "recovery-1"))
+    Assert.True(signer.Resolve(record, signature))
+    let completion (recoveryId: string) (subject: ProcessResolution) =
+        encodeApprovalEvidence { Action = "restore-completion"; RecoveryId = recoveryId; FenceId = "fence-1"; FenceGeneration = 1L; Cites = fixture.ApprovalSequence(signer, "restore-plan", recoveryId)
+                                 SubjectHash = resolutionHash subject; OperationIds = subject.ResolvedOperationIds; DetailHashes = []; ExpiresAt = 0L }
+    Assert.Equal(None, signer.ReceivePlan(completion "recovery-unwritten" unwritten))
+    Assert.True((signer.ReceivePlan(completion "recovery-1" record)).IsSome))
+
+// GH-164 unit 12 review, section 6: the plan expiry is checked again when the resolution is applied and on replay.
+[<Fact>]
+let ``resolution is refused after its plan expires`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record, expires = fixture.Now + RequiredGap + 1000L))
+    fixture.Wait(1000L)
+    Assert.False(signer.Resolve(record, signature))
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    Assert.Equal(Some ([]: string list), fixture.NewSigner(true).Unresolved("process-1")))
+
+// GH-164 unit 12 review: the signer refuses a trust chain or checkpoint store that does not match its own host and observer.
+[<Fact>]
+let ``signer refuses a trust chain configured for another host or store`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let build (trust: TrustChain) (store: IChainCheckpointStore) =
+        Signer(DirectoryLog(fixture.LogDir), fixture.Initial, fixture.Observer, "observer", fixture.Service, "service", prepared = prepared, trust = trust, chainCheckpoints = store, resolutions = DirectoryLog(fixture.ResolutionDir))
+    let registration (signer: Signer) =
+        let ledger = signer.TrustLedger()
+        let head = match ledger with Some ledger -> ledger.Head | None -> { Sequence = 0L; Hash = String.replicate 64 "a" }
+        let record: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex fixture.Approver; Sequence = head.Sequence + 1L; PreviousHash = head.Hash; KeyId = "root" }
+        signer.RegisterKey(record, sign fixture.Recovery (encodeKeyRegistration record))
+    let directory (name: string) = let path = Path.Combine(fixture.ResolutionDir, "..", name) |> Path.GetFullPath in Directory.CreateDirectory(path) |> ignore; path
+    let store = MemoryChainCheckpoints()
+    let otherHost = build (fixture.NewTrust(store, "other-host", directory "trust-other")) store
+    Assert.Equal(None, otherHost.TrustLedger())
+    Assert.False(registration otherHost)
+    let otherStore = build (fixture.NewTrust(store, directory = directory "trust-store")) (MemoryChainCheckpoints())
+    Assert.Equal(None, otherStore.TrustLedger())
+    Assert.False(registration otherStore)
+    let otherObserver = build (TrustChain(DirectoryLog(directory "trust-observer"), "host", "install", fixture.Observer, "observer-x", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
+    Assert.Equal(None, otherObserver.TrustLedger())
+    Assert.False(registration otherObserver)
+    let otherInstall = build (TrustChain(DirectoryLog(directory "trust-install"), "host", "other-install", fixture.Observer, "observer", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
+    Assert.Equal(None, otherInstall.TrustLedger())
+    Assert.False(registration otherInstall)
+    use otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let otherObserverKey = build (TrustChain(DirectoryLog(directory "trust-observer-key"), "host", "install", otherKey, "observer", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
+    Assert.Equal(None, otherObserverKey.TrustLedger())
+    Assert.False(registration otherObserverKey)
+    let matching = build (fixture.NewTrust(store, directory = directory "trust-match")) store
+    Assert.True(registration matching))
 
 // GH-164 AC-9: removing the prepared entry of a decided operation makes the decision log unreadable.
 [<Fact>]
@@ -1749,6 +2292,7 @@ let ``service keeps running across a process resolution`` () =
         let decision = decideThroughService h "op-1"
         let head = h.Signer.Head()
         let record, signature = h.Fixture.Resolution(h.Signer, h.Prepared, [ "op-1" ])
+        Assert.True(h.Fixture.ApproveResolution(h.Signer, record))
         Assert.True(h.Signer.Resolve(record, signature))
         Assert.Equal(head, h.Signer.Head())
         decideThroughService h "op-2" |> ignore
