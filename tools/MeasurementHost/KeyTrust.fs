@@ -192,15 +192,22 @@ let guardRemovalDetails (e: MeasurementHost.AnchorContract.ReleaseEvidence) : st
 /// Unit 14: the trust entry hash of the approved guard removal at `sequence` for one offline recovery record. The approval names
 /// the recovery, its fence and fence generation, carries the record hash as its subject and `details` as its detail hashes, and
 /// cites a completion confirmation of the same record; the ledger accepted it only after the fence release of that recovery.
-/// A permanently closed chain, an open revocation fence or a suspect approval refuses. None refuses the release.
+/// A permanently closed chain, an open revocation fence or a suspect approval refuses. Suspect is checked again here for every
+/// approval the removal depends on, because a compromise revocation can make them suspect after they were cited: the cited
+/// completion, the restore plan it cites and the fence release that cites it. None refuses the release.
 let guardRemovalApproval (ledger: Ledger) (sequence: int64) (recoveryId: string) (fenceId: string) (fenceGeneration: int64) (recordHash: string) (details: string list) : string option =
     if isNull (box ledger) || not (admits ledger) || not (present recoveryId && present fenceId && isSha256 recordHash) then None else
+    let trusted (a: ApprovedPlan) = not (suspect ledger a.Approval.KeyId a.Sequence)
     match ledger.Approvals.TryFind sequence with
     | Some a when a.Approval.Action = "guard-removal" && a.Approval.RecoveryId = recoveryId && a.Evidence.RecoveryId = recoveryId && a.Evidence.FenceId = fenceId &&
                   a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.SubjectHash = recordHash && a.Evidence.DetailHashes = details &&
                   not (suspect ledger a.Approval.KeyId a.Sequence) && ledger.Done.Contains(recoveryId, "fence-release") ->
         match ledger.Approvals.TryFind a.Evidence.Cites with
-        | Some completion when completion.Approval.Action = "restore-completion" && completion.Evidence.SubjectHash = recordHash -> ledger.Heads.TryFind sequence
+        | Some completion when completion.Approval.Action = "restore-completion" && completion.Evidence.SubjectHash = recordHash && trusted completion ->
+            let planTrusted = ledger.Approvals.TryFind completion.Evidence.Cites |> Option.exists trusted
+            let releaseTrusted =
+                ledger.Approvals |> Map.exists (fun _ r -> r.Approval.Action = "fence-release" && r.Approval.RecoveryId = recoveryId && r.Evidence.Cites = completion.Sequence && trusted r)
+            if planTrusted && releaseTrusted then ledger.Heads.TryFind sequence else None
         | _ -> None
     | _ -> None
 
