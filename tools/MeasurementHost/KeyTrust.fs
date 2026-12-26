@@ -262,6 +262,33 @@ let rotatesHostKey (ledger: Ledger) (event: TrustEvent) =
     | Revoked (r, _, _) -> not (isNull (box r)) && r.Reason = "rotation" && (ledger.Keys.TryFind r.RevokedKeyId |> Option.exists (fun key -> key.Role = "host"))
     | _ -> false
 
+/// The heads a measurement host key rotation cites: the decision log head and the prepared chain head when it was written.
+/// The audit re-checks the section 5 rotation conditions at these heads.
+type RotationHeads = { Log: LogHead; Prepared: LogHead }
+
+/// One trust chain entry body. `serverAt` is the server time the observer compared its clock with; `cited` is set only on
+/// measurement host key rotations. The observer key signs these bytes.
+let internal trustEntryBody (observerKeyId: string) (previous: LogHead) (observedAt: int64) (serverAt: int64) (cited: RotationHeads option) (event: TrustEvent) =
+    let kind, record, signature, evidence, log, through =
+        match event with
+        | Registered (r, s) -> "key-registration", encodeKeyRegistration r, s, [||], (cited |> Option.map (fun c -> c.Log)), 0L
+        | Revoked (r, s, t) -> "key-revocation", encodeKeyRevocation r, s, [||], (cited |> Option.map (fun c -> c.Log)), t
+        | Received (r, e) -> "plan-receipt", encodePlanReceipt r, [||], e, None, 0L
+        | Approved (a, s, l) -> "plan-approval", encodePlanApproval a, s, [||], Some l, 0L
+    let prepared = cited |> Option.map (fun c -> c.Prepared)
+    canonical "trust-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash; "observedAt", Number observedAt
+                              "serverAt", Number serverAt; "event", Text kind; "record", Text (Convert.ToBase64String record); "signature", Text (Convert.ToBase64String signature)
+                              "evidence", Text (Convert.ToBase64String evidence); "logSequence", Number (match log with Some l -> l.Sequence | None -> -1L)
+                              "logHash", Text (match log with Some l -> l.Hash | None -> ""); "preparedSequence", Number (match prepared with Some p -> p.Sequence | None -> -1L)
+                              "preparedHash", Text (match prepared with Some p -> p.Hash | None -> ""); "verifiedThrough", Number through ]
+
+/// One replayed trust chain entry for the audit: the ledger before it, its event, its stamps and the heads it cites.
+type TrustStep = { Sequence: int64; Before: Ledger; Event: TrustEvent; ObservedAt: int64; ServerAt: int64; Cited: RotationHeads option }
+
+/// Whether a recorded observer stamp is within d of the recorded server time.
+// Placeholder until the audit unit is implemented.
+let internal withinSkew (_observedAt: int64) (_serverAt: int64) = true
+
 /// What a checkpoint store returns for one chain. Absent is accepted only while the chain holds no entry.
 type SignedChainCheckpoint = { Head: ChainCheckpoint; Signature: byte array }
 type ChainCheckpointRead = CheckpointAbsent | CheckpointSaved of SignedChainCheckpoint | CheckpointUnavailable
@@ -315,34 +342,26 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
         let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-trust-genesis.v1\000")
         let identity = canonical "trust-chain" [ "hostId", Text hostId; "installId", Text installId; "rootKeyId", Text rootKeyId; "rootKey", Text (publicKeyHex rootKey) ]
         { Sequence = 0L; Hash = sha256Hex (Array.append prefix identity) }
-    let body (previous: LogHead) (observedAt: int64) (event: TrustEvent) =
-        let kind, record, signature, evidence, log, through =
-            match event with
-            | Registered (r, s) -> "key-registration", encodeKeyRegistration r, s, [||], None, 0L
-            | Revoked (r, s, t) -> "key-revocation", encodeKeyRevocation r, s, [||], None, t
-            | Received (r, e) -> "plan-receipt", encodePlanReceipt r, [||], e, None, 0L
-            | Approved (a, s, l) -> "plan-approval", encodePlanApproval a, s, [||], Some l, 0L
-        canonical "trust-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash; "observedAt", Number observedAt
-                                  "event", Text kind; "record", Text (Convert.ToBase64String record); "signature", Text (Convert.ToBase64String signature)
-                                  "evidence", Text (Convert.ToBase64String evidence); "logSequence", Number (match log with Some l -> l.Sequence | None -> -1L)
-                                  "logHash", Text (match log with Some l -> l.Hash | None -> ""); "verifiedThrough", Number through ]
     let decodeEvent (root: JsonElement) =
         let bytes (name: string) = root.GetProperty(name).GetString() |> Convert.FromBase64String
+        let log: LogHead = { Sequence = root.GetProperty("logSequence").GetInt64(); Hash = root.GetProperty("logHash").GetString() }
+        let prepared: LogHead = { Sequence = root.GetProperty("preparedSequence").GetInt64(); Hash = root.GetProperty("preparedHash").GetString() }
+        let cited = if log.Sequence < 0L && prepared.Sequence < 0L then None else Some { Log = log; Prepared = prepared }
         match root.GetProperty("event").GetString() with
-        | "key-registration" -> decodeKeyRegistration (bytes "record") |> Option.map (fun r -> Registered (r, bytes "signature"))
-        | "key-revocation" -> decodeKeyRevocation (bytes "record") |> Option.map (fun r -> Revoked (r, bytes "signature", root.GetProperty("verifiedThrough").GetInt64()))
-        | "plan-receipt" -> decodePlanReceipt (bytes "record") |> Option.map (fun r -> Received (r, bytes "evidence"))
-        | "plan-approval" ->
-            let log: LogHead = { Sequence = root.GetProperty("logSequence").GetInt64(); Hash = root.GetProperty("logHash").GetString() }
-            decodePlanApproval (bytes "record") |> Option.map (fun a -> Approved (a, bytes "signature", log))
+        | "key-registration" -> decodeKeyRegistration (bytes "record") |> Option.map (fun r -> Registered (r, bytes "signature"), cited)
+        | "key-revocation" -> decodeKeyRevocation (bytes "record") |> Option.map (fun r -> Revoked (r, bytes "signature", root.GetProperty("verifiedThrough").GetInt64()), cited)
+        | "plan-receipt" -> decodePlanReceipt (bytes "record") |> Option.map (fun r -> Received (r, bytes "evidence"), None)
+        | "plan-approval" -> decodePlanApproval (bytes "record") |> Option.map (fun a -> Approved (a, bytes "signature", log), None)
         | _ -> None
-    let replay (containsLog: LogHead -> bool) : Ledger option =
+    // Replays every entry and keeps each step for the audit.
+    let replaySteps (containsLog: LogHead -> bool) : (Ledger * TrustStep list) option =
         try
             if not (configured ()) || isNull (box containsLog) then None else
             match start rootKeyId (publicKeyHex rootKey) observerKeyId (publicKeyHex observerKey) (genesis ()) with
             | None -> None
             | Some initial ->
                 let mutable ledger = initial
+                let mutable steps: TrustStep list = []
                 let mutable valid = true
                 let mutable ended = false
                 while valid && not ended && ledger.Head.Sequence < 1000000L do
@@ -356,18 +375,24 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
                         use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(entry))
                         let root = doc.RootElement
                         let observedAt = root.GetProperty("observedAt").GetInt64()
+                        let serverAt = root.GetProperty("serverAt").GetInt64()
                         match decodeEvent root with
-                        | Some event when body ledger.Head observedAt event = entry && (match event with Approved (_, _, log) -> containsLog log | _ -> true) ->
+                        | Some (event, cited) when trustEntryBody observerKeyId ledger.Head observedAt serverAt cited event = entry && withinSkew observedAt serverAt &&
+                                                   (match event with Approved (_, _, log) -> containsLog log | _ -> true) &&
+                                                   (cited |> Option.forall (fun c -> containsLog c.Log)) ->
                             match apply ledger (ledger.Head.Sequence + 1L) observedAt (sha256Hex wire) event with
-                            | Some next -> ledger <- next
+                            | Some next ->
+                                steps <- { Sequence = next.Head.Sequence; Before = ledger; Event = event; ObservedAt = observedAt; ServerAt = serverAt; Cited = cited } :: steps
+                                ledger <- next
                             | None -> valid <- false
                         | _ -> valid <- false
-                if valid && ended then Some ledger else None
+                if valid && ended then Some (ledger, List.rev steps) else None
         with _ -> None
+    let replay (containsLog: LogHead -> bool) : Ledger option = replaySteps containsLog |> Option.map fst
     let read (containsLog: LogHead -> bool) : (Ledger * SignedChainCheckpoint option) option =
         replay containsLog |> Option.bind (fun ledger -> protectedBy checkpoints observerKey observerKeyId "trust" ledger.Heads |> Option.map (fun saved -> ledger, saved))
     // Stamps, checks the entry against the replayed ledger, creates it, re-reads it and advances the checkpoint.
-    let write (containsLog: LogHead -> bool) (make: Ledger -> int64 -> TrustEvent option) : Ledger option =
+    let write (containsLog: LogHead -> bool) (cited: RotationHeads option) (make: Ledger -> int64 -> TrustEvent option) : Ledger option =
         if not (configured ()) then None else
         store.Exclusive((fun () ->
             try
@@ -375,8 +400,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
                 | Some (ledger, saved) when ledger.Head.Sequence < Int64.MaxValue ->
                     let signerNow, serverNow = clock ()
                     match stamp ledger.LastObservedAt signerNow serverNow |> Option.bind (fun observedAt -> make ledger observedAt |> Option.map (fun event -> observedAt, event)) with
-                    | Some (observedAt, event) ->
-                        let entry = body ledger.Head observedAt event
+                    | Some (observedAt, event) when cited |> Option.forall (fun c -> not (isNull (box c)) && containsLog c.Log) ->
+                        let entry = trustEntryBody observerKeyId ledger.Head observedAt serverNow cited event
                         let wire = Array.append entry (sign observerKey entry)
                         let next: LogHead = { Sequence = ledger.Head.Sequence + 1L; Hash = sha256Hex wire }
                         if (apply ledger next.Sequence observedAt next.Hash event).IsNone || not (store.TryCreate(next.Sequence, wire)) then None
@@ -385,33 +410,41 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
                             match replay containsLog with
                             | Some after when after.Head = next && advanceChain checkpoints observerKey observerKeyId "trust" saved next -> Some after
                             | _ -> None
-                    | None -> None
+                    | _ -> None
                 | _ -> None
             with _ -> None), None)
     member _.Read(containsLog: LogHead -> bool) : Ledger option = lock gate (fun () -> read containsLog |> Option.map fst)
+    /// Unit 13: every replayed step and the final ledger, for the audit. Requires the retained chain checkpoint like Read.
+    member internal _.Steps(containsLog: LogHead -> bool) : (Ledger * TrustStep list) option = lock gate (fun () ->
+        match read containsLog, replaySteps containsLog with
+        | Some (ledger, _), Some (replayed, steps) when replayed = ledger -> Some (ledger, steps)
+        | _ -> None)
     member _.HostId = hostId
     member _.InstallId = installId
     member _.ObserverKeyId = observerKeyId
     member _.ObserverPublicKey = if isNull observerKey then "" else publicKeyHex observerKey
     member _.Checkpoints = checkpoints
     /// The observer time for a record outside the trust chain, stamped by the clock rule after the last trust entry.
-    member _.Now(containsLog: LogHead -> bool) : int64 option = lock gate (fun () ->
+    member this.Now(containsLog: LogHead -> bool) : int64 option = this.Stamp(containsLog) |> Option.map fst
+    /// The observer stamp and the server time it was compared with, for a record outside the trust chain that keeps both.
+    member _.Stamp(containsLog: LogHead -> bool) : (int64 * int64) option = lock gate (fun () ->
         try
             match read containsLog with
-            | Some (ledger, _) -> let signerNow, serverNow = clock () in stamp ledger.LastObservedAt signerNow serverNow
+            | Some (ledger, _) -> let signerNow, serverNow = clock () in stamp ledger.LastObservedAt signerNow serverNow |> Option.map (fun observedAt -> observedAt, serverNow)
             | None -> None
         with _ -> None)
-    member _.Register(containsLog: LogHead -> bool, record: KeyRegistration, signature: byte array) : bool = lock gate (fun () ->
+    /// `cited` carries the decision log and prepared chain heads of a measurement host key rotation; the signer passes them.
+    member _.Register(containsLog: LogHead -> bool, record: KeyRegistration, signature: byte array, ?cited: RotationHeads) : bool = lock gate (fun () ->
         if isNull (box record) || isNull signature then false
-        else (write containsLog (fun _ _ -> Some (Registered (record, Array.copy signature)))).IsSome)
-    member _.Revoke(containsLog: LogHead -> bool, record: KeyRevocation, signature: byte array, verifiedThrough: int64) : bool = lock gate (fun () ->
+        else (write containsLog cited (fun _ _ -> Some (Registered (record, Array.copy signature)))).IsSome)
+    member _.Revoke(containsLog: LogHead -> bool, record: KeyRevocation, signature: byte array, verifiedThrough: int64, ?cited: RotationHeads) : bool = lock gate (fun () ->
         if isNull (box record) || isNull signature then false
-        else (write containsLog (fun _ _ -> Some (Revoked (record, Array.copy signature, verifiedThrough)))).IsSome)
+        else (write containsLog cited (fun _ _ -> Some (Revoked (record, Array.copy signature, verifiedThrough)))).IsSome)
     /// The observer receives an evidence document and stamps the receipt; the waiting time counts from this stamp.
     member _.Receive(containsLog: LogHead -> bool, evidence: byte array) : PlanReceipt option = lock gate (fun () ->
         if isNull evidence then None else
         let bytes = Array.copy evidence
-        write containsLog (fun ledger observedAt ->
+        write containsLog None (fun ledger observedAt ->
             decodeApprovalEvidence bytes |> Option.map (fun e ->
                 Received ({ Action = e.Action; RecoveryId = e.RecoveryId; PlanHash = evidenceHash bytes; Sequence = ledger.Head.Sequence + 1L
                             PreviousHash = ledger.Head.Hash; ObservedAt = observedAt; KeyId = observerKeyId }, bytes)))
@@ -419,4 +452,4 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
     /// `log` is the decision log head the approval cites; the caller passes its current head.
     member _.Approve(containsLog: LogHead -> bool, approval: PlanApproval, signature: byte array, log: LogHead) : bool = lock gate (fun () ->
         if isNull (box approval) || isNull signature || isNull (box log) || not (containsLog log) then false
-        else (write containsLog (fun _ _ -> Some (Approved (approval, Array.copy signature, log)))).IsSome)
+        else (write containsLog None (fun _ _ -> Some (Approved (approval, Array.copy signature, log)))).IsSome)

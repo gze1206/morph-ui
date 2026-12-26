@@ -1630,7 +1630,7 @@ let ``resolution chain rejects an entry citing heads outside the logs`` () = wit
         let bytes = encodeProcessResolution changed
         let body = canonical "resolution-entry" [ "observerKeyId", Text "observer"; "sequence", Number 1L; "previousHash", Text changed.PreviousHash
                                                   "trustSequence", Number trustHead.Sequence; "trustHash", Text trustHead.Hash; "observedAt", Number observedAt
-                                                  "record", Text (Convert.ToBase64String bytes); "approvalSignature", Text (Convert.ToBase64String(sign fixture.Approver bytes)) ]
+                                                  "serverAt", Number observedAt; "record", Text (Convert.ToBase64String bytes); "approvalSignature", Text (Convert.ToBase64String(sign fixture.Approver bytes)) ]
         let wire = Array.append body (sign fixture.Observer body)
         Assert.True(DirectoryLog(path).TryCreate(1L, wire))
         let store = MemoryChainCheckpoints()
