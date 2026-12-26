@@ -1,4 +1,4 @@
-param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '', [string]$OnlyJobMutation = '', [switch]$ListJobMutations)
+﻿param([string]$OnlyRecoveryMutation = '', [string]$OnlyAbortMutation = '', [string]$OnlyAdapterMutation = '', [string]$OnlyAttemptMutation = '', [string]$OnlyProbeMutation = '', [string]$OnlyRunMutation = '', [string]$OnlyPublicationMutation = '', [string]$OnlyJobMutation = '', [switch]$ListJobMutations)
 $ErrorActionPreference = 'Stop'
 function Invoke-MutationTest([string]$project, [string]$filter) {
     # Windows PowerShell 5.1 turns redirected native stderr into nonterminating errors.
@@ -1036,10 +1036,12 @@ try {
         @{ Name = 'protected-boundary-verify-complete'; File = 'ProtectedAnchorBoundary.fs'; After = 'let completion = completion.Value'; Old = 'verify ()'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
         @{ Name = 'protected-boundary-verify-proof'; File = 'ProtectedAnchorBoundary.fs'; After = 'proofOf keys decision bytes signature completion entry))'; Old = 'verify ()'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
         @{ Name = 'protected-boundary-verify-final'; File = 'ProtectedAnchorBoundary.fs'; After = 'require (d.Anchor.Read() = Some request.Next)'; Old = 'verify ()'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
-        @{ Name = 'protected-boundary-process-start'; Equivalent = $true; File = 'ProtectedAnchorBoundary.fs'; Old = 'if blocked || directoryFailed key then'; New = 'if blocked then'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
-        @{ Name = 'protected-boundary-process-require'; File = 'ProtectedAnchorBoundary.fs'; Old = 'if blocked || directoryFailed key || not condition'; New = 'if blocked || not condition'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
-        @{ Name = 'protected-boundary-process-fail'; File = 'ProtectedAnchorBoundary.fs'; After = 'result <- Some Applied'; Old = 'failDirectory key'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
+        @{ Name = 'protected-boundary-process-start'; Equivalent = $true; File = 'ProtectedAnchorBoundary.fs'; Old = 'if blocked || directoryFailed blockKeys then'; New = 'if blocked then'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
+        @{ Name = 'protected-boundary-process-require'; File = 'ProtectedAnchorBoundary.fs'; Old = 'if blocked || directoryFailed blockKeys || not condition'; New = 'if blocked || not condition'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
+        @{ Name = 'protected-boundary-process-fail'; File = 'ProtectedAnchorBoundary.fs'; After = 'result <- Some Applied'; Old = 'failDirectory blockKeys'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
         @{ Name = 'protected-boundary-process-key'; File = 'ProtectedAnchorBoundary.fs'; Old = 'else Path.TrimEndingDirectorySeparator(Path.GetFullPath directory)'; New = 'else directory'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
+        @{ Name = 'protected-boundary-process-path-identity'; File = 'ProtectedAnchorBoundary.fs'; Old = 'Option.toList (pathIdentityKey dependencies.Directory)'; New = '[]'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
+        @{ Name = 'protected-boundary-process-guard-identity'; File = 'ProtectedAnchorBoundary.fs'; Old = 'guard |> Option.iter (fun held -> blockKeys <- blockKeys @ [ identityKey held.IdentityText ])'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }

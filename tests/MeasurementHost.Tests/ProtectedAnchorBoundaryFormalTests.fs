@@ -460,3 +460,43 @@ let ``a failure blocks every spelling of the management directory`` () =
                     Assert.True((calls = faults.Calls), sprintf "%s %b: a blocked directory called a dependency" name aliasFirst)
                     Assert.Equal(Some fixture.State, fixture.Service.Read())
                 finally link |> Option.iter Directory.Delete)
+
+[<Fact>]
+let ``a failure before the identity is read still blocks the normalized path`` () =
+    withFixture false (fun fixture ->
+        let aside = fixture.Management + "-aside"
+        Directory.Move(fixture.Management, aside)
+        let faults = Faults()
+        try
+            Assert.True((FormalBoundary(faulty fixture faults).Execute(fixture.Next "op-1")).IsNone, "a missing directory was not refused")
+        finally Directory.Move(aside, fixture.Management)
+        let calls = faults.Calls
+        let spelled = fixture.Management.ToUpperInvariant() + string Path.DirectorySeparatorChar
+        Assert.True((FormalBoundary({ faulty fixture faults with Directory = spelled }).Execute(fixture.Next "op-2")).IsNone, "another spelling of the path was not refused")
+        Assert.True((calls = faults.Calls), "a blocked path called a dependency")
+        Assert.Equal(Some fixture.State, fixture.Service.Read()))
+
+[<Fact>]
+let ``a failure blocks the identity of the held guard`` () =
+    withFixture false (fun fixture ->
+        // The directory is away when the boundary starts, so only the held guard can give its identity.
+        let aside = fixture.Management + "-aside"
+        Directory.Move(fixture.Management, aside)
+        let faults = Faults(Fault = "prepare")
+        let failing = faulty fixture faults
+        let source = failing.Qualification
+        let returning =
+            { new IQualificationSource with
+                member _.Record() = (if Directory.Exists aside then Directory.Move(aside, fixture.Management)); source.Record()
+                member _.Trust() = source.Trust()
+                member _.Observe() = source.Observe() }
+        try
+            Assert.True((FormalBoundary({ failing with Qualification = returning }).Execute(fixture.Next "op-1")).IsNone, "prepare was not refused")
+        finally if Directory.Exists aside then Directory.Move(aside, fixture.Management)
+        Assert.True(faults.Stage = "prepare", sprintf "the boundary stopped before prepare (%s)" faults.Stage)
+        faults.Fault <- ""
+        let calls = faults.Calls
+        let spelled = @"\\?\" + fixture.Management
+        Assert.True((FormalBoundary({ faulty fixture faults with Directory = spelled }).Execute(fixture.Next "op-2")).IsNone, "another spelling of the guard was not refused")
+        Assert.True((calls = faults.Calls), "a blocked guard called a dependency")
+        Assert.Equal(Some fixture.State, fixture.Service.Read()))
