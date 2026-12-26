@@ -2361,3 +2361,26 @@ let ``recovery release refuses a suspect guard removal approval`` () =
     Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
     Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
     Assert.False(service.Snapshot().GuardRemoved)
+
+// Unit 14: the guard removal and the completion it cites must both carry the released record as their subject. "completion"
+// cites a completion of another record of the same recovery, "removal" approves the removal of another record, "none" is
+// released.
+[<Theory>]
+[<InlineData("none")>]
+[<InlineData("completion")>]
+[<InlineData("removal")>]
+let ``recovery release refuses a guard removal whose chain names another record`` (other: string) =
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, service = recoveryFixture trust
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    let subject = MeasurementHost.Recovery.recordHash approval
+    let otherSubject = MeasurementHost.Recovery.recordHash { approval with OperationId = "other-operation" }
+    Assert.NotEqual<string>(subject, otherSubject)
+    let completion = if other = "completion" then otherSubject else subject
+    let removalSubject = if other = "removal" then otherSubject else subject
+    let removal = trust.ApproveChain(approval, releaseEvidence, completion, removalSubject, [])["guard-removal"]
+    let released = other = "none"
+    Assert.Equal(released, service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
+    Assert.Equal((if released then None else Some "recovery"), anchor.Snapshot().RecoveryFence)
+    Assert.Equal(released, service.Snapshot().GuardRemoved)

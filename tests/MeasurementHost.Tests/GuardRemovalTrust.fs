@@ -26,6 +26,8 @@ type Trust() =
     let observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let reviewer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let second = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let mutable secondRegistered = false
     let mutable now = 1_800_000_000_000L
     let log: LogHead = { Sequence = 3L; Hash = String.replicate 64 "c" }
     let contains (head: LogHead) = head = log
@@ -83,6 +85,26 @@ type Trust() =
                 let sequence = this.ApproveRemoval(record, this.ApproveUntilRelease record, release)
                 approved[key] <- sequence
                 sequence)
+    /// All four approver actions for one recovery record with a chosen signer per action: actions in `compromised` are signed
+    /// by the approver `RevokeApprover` revokes and the rest by a second approver. The plan and the completion carry
+    /// `completionSubject` (the ledger requires them to match), the fence release the record hash and the guard removal
+    /// `removalSubject`. Returns the trust chain sequence of each action.
+    member _.ApproveChain(record: MeasurementHost.Recovery.Record, release: MeasurementHost.Recovery.ReleaseEvidence, completionSubject: string, removalSubject: string, compromised: string list) =
+        if not secondRegistered then
+            if not (register recovery "root" "second" "approver" second) then failwith "second approver registration refused"
+            secondRegistered <- true
+        let signedBy action = signer <- (if List.contains action compromised then approver, "approver" else second, "second")
+        let subject = MeasurementHost.Recovery.recordHash record
+        signedBy "restore-plan"
+        let plan = step "restore-plan" record 0L completionSubject [] true
+        signedBy "restore-completion"
+        let completion = step "restore-completion" record plan completionSubject [] false
+        signedBy "fence-release"
+        let fence = step "fence-release" record completion subject [] true
+        signedBy "guard-removal"
+        let removal = step "guard-removal" record completion removalSubject (guardRemovalDetails release) false
+        signer <- approver, "approver"
+        Map [ "restore-plan", plan; "restore-completion", completion; "fence-release", fence; "guard-removal", removal ]
     /// A compromise revocation of the approver; the fence it opens refuses every later release.
     member _.RevokeApprover(verifiedThrough: int64) =
         let current = ledger ()
@@ -98,5 +120,5 @@ type Trust() =
         admits (ledger ())
     interface IDisposable with
         member _.Dispose() =
-            for key in [ recovery; observer; approver; reviewer ] do key.Dispose()
+            for key in [ recovery; observer; approver; reviewer; second ] do key.Dispose()
             try Directory.Delete(root, true) with _ -> ()
