@@ -16,12 +16,12 @@ open MeasurementHost.KeyTrust
 /// configuration; the others from the host.
 type HostObservation = {
     OsBuild: string; FileSystem: string; Volume: string; Device: string; Runtime: string; ManagementPath: string; Acl: string
-    ServiceVersion: string; ObserverVersion: string }
+    ServiceVersion: string; ObserverVersion: string; Build: string }
 
 /// The host fields a record carries.
 let observationOf (r: HostEvidence) : HostObservation =
     { OsBuild = r.OsBuild; FileSystem = r.FileSystem; Volume = r.Volume; Device = r.Device; Runtime = r.Runtime; ManagementPath = r.ManagementPath
-      Acl = r.Acl; ServiceVersion = r.ServiceVersion; ObserverVersion = r.ObserverVersion }
+      Acl = r.Acl; ServiceVersion = r.ServiceVersion; ObserverVersion = r.ObserverVersion; Build = r.Build }
 
 /// Every flag of the section 8 table.
 let allFlags = hostFlagEvidence |> List.map fst
@@ -36,7 +36,7 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
             // The trust chain approved this record's hash with the key that signed the local record.
             ledger.Qualifications.TryFind(hostEvidenceHash r) |> Option.exists (fun (_, keyId) -> keyId = r.KeyId) &&
             verifyTrustedThrough ledger r.KeyId "approver" ledger.Head.Sequence bytes signature &&
-            observationOf r = observed
+            { observationOf r with Build = observed.Build } = observed
         | None -> false
     with _ -> false
 
@@ -103,7 +103,7 @@ let observeWindows (directory: string) (serviceVersion: string) (observerVersion
                 Some { OsBuild = build; FileSystem = fileSystem.ToString(); Volume = sprintf "%016x" identity.Volume; Device = storage
                        Runtime = RuntimeInformation.FrameworkDescription + " " + RuntimeInformation.RuntimeIdentifier
                        ManagementPath = guardIdentityText identity.Volume identity.IdHigh identity.IdLow; Acl = dacl
-                       ServiceVersion = serviceVersion; ObserverVersion = observerVersion }
+                       ServiceVersion = serviceVersion; ObserverVersion = observerVersion; Build = "" }
             | _ -> None
         | _ -> None
     with _ -> None

@@ -26,12 +26,12 @@ let canonicalRecord (json: string) : byte array option =
             [ for item in evidence.EnumerateArray() ->
                 let passed = item.GetProperty("passed")
                 if passed.ValueKind <> JsonValueKind.True && passed.ValueKind <> JsonValueKind.False then failwith "passed"
-                { Name = text item "name"; Passed = passed.GetBoolean(); Hash = text item "hash" } ]
+                { Name = text item "name"; Passed = passed.GetBoolean(); Hash = text item "hash"; Run = text item "run" } ]
         let r: HostEvidence =
             { ScopeVersion = text root "scopeVersion"; HostId = text root "hostId"; InstallId = text root "installId"; OsBuild = text root "osBuild"
               FileSystem = text root "fileSystem"; Volume = text root "volume"; Device = text root "device"; Runtime = text root "runtime"
               ManagementPath = text root "managementPath"; Acl = text root "acl"; ServiceVersion = text root "serviceVersion"; ObserverVersion = text root "observerVersion"
-              Evidence = items; Verified = hostFlags items; KeyId = text root "keyId" }
+              SourceCommit = text root "sourceCommit"; Build = text root "build"; Evidence = items; Verified = hostFlags items; KeyId = text root "keyId" }
         let bytes = encodeHostEvidence r
         decodeHostEvidence bytes |> Option.map (fun _ -> bytes)
     with _ -> None
@@ -63,7 +63,7 @@ let observationJson (o: HostObservation) : string =
         use writer = new Utf8JsonWriter(stream)
         writer.WriteStartObject()
         for name, value in [ "osBuild", o.OsBuild; "fileSystem", o.FileSystem; "volume", o.Volume; "device", o.Device; "runtime", o.Runtime
-                             "managementPath", o.ManagementPath; "acl", o.Acl; "serviceVersion", o.ServiceVersion; "observerVersion", o.ObserverVersion ] do
+                             "managementPath", o.ManagementPath; "acl", o.Acl; "serviceVersion", o.ServiceVersion; "observerVersion", o.ObserverVersion; "build", o.Build ] do
             writer.WriteString(name, value)
         writer.WriteEndObject()
     )

@@ -616,28 +616,30 @@ let hostFlagEvidence : (string * string list) list = [
     "lock", [ "lock-management-path-acl"; "lock-nonadmin-path-replacement"; "lock-race-reacquire"; "unit-3-pass" ]
     "publication", [ "publication-kill-injection"; "publication-race-flush"; "unit-1-pass" ] ]
 
-/// Unit 15: one result in a host evidence record: the evidence name, whether it passed and the hash of its recorded output.
-type HostEvidenceItem = { Name: string; Passed: bool; Hash: string }
+/// Unit 15: one result in a host evidence record: the evidence name, whether it passed, the hash of its recorded output and
+/// the identity of the test run that produced it (the TRX test run id, a lowercase GUID).
+type HostEvidenceItem = { Name: string; Passed: bool; Hash: string; Run: string }
 
 /// Unit 15: the approver-signed host qualification record of section 8. Verified lists the flags the record claims; the
 /// decoder accepts it only when it equals the flags its evidence supports, so a claimed flag without its evidence is refused.
 type HostEvidence = {
     ScopeVersion: string; HostId: string; InstallId: string
     OsBuild: string; FileSystem: string; Volume: string; Device: string; Runtime: string; ManagementPath: string; Acl: string
-    ServiceVersion: string; ObserverVersion: string; Evidence: HostEvidenceItem list; Verified: string list; KeyId: string }
+    ServiceVersion: string; ObserverVersion: string; SourceCommit: string; Build: string
+    Evidence: HostEvidenceItem list; Verified: string list; KeyId: string }
 
 /// The flags the evidence supports, in flag order.
 let hostFlags (evidence: HostEvidenceItem list) : string list =
     let passed = evidence |> List.filter (fun i -> i.Passed && isSha256 i.Hash) |> List.map (fun i -> i.Name) |> set
     hostFlagEvidence |> List.filter (fun (_, required) -> required |> List.forall passed.Contains) |> List.map fst
 
-let private evidenceText (item: HostEvidenceItem) = item.Name + ":" + (if item.Passed then "passed" else "failed") + ":" + item.Hash
+let private evidenceText (item: HostEvidenceItem) = item.Name + ":" + (if item.Passed then "passed" else "failed") + ":" + item.Hash + ":" + item.Run
 
 let encodeHostEvidence (r: HostEvidence) =
     canonical "host-evidence" [ "scopeVersion", Text r.ScopeVersion; "hostId", Text r.HostId; "installId", Text r.InstallId; "osBuild", Text r.OsBuild
                                 "fileSystem", Text r.FileSystem; "volume", Text r.Volume; "device", Text r.Device; "runtime", Text r.Runtime
                                 "managementPath", Text r.ManagementPath; "acl", Text r.Acl; "serviceVersion", Text r.ServiceVersion; "observerVersion", Text r.ObserverVersion
-                                "evidence", Texts (r.Evidence |> List.map evidenceText); "verified", Texts r.Verified; "keyId", Text r.KeyId ]
+                                "sourceCommit", Text r.SourceCommit; "build", Text r.Build; "evidence", Texts (r.Evidence |> List.map evidenceText); "verified", Texts r.Verified; "keyId", Text r.KeyId ]
 
 let decodeHostEvidence (bytes: byte array) : HostEvidence option =
     bytes |> decodeWith (fun root ->
@@ -647,7 +649,7 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
             [ for item in value.EnumerateArray() -> if item.ValueKind = JsonValueKind.String then item.GetString() else failwith name ]
         let item (text: string) =
             match text.Split(':') with
-            | [| name; outcome; hash |] when outcome = "passed" || outcome = "failed" -> Some { Name = name; Passed = (outcome = "passed"); Hash = hash }
+            | [| name; outcome; hash; run |] when outcome = "passed" || outcome = "failed" -> Some { Name = name; Passed = (outcome = "passed"); Hash = hash; Run = run }
             | _ -> None
         let items = texts "evidence" |> List.map item
         if items |> List.exists Option.isNone then None else
@@ -655,6 +657,7 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
                   OsBuild = root.GetProperty("osBuild").GetString(); FileSystem = root.GetProperty("fileSystem").GetString(); Volume = root.GetProperty("volume").GetString()
                   Device = root.GetProperty("device").GetString(); Runtime = root.GetProperty("runtime").GetString(); ManagementPath = root.GetProperty("managementPath").GetString()
                   Acl = root.GetProperty("acl").GetString(); ServiceVersion = root.GetProperty("serviceVersion").GetString(); ObserverVersion = root.GetProperty("observerVersion").GetString()
+                  SourceCommit = root.GetProperty("sourceCommit").GetString(); Build = root.GetProperty("build").GetString()
                   Evidence = items |> List.choose id; Verified = texts "verified"; KeyId = root.GetProperty("keyId").GetString() }
         let known = hostFlagEvidence |> List.collect snd |> set
         let names = r.Evidence |> List.map (fun i -> i.Name)

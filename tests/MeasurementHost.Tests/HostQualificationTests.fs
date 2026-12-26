@@ -24,12 +24,12 @@ let private hashOf (text: string) = SHA256.HashData(Text.Encoding.UTF8.GetBytes 
 
 let private passedAll =
     hostFlagEvidence |> List.collect snd |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
-    |> List.map (fun name -> { Name = name; Passed = true; Hash = hashOf name })
+    |> List.map (fun name -> { Name = name; Passed = true; Hash = hashOf name; Run = "0f8fad5b-d9cb-469f-a165-70867728950e" })
 
 let private record (evidence: HostEvidenceItem list) : HostEvidence =
     { ScopeVersion = HostScopeVersion; HostId = "host"; InstallId = "install"; OsBuild = "26300.1"; FileSystem = "NTFS"; Volume = "volume-1"
       Device = "device-1"; Runtime = ".NET 11.0.0"; ManagementPath = "path-1"; Acl = hashOf "acl"; ServiceVersion = "service-1"; ObserverVersion = "observer-1"
-      Evidence = evidence; Verified = hostFlags evidence; KeyId = "approver" }
+      SourceCommit = String.replicate 40 "a"; Build = hashOf "build"; Evidence = evidence; Verified = hostFlags evidence; KeyId = "approver" }
 
 let private full = { record passedAll with Verified = allFlags }
 
@@ -169,14 +169,21 @@ let ``host evidence decoding refuses malformed records`` () =
     let variants = [
         { full with ScopeVersion = "gh164-host-scope-v2" }
         // Sorts after every known name, so only the known-name check refuses it.
-        { full with Evidence = passedAll @ [ { Name = "zz-unknown"; Passed = true; Hash = hashOf "other" } ] }
+        { full with Evidence = passedAll @ [ { Name = "zz-unknown"; Passed = true; Hash = hashOf "other"; Run = (List.head passedAll).Run } ] }
 
         { full with Evidence = passedAll @ [ List.last passedAll ] }
         { full with Evidence = List.rev passedAll }
         { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Hash = "ab" } else item) }
         { full with OsBuild = "" }; { full with FileSystem = " " }; { full with Volume = "" }; { full with Device = "" }
         { full with Runtime = "" }; { full with ManagementPath = "" }; { full with Acl = "" }; { full with ServiceVersion = "" }
-        { full with ObserverVersion = "" }; { full with HostId = "" }; { full with InstallId = "" }; { full with KeyId = "" } ]
+        { full with ObserverVersion = "" }; { full with HostId = "" }; { full with InstallId = "" }; { full with KeyId = "" }
+        // The record binds the source commit, the build and the test run of each item; a malformed one is refused.
+        { full with SourceCommit = "" }; { full with SourceCommit = String.replicate 39 "a" }; { full with SourceCommit = String.replicate 40 "A" }
+        { full with SourceCommit = String.replicate 64 "a" }; { full with Build = "" }; { full with Build = "ab" }; { full with Build = String.replicate 64 "A" }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = "" } else item) }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = "run-1" } else item) }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = item.Run.ToUpperInvariant() } else item) }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = "{" + item.Run + "}" } else item) } ]
     for variant in variants do Assert.Equal(None, decodeHostEvidence (encodeHostEvidence variant))
     // A malformed hash refuses the record even on a failed item, and never counts as passed evidence.
     let badFailed = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Passed = false; Hash = "ab" } else item)
@@ -194,7 +201,9 @@ let ``host qualification refuses a changed host field`` () =
     let variants = [
         { observed with OsBuild = "26300.2" }; { observed with FileSystem = "ReFS" }; { observed with Volume = "volume-2" }
         { observed with Device = "device-2" }; { observed with Runtime = ".NET 11.0.1" }; { observed with ManagementPath = "path-2" }
-        { observed with Acl = hashOf "other" }; { observed with ServiceVersion = "service-2" }; { observed with ObserverVersion = "observer-2" } ]
+        { observed with Acl = hashOf "other" }; { observed with ServiceVersion = "service-2" }; { observed with ObserverVersion = "observer-2" }
+        // A record made with another build of the measurement host does not qualify this one.
+        { observed with Build = hashOf "other" } ]
     for variant in variants do refused (sourceFor chain full variant)
     refused (Source(chain, encodeHostEvidence full, chain.Sign full, fun () -> None))
 
@@ -294,6 +303,10 @@ let ``windows host observation reads every host field`` () =
             Assert.True(isGuardIdentity o.ManagementPath)
             Assert.Matches("^[0-9a-f]{64}$", o.Device)
             Assert.Matches("^[0-9a-f]{64}$", o.Acl)
+            // The build is the SHA-256 of the measurement host assembly that observes.
+            let assembly = typeof<HostObservation>.Assembly.Location
+            let expectedBuild = SHA256.HashData(File.ReadAllBytes assembly) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+            Assert.Equal(expectedBuild, o.Build)
             // Another directory on the same volume differs only in its identity and, possibly, its ACL.
             withDirectory (fun other ->
                 let second = (observeWindows other "service-1" "observer-1").Value
@@ -307,9 +320,9 @@ let ``windows host observation reads every host field`` () =
     else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1")
 
 let private recordJson (r: HostEvidence) =
-    let items = r.Evidence |> List.map (fun i -> sprintf "{\"name\":\"%s\",\"passed\":%s,\"hash\":\"%s\"}" i.Name (if i.Passed then "true" else "false") i.Hash) |> String.concat ","
-    sprintf "{\"scopeVersion\":\"%s\",\"hostId\":\"%s\",\"installId\":\"%s\",\"osBuild\":\"%s\",\"fileSystem\":\"%s\",\"volume\":\"%s\",\"device\":\"%s\",\"runtime\":\"%s\",\"managementPath\":\"%s\",\"acl\":\"%s\",\"serviceVersion\":\"%s\",\"observerVersion\":\"%s\",\"evidence\":[%s],\"keyId\":\"%s\"}"
-        r.ScopeVersion r.HostId r.InstallId r.OsBuild r.FileSystem r.Volume r.Device r.Runtime r.ManagementPath r.Acl r.ServiceVersion r.ObserverVersion items r.KeyId
+    let items = r.Evidence |> List.map (fun i -> sprintf "{\"name\":\"%s\",\"passed\":%s,\"hash\":\"%s\",\"run\":\"%s\"}" i.Name (if i.Passed then "true" else "false") i.Hash i.Run) |> String.concat ","
+    sprintf "{\"scopeVersion\":\"%s\",\"hostId\":\"%s\",\"installId\":\"%s\",\"osBuild\":\"%s\",\"fileSystem\":\"%s\",\"volume\":\"%s\",\"device\":\"%s\",\"runtime\":\"%s\",\"managementPath\":\"%s\",\"acl\":\"%s\",\"serviceVersion\":\"%s\",\"observerVersion\":\"%s\",\"sourceCommit\":\"%s\",\"build\":\"%s\",\"evidence\":[%s],\"keyId\":\"%s\"}"
+        r.ScopeVersion r.HostId r.InstallId r.OsBuild r.FileSystem r.Volume r.Device r.Runtime r.ManagementPath r.Acl r.ServiceVersion r.ObserverVersion r.SourceCommit r.Build items r.KeyId
 
 let private runCommand (name: string) (args: string array) =
     let output = new StringWriter()
@@ -370,7 +383,7 @@ let ``host observe command prints the observation`` () =
             let field (name: string) = doc.RootElement.GetProperty(name).GetString()
             let expected = (observeWindows directory "service-1" "observer-1").Value
             Assert.Equal(expected, { OsBuild = field "osBuild"; FileSystem = field "fileSystem"; Volume = field "volume"; Device = field "device"; Runtime = field "runtime"
-                                     ManagementPath = field "managementPath"; Acl = field "acl"; ServiceVersion = field "serviceVersion"; ObserverVersion = field "observerVersion" })
+                                     ManagementPath = field "managementPath"; Acl = field "acl"; ServiceVersion = field "serviceVersion"; ObserverVersion = field "observerVersion"; Build = field "build" })
             Assert.Equal(1, fst (runCommand "host-observe" [| Path.Combine(directory, "missing"); "service-1"; "observer-1" |]))
             Assert.Equal(1, fst (runCommand "host-observe" [| directory |])))
 
@@ -382,7 +395,7 @@ let ``file qualification source opens the lock for the observed directory`` () =
         withDirectory (fun directory ->
             let o = (observeWindows directory "service-1" "observer-1").Value
             let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
-                                ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion }
+                                ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
             Assert.True(chain.Qualify r)
             let signed = Path.Combine(directory, "host-evidence.json")
             File.WriteAllText(signed, sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r)))
