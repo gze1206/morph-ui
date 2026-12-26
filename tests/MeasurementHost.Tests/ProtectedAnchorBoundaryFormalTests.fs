@@ -139,12 +139,16 @@ let ``formal boundary holds the management directory and the lock during the ope
     Directory.Move(fixture.Management, fixture.Management + "-moved")
     Directory.Move(fixture.Management + "-moved", fixture.Management))
 
-// Injected failure of one real dependency: `false` returns a refusal (or a wrong value), `true` throws.
+// Injected failure of one real dependency: `false` returns a refusal (or a wrong value), `true` throws. `Stage` names the
+// last dependency step that returned; `VerifyAt` makes the qualification observation fail only right after that step, so
+// each re-check after a step is exercised on its own.
 type private Faults() =
     member val Fault = "" with get, set
     member val Throws = false with get, set
     member val Calls = 0 with get, set
     member val Reads = 0 with get, set
+    member val Stage = "" with get, set
+    member val VerifyAt = "" with get, set
     member this.Hit(name: string) =
         this.Calls <- this.Calls + 1
         if this.Fault = name && this.Throws then raise (IOException name)
@@ -153,25 +157,82 @@ type private Faults() =
 let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
     let inner = fixture.Dependencies
     let source = inner.Qualification
+    let keys = fixture.Keys
     let flip (bytes: byte array) = let copy = Array.copy bytes in copy[copy.Length - 1] <- copy[copy.Length - 1] ^^^ 1uy; copy
+    let text (state: AnchorState) = Convert.ToBase64String(encodeAnchorState state)
+    let other (state: AnchorState) = text { state with Hash = String.replicate 64 "e" }
+    // A decision, completion or proof that changes one bound field and is signed again with the right key, so only the
+    // field binding, not the signature, can refuse it.
+    let decisionFault (e: DecisionEntry) =
+        let r = e.Record
+        let changed =
+            match faults.Fault with
+            | "decision-operation" -> Some { r with OperationId = "other" }
+            | "decision-host" -> Some { r with HostId = "other" }
+            | "decision-install" -> Some { r with InstallId = "other" }
+            | "decision-applied" -> Some { r with Decision = "not-applied" }
+            | "decision-expected" -> Some { r with Expected = other fixture.State }
+            | "decision-requested" -> Some { r with Requested = other fixture.State }
+            | _ -> None
+        match changed with
+        | Some record -> faults.Hit faults.Fault |> ignore; { e with Record = record; Signature = sign keys.ServiceKey (encode record) }
+        | None -> e
+    let mutable stored: ReceiptEntry option = None
+    let completionFault (c: CompletionEntry) =
+        let resign (record: Completion) = { c with Completion = record; CompletionSignature = sign keys.ServiceKey (encodeCompletion record) }
+        let proofChange (p: StorageProof) =
+            match faults.Fault with
+            | "proof-operation" -> Some { p with OperationId = "other" }
+            | "proof-host" -> Some { p with HostId = "other" }
+            | "proof-decision-sequence" -> Some { p with DecisionSequence = p.DecisionSequence + 1L }
+            | "proof-generation" -> Some { p with ServiceGeneration = p.ServiceGeneration + 1L }
+            | "proof-receipt-hash" -> Some { p with ReceiptHash = String.replicate 64 "e" }
+            | _ -> None
+        match faults.Fault with
+        | "completion-operation" -> faults.Hit faults.Fault |> ignore; resign { c.Completion with OperationId = "other" }
+        | "completion-host" -> faults.Hit faults.Fault |> ignore; resign { c.Completion with HostId = "other" }
+        | "completion-generation" -> faults.Hit faults.Fault |> ignore; resign { c.Completion with ServiceGeneration = c.Completion.ServiceGeneration + 1L }
+        | name when name.StartsWith("proof-") || name.StartsWith("stored-") ->
+            let entry = inner.Completion.Receipt(c.Previous.Sequence) |> Option.get
+            match proofChange entry.Proof with
+            | Some proof ->
+                // The observer signs the changed proof and the service signs a completion citing its hash.
+                faults.Hit faults.Fault |> ignore
+                stored <- Some { entry with Proof = proof; ProofSignature = sign keys.ObserverKey (encodeStorageProof proof) }
+                resign { c.Completion with ProofHash = storageProofHash proof }
+            | None ->
+                let changed =
+                    match name with
+                    | "stored-receipt" -> Some { entry with Receipt = flip entry.Receipt }
+                    | "stored-signature" -> Some { entry with ReceiptSignature = flip entry.ReceiptSignature }
+                    | "stored-head" -> Some { entry with Head = { entry.Head with Hash = String.replicate 64 "e" } }
+                    | _ -> None
+                if changed.IsSome then faults.Hit faults.Fault |> ignore
+                stored <- changed
+                c
+        | _ -> c
+    let after (stage: string) value = faults.Stage <- stage; value
     { inner with
         Qualification =
             { new IQualificationSource with
                 member _.Record() = let bytes, signature = source.Record() in if faults.Hit "record" then bytes, flip signature else bytes, signature
                 member _.Trust() = if faults.Hit "trust" then None else source.Trust()
-                member _.Observe() = if faults.Hit "observe" then None else source.Observe() }
+                member _.Observe() =
+                    if faults.Hit "observe" || (faults.VerifyAt <> "" && faults.VerifyAt = faults.Stage) then None else source.Observe() }
         Anchor =
             { new IAnchorStore with
                 member _.Read() =
                     let value = inner.Anchor.Read()
                     faults.Reads <- faults.Reads + 1
                     // "read" alters the read under the lock before the CAS, "read-after" the read after completion.
-                    if faults.Hit (if faults.Reads = 1 then "read" else "read-after") then value |> Option.map (fun state -> { state with Hash = String.replicate 64 "e" }) else value
+                    let stage = if faults.Reads = 1 then "read" else "read-after"
+                    after stage (if faults.Hit stage then value |> Option.map (fun state -> { state with Hash = String.replicate 64 "e" }) else value)
                 member _.Prepare(r) = inner.Anchor.Prepare(r)
                 member _.Decide(r) =
                     // A lost or misreported response: the service decided, the boundary sees no decision or NotApplied.
-                    if faults.Hit "decide-not-applied" then (inner.Anchor.Decide(r) |> ignore; Some MeasurementHost.AnchorContract.NotApplied)
-                    elif faults.Hit "decide" then (inner.Anchor.Decide(r) |> ignore; None) else inner.Anchor.Decide(r)
+                    after "decide" (
+                        if faults.Hit "decide-not-applied" then (inner.Anchor.Decide(r) |> ignore; Some MeasurementHost.AnchorContract.NotApplied)
+                        elif faults.Hit "decide" then (inner.Anchor.Decide(r) |> ignore; None) else inner.Anchor.Decide(r))
                 member _.Lookup(r) = inner.Anchor.Lookup(r)
                 member _.DeliverDecision(r) = inner.Anchor.DeliverDecision(r)
                 member _.SendReceipt(r) = inner.Anchor.SendReceipt(r)
@@ -179,20 +240,22 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
                 member _.Complete(r, evidence, durable) = inner.Anchor.Complete(r, evidence, durable)
                 member _.ConfirmFinalResponse(r) = inner.Anchor.ConfirmFinalResponse(r) }
         // A lost response: the prepared record is written and the boundary sees a refusal.
-        Prepare = fun request -> if faults.Hit "prepare" then (inner.Prepare request |> ignore; false) else inner.Prepare request
+        Prepare = fun request -> after "prepare" (if faults.Hit "prepare" then (inner.Prepare request |> ignore; false) else inner.Prepare request)
         Completion =
             { new ICompletionPath with
                 member _.Decision(operation) =
                     let value = inner.Completion.Decision(operation)
-                    if faults.Hit "decision" then value |> Option.map (fun entry -> { entry with Signature = flip entry.Signature }) else value
+                    after "decision" (if faults.Hit "decision" then value |> Option.map (fun entry -> { entry with Signature = flip entry.Signature }) else value |> Option.map decisionFault)
                 member _.Complete(bytes, signature) =
-                    if faults.Hit "complete" then None
-                    else
-                        let value = inner.Completion.Complete(bytes, signature)
-                        if faults.Hit "completion-signature" then value |> Option.map (fun entry -> { entry with CompletionSignature = flip entry.CompletionSignature }) else value
+                    after "complete" (
+                        if faults.Hit "complete" then None
+                        else
+                            let value = inner.Completion.Complete(bytes, signature)
+                            if faults.Hit "completion-signature" then value |> Option.map (fun entry -> { entry with CompletionSignature = flip entry.CompletionSignature })
+                            else value |> Option.map completionFault)
                 member _.Receipt(sequence) =
-                    let value = inner.Completion.Receipt(sequence)
-                    if faults.Hit "proof" then value |> Option.map (fun entry -> { entry with ProofSignature = flip entry.ProofSignature }) else value } }
+                    let value = match stored with Some entry -> Some entry | None -> inner.Completion.Receipt(sequence)
+                    after "proof" (if faults.Hit "proof" then value |> Option.map (fun entry -> { entry with ProofSignature = flip entry.ProofSignature }) else value) } }
 
 // GH-164 unit 16 (contract row 16): a failure of any one dependency blocks the boundary for good; the next request of the
 // same process is refused without calling any dependency.
@@ -201,7 +264,10 @@ let ``each dependency failure blocks the boundary permanently`` () =
     let cases = [ for name in [ "record"; "trust"; "observe"; "read"; "prepare"; "decide"; "decision"; "complete"; "completion-signature"; "proof"; "read-after" ] do
                     yield name, false
                     yield name, true
-                  yield "decide-not-applied", false ]
+                  for name in [ "decide-not-applied"; "decision-operation"; "decision-host"; "decision-install"; "decision-applied"; "decision-expected"
+                                "decision-requested"; "completion-operation"; "completion-host"; "completion-generation"; "proof-operation"; "proof-host"
+                                "proof-decision-sequence"; "proof-generation"; "proof-receipt-hash"; "stored-receipt"; "stored-signature"; "stored-head" ] do
+                    yield name, false ]
     for fault, throws in cases do
         withFixture false (fun fixture ->
             let faults = Faults(Fault = fault, Throws = throws)
@@ -212,7 +278,7 @@ let ``each dependency failure blocks the boundary permanently`` () =
             Assert.True(lockFree fixture, sprintf "%s %b left the lock held" fault throws)
             // Before the receipt submission nothing completes. A bad completion signature, storage proof or final read is seen
             // after the service completed, so the completion exists while the boundary still refuses.
-            if List.contains fault [ "completion-signature"; "proof"; "read-after" ] then Assert.Equal(1, (fixture.Completed "op-1").Length) else Assert.Empty(fixture.Completed "op-1")
+            if fault.StartsWith("completion-") || fault.StartsWith("proof") || fault.StartsWith("stored-") || fault = "read-after" then Assert.Equal(1, (fixture.Completed "op-1").Length) else Assert.Empty(fixture.Completed "op-1")
             faults.Fault <- ""
             let calls = faults.Calls
             Assert.True((boundary.Execute request).IsNone, sprintf "%s %b: the next request was not refused" fault throws)
@@ -302,3 +368,43 @@ let ``management guard opens only a plain management directory`` () = withFixtur
     File.WriteAllBytes(Path.Combine(fixture.Management, MeasurementHost.BootstrapGuard.FileName), [||])
     Assert.False(guard.Matches())
     Assert.True((ManagementGuard.Open(fixture.Management)).IsNone))
+
+// GH-164 unit 16: the qualification is checked again after each step; a failure seen only right after one step blocks.
+[<Fact>]
+let ``a qualification failure after any single step blocks the boundary`` () =
+    for stage in [ "read"; "prepare"; "decide"; "decision"; "complete"; "proof"; "read-after" ] do
+        withFixture false (fun fixture ->
+            let faults = Faults(VerifyAt = stage)
+            let boundary = FormalBoundary(faulty fixture faults)
+            Assert.True((boundary.Execute(fixture.Next "op-1")).IsNone, sprintf "a failure after %s was not refused" stage)
+            Assert.True(lockFree fixture, sprintf "%s left the lock held" stage)
+            faults.VerifyAt <- ""
+            let calls = faults.Calls
+            Assert.True((boundary.Execute(fixture.Next "op-2")).IsNone, sprintf "%s: the next request was not refused" stage)
+            Assert.True((calls = faults.Calls), sprintf "%s: a blocked boundary called a dependency" stage))
+
+// GH-164 unit 16 (contract row 16): a failure blocks every boundary of the same management directory in the process,
+// including one created afterwards with the same or a differently spelled path.
+[<Fact>]
+let ``a failure blocks the management directory for the whole process`` () = withFixture false (fun fixture ->
+    let faults = Faults(Fault = "prepare")
+    Assert.True((FormalBoundary(faulty fixture faults).Execute(fixture.Next "op-1")).IsNone, "prepare was not refused")
+    faults.Fault <- ""
+    let calls = faults.Calls
+    Assert.True((FormalBoundary(faulty fixture faults).Execute(fixture.Next "op-2")).IsNone, "a new boundary was not refused")
+    let spelled = { faulty fixture faults with Directory = fixture.Management.ToUpperInvariant() + string Path.DirectorySeparatorChar }
+    Assert.True((FormalBoundary(spelled).Execute(fixture.Next "op-2")).IsNone, "another spelling was not refused")
+    Assert.True((calls = faults.Calls), "a blocked directory called a dependency")
+    Assert.Equal(Some fixture.State, fixture.Service.Read()))
+
+// GH-164 unit 16: a junction used as the management directory is not held as a guard.
+[<Fact>]
+let ``management guard refuses a junction`` () = withFixture false (fun fixture ->
+    let junction = fixture.Management + "-junction"
+    let started = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", sprintf "/c mklink /J \"%s\" \"%s\"" junction fixture.Management, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true))
+    started.WaitForExit()
+    Assert.Equal(0, started.ExitCode)
+    try
+        Assert.True(Directory.Exists junction)
+        Assert.True((ManagementGuard.Open(junction)).IsNone)
+    finally Directory.Delete(junction))
