@@ -286,8 +286,7 @@ let internal trustEntryBody (observerKeyId: string) (previous: LogHead) (observe
 type TrustStep = { Sequence: int64; Before: Ledger; Event: TrustEvent; ObservedAt: int64; ServerAt: int64; Cited: RotationHeads option }
 
 /// Whether a recorded observer stamp is within d of the recorded server time.
-// Placeholder until the audit unit is implemented.
-let internal withinSkew (_observedAt: int64) (_serverAt: int64) = true
+let internal withinSkew (observedAt: int64) (serverAt: int64) = serverAt >= 0L && abs (observedAt - serverAt) <= SkewMilliseconds
 
 /// What a checkpoint store returns for one chain. Absent is accepted only while the chain holds no entry.
 type SignedChainCheckpoint = { Head: ChainCheckpoint; Signature: byte array }

@@ -488,8 +488,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
     // Section 5: a measurement host key is rotated only with no unresolved work and no restore fence. Other trust entries pass.
     // A measurement host key rotation cites the decision log and prepared chain heads it was checked at, for the audit.
     let rotationHeads (snapshot: Snapshot) (event: TrustEvent) : RotationHeads option =
-        // Placeholder until the audit unit is implemented.
-        ignore (snapshot, event); None
+        match trust.Read(containsOf snapshot), snapshot.Prepared with
+        | Some ledger, Some view when rotatesHostKey ledger event -> Some { Log = snapshot.Head; Prepared = view.PreparedHead }
+        | _ -> None
     let rotationAllowed (snapshot: Snapshot) (event: TrustEvent) =
         match trust.Read(containsOf snapshot) with
         | Some ledger when rotatesHostKey ledger event ->
