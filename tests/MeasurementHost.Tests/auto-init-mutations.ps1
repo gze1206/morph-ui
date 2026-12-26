@@ -926,14 +926,23 @@ try {
         @{ Name = 'anchor-audit-fenced-generation'; File = 'ObserverSigner.fs'; Old = 'FencedAt = (if fenced then Some newHead.Sequence else snapshot.FencedAt) }'; New = 'FencedAt = snapshot.FencedAt }' }
         @{ Name = 'anchor-audit-fenced-entry'; File = 'ObserverSigner.fs'; Old = 'LastRegistration = None; FencedAt = Some newHead.Sequence }'; New = 'LastRegistration = None }' }
         # Unit 14: the real initial chain and automatic initialization.
-        @{ Name = 'auto-init-consumed-expiry'; File = 'KeyTrust.fs'; Old = 'p.IssuedAt <= observedAt && observedAt < p.ExpiresAt && '; New = '' }
+        @{ Name = 'auto-init-consumed-expiry'; File = 'KeyTrust.fs'; Old = 'p.IssuedAt <= observedAt && observedAt + SkewMilliseconds < p.ExpiresAt && '; New = '' }
         @{ Name = 'auto-init-consumed-token'; File = 'KeyTrust.fs'; Old = 'present token && token <> r.Token && '; New = 'present token && ' }
         @{ Name = 'auto-init-proof-lifetime'; File = 'AnchorRecord.fs'; Old = ' || p.ExpiresAt - p.IssuedAt > ProofLifetimeMilliseconds then None'; New = ' then None' }
         @{ Name = 'auto-init-bootstrap-consumer'; File = 'ObserverSigner.fs'; Old = 'ledger.Consumption |> Option.exists (fun c -> c.RunnerToken = record.OperationId) && ledger.BootstrapCompleted.IsNone && activeGenesis next'; New = 'activeGenesis next' }
         @{ Name = 'auto-init-bootstrap-genesis'; File = 'ObserverSigner.fs'; Old = 'ledger.BootstrapCompleted.IsNone && activeGenesis next'; New = 'ledger.BootstrapCompleted.IsNone' }
-        # Equivalent: the anchor cannot leave the virgin value before a consumption, which needs the one reservation, and
-        # the ledger accepts one reservation and one consumption. The log check is a second barrier and survives.
-        @{ Name = 'auto-init-still-virgin'; File = 'ObserverSigner.fs'; Old = 'virgin && snapshot.Anchor = initial && snapshot.Gate.Decided.IsEmpty'; New = 'virgin'; Equivalent = $true }
+        @{ Name = 'auto-init-still-virgin'; File = 'ObserverSigner.fs'; Old = 'virgin && snapshot.Anchor = initial && snapshot.Gate.Decided.IsEmpty'; New = 'virgin' }
+        @{ Name = 'auto-init-audit-token'; File = 'AnchorAudit.fs'; Old = 'if r.OperationId <> consumption.RunnerToken then "bootstrap-token"'; New = 'if false then "bootstrap-token"' }
+        @{ Name = 'auto-init-completion-hash'; File = 'KeyTrust.fs'; Old = 'anchorHash = active.Hash && guard = c.Proof.GuardIdentity ->'; New = 'guard = c.Proof.GuardIdentity ->' }
+        @{ Name = 'auto-init-completion-guard'; File = 'KeyTrust.fs'; Old = 'anchorHash = active.Hash && guard = c.Proof.GuardIdentity ->'; New = 'anchorHash = active.Hash ->' }
+        @{ Name = 'auto-init-expiry-margin'; File = 'KeyTrust.fs'; Old = 'observedAt + SkewMilliseconds < p.ExpiresAt'; New = 'observedAt < p.ExpiresAt' }
+        @{ Name = 'auto-init-guard-identity'; File = 'AutoInitialization.fs'; Old = 'elif proof.GuardIdentity <> d.Guard.Value.IdentityText then Refused "guard-identity"'; New = 'elif false then Refused "guard-identity"' }
+        @{ Name = 'auto-init-reservation-guard'; File = 'AutoInitialization.fs'; Old = 'elif not (File.Exists(Path.Combine(d.Directory, BootstrapGuard.FileName))) then RestoreRequired "reservation-without-guard"'; New = 'elif false then RestoreRequired "reservation-without-guard"' }
+        @{ Name = 'auto-init-local-complete'; File = 'AutoInitialization.fs'; Old = '&& localComplete d then Refused'; New = '&& localPresent d then Refused' }
+        @{ Name = 'auto-init-installer-prefix'; File = 'InstallerTool.fs'; Old = ' || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal))'; New = '' }
+        @{ Name = 'auto-init-installer-flag'; File = 'InstallerTool.fs'; Old = ' && Environment.GetEnvironmentVariable("GH164_INSTALLER_TEST_SIGNING") = "1"'; New = '' }
+        @{ Name = 'auto-init-guard-share'; File = 'BootstrapGuard.fs'; Old = 'GenericRead ||| GenericWrite ||| Delete, 0u, 0n, CreateNew'; New = 'GenericRead ||| GenericWrite ||| Delete, 7u, 0n, CreateNew' }
+        @{ Name = 'auto-init-guard-create-new'; File = 'BootstrapGuard.fs'; Old = 'Delete, 0u, 0n, CreateNew, OpenReparsePoint'; New = 'Delete, 0u, 0n, 4u, OpenReparsePoint' }
         @{ Name = 'auto-init-consumption-restore'; File = 'AutoInitialization.fs'; Old = 'if ledger.Consumption.IsSome then'; New = 'if false then' }
         @{ Name = 'auto-init-local-present'; File = 'AutoInitialization.fs'; Old = 'elif localPresent d then RestoreRequired "local-state-present"'; New = 'elif false then RestoreRequired "local-state-present"' }
         @{ Name = 'auto-init-guard-match'; File = 'AutoInitialization.fs'; Old = 'elif not (d.Guard |> Option.exists (fun guard -> guard.Matches())) then Refused "guard"'; New = 'elif d.Guard.IsNone then Refused "guard"' }

@@ -293,6 +293,12 @@ let private withDirectory (action: string -> unit) =
         Directory.CreateDirectory(root) |> ignore
         try action root finally Directory.Delete(root, true)
 
+// Whether creating a guard is refused; a guard a mutated build returns is closed so the assertion reports the result.
+let private createRefused (directory: string) =
+    match BootstrapGuard.Guard.Create(directory) with
+    | Some guard -> guard.Abandon(); false
+    | None -> true
+
 // GH-164 unit 14: the guard is created exclusively, never adopted, held without sharing and deleted through its handle.
 [<Fact>]
 let ``bootstrap guard is exclusive and deleted through its own handle`` () = withDirectory (fun root ->
@@ -301,15 +307,17 @@ let ``bootstrap guard is exclusive and deleted through its own handle`` () = wit
     use guard = BootstrapGuard.Guard.Create(root) |> Option.get
     Assert.True(guard.Matches())
     // A second creator and any other open for access are refused while the handle is held.
-    Assert.True((BootstrapGuard.Guard.Create(root)).IsNone)
+    Assert.True(createRefused root)
     Assert.ThrowsAny<IOException>(fun () -> File.OpenRead(path).Dispose()) |> ignore
+    // Even an open that shares everything is refused, because the guard handle shares nothing.
+    Assert.ThrowsAny<IOException>(fun () -> (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite ||| FileShare.Delete)).Dispose()) |> ignore
     Assert.Equal(BootstrapGuard.Confirmed, guard.Remove())
     Assert.False(File.Exists path)
     Assert.False(guard.Matches())
     Assert.Equal(BootstrapGuard.Uncertain, guard.Remove())
     // An existing file from an earlier run is kept and not adopted.
     File.WriteAllBytes(path, [||])
-    Assert.True((BootstrapGuard.Guard.Create(root)).IsNone)
+    Assert.True(createRefused root)
     Assert.True(File.Exists path))
 
 [<Fact>]
@@ -463,7 +471,10 @@ let ``trust replay refuses a completion with another hash or guard`` () = withIn
     for event in [ BootstrapDone ("runner-a", String.replicate 64 "e", proof.GuardIdentity); BootstrapDone ("runner-a", active.Hash, guardIdentityText 9UL 9UL 9UL) ] do
         let forged = rewriteTrust fixture completed [ event ]
         let result = audit (HostChainBinding()) (initializedInput fixture (Some forged))
-        Assert.False(result.Passed, sprintf "unexpected result: %A" event))
+        Assert.False(result.Passed, sprintf "unexpected result: %A" event)
+        // The signer's own replay over the forged chain and its checkpoint refuses the entry too.
+        fixture.Checkpoints.Replace("trust", Some forged)
+        Assert.True((fixture.Signer.TrustLedger()).IsNone, sprintf "unexpected result: %A" event))
 
 // GH-164 unit 14: reservation and consumption need a decision log that never decided anything, not only a virgin anchor.
 // A not-applied CAS from another expected value leaves the anchor virgin and still closes the install history.
