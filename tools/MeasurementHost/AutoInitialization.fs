@@ -112,5 +112,64 @@ let private publishGenesis (directory: string) (name: string) (record: Record) =
     with _ -> false
 
 /// One automatic initialization attempt with the installer's proof and its signature.
-/// Placeholder for the failing tests: every attempt is refused.
-let run (d: Dependencies) (proof: FirstStateProof) (signature: byte array) (fault: Fault) : Outcome = Refused "not-implemented"
+let run (d: Dependencies) (proof: FirstStateProof) (signature: byte array) (fault: Fault) : Outcome =
+    let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
+    if isNull (box d) || isNull (box d.History) || isNull (box d.Anchor) || isNull (box d.Prepare) || isNull (box proof) || isNull signature ||
+       not (valid d.HostId && valid d.InstallId && valid d.RunnerToken) || String.IsNullOrWhiteSpace d.Directory || not (Path.IsPathFullyQualified d.Directory) ||
+       not (Directory.Exists d.Directory) then Refused "input"
+    else
+    match (try d.History.Read() with _ -> None) with
+    | None -> Refused "history-unavailable"
+    | Some (ledger, anchor) ->
+        // A consumption means an initialization started; whatever else is seen, this run cannot tell it from a crash.
+        if ledger.Consumption.IsSome then
+            if ledger.BootstrapCompleted.IsSome && not (isVirgin d anchor) && localPresent d then Refused "already-initialized"
+            else RestoreRequired "consumed-initialization"
+        elif not (isVirgin d anchor) then RestoreRequired "anchor-not-virgin"
+        elif localPresent d then RestoreRequired "local-state-present"
+        elif ledger.Reservation.IsNone then Refused "no-reservation"
+        elif not (d.Guard |> Option.exists (fun guard -> guard.Matches())) then Refused "guard"
+        elif proof.HostId <> d.HostId || proof.InstallId <> d.InstallId then Refused "proof-identity"
+        elif not (try d.History.Consume(proof, signature, d.RunnerToken) with _ -> false) then
+            // A refused or lost response: when a consumption is now recorded, it may be this run's or a racing runner's.
+            match (try d.History.Read() with _ -> None) with
+            | Some (after, _) when after.Consumption.IsNone -> Refused "proof-refused"
+            | _ -> RestoreRequired "consumption-uncertain"
+        else
+        let guard = d.Guard.Value
+        let mutable held: IDisposable option = None
+        let stop reason =
+            // The normal lock and the guard stay on disk; the handles close as a crash would close them.
+            held |> Option.iter (fun lock -> lock.Dispose())
+            guard.Abandon()
+            RestoreRequired reason
+        try
+            let next = activeValue anchor
+            let request: CasRequest = { OperationId = d.RunnerToken; Expected = anchor; Next = next }
+            if fault = AfterConsume then stop "after-consume" else
+            held <- createLock d.Directory
+            if held.IsNone then stop "lock"
+            elif fault = AfterLock then stop "after-lock"
+            elif not (publishGenesis d.Directory RegistryDirectory (genesis Registry d.HostId d.InstallId)) then stop "registry"
+            elif fault = AfterRegistry then stop "after-registry"
+            elif not (publishGenesis d.Directory BarrierDirectory (genesis Barrier d.HostId d.InstallId)) then stop "barrier"
+            elif fault = AfterBarrier then stop "after-barrier"
+            elif not (d.Prepare request) then stop "prepare"
+            elif d.Anchor.Decide(request) <> Some MeasurementHost.AnchorContract.Applied then stop "activation"
+            elif fault = AfterActivation then stop "after-activation"
+            elif d.Anchor.Read() <> Some next || not (guard.Matches()) then stop "readback"
+            else
+                // The normal lock is still held while the guard is removed through its own handle.
+                let removal =
+                    match fault with
+                    | AfterGuardDisposition -> guard.Remove(BootstrapGuard.AfterDisposition)
+                    | AfterGuardClose -> guard.Remove(BootstrapGuard.AfterClose)
+                    | _ -> guard.Remove()
+                if removal <> BootstrapGuard.Confirmed then stop "guard-removal"
+                elif fault = BeforeCompletion then stop "before-completion"
+                elif not (d.History.Complete d.RunnerToken) then stop "completion"
+                else
+                    match d.History.Read() with
+                    | Some (done', current) when done'.BootstrapCompleted = Some next.Hash && current = next -> Initialized held.Value
+                    | _ -> stop "completion-readback"
+        with _ -> stop "exception"
