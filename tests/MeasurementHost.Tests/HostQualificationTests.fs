@@ -80,11 +80,15 @@ let private lockFile () = Path.GetTempFileName()
 let private refused (source: IQualificationSource) =
     let path = lockFile ()
     try
-        Assert.Throws<NotSupportedException>(fun () -> acquireFormal source path |> ignore) |> ignore
+        // A lock granted by mistake is released first so the assertion, not the cleanup, reports the failure.
+        let mutable granted: IDisposable = null
+        let error = Record.Exception(fun () -> granted <- acquireFormal source path)
+        if not (isNull granted) then granted.Dispose()
+        Assert.IsType<NotSupportedException>(error) |> ignore
         // A refusal never leaves the OS lock held.
         use again = observedAcquire path
         ()
-    finally File.Delete(path)
+    finally try File.Delete(path) with _ -> ()
 
 let private acquires (source: IQualificationSource) =
     let path = lockFile ()
