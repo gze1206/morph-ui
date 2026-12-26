@@ -85,3 +85,240 @@ let internal refusing () =
                OpenStore = fun () -> RefusingAnchorStore() :> IFixtureAnchorStore
                Receipt = fun _ -> raise (NotSupportedException())
                Evidence = fun _ -> raise (NotSupportedException()) })
+
+// Unit 16: the real composition of the boundary (contract wiring plan row 16). The guard is a held handle of the management
+// directory, the lock is the unit 15 formal lock on its normal lock file, the anchor client is a real `IAnchorStore`, the
+// receipt is the runner-signed CAS receipt and the storage proof is the observer-signed proof the completion cites.
+// Not connected to the formal runner; tests use test keys and local directory logs.
+open System.IO
+open System.Runtime.InteropServices
+open System.Security.Cryptography
+open Microsoft.Win32.SafeHandles
+open MeasurementHost.AnchorRecord
+open MeasurementHost.AnchorService
+open MeasurementHost.ObserverSigner
+
+[<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern SafeFileHandle private createFile(string name, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
+
+let private ListDirectory = 0x1u
+let private ReadAttributes = 0x80u
+let private ShareReadWrite = 3u
+let private ShareAll = 7u
+let private OpenExisting = 3u
+// Backup semantics and the reparse point itself, never its target.
+let private DirectoryFlags = 0x02200000u
+
+// The identity of a plain directory (no reparse point) at a path, opened for attributes only so the share mode of a held
+// guard does not conflict.
+let private directoryIdentity (directory: string) =
+    use handle = createFile(directory, ReadAttributes, ShareAll, 0n, OpenExisting, DirectoryFlags, 0n)
+    if handle.IsInvalid then None else MeasurementHost.RootObservation.observe handle
+
+/// The management directory held open for the length of one boundary operation. The handle has list access and shares
+/// read and write but not delete, so the directory cannot be renamed or deleted while it is held. Windows only.
+type ManagementGuard private (directory: string, handle: SafeFileHandle, volume: uint64, idHigh: uint64, idLow: uint64) =
+    let gate = obj ()
+    let mutable closed = false
+    let same (identity: MeasurementHost.RootObservation.RootIdentity option) =
+        identity |> Option.exists (fun i -> i.Volume = volume && i.IdHigh = idHigh && i.IdLow = idLow)
+    member _.Directory = directory
+    /// The file identity of the held directory in the form a host evidence record names as its management path.
+    member _.IdentityText = guardIdentityText volume idHigh idLow
+    /// The handle is open, it and the fixed path name the same plain directory, and no `bootstrap.guard` is present:
+    /// a normal run refuses while a bootstrap or restore is pending (platform proposal, bootstrap exclusion).
+    member _.Matches() = lock gate (fun () ->
+        try
+            let pending = Path.Combine(directory, BootstrapGuard.FileName)
+            not closed && not handle.IsClosed && same (MeasurementHost.RootObservation.observe handle) && same (directoryIdentity directory) &&
+            not (File.Exists pending) && not (Directory.Exists pending)
+        with _ -> false)
+    /// Opens an existing, fully qualified management directory; None on any failure or another platform.
+    static member Open(directory: string) : ManagementGuard option =
+        if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
+        try
+            let handle = createFile(directory, ListDirectory ||| ReadAttributes, ShareReadWrite, 0n, OpenExisting, DirectoryFlags, 0n)
+            if handle.IsInvalid then handle.Dispose(); None
+            else
+                match MeasurementHost.RootObservation.observe handle with
+                | Some identity ->
+                    let guard = new ManagementGuard(directory, handle, identity.Volume, identity.IdHigh, identity.IdLow)
+                    if guard.Matches() then Some guard else (guard :> IDisposable).Dispose(); None
+                | None -> handle.Dispose(); None
+        with _ -> None
+    interface IDisposable with
+        member _.Dispose() = lock gate (fun () -> if not closed then closed <- true; handle.Dispose())
+
+/// What the boundary reads from the observer and sends to the service after a decision.
+type ICompletionPath =
+    /// The observer-confirmed decision entry of an operation.
+    abstract Decision: string -> DecisionEntry option
+    /// Sends a runner-signed receipt; the service returns its confirmed completion entry.
+    abstract Complete: byte array * byte array -> CompletionEntry option
+    /// The observer receipt entry at a sequence; it carries the storage proof.
+    abstract Receipt: int64 -> ReceiptEntry option
+
+type RefusingCompletionPath() =
+    interface ICompletionPath with
+        member _.Decision(_) = None
+        member _.Complete(_, _) = None
+        member _.Receipt(_) = None
+
+/// The in-process path over the anchor service and the observer signer. No network path exists yet for the receipt
+/// submission or for the observer reads; a deployment needs one.
+type LocalCompletionPath(service: DecisionService, signer: Signer) =
+    interface ICompletionPath with
+        member _.Decision(operationId) =
+            if isNull (box service) || isNull (box signer) then None else
+            // Decisions, receipts and completions share the log sequence; the latest decision of the operation is searched.
+            match signer.Head() with
+            | Some head ->
+                seq { head.Sequence .. -1L .. 1L }
+                |> Seq.tryPick (fun sequence -> signer.ReadDecision(sequence) |> Option.filter (fun entry -> entry.Record.OperationId = operationId))
+            | None -> None
+        member _.Complete(bytes, signature) = if isNull (box service) then None else service.Complete(bytes, signature)
+        member _.Receipt(sequence) = if isNull (box signer) then None else signer.ReadReceipt(sequence)
+
+/// The identity and keys of this runner process, and the public keys of the service and observer it checks.
+type FormalKeys = {
+    HostId: string; InstallId: string; RunnerKey: ECDsa; RunnerKeyId: string; RunnerProcess: string
+    ServiceKey: ECDsa; ServiceKeyId: string; ObserverKey: ECDsa; ObserverKeyId: string }
+
+/// The real dependencies. `Prepare` writes the runner-signed prepared record of a CAS request.
+type FormalDependencies = {
+    Directory: string; Qualification: IQualificationSource; Anchor: IAnchorStore
+    Prepare: CasRequest -> bool; Completion: ICompletionPath; Keys: FormalKeys }
+
+let private stateText (state: AnchorState) = Convert.ToBase64String(encodeAnchorState state)
+
+/// The runner-signed prepared record of a request, written to the observer's prepared chain.
+let preparedBy (prepared: PreparedLog) (keys: FormalKeys) (request: CasRequest) : bool =
+    try
+        if isNull (box prepared) || isNull (box keys) || isNull keys.RunnerKey || isNull (box request) then false else
+        let record: PreparedRequest =
+            { HostId = keys.HostId; InstallId = keys.InstallId; OperationId = request.OperationId
+              RequestHash = casRequestHash keys.HostId keys.InstallId request.OperationId (stateText request.Expected) (stateText request.Next)
+              RunnerProcess = keys.RunnerProcess; KeyId = keys.RunnerKeyId }
+        (prepared.Prepare(record, sign keys.RunnerKey (encodePreparedRequest record))).IsSome
+    with _ -> false
+
+// The qualification of the host, and once the guard is held, that the qualified management path is the held directory.
+let private qualifiedAt (source: IQualificationSource) (guard: ManagementGuard option) =
+    try
+        let bytes, signature = source.Record()
+        match source.Trust(), source.Observe() with
+        | Some ledger, Some observed ->
+            HostQualification.qualified ledger bytes signature observed &&
+            (match guard with
+             | Some held -> held.Matches() && observed.ManagementPath = held.IdentityText
+             | None -> true)
+        | _ -> false
+    with _ -> false
+
+// The observer-confirmed decision is the service-signed applied decision of exactly this request.
+let private decisionOf (keys: FormalKeys) (request: CasRequest) (entry: DecisionEntry) =
+    let r = entry.Record
+    not (isNull (box r)) && r.OperationId = request.OperationId && r.HostId = keys.HostId && r.InstallId = keys.InstallId &&
+    r.KeyId = keys.ServiceKeyId && r.Decision = "applied" && r.Expected = stateText request.Expected && r.Requested = stateText request.Next &&
+    entry.Head.Sequence = r.Sequence && entry.Previous.Hash = r.PreviousHash &&
+    verifyForKey keys.ServiceKeyId keys.ServiceKey (encode r) entry.Signature
+
+// The confirmed completion is the service-signed completion of this operation in the same service generation.
+let private completionOf (keys: FormalKeys) (decision: DecisionEntry) (entry: CompletionEntry) =
+    let c = entry.Completion
+    not (isNull (box c)) && c.OperationId = decision.Record.OperationId && c.HostId = keys.HostId && c.KeyId = keys.ServiceKeyId &&
+    c.ServiceGeneration = decision.Record.ServiceGeneration && entry.Head.Sequence = c.Sequence && entry.Previous.Hash = c.PreviousHash &&
+    verifyCompletionForKey keys.ServiceKeyId keys.ServiceKey (encodeCompletion c) entry.CompletionSignature
+
+// The storage proof the completion cites: the observer stored exactly this receipt for this decision and signed the proof.
+let private proofOf (keys: FormalKeys) (decision: DecisionEntry) (bytes: byte array) (signature: byte array) (completion: CompletionEntry) (stored: ReceiptEntry) =
+    let p = stored.Proof
+    stored.Head = completion.Previous && stored.Receipt = bytes && stored.ReceiptSignature = signature && not (isNull (box p)) &&
+    p.HostId = keys.HostId && p.OperationId = decision.Record.OperationId && p.ReceiptHash = receiptEnvelopeHash bytes signature &&
+    p.Sequence = stored.Head.Sequence && p.PreviousHash = stored.Previous.Hash && p.DecisionSequence = decision.Head.Sequence &&
+    p.ServiceGeneration = decision.Record.ServiceGeneration && p.KeyId = keys.ObserverKeyId && storageProofHash p = completion.Completion.ProofHash &&
+    verifyStorageProofForKey keys.ObserverKeyId keys.ObserverKey (encodeStorageProof p) stored.ProofSignature
+
+/// One process-local boundary over the real components. Under the held management directory and the formal lock it reads
+/// the anchor, writes the prepared record, sends the CAS, signs the receipt for the confirmed decision, submits it and
+/// checks the completion and its storage proof, and reads the anchor again; the host qualification and the guard are checked
+/// again after every step. Any refusal, exception or reentry blocks the boundary for the life of the process, and a decision
+/// that may have been written stays pending for offline resolution. Only `Applied` is a success: under the lock the anchor
+/// read equalled the expected value, so a `NotApplied` decision means another writer and also blocks.
+type FormalBoundary(dependencies: FormalDependencies) =
+    let gate = obj ()
+    let mutable blocked = false
+    let mutable active = false
+    let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
+    member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
+        if blocked then None
+        elif active then
+            blocked <- true
+            None
+        else
+            active <- true
+            let mutable guard: ManagementGuard option = None
+            let mutable held: IDisposable = null
+            let mutable result = None
+            let mutable releaseFailed = false
+            try
+                let require condition = if blocked || not condition then raise (InvalidOperationException("formal boundary refused"))
+                let d = dependencies
+                require (not (isNull (box d)) && not (isNull (box request)))
+                let keys = d.Keys
+                require (not (isNull (box keys)) && not (isNull (box d.Qualification)) && not (isNull (box d.Anchor)) &&
+                         not (isNull (box d.Prepare)) && not (isNull (box d.Completion)))
+                require (not (isNull keys.RunnerKey) && not (isNull keys.ServiceKey) && not (isNull keys.ObserverKey) &&
+                         valid keys.HostId && valid keys.InstallId && valid keys.RunnerKeyId && valid keys.RunnerProcess &&
+                         valid keys.ServiceKeyId && valid keys.ObserverKeyId)
+                require (valid request.OperationId && not (isNull (box request.Expected)) && not (isNull (box request.Next)) &&
+                         request.Expected.HostId = keys.HostId && request.Expected.InstallId = keys.InstallId &&
+                         request.Next.HostId = keys.HostId && request.Next.InstallId = keys.InstallId)
+                require (not (String.IsNullOrWhiteSpace d.Directory) && Path.IsPathFullyQualified d.Directory)
+                let verify () = require (qualifiedAt d.Qualification guard)
+                verify ()
+                guard <- ManagementGuard.Open d.Directory
+                require guard.IsSome
+                verify ()
+                held <- acquireFormal d.Qualification (Path.Combine(d.Directory, AutoInitialization.LockName))
+                require (not (isNull held))
+                verify ()
+                require (d.Anchor.Read() = Some request.Expected)
+                verify ()
+                require (d.Prepare request)
+                verify ()
+                require (d.Anchor.Decide request = Some Applied)
+                verify ()
+                let decision = d.Completion.Decision request.OperationId
+                require (decision |> Option.exists (fun entry -> not (isNull (box entry)) && decisionOf keys request entry))
+                let decision = decision.Value
+                verify ()
+                let receipt: CasReceipt =
+                    { HostId = keys.HostId; OperationId = request.OperationId; Decision = decision.Record.Decision; DecisionSequence = decision.Head.Sequence
+                      DecisionHash = decision.Head.Hash; ServiceGeneration = decision.Record.ServiceGeneration; RunnerProcess = keys.RunnerProcess; KeyId = keys.RunnerKeyId }
+                let bytes = encodeCasReceipt receipt
+                let signature = sign keys.RunnerKey bytes
+                let completion = d.Completion.Complete(Array.copy bytes, Array.copy signature)
+                require (completion |> Option.exists (fun entry -> not (isNull (box entry)) && completionOf keys decision entry))
+                let completion = completion.Value
+                verify ()
+                let stored = d.Completion.Receipt completion.Previous.Sequence
+                require (stored |> Option.exists (fun entry -> not (isNull (box entry)) && proofOf keys decision bytes signature completion entry))
+                verify ()
+                require (d.Anchor.Read() = Some request.Next)
+                verify ()
+                result <- Some Applied
+            with _ -> ()
+            if not (isNull held) then
+                try held.Dispose() with _ -> releaseFailed <- true
+            guard |> Option.iter (fun g -> try (g :> IDisposable).Dispose() with _ -> releaseFailed <- true)
+            active <- false
+            if blocked || releaseFailed || result.IsNone then
+                blocked <- true
+                None
+            else result)
+
+/// No qualification, anchor, prepared chain, completion path or keys are configured for formal execution.
+let refusingFormal () =
+    FormalBoundary({ Directory = ""; Qualification = RefusingQualificationSource(); Anchor = RefusingAnchorStore(); Prepare = (fun _ -> false)
+                     Completion = RefusingCompletionPath(); Keys = Unchecked.defaultof<FormalKeys> })
