@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw 'host observation failed' }
 $observed = $observation | ConvertFrom-Json
 
 # Runs one test filter with the given opt-in variables and returns the TRX counters and the hash of the TRX file.
-function Invoke-Evidence([string]$name, [string]$filter, [hashtable]$variables, [bool]$experiment) {
+function Invoke-Evidence([string]$name, [string]$filter, [hashtable]$variables, [bool]$experiment, [int]$count) {
     $saved = @{}
     foreach ($key in $variables.Keys) { $saved[$key] = [Environment]::GetEnvironmentVariable($key); [Environment]::SetEnvironmentVariable($key, $variables[$key]) }
     try {
@@ -51,17 +51,17 @@ function Invoke-Evidence([string]$name, [string]$filter, [hashtable]$variables, 
     $run = ([string]$result.TestRun.id).ToLowerInvariant()
     $counters = $result.TestRun.ResultSummary.Counters
     $total = [int]$counters.total; $passedCount = [int]$counters.passed; $failed = [int]$counters.failed; $notExecuted = [int]$counters.notExecuted
-    # An experiment passes only when every selected test ran and passed. A unit pass record allows the skipped opt-in experiments.
-    $passed = $exit -eq 0 -and $passedCount -gt 0 -and $failed -eq 0 -and ((-not $experiment) -or ($notExecuted -eq 0 -and $passedCount -eq $total))
+    # An experiment passes only when exactly its expected tests ran and passed. A unit pass record allows the skipped opt-in experiments.
+    $passed = $exit -eq 0 -and $passedCount -gt 0 -and $failed -eq 0 -and ((-not $experiment) -or ($notExecuted -eq 0 -and $passedCount -eq $total -and $total -eq $count))
     $hash = (Get-FileHash -LiteralPath $trx -Algorithm SHA256).Hash.ToLowerInvariant()
     @{ Name = $name; Passed = $passed; Hash = $hash; Run = $run; Total = $total; PassedCount = $passedCount; Failed = $failed; NotExecuted = $notExecuted }
 }
 
 $runs = @(
-    @{ Names = @('lock-race-reacquire', 'publication-race-flush'); Filter = 'FullyQualifiedName~publish flush and lock between processes'; Variables = @{ GH164_PUBLISH_LOCK_EXPERIMENT = '1' }; Experiment = $true }
-    @{ Names = @('publication-kill-injection'); Filter = 'FullyQualifiedName~publisher termination preserves complete visible file'; Variables = @{ GH164_FILE_STORE_CRASH_EXPERIMENT = '1' }; Experiment = $true }
-    @{ Names = @('isolation-job-parent-exit'); Filter = 'FullyQualifiedName~WindowsJobParentDeathExperiment'; Variables = @{ GH164_WINDOWS_JOB_EXPERIMENT = '1' }; Experiment = $true }
-    @{ Names = @('isolation-inheritable-breakaway'); Filter = 'FullyQualifiedName~windows job boundary refuses inheritable job handle|FullyQualifiedName~windows job boundary rejects breakaway'; Variables = @{ GH164_WINDOWS_JOB_BOUNDARY_EXPERIMENT = '1' }; Experiment = $true }
+    @{ Names = @('lock-race-reacquire', 'publication-race-flush'); Filter = 'FullyQualifiedName~publish flush and lock between processes'; Variables = @{ GH164_PUBLISH_LOCK_EXPERIMENT = '1' }; Experiment = $true; Count = 1 }
+    @{ Names = @('publication-kill-injection'); Filter = 'FullyQualifiedName~publisher termination preserves complete visible file'; Variables = @{ GH164_FILE_STORE_CRASH_EXPERIMENT = '1' }; Experiment = $true; Count = 1 }
+    @{ Names = @('isolation-job-parent-exit'); Filter = 'FullyQualifiedName~WindowsJobParentDeathExperiment'; Variables = @{ GH164_WINDOWS_JOB_EXPERIMENT = '1' }; Experiment = $true; Count = 3 }
+    @{ Names = @('isolation-inheritable-breakaway'); Filter = 'FullyQualifiedName~windows job boundary refuses inheritable job handle|FullyQualifiedName~windows job boundary rejects breakaway'; Variables = @{ GH164_WINDOWS_JOB_BOUNDARY_EXPERIMENT = '1' }; Experiment = $true; Count = 2 }
     @{ Names = @('unit-1-pass'); Filter = 'FullyQualifiedName~FilePublicationTests'; Variables = @{}; Experiment = $false }
     @{ Names = @('unit-3-pass'); Filter = 'FullyQualifiedName~FileRootRegistryTests'; Variables = @{}; Experiment = $false }
     @{ Names = @('unit-4-pass'); Filter = 'FullyQualifiedName~WindowsJobBoundaryTests'; Variables = @{}; Experiment = $false }
@@ -86,7 +86,7 @@ $missing = [ordered]@{
 $items = @()
 $results = @()
 foreach ($run in $runs) {
-    $result = Invoke-Evidence $run.Names[0] $run.Filter $run.Variables $run.Experiment
+    $result = Invoke-Evidence $run.Names[0] $run.Filter $run.Variables $run.Experiment ([int]$run.Count)
     $results += [pscustomobject]@{ names = $run.Names; filter = $run.Filter; passed = $result.Passed; hash = $result.Hash; run = $result.Run; total = $result.Total; passedCount = $result.PassedCount; failed = $result.Failed; notExecuted = $result.NotExecuted }
     if ($result.Hash) { foreach ($name in $run.Names) { $items += [pscustomobject]@{ name = $name; passed = $result.Passed; hash = $result.Hash; run = $result.Run } } }
 }

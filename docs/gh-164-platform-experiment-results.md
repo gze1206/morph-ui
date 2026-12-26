@@ -252,7 +252,7 @@ $env:GH164_HOST_QUALIFICATION='1'
 pwsh -NoProfile -File tests/MeasurementHost.Tests/host-qualification.ps1 -ManagementDirectory <빈 임시 디렉터리> -Output <새 출력 디렉터리>
 ```
 
-명령은 4분 57초 걸렸다. 각 실행의 TRX 결과는 다음과 같다. "건너뜀"은 콘솔 요약의 값이며 환경 변수로 켜는 다른 실험이다.
+이 실행은 기록을 원본 커밋·빌드·시험 실행 ID에 묶기 전(검수 반영 전)의 명령으로 했으므로 기록에 그 세 값이 없다. 지금 명령으로 만든 기록만 서명할 수 있다. 명령은 4분 57초 걸렸다. 각 실행의 TRX 결과는 다음과 같다. "건너뜀"은 콘솔 요약의 값이며 환경 변수로 켜는 다른 실험이다.
 
 | 증거 이름 | 시험 | 결과 |
 | --- | --- | --- |
