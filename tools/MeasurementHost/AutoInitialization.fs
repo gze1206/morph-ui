@@ -125,15 +125,17 @@ let run (d: Dependencies) (proof: FirstStateProof) (signature: byte array) (faul
     | Some (ledger, anchor) ->
         // A consumption means an initialization started; whatever else is seen, this run cannot tell it from a crash.
         if ledger.Consumption.IsSome then
-            if ledger.BootstrapCompleted.IsSome && not (isVirgin d anchor) && localPresent d then Refused "already-initialized"
+            if ledger.BootstrapCompleted.IsSome && not (isVirgin d anchor) && localComplete d then Refused "already-initialized"
             else RestoreRequired "consumed-initialization"
         elif not (isVirgin d anchor) then RestoreRequired "anchor-not-virgin"
         elif localPresent d then RestoreRequired "local-state-present"
         elif ledger.Reservation.IsNone then Refused "no-reservation"
         // Platform proposal: an installer that stopped after the reservation and before creating the guard leaves a
         // reservation the history keeps; that is restored, not retried.
+        elif not (File.Exists(Path.Combine(d.Directory, BootstrapGuard.FileName))) then RestoreRequired "reservation-without-guard"
         elif not (d.Guard |> Option.exists (fun guard -> guard.Matches())) then Refused "guard"
         // The proof names the guard the installer held when it issued; the handle handed over must be that guard.
+        elif proof.GuardIdentity <> d.Guard.Value.IdentityText then Refused "guard-identity"
         elif proof.HostId <> d.HostId || proof.InstallId <> d.InstallId then Refused "proof-identity"
         elif not (try d.History.Consume(proof, signature, d.RunnerToken) with _ -> false) then
             // A refused or lost response: when a consumption is now recorded, it may be this run's or a racing runner's.

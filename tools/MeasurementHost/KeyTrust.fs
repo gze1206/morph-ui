@@ -283,7 +283,7 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
             match ledger.Reservation with
             | Some r when decodeFirstStateProof bytes = Some p && ledger.Consumption.IsNone && admits ledger &&
                           p.HostId = r.HostId && p.InstallId = r.InstallId && p.ReservationToken = r.Token && p.HistoryVersion = r.HistoryVersion &&
-                          p.IssuedAt <= observedAt && observedAt < p.ExpiresAt && not (ledger.UsedNonces.Contains p.Nonce) &&
+                          p.IssuedAt <= observedAt && observedAt + SkewMilliseconds < p.ExpiresAt && not (ledger.UsedNonces.Contains p.Nonce) &&
                           present token && token <> r.Token && token.Length <= 256 &&
                           verifyTrusted ledger p.KeyId "installer" sequence bytes signature && not (suspect ledger p.KeyId sequence) ->
                 Some { advanced with Consumption = Some { Proof = p; RunnerToken = token; Sequence = sequence; ObservedAt = observedAt }; UsedNonces = advanced.UsedNonces.Add p.Nonce }
@@ -293,7 +293,7 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
             // identity the proof was issued under. Replay and the audit recompute all three.
             let active = genesisActiveState ({ HostId = ledger.HostId; InstallId = ledger.InstallId; Generation = 0L; Sequence = 0L; Hash = ""; KeyId = "" }: AnchorState)
             match ledger.Consumption with
-            | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && isSha256 anchorHash && (ignore active; ignore guard; true) ->
+            | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && anchorHash = active.Hash && guard = c.Proof.GuardIdentity ->
                 Some { advanced with BootstrapCompleted = Some anchorHash }
             | _ -> None
     with _ -> None

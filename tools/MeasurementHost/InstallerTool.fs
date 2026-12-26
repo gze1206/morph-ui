@@ -44,7 +44,7 @@ let TestKeyPrefix = "test-"
 /// Signs a canonical record with the installer key when the record names `keyId` and `keyId` is a test key id. None refuses.
 let signRecord (kind: string) (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array) option =
     try
-        if isNull key || String.IsNullOrWhiteSpace keyId || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
+        if isNull key || String.IsNullOrWhiteSpace keyId || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal)) || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
         match canonicalRecord kind json with
         | Some bytes ->
             let verified =
@@ -61,7 +61,7 @@ let signRecord (kind: string) (key: ECDsa) (keyId: string) (json: string) : (byt
 let command (args: string array) : int =
     try
         match args with
-        | [| kind; keyPath; keyId; recordPath |] when kind = "reservation" || kind = "proof" ->
+        | [| kind; keyPath; keyId; recordPath |] when (kind = "reservation" || kind = "proof") && Environment.GetEnvironmentVariable("GH164_INSTALLER_TEST_SIGNING") = "1" ->
             use key = ECDsa.Create()
             key.ImportFromPem(File.ReadAllText keyPath)
             match signRecord kind key keyId (File.ReadAllText recordPath) with

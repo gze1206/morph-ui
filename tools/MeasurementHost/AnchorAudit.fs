@@ -115,7 +115,14 @@ let private viewFailures (binding: IHostChainBinding) (input: AuditInput) (view:
           match view.Ledger.Consumption with
           | None -> "bootstrap-unconsumed"
           | Some _ when view.Ledger.BootstrapCompleted.IsNone -> "bootstrap-incomplete"
-          | Some _ -> ignore activation ]
+          | Some consumption ->
+              let active = genesisActiveState initial
+              match activation with
+              | None -> "bootstrap-activation"
+              | Some r ->
+                  if r.OperationId <> consumption.RunnerToken then "bootstrap-token"
+                  if state r.Requested <> Some active then "bootstrap-target"
+                  if view.Ledger.BootstrapCompleted <> Some active.Hash then "bootstrap-completion-hash" ]
 
 /// Recomputes the decision log, the prepared, resolution and trust chains from the copies and compares them.
 let audit (binding: IHostChainBinding) (input: AuditInput) : AuditResult =
