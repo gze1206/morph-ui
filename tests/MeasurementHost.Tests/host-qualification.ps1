@@ -1,0 +1,102 @@
+# GH-164 unit 15: the host qualification command of section 8 of the anchor trust contract.
+# It runs the existing experiments and the prerequisite unit tests on this host, observes the host fields of the management
+# directory and writes an unsigned host evidence record (the input of `host-evidence-sign`) with one item per evidence it ran.
+# Evidence it cannot produce on this host is left out and listed in summary.json with the reason; a flag whose evidence is
+# missing stays false. It never signs, records the evidence in a trust chain, elevates privileges or creates accounts.
+param(
+    [Parameter(Mandatory)][string]$ManagementDirectory,
+    [Parameter(Mandatory)][string]$Output,
+    [string]$HostId = 'host',
+    [string]$InstallId = 'install',
+    [string]$KeyId = 'test-approver',
+    [string]$ServiceVersion = 'not-deployed',
+    [string]$ObserverVersion = 'not-deployed'
+)
+$ErrorActionPreference = 'Stop'
+if (-not [OperatingSystem]::IsWindows() -or $env:CI -or $env:GH164_HOST_QUALIFICATION -ne '1') { throw 'Requires Windows, explicit GH164_HOST_QUALIFICATION=1 and no CI' }
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$project = Join-Path $root 'tests/MeasurementHost.Tests/MeasurementHost.Tests.fsproj'
+if (Test-Path -LiteralPath $Output) { throw 'The output directory must not exist' }
+New-Item -ItemType Directory -Path $Output | Out-Null
+$Output = (Resolve-Path $Output).Path
+
+& dotnet build $project --nologo -v q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+$hostDll = Get-ChildItem (Join-Path $root 'tests/MeasurementHost.Tests/bin') -Recurse -Filter 'MeasurementHost.dll' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$observation = & dotnet $hostDll.FullName host-observe $ManagementDirectory $ServiceVersion $ObserverVersion
+if ($LASTEXITCODE -ne 0) { throw 'host observation failed' }
+[IO.File]::WriteAllText((Join-Path $Output 'observation.json'), ($observation -join "`n"))
+$observed = $observation | ConvertFrom-Json
+
+# Runs one test filter with the given opt-in variables and returns the TRX counters and the hash of the TRX file.
+function Invoke-Evidence([string]$name, [string]$filter, [hashtable]$variables, [bool]$experiment) {
+    $saved = @{}
+    foreach ($key in $variables.Keys) { $saved[$key] = [Environment]::GetEnvironmentVariable($key); [Environment]::SetEnvironmentVariable($key, $variables[$key]) }
+    try {
+        $trx = Join-Path $Output ($name + '.trx')
+        $console = & dotnet test $project --no-build --nologo --filter $filter --logger ('trx;LogFileName=' + $trx) 2>&1 | Out-String
+        [IO.File]::WriteAllText((Join-Path $Output ($name + '.txt')), $console)
+        $exit = $LASTEXITCODE
+    } finally {
+        foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
+    }
+    if (-not (Test-Path -LiteralPath $trx)) { return @{ Name = $name; Passed = $false; Hash = ''; Reason = 'no test result' } }
+    [xml]$result = Get-Content -LiteralPath $trx -Raw
+    $counters = $result.TestRun.ResultSummary.Counters
+    $total = [int]$counters.total; $passedCount = [int]$counters.passed; $failed = [int]$counters.failed; $notExecuted = [int]$counters.notExecuted
+    # An experiment passes only when every selected test ran and passed. A unit pass record allows the skipped opt-in experiments.
+    $passed = $exit -eq 0 -and $passedCount -gt 0 -and $failed -eq 0 -and ((-not $experiment) -or ($notExecuted -eq 0 -and $passedCount -eq $total))
+    $hash = (Get-FileHash -LiteralPath $trx -Algorithm SHA256).Hash.ToLowerInvariant()
+    @{ Name = $name; Passed = $passed; Hash = $hash; Total = $total; PassedCount = $passedCount; Failed = $failed; NotExecuted = $notExecuted }
+}
+
+$runs = @(
+    @{ Names = @('lock-race-reacquire', 'publication-race-flush'); Filter = 'FullyQualifiedName~publish flush and lock between processes'; Variables = @{ GH164_PUBLISH_LOCK_EXPERIMENT = '1' }; Experiment = $true }
+    @{ Names = @('publication-kill-injection'); Filter = 'FullyQualifiedName~publisher termination preserves complete visible file'; Variables = @{ GH164_FILE_STORE_CRASH_EXPERIMENT = '1' }; Experiment = $true }
+    @{ Names = @('isolation-job-parent-exit'); Filter = 'FullyQualifiedName~WindowsJobParentDeathExperiment'; Variables = @{ GH164_WINDOWS_JOB_EXPERIMENT = '1' }; Experiment = $true }
+    @{ Names = @('isolation-inheritable-breakaway'); Filter = 'FullyQualifiedName~windows job boundary refuses inheritable job handle|FullyQualifiedName~windows job boundary rejects breakaway'; Variables = @{ GH164_WINDOWS_JOB_BOUNDARY_EXPERIMENT = '1' }; Experiment = $true }
+    @{ Names = @('unit-1-pass'); Filter = 'FullyQualifiedName~FilePublicationTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-3-pass'); Filter = 'FullyQualifiedName~FileRootRegistryTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-4-pass'); Filter = 'FullyQualifiedName~WindowsJobBoundaryTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-5-pass'); Filter = 'FullyQualifiedName~CollectionAdapterTests|FullyQualifiedName~FixedInputChecksTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-7-pass'); Filter = 'FullyQualifiedName~AnchorServiceTests|FullyQualifiedName~FileAnchorCopyTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-8-pass'); Filter = 'FullyQualifiedName~ObserverDirectoryTests|FullyQualifiedName~ObserverGateTests|FullyQualifiedName~ObserverReplayTests|FullyQualifiedName~ObserverSignerTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-9-pass'); Filter = 'FullyQualifiedName~ObserverSignerTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-10-pass'); Filter = 'FullyQualifiedName~AnchorAuthenticationTests|FullyQualifiedName~AuthenticatedAnchorRequestTests|FullyQualifiedName~HostTransportTests|FullyQualifiedName~SignerTransportTests'; Variables = @{}; Experiment = $false }
+    @{ Names = @('unit-11-pass'); Filter = 'FullyQualifiedName~AnchorRecordTests|FullyQualifiedName~AnchorServiceTests|FullyQualifiedName~FileAnchorCopyTests|FullyQualifiedName~ObserverSignerTests'; Variables = @{}; Experiment = $false }
+)
+# Required evidence this command does not produce on this host, with the reason.
+$missing = [ordered]@{
+    'lock-management-path-acl' = 'no approved ACL policy for the management directory exists'
+    'lock-nonadmin-path-replacement' = 'needs a separate non-administrator account; no account was created'
+    'anchor-deployed-units-7-11' = 'no anchor service or observer signer is deployed'
+    'anchor-nonadmin-key-refusal' = 'no anchor service is deployed and no non-administrator account was created'
+    'anchor-service-crash-durability' = 'no anchor service is deployed'
+    'anchor-provider-consistency' = 'no log provider is selected'
+    'collector-workloads' = 'unit 5 has not shown completeness of the transitive inputs of the four workloads'
+}
+
+$items = @()
+$results = @()
+foreach ($run in $runs) {
+    $result = Invoke-Evidence $run.Names[0] $run.Filter $run.Variables $run.Experiment
+    $results += [pscustomobject]@{ names = $run.Names; filter = $run.Filter; passed = $result.Passed; hash = $result.Hash; total = $result.Total; passedCount = $result.PassedCount; failed = $result.Failed; notExecuted = $result.NotExecuted }
+    if ($result.Hash) { foreach ($name in $run.Names) { $items += [pscustomobject]@{ name = $name; passed = $result.Passed; hash = $result.Hash } } }
+}
+# The record lists evidence names in ordinal order.
+$list = [Collections.Generic.List[object]]::new()
+foreach ($item in $items) { $list.Add($item) }
+$list.Sort([Comparison[object]] { param($left, $right) [string]::CompareOrdinal($left.name, $right.name) })
+$items = @($list)
+
+$record = [ordered]@{
+    scopeVersion = 'gh164-host-scope-v1'; hostId = $HostId; installId = $InstallId
+    osBuild = $observed.osBuild; fileSystem = $observed.fileSystem; volume = $observed.volume; device = $observed.device; runtime = $observed.runtime
+    managementPath = $observed.managementPath; acl = $observed.acl; serviceVersion = $observed.serviceVersion; observerVersion = $observed.observerVersion
+    evidence = $items; keyId = $KeyId
+}
+[IO.File]::WriteAllText((Join-Path $Output 'host-evidence.json'), ($record | ConvertTo-Json -Depth 5))
+$summary = [ordered]@{ runs = $results; missing = $missing; os = [Environment]::OSVersion.VersionString; runtime = $observed.runtime; fileSystem = $observed.fileSystem }
+[IO.File]::WriteAllText((Join-Path $Output 'summary.json'), ($summary | ConvertTo-Json -Depth 5))
+foreach ($r in $results) { '{0}: passed={1} total={2} passedCount={3} failed={4} notExecuted={5}' -f ($r.names -join ','), $r.passed, $r.total, $r.passedCount, $r.failed, $r.notExecuted }
+foreach ($key in $missing.Keys) { 'missing {0}: {1}' -f $key, $missing[$key] }
