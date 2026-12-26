@@ -533,7 +533,7 @@ try {
         @{ Name = 'observer-signer-resolution-settled'; File = 'ObserverSigner.fs'; Old = 'unresolved |> Set.forall (fun id -> settled snapshot id record.LogSequence)'; New = 'true' }
         @{ Name = 'observer-signer-resolution-position'; File = 'ObserverSigner.fs'; Old = 'record.Sequence = chain.Sequence + 1L && record.PreviousHash = chain.Hash &&'; New = '' }
         @{ Name = 'observer-signer-resolution-current-log'; File = 'ObserverSigner.fs'; Old = 'before.Head.Sequence = record.LogSequence && before.Head.Hash = record.LogHash &&'; New = '' }
-        @{ Name = 'observer-signer-resolution-current-prepared'; File = 'ObserverSigner.fs'; Old = '(match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) &&'; New = '' }
+        @{ Name = 'observer-signer-resolution-current-prepared'; File = 'ObserverSigner.fs'; Old = 'Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) ->'; New = 'Some view -> true | None -> false) ->' }
         @{ Name = 'observer-signer-resolution-cited-log'; File = 'ObserverSigner.fs'; Old = 'snapshot.Heads.TryFind record.LogSequence = Some record.LogHash &&'; New = '' }
         @{ Name = 'observer-signer-resolution-cited-prepared'; File = 'ObserverSigner.fs'; Old = 'Some view when view.PreparedHeads.TryFind record.PreparedSequence = Some record.PreparedHash ->'; New = 'Some view ->' }
         @{ Name = 'observer-signer-resolution-receipt'; File = 'ObserverSigner.fs'; Old = '| Some proof when not (resolved.Contains proof.OperationId) ->'; New = '| Some proof ->' }
@@ -582,7 +582,8 @@ try {
         @{ Name = 'key-trust-replay-log'; File = 'KeyTrust.fs'; Old = '(match event with Approved (_, _, log) -> containsLog log | _ -> true)'; New = 'true' }
         @{ Name = 'observer-signer-trust-key'; File = 'ObserverSigner.fs'; Old = 'verifyTrustedThrough ledger record.KeyId "approver" trustHead.Sequence (encodeProcessResolution record) signature &&'; New = '' }
         @{ Name = 'observer-signer-trust-plan'; File = 'ObserverSigner.fs'; Old = 'plan.Evidence.OperationIds = record.ResolvedOperationIds && '; New = '' }
-        @{ Name = 'observer-signer-trust-suspect'; File = 'ObserverSigner.fs'; Old = '(restorePlansFor ledger (resolutionHash record) ledger.Head.Sequence |> Seq.exists (fun plan -> not (suspect ledger plan.Approval.KeyId plan.Sequence))) ->'; New = 'true ->' }
+        @{ Name = 'observer-signer-trust-suspect'; File = 'ObserverSigner.fs'; Old = '(not writing || not (suspect ledger plan.Approval.KeyId plan.Sequence))'; New = 'true' }
+        @{ Name = 'observer-signer-trust-suspect-replay'; File = 'ObserverSigner.fs'; Old = 'entry && resolutionAccepted false snapshot'; New = 'entry && resolutionAccepted true snapshot' }
         @{ Name = 'observer-signer-resolution-checkpoint'; File = 'ObserverSigner.fs'; Old = 'protectedBy chainCheckpoints observerKey observerKeyId "resolution" heads |> Option.map (fun saved -> chain, resolved, saved, ledger, records)'; New = 'Some(chain, resolved, None, ledger, records)' }
         @{ Name = 'observer-signer-resolution-advance'; File = 'ObserverSigner.fs'; Old = 'when after = written -> advanceChain chainCheckpoints observerKey observerKeyId "resolution" saved written'; New = 'when after = written -> true' }
         @{ Name = 'observer-signer-writer-lock'; File = 'ObserverSigner.fs'; Old = 'if isNull (box store) then refused else store.Exclusive(action, refused))'; New = 'if isNull (box store) then refused else action ())' }
@@ -601,6 +602,8 @@ try {
         @{ Name = 'observer-signer-trust-expiry'; File = 'ObserverSigner.fs'; Old = ' && observedAt < plan.Evidence.ExpiresAt'; New = '' }
         @{ Name = 'observer-signer-trust-approved-before'; File = 'ObserverSigner.fs'; Old = 'plan.ObservedAt <= observedAt && '; New = '' }
         @{ Name = 'observer-signer-trust-config-host'; File = 'ObserverSigner.fs'; Old = 'trust.HostId = initial.HostId && '; New = '' }
+        @{ Name = 'observer-signer-trust-config-install'; File = 'ObserverSigner.fs'; Old = 'trust.InstallId = initial.InstallId && '; New = '' }
+        @{ Name = 'observer-signer-trust-config-observer-key'; File = 'ObserverSigner.fs'; Old = 'trust.ObserverPublicKey = publicKeyHex observerKey && '; New = '' }
         @{ Name = 'observer-signer-trust-config-observer'; File = 'ObserverSigner.fs'; Old = 'trust.ObserverKeyId = observerKeyId &&'; New = 'true &&' }
         @{ Name = 'observer-signer-trust-config-store'; File = 'ObserverSigner.fs'; Old = 'obj.ReferenceEquals(trust.Checkpoints, chainCheckpoints)'; New = 'true' }
         @{ Name = 'observer-signer-admitted'; File = 'ObserverSigner.fs'; Old = 'preparedFor before.Prepared record && admitted before ->'; New = 'preparedFor before.Prepared record ->' }
