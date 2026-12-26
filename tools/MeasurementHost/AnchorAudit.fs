@@ -59,7 +59,8 @@ let private contains (heads: Map<int64, string>) (head: LogHead) = not (isNull (
 
 // Section 5 measurement host key rotation, re-checked at the heads the rotation entry cites: no open revocation fence before
 // the entry, the decision log not fenced at the cited head, and every operation prepared by the cited prepared head
-// resolved by a resolution checked before the entry.
+// resolved by a resolution checked before the entry. The cited prepared head must be the rotation marker that names this
+// trust entry, so a stale prepared head with later prepared work fails closed.
 let private rotationFailures (view: AuditView) =
     view.TrustSteps
     |> List.filter (fun step -> rotatesHostKey step.Before step.Event)
@@ -91,6 +92,7 @@ let private viewFailures (binding: IHostChainBinding) (input: AuditInput) (view:
       | Some anchor when verifyAnchorStateForKey keys.ServiceKeyId keys.Service input.ServiceAnchor input.ServiceAnchorSignature && anchor = view.Anchor -> ()
       | _ -> "anchor-mismatch"
       let host = input.Host
+      // The audit refuses missing host heads and another install itself, whatever the binding accepts.
       if isNull (box host) || host.HostId <> input.Initial.HostId || host.InstallId <> input.Initial.InstallId ||
          isNull (box host.Registry) || isNull (box host.Barrier) || not (try binding.Binds(view.Anchor, host) with _ -> false) then "host-chains"
       yield! rotationFailures view ]

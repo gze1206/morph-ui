@@ -27,7 +27,8 @@ let verifyAppendReceipt (observerKey: ECDsa) (observerKeyId: string) (record: Re
         else verifySignature observerKey (appendReceiptBytes receipt) receipt.Signature
     with _ -> false
 // One read of the prepared chain: its head, every head on the way and each operation with the head that recorded it.
-type internal PreparedView = { PreparedHead: LogHead; PreparedHeads: Map<int64, string>; Known: Map<string, PreparedRequest * LogHead>; Order: string list }
+// Markers maps the prepared sequence of each host key rotation marker to the trust sequence and previous trust hash it names.
+type internal PreparedView = { PreparedHead: LogHead; PreparedHeads: Map<int64, string>; Known: Map<string, PreparedRequest * LogHead>; Order: string list; Markers: Map<int64, int64 * string> }
 type internal Event =
     | Generation of LogHead * int64 * bool
     | Registration of string * string
@@ -108,6 +109,8 @@ let private hash (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexStr
 
 // Prepared records stay in their own observer-signed chain so executor writes do not move the decision log head.
 // The decision log restart rule fences any head the service did not write, so it cannot copy executor entries.
+// A host key rotation first writes a marker entry naming its trust sequence, so the audit can order prepared entries against it.
+// Format v2 (unit 14) added the marker; v1 chains are not read.
 type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observerKey: ECDsa, observerKeyId: string, runnerKey: ECDsa, runnerKeyId: string) =
     let gate = obj()
     let hashOf (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
@@ -117,11 +120,14 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
         not (String.IsNullOrWhiteSpace hostId || String.IsNullOrWhiteSpace installId || String.IsNullOrWhiteSpace observerKeyId || String.IsNullOrWhiteSpace runnerKeyId) &&
         observerKeyId <> runnerKeyId && observerKey.ExportSubjectPublicKeyInfo() <> runnerKey.ExportSubjectPublicKeyInfo()
     let genesis () : LogHead =
-        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-prepared-genesis.v1\000")
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-prepared-genesis.v2\000")
         { Sequence = 0L; Hash = hashOf (Array.append prefix (canonical "prepared-chain" [ "hostId", Text hostId; "installId", Text installId ])) }
     let body (previous: LogHead) (record: byte array) (signature: byte array) =
         canonical "prepared-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash
                                      "record", Text (Convert.ToBase64String record); "runnerSignature", Text (Convert.ToBase64String signature) ]
+    let markerBody (previous: LogHead) (trustSequence: int64) (trustPreviousHash: string) =
+        canonical "prepared-rotation" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash
+                                        "trustSequence", Number trustSequence; "trustPreviousHash", Text trustPreviousHash ]
     let accepts (known: Map<string, PreparedRequest * LogHead>) (record: PreparedRequest) (signature: byte array) =
         not (isNull (box record)) && not (isNull signature) && record.HostId = hostId && record.InstallId = installId &&
         not (known.ContainsKey record.OperationId) &&
@@ -133,6 +139,7 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
             let mutable heads = Map.ofList [ head.Sequence, head.Hash ]
             let mutable known: Map<string, PreparedRequest * LogHead> = Map.empty
             let mutable order: string list = []
+            let mutable markers: Map<int64, int64 * string> = Map.empty
             let mutable valid = true
             let mutable ended = false
             while valid && not ended && head.Sequence < 1000000L do
@@ -145,6 +152,15 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
                     if not (verifySignature observerKey entry wire[wire.Length - 64..]) then valid <- false else
                     use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(entry))
                     let root = doc.RootElement
+                    if root.GetProperty("kind").GetString() = "prepared-rotation" then
+                        let trustSequence = root.GetProperty("trustSequence").GetInt64()
+                        let trustPreviousHash = root.GetProperty("trustPreviousHash").GetString()
+                        if markerBody head trustSequence trustPreviousHash = entry && trustSequence > 0L then
+                            head <- { Sequence = head.Sequence + 1L; Hash = hashOf wire }
+                            heads <- heads.Add(head.Sequence, head.Hash)
+                            markers <- markers.Add(head.Sequence, (trustSequence, trustPreviousHash))
+                        else valid <- false
+                    else
                     let record = root.GetProperty("record").GetString() |> Convert.FromBase64String
                     let signature = root.GetProperty("runnerSignature").GetString() |> Convert.FromBase64String
                     match decodePreparedRequest record with
@@ -154,7 +170,7 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
                         known <- known.Add(prepared.OperationId, (prepared, head))
                         order <- prepared.OperationId :: order
                     | _ -> valid <- false
-            if valid && ended then Some { PreparedHead = head; PreparedHeads = heads; Known = known; Order = List.rev order } else None
+            if valid && ended then Some { PreparedHead = head; PreparedHeads = heads; Known = known; Order = List.rev order; Markers = markers } else None
         with _ -> None
     member _.Prepare(record: PreparedRequest, signature: byte array) : LogHead option = lock gate (fun () ->
         try
@@ -175,6 +191,23 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
                             | _ -> None
                         | None -> None
                 | None -> None
+            | _ -> None
+        with _ -> None)
+    /// Writes a host key rotation marker right after `expected`, naming the trust entry the rotation will write.
+    /// It fails when the chain head moved, so no prepared entry falls between the rotation check and the marker.
+    member internal _.Mark(expected: LogHead, trustSequence: int64, trustPreviousHash: string) : LogHead option = lock gate (fun () ->
+        try
+            match read () with
+            | Some view when not (isNull (box expected)) && view.PreparedHead = expected && trustSequence > 0L && not (isNull trustPreviousHash) ->
+                let entry = markerBody expected trustSequence trustPreviousHash
+                let wire = Array.append entry (sign observerKey entry)
+                if not (store.TryCreate(expected.Sequence + 1L, wire)) then None
+                else
+                    match read () with
+                    | Some confirmed when confirmed.Markers.TryFind (expected.Sequence + 1L) = Some (trustSequence, trustPreviousHash) &&
+                                          confirmed.PreparedHeads.TryFind (expected.Sequence + 1L) = Some (hashOf wire) ->
+                        Some { Sequence = expected.Sequence + 1L; Hash = hashOf wire }
+                    | _ -> None
             | _ -> None
         with _ -> None)
     member _.Find(operationId: string) : PreparedRequest option = lock gate (fun () ->
@@ -198,10 +231,11 @@ type PreparedLog(store: DirectoryLog, hostId: string, installId: string, observe
 
 /// Unit 13: one read of every observer chain for the offline audit. Building it writes nothing.
 /// PreparedOrder lists each prepared operation with the prepared chain sequence that recorded it.
+/// PreparedMarkers maps each rotation marker's prepared sequence to the trust sequence and previous trust hash it names.
 /// ResolutionsAt lists, per resolution entry, the trust sequence it was checked at and the operations it resolved.
 type AuditView = {
     Head: LogHead; Heads: Map<int64, string>; Anchor: AnchorState; FencedAt: int64 option
-    PreparedHead: LogHead; PreparedHeads: Map<int64, string>; PreparedOrder: (string * int64) list
+    PreparedHead: LogHead; PreparedHeads: Map<int64, string>; PreparedOrder: (string * int64) list; PreparedMarkers: Map<int64, int64 * string>
     ResolutionHead: LogHead; ResolutionHeads: Map<int64, string>; ResolutionsAt: (int64 * string list) list
     Ledger: Ledger; TrustSteps: TrustStep list }
 
@@ -415,7 +449,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         with _ -> None
     // Resolution records stay in a third observer-signed chain, so a resolution never moves the decision log head.
     let resolutionGenesis () : LogHead =
-        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-resolution-genesis.v1\000")
+        // Format v2 (unit 13) records serverAt in every entry; v1 chains are not read.
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-resolution-genesis.v2\000")
         { Sequence = 0L; Hash = hash (Array.append prefix (canonical "resolution-chain" [ "hostId", Text initial.HostId; "installId", Text initial.InstallId ])) }
     let resolutionBody (previous: LogHead) (trustHead: LogHead) (observedAt: int64) (serverAt: int64) (record: byte array) (signature: byte array) =
         canonical "resolution-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash
@@ -486,11 +521,14 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
     // A signer without a trust chain keeps the decision path of units 7 to 11.
     let admitted (snapshot: Snapshot) = isNull (box trust) || (restoreReady () && trust.Read(containsOf snapshot) |> Option.exists admits)
     // Section 5: a measurement host key is rotated only with no unresolved work and no restore fence. Other trust entries pass.
-    // A measurement host key rotation cites the decision log and prepared chain heads it was checked at, for the audit.
-    let rotationHeads (snapshot: Snapshot) (event: TrustEvent) : RotationHeads option =
+    // A measurement host key rotation cites the decision log head it was checked at and a prepared chain marker written
+    // right after the checked prepared head, for the audit. None refuses the write; Some None is not a rotation.
+    let rotationHeads (snapshot: Snapshot) (event: TrustEvent) : RotationHeads option option =
         match trust.Read(containsOf snapshot), snapshot.Prepared with
-        | Some ledger, Some view when rotatesHostKey ledger event -> Some { Log = snapshot.Head; Prepared = view.PreparedHead }
-        | _ -> None
+        | Some ledger, Some view when rotatesHostKey ledger event ->
+            prepared.Mark(view.PreparedHead, ledger.Head.Sequence + 1L, ledger.Head.Hash) |> Option.map (fun marker -> Some { Log = snapshot.Head; Prepared = marker })
+        | Some ledger, _ when rotatesHostKey ledger event -> None
+        | _ -> Some None
     let rotationAllowed (snapshot: Snapshot) (event: TrustEvent) =
         match trust.Read(containsOf snapshot) with
         | Some ledger when rotatesHostKey ledger event ->
@@ -679,8 +717,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             not ((record.Role = "approver" || record.Role = "installer") && List.contains record.PublicKey (signerKeys ())) &&
             rotationAllowed snapshot (Registered (record, signature)) &&
             (match rotationHeads snapshot (Registered (record, signature)) with
-             | Some cited -> trust.Register(containsOf snapshot, record, signature, cited)
-             | None -> trust.Register(containsOf snapshot, record, signature))
+             | Some (Some cited) -> trust.Register(containsOf snapshot, record, signature, cited)
+             | Some None -> trust.Register(containsOf snapshot, record, signature)
+             | None -> false)
          | None -> false))
     /// `verifiedThrough` is part of the bytes the revoking key signs (`encodeTrustRevocation`).
     member _.RevokeKey(record: KeyRevocation, signature: byte array, verifiedThrough: int64) = exclusive false (fun () ->
@@ -690,8 +729,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             let event = Revoked (record, signature, verifiedThrough)
             rotationAllowed snapshot event &&
             (match rotationHeads snapshot event with
-             | Some cited -> trust.Revoke(containsOf snapshot, record, signature, verifiedThrough, cited)
-             | None -> trust.Revoke(containsOf snapshot, record, signature, verifiedThrough))
+             | Some (Some cited) -> trust.Revoke(containsOf snapshot, record, signature, verifiedThrough, cited)
+             | Some None -> trust.Revoke(containsOf snapshot, record, signature, verifiedThrough)
+             | None -> false)
          | None -> false))
     // A completion confirmation names a resolution entry the resolution chain holds, with the same operation ids.
     member _.ReceivePlan(evidence: byte array) : PlanReceipt option = exclusive None (fun () ->
@@ -720,7 +760,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 | Some view, Some (chain, _, _, Some ledger, _, (heads, checkedAt)), Some (replayed, steps) when replayed = ledger ->
                     Some { Head = snapshot.Head; Heads = snapshot.Heads; Anchor = snapshot.Anchor; FencedAt = snapshot.FencedAt
                            PreparedHead = view.PreparedHead; PreparedHeads = view.PreparedHeads
-                           PreparedOrder = view.Order |> List.map (fun id -> id, (snd view.Known[id]).Sequence)
+                           PreparedOrder = view.Order |> List.map (fun id -> id, (snd view.Known[id]).Sequence); PreparedMarkers = view.Markers
                            ResolutionHead = chain; ResolutionHeads = heads; ResolutionsAt = checkedAt; Ledger = ledger; TrustSteps = steps }
                 | _ -> None
             | None -> None

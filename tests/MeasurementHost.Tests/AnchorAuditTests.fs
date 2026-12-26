@@ -181,6 +181,22 @@ let private writeTrustEntry (fixture: AuditFixture) (directory: string) (observe
     let body = trustEntryBody "observer" previous observedAt serverAt cited event
     writeWire directory (previous.Sequence + 1L) (Array.append body (sign fixture.Observer body))
 
+/// Writes an observer-signed host key rotation marker after the copy's prepared head, naming the next entry of `trust`.
+let private writeMarker (fixture: AuditFixture) (prepared: string) (trust: string) (shift: int64) : LogHead =
+    let previous = if lastSequence prepared = 0L then failwith "the prepared chain is empty" else headOf prepared
+    let trustHead = headOf trust
+    let body = canonical "prepared-rotation" [ "observerKeyId", Text "observer"; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash
+                                               "trustSequence", Number (trustHead.Sequence + 1L + shift); "trustPreviousHash", Text trustHead.Hash ]
+    let wire = Array.append body (sign fixture.Observer body)
+    writeWire prepared (previous.Sequence + 1L) wire
+    { Sequence = previous.Sequence + 1L; Hash = hashHex wire }
+
+/// Re-signs entry `sequence` of a chain copy with `key` and keeps its body.
+let private resign (key: ECDsa) (directory: string) (sequence: int64) =
+    let wire = readWire directory sequence
+    let body = wire[..wire.Length - 65]
+    writeWire directory sequence (Array.append body (sign key body))
+
 let private lastObservedAt (directory: string) =
     use doc = JsonDocument.Parse(readWire directory (lastSequence directory) |> fun wire -> wire[..wire.Length - 65])
     doc.RootElement.GetProperty("observedAt").GetInt64()
@@ -368,14 +384,27 @@ let ``audit re-checks host key rotation at its cited heads`` () = withAudit (fun
     let resolvedPrepared = fixture.Prepared.Head() |> Option.get
     let log = fixture.Signer.Head() |> Option.get
     fixture.PrepareOp "op-5"
-    // Control: citing the prepared head whose operations were all resolved before the entry passes.
-    let control = fixture.Copy "control"
-    let event, at = rotation fixture control.Trust
-    writeTrustEntry fixture control.Trust at at (Some { Log = log; Prepared = resolvedPrepared }) event
-    passes (fixture.Input control)
+    // A stale prepared head: its operations were all resolved, but op-5 was prepared before the rotation. The audit cannot
+    // order op-5 against an entry that cites no marker, so it fails closed.
+    let stale = fixture.Copy "stale"
+    let event, at = rotation fixture stale.Trust
+    writeTrustEntry fixture stale.Trust at at (Some { Log = log; Prepared = resolvedPrepared }) event
+    refusedWith "host-rotation-stale-prepared" (fixture.Input stale)
+    // The current prepared head without a marker fails closed too.
+    let unmarked = fixture.Copy "unmarked"
+    writeTrustEntry fixture unmarked.Trust at at (Some { Log = log; Prepared = fixture.Prepared.Head() |> Option.get }) event
+    refusedWith "host-rotation-stale-prepared" (fixture.Input unmarked)
+    // A marker that names another trust entry.
+    let otherEntry = fixture.Copy "other-entry"
+    let wrongMarker = writeMarker fixture otherEntry.Prepared otherEntry.Trust 1L
+    writeTrustEntry fixture otherEntry.Trust at at (Some { Log = log; Prepared = wrongMarker }) event
+    refusedWith "host-rotation-stale-prepared" (fixture.Input otherEntry)
+    // A marker after op-5 orders it before the rotation, so the unresolved operation is found.
     let unresolved = fixture.Copy "unresolved"
-    writeTrustEntry fixture unresolved.Trust at at (Some { Log = log; Prepared = fixture.Prepared.Head() |> Option.get }) event
-    refusedWith "host-rotation-unresolved" (fixture.Input unresolved)
+    let marker = writeMarker fixture unresolved.Prepared unresolved.Trust 0L
+    writeTrustEntry fixture unresolved.Trust at at (Some { Log = log; Prepared = marker }) event
+    let result = run (fixture.Input unresolved)
+    Assert.Equal<string list>([ "host-rotation-unresolved" ], result.Failures)
     let unknown = fixture.Copy "unknown"
     writeTrustEntry fixture unknown.Trust at at (Some { Log = log; Prepared = { resolvedPrepared with Hash = String.replicate 64 "f" } }) event
     refusedWith "host-rotation-prepared" (fixture.Input unknown)
@@ -419,7 +448,8 @@ let ``audit counts only resolutions checked before a host key rotation`` () = wi
     let record: KeyRegistration = { RegisteredKeyId = "host-2"; Role = "host"; PublicKey = publicKeyHex fixture.HostKey2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
     // The rotation is written past the signer with op-5 unresolved; op-5 is resolved only after it.
     let at = lastObservedAt (fixture.Dir "trust") + 1L
-    writeTrustEntry fixture (fixture.Dir "trust") at at (Some { Log = fixture.Signer.Head() |> Option.get; Prepared = fixture.Prepared.Head() |> Option.get })
+    let marker = writeMarker fixture (fixture.Dir "prepared") (fixture.Dir "trust") 0L
+    writeTrustEntry fixture (fixture.Dir "trust") at at (Some { Log = fixture.Signer.Head() |> Option.get; Prepared = marker })
                     (Registered (record, sign fixture.Approver (encodeKeyRegistration record)))
     fixture.Now <- at
     Assert.True(fixture.Signer.Seal "op-5")
@@ -438,3 +468,89 @@ let ``audit refuses host key rotation after a restore fence generation`` () = wi
     let at = lastObservedAt copy.Trust + 1L
     writeTrustEntry fixture copy.Trust at at (Some { Log = fenced.Head; Prepared = prepared }) (Registered (record, sign fixture.Approver (encodeKeyRegistration record)))
     refusedWith "host-rotation-decision-fence" (fixture.Input copy))
+
+// Unit 13 review: the rotation the signer writes cites a marker it put right after the checked prepared head.
+[<Fact>]
+let ``audit passes a rotation the signer marked and refuses one with work prepared before it`` () = withAudit (fun fixture ->
+    let view = (audit (TestBinding(barrierHead)) (fixture.Input(fixture.Copy "copy"))).View |> Option.get
+    let rotation = view.TrustSteps |> List.filter (fun step -> rotatesHostKey step.Before step.Event) |> List.exactlyOne
+    let cited = rotation.Cited |> Option.get
+    Assert.Equal(Some (rotation.Sequence, rotation.Before.Head.Hash), view.PreparedMarkers.TryFind cited.Prepared.Sequence)
+    Assert.Equal(view.PreparedHead, cited.Prepared)
+    // A second rotation through the signer refuses while op-5 is unresolved and writes no marker.
+    fixture.PrepareOp "op-5"
+    let before = fixture.Prepared.Head() |> Option.get
+    Assert.False(fixture.Register(fixture.Approver, "approver", "host-2", "host", fixture.HostKey2))
+    Assert.Equal(before, fixture.Prepared.Head() |> Option.get)
+    Assert.True(fixture.Signer.Seal "op-5")
+    fixture.ResolveAll()
+    Assert.True(fixture.Register(fixture.Approver, "approver", "host-2", "host", fixture.HostKey2))
+    passes (fixture.Input(fixture.Copy "rotated")))
+
+// Unit 13 review: audit-level tampering of the prepared chain, the starting domain, splices and foreign signatures.
+[<Fact>]
+let ``audit refuses a tampered or cut prepared chain`` () = withAudit (fun fixture ->
+    let runner = fixture.Copy "runner"
+    let wire = readWire runner.Prepared 1L
+    let body = Text.Encoding.UTF8.GetString(wire[..wire.Length - 65])
+    use doc = JsonDocument.Parse(body)
+    let signature = doc.RootElement.GetProperty("runnerSignature").GetString() |> Convert.FromBase64String
+    signature[3] <- signature[3] ^^^ 1uy
+    let changed = Text.Encoding.UTF8.GetBytes(body.Replace(doc.RootElement.GetProperty("runnerSignature").GetString(), Convert.ToBase64String signature))
+    writeWire runner.Prepared 1L (Array.append changed (sign fixture.Observer changed))
+    refusedWith "prepared-chain" (fixture.Input runner)
+    let foreign = fixture.Copy "foreign"
+    resign fixture.Service foreign.Prepared 1L
+    refusedWith "prepared-chain" (fixture.Input foreign)
+    // Deleting the prepared entry of a decided operation leaves a shorter prepared chain the decision log cannot replay.
+    let deleted = fixture.Copy "deleted"
+    Directory.Delete(Path.GetDirectoryName(entryPath deleted.Prepared 1L), true)
+    refusedWith "decision-log" (fixture.Input deleted))
+
+[<Fact>]
+let ``audit refuses another host or install and a different starting state`` () = withAudit (fun fixture ->
+    let input = fixture.Input(fixture.Copy "copy")
+    refusedWith "host-chains" { input with Host = { input.Host with InstallId = "other" } }
+    // The starting domains of every chain bind the host and install, so another Initial reads none of them.
+    refusedWith "prepared-chain" { input with Initial = { input.Initial with InstallId = "other" } }
+    refusedWith "prepared-chain" { input with Initial = { input.Initial with HostId = "other" }; Host = { input.Host with HostId = "other" } }
+    refused { input with Initial = { input.Initial with Hash = String.replicate 64 "9" } }
+    // Missing host heads are refused by the audit itself, even under a binding that accepts anything.
+    let anything = { new IHostChainBinding with member _.Binds(_, _) = true }
+    Assert.True((audit anything input).Passed)
+    Assert.Contains("host-chains", (audit anything { input with Host = { input.Host with Registry = Unchecked.defaultof<LogHead> } }).Failures)
+    Assert.Contains("host-chains", (audit anything { input with Host = { input.Host with Barrier = Unchecked.defaultof<LogHead> } }).Failures)
+    Assert.Contains("host-chains", (audit anything { input with Host = { input.Host with InstallId = "other" } }).Failures))
+
+[<Fact>]
+let ``audit refuses an entry spliced from another copy`` () = withAudit (fun fixture ->
+    // A fork shares the prefix and holds a different observer-signed entry at the next sequence.
+    let fork = fixture.Copy "fork"
+    let head = headOf fork.DecisionLog
+    writeDecisionEntry fixture fork.DecisionLog head Event.Fence |> ignore
+    fixture.PrepareOp "op-3"
+    fixture.Decide "op-3" |> ignore
+    fixture.PrepareOp "op-4"
+    fixture.Decide "op-4" |> ignore
+    let spliced = fixture.Copy "spliced"
+    writeWire spliced.DecisionLog (head.Sequence + 1L) (readWire fork.DecisionLog (head.Sequence + 1L))
+    refusedWith "decision-log" (fixture.Input spliced)
+    passes (fixture.Input(fixture.Copy "control")))
+
+[<Fact>]
+let ``audit refuses trust and resolution entries signed by a key other than the observer`` () = withAudit (fun fixture ->
+    let trust = fixture.Copy "trust"
+    resign fixture.Approver trust.Trust (lastSequence trust.Trust)
+    let trustOnly = signChainCheckpoint fixture.Observer "observer" "trust" (headOf trust.Trust)
+    refusedWith "trust-chain" { fixture.Input trust with ChainCheckpoints = [ trustOnly; fixture.Checkpoints.Saved["resolution"] ] }
+    let resolution = fixture.Copy "resolution"
+    resign fixture.Service resolution.Resolutions 1L
+    let checkpoint = signChainCheckpoint fixture.Observer "observer" "resolution" (headOf resolution.Resolutions)
+    refusedWith "resolution-chain" { fixture.Input resolution with ChainCheckpoints = [ fixture.Checkpoints.Saved["trust"]; checkpoint ] }
+    // Control: re-signing with the observer key keeps both chains readable.
+    let control = fixture.Copy "control"
+    resign fixture.Observer control.Trust (lastSequence control.Trust)
+    resign fixture.Observer control.Resolutions 1L
+    let trustCheckpoint = signChainCheckpoint fixture.Observer "observer" "trust" (headOf control.Trust)
+    let resolutionCheckpoint = signChainCheckpoint fixture.Observer "observer" "resolution" (headOf control.Resolutions)
+    passes { fixture.Input control with ChainCheckpoints = [ trustCheckpoint; resolutionCheckpoint ] })

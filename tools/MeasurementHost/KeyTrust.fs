@@ -338,7 +338,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
         present hostId && present installId && present observerKeyId && present rootKeyId && observerKeyId <> rootKeyId &&
         publicKeyHex observerKey <> publicKeyHex rootKey
     let genesis () : LogHead =
-        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-trust-genesis.v1\000")
+        // Format v2 (unit 13) records serverAt and the cited rotation heads in every entry; v1 chains are not read.
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-trust-genesis.v2\000")
         let identity = canonical "trust-chain" [ "hostId", Text hostId; "installId", Text installId; "rootKeyId", Text rootKeyId; "rootKey", Text (publicKeyHex rootKey) ]
         { Sequence = 0L; Hash = sha256Hex (Array.append prefix identity) }
     let decodeEvent (root: JsonElement) =
