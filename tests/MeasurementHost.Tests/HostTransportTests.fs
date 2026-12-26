@@ -74,6 +74,9 @@ let private issue (root: X509Certificate2) (key: ECDsa) (name: string) (usage: s
 [<InlineData("read-reply-generation")>]
 [<InlineData("read-reply-signature")>]
 [<InlineData("read-reply-state")>]
+[<InlineData("compare")>]
+[<InlineData("compare-stale")>]
+[<InlineData("compare-reply-mode")>]
 let ``authenticated anchor client only replays matching decision`` (mode: string) : Task = task {
     let root = Path.Combine(Path.GetTempPath(), "morph-host-wire-" + Guid.NewGuid().ToString("N"))
     let observerDir, copyDir = Path.Combine(root, "observer"), Path.Combine(root, "copy")
@@ -156,7 +159,7 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
                             let response = canonical "anchor-read-reply" (fields @ [ "signature", Text (Convert.ToBase64String signature) ])
                             let! _ = MeasurementHost.SignerTransport.send stream response cancel.Token
                             ()
-                elif mode.StartsWith("wrong-reply-") || mode = "unknown-result" then
+                elif mode.StartsWith("wrong-reply-") || mode = "unknown-result" || mode = "compare-reply-mode" then
                     let! authenticated = authenticateServer (accepted.GetStream()) serverCert hostPolicy cancel.Token
                     match authenticated with
                     | None -> ()
@@ -174,7 +177,9 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
                             let generation = if mode = "wrong-reply-generation" then 8L else 7L
                             let keyId = if mode = "wrong-reply-key-id" then "other" else "service"
                             let result = if mode = "unknown-result" then "unknown" else "applied"
-                            let fields = [ "operationId", Text operationId; "requestHash", Text requestHash; "nonce", Text nonce; "generation", Number generation; "result", Text result; "keyId", Text keyId ]
+                            // Unit 14: a lookup reply answering a compare request is refused by its mode.
+                            let replyMode = if mode = "compare-reply-mode" then "lookup" else query.GetProperty("mode").GetString()
+                            let fields = [ "operationId", Text operationId; "requestHash", Text requestHash; "mode", Text replyMode; "nonce", Text nonce; "generation", Number generation; "result", Text result; "keyId", Text keyId ]
                             let signature = sign serviceKey (canonical "anchor-lookup-reply" fields)
                             let response = canonical "anchor-lookup-reply-envelope" (fields @ [ "signature", Text (Convert.ToBase64String signature) ])
                             let! _ = MeasurementHost.SignerTransport.send stream response cancel.Token
@@ -187,51 +192,63 @@ let ``authenticated anchor client only replays matching decision`` (mode: string
         let client = Client(IPAddress.Loopback, port, "localhost", (if mode = "same-key-other-cert" || mode = "read-wrong-cert" then otherHostCert else hostCert), serverPolicy, (if mode = "wrong-signing-key" || mode = "read-wrong-key" then otherKey else hostKey), "host-key", (if mode = "old-generation" || mode = "read-old-generation" then 6L else 7L), (if mode = "wrong-response-key" then otherKey else serviceKey), "service", (if mode = "read-wrong-host" || mode = "lookup-wrong-host" then "other" else "host"), (if mode = "read-wrong-install" || mode = "lookup-wrong-install" then "other" else "install"), ?envelopeKey = (if mode = "wrong-envelope-key" then Some otherKey else None)) :> IAnchorStore
         if mode = "valid" then Assert.Equal(Some request.Next, client.Read())
         Assert.Throws<NotSupportedException>(fun () -> client.Prepare(request) |> ignore) |> ignore
-        Assert.Throws<NotSupportedException>(fun () -> client.Decide(request) |> ignore) |> ignore
-        let sent =
-            if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } }
-            elif mode = "lookup-wrong-next-host" then { request with Next = { request.Next with HostId = "other" } }
-            elif mode = "lookup-wrong-next-install" then { request with Next = { request.Next with InstallId = "other" } }
-            elif mode = "lookup-wrong-expected-host" then { request with Expected = { request.Expected with HostId = "other" } }
-            elif mode = "lookup-wrong-expected-install" then { request with Expected = { request.Expected with InstallId = "other" } }
-            else request
-        let result =
-            if mode.StartsWith("read-") then
-                if client.Read().IsNone then ReplayUnavailable else ReplayDecision Applied
-            elif mode = "noncanonical" then
-                let rawQuery = task {
-                    use socket = new TcpClient()
-                    do! socket.ConnectAsync(IPAddress.Loopback, port, cancel.Token)
-                    let! connected = authenticateClient (socket.GetStream()) "localhost" hostCert serverPolicy cancel.Token
-                    match connected with
-                    | None -> return ReplayUnavailable
-                    | Some stream ->
-                        use stream = stream
-                        let initial: MeasurementHost.AuthenticatedAnchorRequest.Request = { HostId = sent.Expected.HostId; InstallId = sent.Expected.InstallId; OperationId = sent.OperationId; KeyId = "host-key"; ServiceGeneration = 7L; Expected = sent.Expected; Next = sent.Next; RequestHash = ""; Signature = [||] }
-                        let hashed = { initial with RequestHash = digest (payloadBytes initial) }
-                        let signed = { hashed with Signature = sign hostKey (signingBytes hashed) }
-                        let nonce = String.replicate 64 "a"
-                        let envelope = canonical "anchor-lookup-envelope" [ "requestHash", Text signed.RequestHash; "requestSignature", Text (Convert.ToBase64String signed.Signature); "nonce", Text nonce ]
-                        let outer = sign hostKey envelope
-                        let raw = canonical "anchor-lookup-query" [ "installId", Text signed.InstallId; "hostId", Text signed.HostId; "operationId", Text signed.OperationId; "keyId", Text signed.KeyId; "generation", Number signed.ServiceGeneration; "expected", Text (Convert.ToBase64String(encodeAnchorState signed.Expected)); "next", Text (Convert.ToBase64String(encodeAnchorState signed.Next)); "requestHash", Text signed.RequestHash; "requestSignature", Text (Convert.ToBase64String signed.Signature); "nonce", Text nonce; "envelopeSignature", Text (Convert.ToBase64String outer) ]
-                        let! sent = MeasurementHost.SignerTransport.send stream raw cancel.Token
-                        if not sent then return ReplayUnavailable else
-                        let! response = MeasurementHost.SignerTransport.receive stream cancel.Token
-                        return if response.IsSome then ReplayDecision Applied else ReplayUnavailable
-                }
-                rawQuery.GetAwaiter().GetResult()
-            else client.Lookup(sent)
-        if mode.StartsWith("lookup-wrong-") then cancel.Cancel()
-        if mode = "valid" then
-            Assert.Equal(ReplayDecision Applied, result)
-            Assert.Equal(ReplayDecision Applied, client.Lookup(sent))
-        elif mode = "conflict" then Assert.Equal(ReplayConflict, result)
-        else Assert.Equal(ReplayUnavailable, result)
-        do! accepting
-        if mode.StartsWith("lookup-wrong-") then Assert.False(acceptedConnection)
-        if mode = "read-wrong-host" || mode = "read-wrong-install" || mode = "read-wrong-cert" || mode = "read-wrong-key" || mode = "read-stale-head" then Assert.False(served)
-        Assert.Equal(Some beforeHead, signer.Head())
-        Assert.Equal(beforeCopy, (copy :> IDecisionCopy).ReadDecisions())
+        // Unit 14: the authenticated CAS. A new step from the current value applies; a stale expected value does not.
+        if mode.StartsWith("compare") then
+            let step: CasRequest = { OperationId = "op-2"; Expected = request.Next; Next = { request.Next with Sequence = 2L; Hash = String.replicate 64 "c" } }
+            match mode with
+            | "compare" ->
+                Assert.Equal(Some Applied, client.Decide(step))
+                Assert.Equal(Some step.Next, service.Read())
+            | "compare-stale" ->
+                Assert.Equal(Some NotApplied, client.Decide({ step with Expected = initial }))
+                Assert.Equal(Some request.Next, service.Read())
+            | _ -> Assert.Equal(None, client.Decide(step))
+            do! accepting
+        else
+            let sent =
+                if mode = "conflict" then { request with Next = { request.Next with Hash = String.replicate 64 "c" } }
+                elif mode = "lookup-wrong-next-host" then { request with Next = { request.Next with HostId = "other" } }
+                elif mode = "lookup-wrong-next-install" then { request with Next = { request.Next with InstallId = "other" } }
+                elif mode = "lookup-wrong-expected-host" then { request with Expected = { request.Expected with HostId = "other" } }
+                elif mode = "lookup-wrong-expected-install" then { request with Expected = { request.Expected with InstallId = "other" } }
+                else request
+            let result =
+                if mode.StartsWith("read-") then
+                    if client.Read().IsNone then ReplayUnavailable else ReplayDecision Applied
+                elif mode = "noncanonical" then
+                    let rawQuery = task {
+                        use socket = new TcpClient()
+                        do! socket.ConnectAsync(IPAddress.Loopback, port, cancel.Token)
+                        let! connected = authenticateClient (socket.GetStream()) "localhost" hostCert serverPolicy cancel.Token
+                        match connected with
+                        | None -> return ReplayUnavailable
+                        | Some stream ->
+                            use stream = stream
+                            let initial: MeasurementHost.AuthenticatedAnchorRequest.Request = { HostId = sent.Expected.HostId; InstallId = sent.Expected.InstallId; OperationId = sent.OperationId; KeyId = "host-key"; ServiceGeneration = 7L; Expected = sent.Expected; Next = sent.Next; RequestHash = ""; Signature = [||] }
+                            let hashed = { initial with RequestHash = digest (payloadBytes initial) }
+                            let signed = { hashed with Signature = sign hostKey (signingBytes hashed) }
+                            let nonce = String.replicate 64 "a"
+                            let envelope = canonical "anchor-lookup-envelope" [ "requestHash", Text signed.RequestHash; "requestSignature", Text (Convert.ToBase64String signed.Signature); "mode", Text "lookup"; "nonce", Text nonce ]
+                            let outer = sign hostKey envelope
+                            let raw = canonical "anchor-lookup-query" [ "mode", Text "lookup"; "installId", Text signed.InstallId; "hostId", Text signed.HostId; "operationId", Text signed.OperationId; "keyId", Text signed.KeyId; "generation", Number signed.ServiceGeneration; "expected", Text (Convert.ToBase64String(encodeAnchorState signed.Expected)); "next", Text (Convert.ToBase64String(encodeAnchorState signed.Next)); "requestHash", Text signed.RequestHash; "requestSignature", Text (Convert.ToBase64String signed.Signature); "nonce", Text nonce; "envelopeSignature", Text (Convert.ToBase64String outer) ]
+                            let! sent = MeasurementHost.SignerTransport.send stream raw cancel.Token
+                            if not sent then return ReplayUnavailable else
+                            let! response = MeasurementHost.SignerTransport.receive stream cancel.Token
+                            return if response.IsSome then ReplayDecision Applied else ReplayUnavailable
+                    }
+                    rawQuery.GetAwaiter().GetResult()
+                else client.Lookup(sent)
+            if mode.StartsWith("lookup-wrong-") then cancel.Cancel()
+            if mode = "valid" then
+                Assert.Equal(ReplayDecision Applied, result)
+                Assert.Equal(ReplayDecision Applied, client.Lookup(sent))
+            elif mode = "conflict" then Assert.Equal(ReplayConflict, result)
+            else Assert.Equal(ReplayUnavailable, result)
+            do! accepting
+            if mode.StartsWith("lookup-wrong-") then Assert.False(acceptedConnection)
+            if mode = "read-wrong-host" || mode = "read-wrong-install" || mode = "read-wrong-cert" || mode = "read-wrong-key" || mode = "read-stale-head" then Assert.False(served)
+            Assert.Equal(Some beforeHead, signer.Head())
+            Assert.Equal(beforeCopy, (copy :> IDecisionCopy).ReadDecisions())
     finally
         listener.Stop()
         Directory.Delete(root, true)

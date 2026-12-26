@@ -102,7 +102,12 @@ type Ledger = {
     Head: LogHead; Heads: Map<int64, string>; LastObservedAt: int64
     Keys: Map<string, TrustKey>; Receipts: Map<int64, ReceivedPlan>; Approvals: Map<int64, ApprovedPlan>; Approved: Set<int64>
     Done: Set<string * string>; Revocations: Set<int64>; OpenFences: Map<string, int64>; Suspect: Map<string, int64>; Permanent: bool
+    // Unit 14 install history: one reservation, one proof consumption and one completion per host and install.
+    HostId: string; InstallId: string; Reservation: BootstrapReservation option; Consumption: Consumption option; UsedNonces: Set<string>
+    BootstrapCompleted: string option
 }
+/// A consumed first-state proof: the proof, the runner token that may make the first CAS and the trust sequence of the entry.
+and Consumption = { Proof: FirstStateProof; RunnerToken: string; Sequence: int64; ObservedAt: int64 }
 
 /// The bytes a revoking key signs in the trust chain: the revocation record fields and the last trust chain sequence
 /// the operator verified offline, so the suspect range cannot be moved by whoever submits the revocation.
@@ -116,6 +121,13 @@ type TrustEvent =
     | Revoked of KeyRevocation * byte array * int64
     | Received of PlanReceipt * byte array
     | Approved of PlanApproval * byte array * LogHead
+    /// Unit 14: the installer reserves the first initialization.
+    | Reserved of BootstrapReservation * byte array
+    /// Unit 14: a runner consumes the installer's first-state proof; the token is the operation id of the first CAS.
+    | Consumed of FirstStateProof * byte array * string
+    /// Unit 14: the observer records the activation of the consuming runner token, the active anchor hash and the identity
+    /// of the guard whose removal through its handle was confirmed.
+    | BootstrapDone of string * string * string
 
 let start (rootKeyId: string) (rootKey: string) (observerKeyId: string) (observerKey: string) (genesis: LogHead) : Ledger option =
     let point hex = match importPoint hex with Some key -> key.Dispose(); true | None -> false
@@ -123,7 +135,8 @@ let start (rootKeyId: string) (rootKey: string) (observerKeyId: string) (observe
     elif isNull (box genesis) || genesis.Sequence <> 0L || not (isSha256 genesis.Hash) then None
     else Some { RootKeyId = rootKeyId; RootKey = rootKey; ObserverKeyId = observerKeyId; ObserverKey = observerKey; Head = genesis; Heads = Map.ofList [ 0L, genesis.Hash ]; LastObservedAt = 0L
                 Keys = Map.empty; Receipts = Map.empty; Approvals = Map.empty; Approved = Set.empty; Done = Set.empty; Revocations = Set.empty
-                OpenFences = Map.empty; Suspect = Map.empty; Permanent = false }
+                OpenFences = Map.empty; Suspect = Map.empty; Permanent = false
+                HostId = ""; InstallId = ""; Reservation = None; Consumption = None; UsedNonces = Set.empty; BootstrapCompleted = None }
 
 /// A key signs an entry at `sequence` only when its registration entry is earlier and its revocation entry, if any, is later.
 let keyValidAt (ledger: Ledger) (keyId: string) (role: string) (sequence: int64) =
@@ -253,6 +266,36 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
                 Some { advanced with Approvals = advanced.Approvals.Add(sequence, entry); Approved = advanced.Approved.Add a.ReceiptSequence
                                      Done = advanced.Done.Add(a.RecoveryId, a.Action); OpenFences = fences }
             | _ -> None
+        | Reserved (r, signature) ->
+            let bytes = encodeBootstrapReservation r
+            // The installer key comes only from the recovery root; a second reservation of the same install is refused.
+            if decodeBootstrapReservation bytes = Some r && r.Sequence = sequence && r.PreviousHash = ledger.Head.Hash && present ledger.HostId &&
+               r.HostId = ledger.HostId && r.InstallId = ledger.InstallId && ledger.Reservation.IsNone && admits ledger &&
+               verifyTrusted ledger r.KeyId "installer" sequence bytes signature then
+                Some { advanced with Reservation = Some r }
+            else None
+        | Consumed (p, signature, token) ->
+            let bytes = encodeFirstStateProof p
+            // Platform proposal: signature, issuer authority, identity binding, expiry, single-use nonce, the reserved history
+            // version and no earlier consumption. Retries and elapsed time never reuse a proof. The proposal checks expiry by
+            // the service's trusted clock; the observer stamp may differ from the server time by up to d, so the stamp must be
+            // more than d before expiry and a proof is never accepted after its expiry by the server time.
+            match ledger.Reservation with
+            | Some r when decodeFirstStateProof bytes = Some p && ledger.Consumption.IsNone && admits ledger &&
+                          p.HostId = r.HostId && p.InstallId = r.InstallId && p.ReservationToken = r.Token && p.HistoryVersion = r.HistoryVersion &&
+                          p.IssuedAt <= observedAt && observedAt + SkewMilliseconds < p.ExpiresAt && not (ledger.UsedNonces.Contains p.Nonce) &&
+                          present token && token <> r.Token && token.Length <= 256 &&
+                          verifyTrusted ledger p.KeyId "installer" sequence bytes signature && not (suspect ledger p.KeyId sequence) ->
+                Some { advanced with Consumption = Some { Proof = p; RunnerToken = token; Sequence = sequence; ObservedAt = observedAt }; UsedNonces = advanced.UsedNonces.Add p.Nonce }
+            | _ -> None
+        | BootstrapDone (token, anchorHash, guard) ->
+            // The completion names the consuming token, the genesis active value of this host and install, and the guard
+            // identity the proof was issued under. Replay and the audit recompute all three.
+            let active = genesisActiveState ({ HostId = ledger.HostId; InstallId = ledger.InstallId; Generation = 0L; Sequence = 0L; Hash = ""; KeyId = "" }: AnchorState)
+            match ledger.Consumption with
+            | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && anchorHash = active.Hash && guard = c.Proof.GuardIdentity ->
+                Some { advanced with BootstrapCompleted = Some anchorHash }
+            | _ -> None
     with _ -> None
 
 /// Section 5: whether an entry rotates a measurement host key, which is allowed only with no unresolved work and no restore fence.
@@ -275,6 +318,9 @@ let internal trustEntryBody (observerKeyId: string) (previous: LogHead) (observe
         | Revoked (r, s, t) -> "key-revocation", encodeKeyRevocation r, s, [||], (cited |> Option.map (fun c -> c.Log)), t
         | Received (r, e) -> "plan-receipt", encodePlanReceipt r, [||], e, None, 0L
         | Approved (a, s, l) -> "plan-approval", encodePlanApproval a, s, [||], Some l, 0L
+        | Reserved (r, s) -> "bootstrap-reservation", encodeBootstrapReservation r, s, [||], None, 0L
+        | Consumed (p, s, token) -> "bootstrap-consumption", encodeFirstStateProof p, s, System.Text.Encoding.UTF8.GetBytes(token: string), None, 0L
+        | BootstrapDone (token, hash, guard) -> "bootstrap-completion", canonical "bootstrap-completion" [ "runnerToken", Text token; "anchorHash", Text hash; "guardIdentity", Text guard ], [||], [||], None, 0L
     let prepared = cited |> Option.map (fun c -> c.Prepared)
     canonical "trust-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash; "observedAt", Number observedAt
                               "serverAt", Number serverAt; "event", Text kind; "record", Text (Convert.ToBase64String record); "signature", Text (Convert.ToBase64String signature)
@@ -338,7 +384,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
         present hostId && present installId && present observerKeyId && present rootKeyId && observerKeyId <> rootKeyId &&
         publicKeyHex observerKey <> publicKeyHex rootKey
     let genesis () : LogHead =
-        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-trust-genesis.v1\000")
+        // Format v2 (unit 13) records serverAt and the cited rotation heads in every entry; v1 chains are not read.
+        let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-trust-genesis.v2\000")
         let identity = canonical "trust-chain" [ "hostId", Text hostId; "installId", Text installId; "rootKeyId", Text rootKeyId; "rootKey", Text (publicKeyHex rootKey) ]
         { Sequence = 0L; Hash = sha256Hex (Array.append prefix identity) }
     let decodeEvent (root: JsonElement) =
@@ -351,6 +398,13 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
         | "key-revocation" -> decodeKeyRevocation (bytes "record") |> Option.map (fun r -> Revoked (r, bytes "signature", root.GetProperty("verifiedThrough").GetInt64()), cited)
         | "plan-receipt" -> decodePlanReceipt (bytes "record") |> Option.map (fun r -> Received (r, bytes "evidence"), None)
         | "plan-approval" -> decodePlanApproval (bytes "record") |> Option.map (fun a -> Approved (a, bytes "signature", log), None)
+        | "bootstrap-reservation" -> decodeBootstrapReservation (bytes "record") |> Option.map (fun r -> Reserved (r, bytes "signature"), None)
+        | "bootstrap-consumption" ->
+            decodeFirstStateProof (bytes "record") |> Option.map (fun p -> Consumed (p, bytes "signature", System.Text.UTF8Encoding(false, true).GetString(bytes "evidence")), None)
+        | "bootstrap-completion" ->
+            use completion = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes "record"))
+            let field (name: string) = completion.RootElement.GetProperty(name).GetString()
+            Some (BootstrapDone (field "runnerToken", field "anchorHash", field "guardIdentity"), None)
         | _ -> None
     // Replays every entry and keeps each step for the audit.
     let replaySteps (containsLog: LogHead -> bool) : (Ledger * TrustStep list) option =
@@ -358,7 +412,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
             if not (configured ()) || isNull (box containsLog) then None else
             match start rootKeyId (publicKeyHex rootKey) observerKeyId (publicKeyHex observerKey) (genesis ()) with
             | None -> None
-            | Some initial ->
+            | Some started ->
+                let initial = { started with HostId = hostId; InstallId = installId }
                 let mutable ledger = initial
                 let mutable steps: TrustStep list = []
                 let mutable valid = true
@@ -452,3 +507,16 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
     member _.Approve(containsLog: LogHead -> bool, approval: PlanApproval, signature: byte array, log: LogHead) : bool = lock gate (fun () ->
         if isNull (box approval) || isNull signature || isNull (box log) || not (containsLog log) then false
         else (write containsLog None (fun _ _ -> Some (Approved (approval, Array.copy signature, log)))).IsSome)
+    /// Unit 14: records the installer's reservation. Sequence and PreviousHash in the record name the next trust entry.
+    member _.Reserve(containsLog: LogHead -> bool, record: BootstrapReservation, signature: byte array) : bool = lock gate (fun () ->
+        if isNull (box record) || isNull signature then false
+        else (write containsLog None (fun _ _ -> Some (Reserved (record, Array.copy signature)))).IsSome)
+    /// Unit 14: consumes a first-state proof for `runnerToken`; the observer stamp must lie inside the proof validity.
+    member _.Consume(containsLog: LogHead -> bool, proof: FirstStateProof, signature: byte array, runnerToken: string) : bool = lock gate (fun () ->
+        if isNull (box proof) || isNull signature || String.IsNullOrWhiteSpace runnerToken then false
+        else (write containsLog None (fun _ _ -> Some (Consumed (proof, Array.copy signature, runnerToken)))).IsSome)
+    /// Unit 14: records the activation; the signer passes the active anchor hash it read from the decision log and the
+    /// identity of the removed guard.
+    member internal _.CompleteBootstrap(containsLog: LogHead -> bool, runnerToken: string, anchorHash: string, guardIdentity: string) : bool = lock gate (fun () ->
+        if String.IsNullOrWhiteSpace runnerToken || isNull anchorHash || isNull guardIdentity then false
+        else (write containsLog None (fun _ _ -> Some (BootstrapDone (runnerToken, anchorHash, guardIdentity)))).IsSome)

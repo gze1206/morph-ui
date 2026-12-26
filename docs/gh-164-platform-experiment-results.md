@@ -225,3 +225,20 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~coupled ser
 네 번의 실행에서 키 생성은 모두 `CryptographicException`의 액세스 거부로 실패했다. 각 실행의 키 존재 조회는 `False`였다. 마지막 두 실행은 실패를 종료 코드 1로 보고했다. 인증서를 만들거나 저장소에 추가하는 단계에는 도달하지 않았다. 마지막 실행과 같은 진입 명령은 `$env:GH164_CERTIFICATE_EXPERIMENT='1'; pwsh -NoProfile -File tests/MeasurementHost.Tests/anchor-certificate-experiment.ps1`이다. 스크립트는 Windows가 아니거나 CI이거나 환경 변수가 없으면 시작을 거부한다. 관측 후 스크립트의 예외 처리 정리 경로를 보강했으며 보강한 성공 경로는 실행하지 않았다.
 
 컴퓨터 인증서 저장소의 성공 경로, 개인 키 내보내기 거부, 키 ACL 설정, 별도 비관리자 계정의 키 사용 거부와 성공 경로의 정리는 측정하지 않았다. 권한 상승과 계정 생성은 하지 않았다. 이 관측은 호스트 자격 증거가 아니다.
+
+## 부트스트랩 가드 경쟁과 삭제 경계의 강제 종료 (단위 14)
+
+2026-12-26 Windows 11 Pro 빌드 26300, 사용자 임시 디렉터리(NTFS), .NET SDK 11.0.100에서 다음 명령을 단독으로 한 번 실행했다. 자식 프로세스는 F# 스크립트로 `BootstrapGuard.Guard.Create`와 `Remove`를 부른다. 시험은 Windows가 아니거나 CI이거나 환경 변수가 없으면 건너뛴다.
+
+```powershell
+$env:GH164_BOOTSTRAP_EXPERIMENT='1'
+dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~bootstrap guard separate process' --logger 'console;verbosity=detailed'
+```
+
+- 생성 경쟁: 두 자식 프로세스가 준비를 알린 뒤 같은 신호 파일을 보고 같은 관리 디렉터리에 가드를 만들었다. 10회 모두 한 프로세스는 생성(`CREATED`), 다른 프로세스는 거부(`REFUSED`)였다.
+- 핸들을 쥔 상태의 강제 종료: 종료 전 가드 파일이 있었고, 종료 뒤에도 남았으며, 새 가드 생성은 거부됐다.
+- 삭제 표시 뒤의 강제 종료: 자식의 `Remove`는 삭제 표시 뒤 멈추도록 주입해 불확실(`Uncertain`)을 돌려줬다. 종료 전에는 경로 조회에서 파일이 보였고, 종료로 핸들이 닫힌 뒤에는 파일이 없었으며, 새 가드 생성이 성공했다.
+
+시험은 44초에 통과했고 임시 디렉터리를 삭제했다. 삭제 표시 뒤 종료하면 가드는 사라진다. 그래서 자동 초기화는 가드가 아니라 신뢰 사슬의 소비 기록으로 이전 시도를 알아보고, 소비가 있으면 가드 유무와 관계없이 복원을 요구한다. 이 동작은 단위 시험(`partial initialization requires restore after restart`)이 같은 프로세스 안에서 확인한다.
+
+닫기 뒤 확인 전의 종료, 다른 운영체제·파일 시스템, 네트워크 드라이브, 전원 차단과 장치 캐시의 내구성, 설치 관리자에서 실행기로의 핸들 상속과 프로세스 간 전달, 별도 비관리자 계정에서의 생성·삭제 거부는 측정하지 않았다. 권한 상승과 계정 생성은 하지 않았다. 이 결과는 호스트 자격이나 정식 실행 승인 근거가 아니다.

@@ -14,14 +14,21 @@ open MeasurementHost.ObserverSigner
 /// The heads of the two host chains, the root registry and the cleanup barrier, as the measurement host reports them.
 type HostChainHeads = { HostId: string; InstallId: string; Registry: LogHead; Barrier: LogHead }
 
-/// How a recomputed anchor value binds the two host chain heads. The anchor state format carries one sequence and hash,
-/// and the registry and barrier anchors are not yet bound to it, so the real binding is left to unit 14. The default refuses.
+/// How a recomputed anchor value binds the two host chain heads.
 type IHostChainBinding =
     abstract Binds: AnchorState * HostChainHeads -> bool
 
 type RefusingHostChainBinding() =
     interface IHostChainBinding with
         member _.Binds(_, _) = false
+
+/// Unit 14: the real binding. An active anchor value carries the hash of the canonical `host-chain-heads` record and
+/// the sequence 1 + registry sequence + barrier sequence (`AnchorRecord.bindsHostChainHeads`).
+type HostChainBinding() =
+    interface IHostChainBinding with
+        member _.Binds(anchor, host) =
+            not (isNull (box host)) && not (isNull (box host.Registry)) && not (isNull (box host.Barrier)) &&
+            bindsHostChainHeads anchor host.HostId host.InstallId host.Registry.Sequence host.Registry.Hash host.Barrier.Sequence host.Barrier.Hash
 
 /// Public keys of the chain writers. Revocation is the unit 10 decision log revocation authority; null when the log has none.
 type AuditKeys = {
@@ -59,7 +66,8 @@ let private contains (heads: Map<int64, string>) (head: LogHead) = not (isNull (
 
 // Section 5 measurement host key rotation, re-checked at the heads the rotation entry cites: no open revocation fence before
 // the entry, the decision log not fenced at the cited head, and every operation prepared by the cited prepared head
-// resolved by a resolution checked before the entry.
+// resolved by a resolution checked before the entry. The cited prepared head must be the rotation marker that names this
+// trust entry, so a stale prepared head with later prepared work fails closed.
 let private rotationFailures (view: AuditView) =
     view.TrustSteps
     |> List.filter (fun step -> rotatesHostKey step.Before step.Event)
@@ -71,6 +79,7 @@ let private rotationFailures (view: AuditView) =
             [ if not step.Before.OpenFences.IsEmpty then "host-rotation-revocation-fence"
               if not (contains view.Heads cited.Log) || (view.FencedAt |> Option.exists (fun at -> at <= cited.Log.Sequence)) then "host-rotation-decision-fence"
               if not (contains view.PreparedHeads cited.Prepared) then "host-rotation-prepared"
+              elif view.PreparedMarkers.TryFind cited.Prepared.Sequence <> Some (step.Sequence, step.Before.Head.Hash) then "host-rotation-stale-prepared"
               elif view.PreparedOrder |> List.exists (fun (id, at) -> at <= cited.Prepared.Sequence && not (resolvedBefore.Contains id)) then "host-rotation-unresolved" ])
 
 let private viewFailures (binding: IHostChainBinding) (input: AuditInput) (view: AuditView) =
@@ -91,9 +100,29 @@ let private viewFailures (binding: IHostChainBinding) (input: AuditInput) (view:
       | Some anchor when verifyAnchorStateForKey keys.ServiceKeyId keys.Service input.ServiceAnchor input.ServiceAnchorSignature && anchor = view.Anchor -> ()
       | _ -> "anchor-mismatch"
       let host = input.Host
+      // The audit refuses missing host heads and another install itself, whatever the binding accepts.
       if isNull (box host) || host.HostId <> input.Initial.HostId || host.InstallId <> input.Initial.InstallId ||
          isNull (box host.Registry) || isNull (box host.Barrier) || not (try binding.Binds(view.Anchor, host) with _ -> false) then "host-chains"
-      yield! rotationFailures view ]
+      yield! rotationFailures view
+      // Unit 14: an anchor that left the virgin value needs the proof consumption and the recorded completion of the
+      // runner token whose CAS activated it. The audit recomputes the first CAS rule from the decision log: the first applied
+      // decision from the virgin value carries the consuming token, moves to the genesis active value, and the completion
+      // records that value's hash. The signer checks these when it writes; this re-check covers chains it did not write.
+      let initial = input.Initial
+      if initial.Sequence = 0L && initial.Hash = virginAnchorHash initial.HostId initial.InstallId && view.Anchor <> initial then
+          let state (text: string) = try decodeAnchorState (Convert.FromBase64String text) with _ -> None
+          let activation = view.Decisions |> List.tryFind (fun r -> r.Decision = "applied" && state r.Expected = Some initial)
+          match view.Ledger.Consumption with
+          | None -> "bootstrap-unconsumed"
+          | Some _ when view.Ledger.BootstrapCompleted.IsNone -> "bootstrap-incomplete"
+          | Some consumption ->
+              let active = genesisActiveState initial
+              match activation with
+              | None -> "bootstrap-activation"
+              | Some r ->
+                  if r.OperationId <> consumption.RunnerToken then "bootstrap-token"
+                  if state r.Requested <> Some active then "bootstrap-target"
+                  if view.Ledger.BootstrapCompleted <> Some active.Hash then "bootstrap-completion-hash" ]
 
 /// Recomputes the decision log, the prepared, resolution and trust chains from the copies and compares them.
 let audit (binding: IHostChainBinding) (input: AuditInput) : AuditResult =
