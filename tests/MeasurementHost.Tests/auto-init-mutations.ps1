@@ -591,8 +591,8 @@ try {
         @{ Name = 'observer-signer-trust-key'; File = 'ObserverSigner.fs'; Old = 'verifyTrustedThrough ledger record.KeyId "approver" trustHead.Sequence (encodeProcessResolution record) signature &&'; New = '' }
         @{ Name = 'observer-signer-trust-plan'; File = 'ObserverSigner.fs'; Old = 'plan.Evidence.OperationIds = record.ResolvedOperationIds && '; New = '' }
         @{ Name = 'observer-signer-trust-suspect'; File = 'ObserverSigner.fs'; Old = '(not writing || not (suspect ledger plan.Approval.KeyId plan.Sequence))'; New = 'true' }
-        @{ Name = 'observer-signer-trust-suspect-replay'; File = 'ObserverSigner.fs'; Old = 'entry && resolutionAccepted false snapshot'; New = 'entry && resolutionAccepted true snapshot' }
-        @{ Name = 'observer-signer-resolution-checkpoint'; File = 'ObserverSigner.fs'; Old = 'protectedBy chainCheckpoints observerKey observerKeyId "resolution" heads |> Option.map (fun saved -> chain, resolved, saved, ledger, records)'; New = 'Some(chain, resolved, None, ledger, records)' }
+        @{ Name = 'observer-signer-trust-suspect-replay'; File = 'ObserverSigner.fs'; Old = 'resolutionAccepted false snapshot ledger'; New = 'resolutionAccepted true snapshot ledger' }
+        @{ Name = 'observer-signer-resolution-checkpoint'; File = 'ObserverSigner.fs'; Old = 'protectedBy chainCheckpoints observerKey observerKeyId "resolution" heads |> Option.map (fun saved -> chain, resolved, saved, ledger, records, (heads, List.rev checkedAt))'; New = 'Some(chain, resolved, None, ledger, records, (heads, List.rev checkedAt))' }
         @{ Name = 'observer-signer-resolution-advance'; File = 'ObserverSigner.fs'; Old = 'when after = written -> advanceChain chainCheckpoints observerKey observerKeyId "resolution" saved written'; New = 'when after = written -> true' }
         @{ Name = 'observer-signer-writer-lock'; File = 'ObserverSigner.fs'; Old = 'if isNull (box store) then refused else store.Exclusive(action, refused))'; New = 'if isNull (box store) then refused else action ())' }
         @{ Name = 'observer-signer-dir-lock'; File = 'ObserverDirectory.fs'; Old = 'FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)'; New = 'FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite)' }
@@ -689,7 +689,7 @@ try {
         @{ Name = 'observer-signer-conflict-replay'; File = 'AnchorService.fs'; Old = 'current <- next'; New = '()' }
         @{ Name = 'observer-signer-binding-registration'; File = 'AnchorService.fs'; Old = 'Some confirmed when confirmed = registered -> registrationCopy.AppendRegistration(registered)'; New = 'Some confirmed when confirmed = registered -> true' }
         @{ Name = 'observer-signer-binding-confirm'; File = 'AnchorService.fs'; Old = 'Some confirmed when confirmed = registered -> registrationCopy.AppendRegistration(registered)'; New = 'Some confirmed when confirmed = registered -> false' }
-        @{ Name = 'observer-signer-fence'; File = 'ObserverSigner.fs'; Old = 'snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate; LastRegistration = None }'; New = 'snapshot <- { snapshot with Head = newHead; LastRegistration = None }' }
+        @{ Name = 'observer-signer-fence'; File = 'ObserverSigner.fs'; Old = 'snapshot <- { snapshot with Head = newHead; Gate = ObserverGate.fence snapshot.Gate; LastRegistration = None; FencedAt = Some newHead.Sequence }'; New = 'snapshot <- { snapshot with Head = newHead; LastRegistration = None; FencedAt = Some newHead.Sequence }' }
         @{ Name = 'observer-signer-observer-signature'; File = 'ObserverSigner.fs'; Old = 'if not (verifySignature observerKey body signature) then valid <- false else'; New = 'if false then valid <- false else' }
         @{ Name = 'observer-signer-key-fingerprint'; File = 'ObserverSigner.fs'; Old = ' || publicKeyHash <> fingerprint ()'; New = '' }
         @{ Name = 'observer-signer-registered'; File = 'ObserverSigner.fs'; Old = ' && before.Registered && ObserverGate.canDecide'; New = ' && ObserverGate.canDecide' }
@@ -713,20 +713,20 @@ try {
         @{ Name = 'anchor-service-cas-signature'; File = 'AnchorService.fs'; Old = 'accepted.Signature = signature'; New = 'true' }
         @{ Name = 'anchor-service-cas-duplicate'; File = 'AnchorService.fs'; Old = '(history |> List.exists (fun entry -> entry.Record.OperationId = request.OperationId))'; New = 'false' }
         @{ Name = 'anchor-service-cas-decision'; File = 'AnchorService.fs'; Old = '(if decision = Applied then "applied" else "not-applied")'; New = '"applied"' }
-        @{ Name = 'anchor-copy-decision-generation'; File = 'FileAnchorCopy.fs'; Old = 'generation = Some entry.Record.ServiceGeneration'; New = 'true' }
-        @{ Name = 'anchor-copy-decision-duplicate'; File = 'FileAnchorCopy.fs'; Old = 'not (decisions |> List.exists (fun prior -> prior.Record.OperationId = entry.Record.OperationId))'; New = 'true' }
+        @{ Name = 'anchor-copy-decision-generation'; File = 'FileAnchorCopy.fs'; Old = 'view.Generation = Some entry.Record.ServiceGeneration'; New = 'true' }
+        @{ Name = 'anchor-copy-decision-duplicate'; File = 'FileAnchorCopy.fs'; Old = 'not (view.Decisions |> List.exists (fun prior -> prior.Record.OperationId = entry.Record.OperationId))'; New = 'true' }
         @{ Name = 'anchor-copy-decision-checksum'; File = 'FileAnchorCopy.fs'; After = 'let private decodeDecision'; Old = 'not (CryptographicOperations.FixedTimeEquals(SHA256.HashData value, checksum))'; New = 'false'; Old2 = 'encodeDecision entry <> bytes'; New2 = 'decisionBody entry <> value' }
         @{ Name = 'anchor-copy-uncertain'; File = 'FileAnchorCopy.fs'; Old = 'publish directory (name entry.Head.Sequence) (encode entry) <> Durable'; New = 'publish directory (name entry.Head.Sequence) (encode entry) = Failed' }
-        @{ Name = 'anchor-copy-fence'; File = 'FileAnchorCopy.fs'; Old = '| Some(head, false, _, _, _, _) -> Some head'; New = '| Some(head, _, _, _, _, _) -> Some head' }
-        @{ Name = 'anchor-copy-readback'; File = 'FileAnchorCopy.fs'; Old = 'last = Some entry'; New = 'true' }
+        @{ Name = 'anchor-copy-fence'; File = 'FileAnchorCopy.fs'; Old = '| Some view when not view.Fenced -> Some view.Head'; New = '| Some view -> Some view.Head' }
+        @{ Name = 'anchor-copy-readback'; File = 'FileAnchorCopy.fs'; Old = 'after.Last = Some entry'; New = 'true'; Old2 = 'fun after -> after.LastDecision = Some entry'; New2 = 'fun _ -> true' }
         @{ Name = 'anchor-copy-blocked'; File = 'FileAnchorCopy.fs'; Old = '| _ -> blocked <- true; None)'; New = '| _ -> None)' }
         @{ Name = 'anchor-copy-based'; File = 'FileAnchorCopy.fs'; Old = 'entry.BasedOn = head'; New = 'true' }
-        @{ Name = 'anchor-copy-name'; File = 'FileAnchorCopy.fs'; Old = 'Path.GetFileName(path) = name entry.Head.Sequence'; New = 'true' }
+        @{ Name = 'anchor-copy-name'; File = 'FileAnchorCopy.fs'; Old = 'Path.GetFileName(path) = name head.Sequence'; New = 'true' }
         @{ Name = 'anchor-copy-checksum'; File = 'FileAnchorCopy.fs'; Old = 'not (CryptographicOperations.FixedTimeEquals(SHA256.HashData value, checksum))'; New = 'false'; Old2 = 'encode entry <> bytes'; New2 = 'body entry <> value' }
         @{ Name = 'anchor-service-start-confirm'; File = 'AnchorService.fs'; Old = 'match log.Read(entry.Head.Sequence) with'; New = 'match Some entry with' }
         @{ Name = 'anchor-service-start-confirm-equality'; File = 'AnchorService.fs'; Old = 'when confirmed = entry'; New = 'when true' }
         @{ Name = 'anchor-service-start-append'; File = 'AnchorService.fs'; Old = 'let stored = copy.Append(entry)'; New = 'let stored = true' }
-        @{ Name = 'anchor-service-start-fence'; File = 'AnchorService.fs'; Old = 'stored && not entry.Fenced'; New = 'stored' }
+        @{ Name = 'anchor-service-start-fence'; File = 'AnchorService.fs'; Old = 'if not stored || entry.Fenced then false'; New = 'if not stored then false' }
         @{ Name = 'anchor-service-start-predecessor'; File = 'AnchorService.fs'; Old = 'entry.Previous = basedOn'; New = 'true' }
         @{ Name = 'anchor-service-start-generation'; File = 'AnchorService.fs'; Old = 'entry.Generation = generation'; New = 'true' }
         @{ Name = 'anchor-service-start-based'; File = 'AnchorService.fs'; Old = 'entry.BasedOn = basedOn'; New = 'true' }
