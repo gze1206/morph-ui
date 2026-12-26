@@ -51,6 +51,18 @@ type private Chain() =
         chain.Register(contains, r, sign key (encodeKeyRegistration r))
     do if not (register recovery "root" "approver" "approver" approver) then failwith "approver registration refused"
     member _.Approver = approver
+    /// The record bytes of every trust chain entry, as the off-site observer log keeps them.
+    member _.EntryRecords() =
+        let store = DirectoryLog(root)
+        [ let mutable sequence = 1L
+          let mutable reading = true
+          while reading do
+              match store.Read sequence with
+              | Found wire ->
+                  use doc = System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(wire[..wire.Length - 65]))
+                  yield doc.RootElement.GetProperty("event").GetString(), Convert.FromBase64String(doc.RootElement.GetProperty("record").GetString())
+                  sequence <- sequence + 1L
+              | _ -> reading <- false ]
     member _.Ledger() = ledger ()
     member _.Sign(r: HostEvidence) = sign approver (encodeHostEvidence r)
     member _.Qualify(r: HostEvidence, signature: byte array) = chain.Qualify(contains, r, signature)
@@ -355,3 +367,18 @@ let ``file qualification source opens the lock for the observed directory`` () =
             refused (source directory "service-1")
             File.Delete(signed)
             refused (source directory "service-1"))
+
+// GH-164 unit 15, decisions 9 and 12: the off-site trust chain keeps only the hash of the host evidence record and
+// non-identifying fields; the record with its host fields stays in the local file.
+[<Fact>]
+let ``trust chain keeps only the host evidence hash`` () =
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    let entries = chain.EntryRecords() |> List.filter (fun (kind, _) -> kind <> "key-registration")
+    Assert.Equal(1, entries.Length)
+    let _, bytes = entries.Head
+    let text = Text.Encoding.UTF8.GetString bytes
+    Assert.Equal(None, decodeHostEvidence bytes)
+    Assert.Contains(hostEvidenceHash full, text)
+    for value in [ full.OsBuild; full.FileSystem; full.Volume; full.Device; full.Runtime; full.ManagementPath; full.Acl ] do
+        Assert.DoesNotContain(value, text)
