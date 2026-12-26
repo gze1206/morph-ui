@@ -46,3 +46,14 @@ let internal observe (handle: SafeFileHandle) : RootIdentity option =
                 if getId(handle, 18, &info, uint32 (Marshal.SizeOf<FileIdInfo>())) then
                     Some { Volume = info.Volume; IdLow = info.IdLow; IdHigh = info.IdHigh }
                 else None)
+
+/// Unit 14: the volume and file id of any open handle, file or directory. A diagnostic observation like `observe`.
+let internal fileIdentity (handle: SafeFileHandle) : RootIdentity option =
+    if not (OperatingSystem.IsWindows()) || isNull handle || handle.IsInvalid || handle.IsClosed then None
+    else
+        try
+            let mutable info = FileIdInfo()
+            if getId(handle, 18, &info, uint32 (Marshal.SizeOf<FileIdInfo>())) && info.Volume <> 0UL && (info.IdLow <> 0UL || info.IdHigh <> 0UL) then
+                Some { Volume = info.Volume; IdLow = info.IdLow; IdHigh = info.IdHigh }
+            else None
+        with _ -> None

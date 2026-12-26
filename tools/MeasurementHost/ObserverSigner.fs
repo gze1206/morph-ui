@@ -520,6 +520,24 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
     // Section 5: an open revocation fence or a lost recovery root fences every host, so no new decision is accepted.
     // A signer without a trust chain keeps the decision path of units 7 to 11.
     let admitted (snapshot: Snapshot) = isNull (box trust) || (restoreReady () && trust.Read(containsOf snapshot) |> Option.exists admits)
+    // Unit 14: the virgin anchor value names this host and install. The first CAS from it needs the proof consumption of its
+    // runner token in the trust chain and must move to the active value of the two genesis records of this install.
+    let virgin = initial.Sequence = 0L && initial.Hash = virginAnchorHash initial.HostId initial.InstallId
+    let genesisHash kind = MeasurementHost.CleanupBarrier.recordHash { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, initial.HostId, initial.InstallId) }
+    let activeGenesis (next: AnchorState) =
+        bindsHostChainHeads next initial.HostId initial.InstallId 0L (genesisHash MeasurementHost.CleanupBarrier.Registry) 0L (genesisHash MeasurementHost.CleanupBarrier.Barrier)
+    let decodeStateText (value: string) = try decodeAnchorState (Convert.FromBase64String value) with _ -> None
+    let bootstrapAllowed (snapshot: Snapshot) (record: Record) =
+        match decodeStateText record.Expected with
+        | Some expected when expected.Sequence = 0L && expected.Hash = virginAnchorHash expected.HostId expected.InstallId ->
+            virgin && restoreReady () &&
+            (match trust.Read(containsOf snapshot), decodeStateText record.Requested with
+             | Some ledger, Some next ->
+                ledger.Consumption |> Option.exists (fun c -> c.RunnerToken = record.OperationId) && ledger.BootstrapCompleted.IsNone && activeGenesis next
+             | _ -> false)
+        | _ -> true
+    // Reservation and consumption are accepted only while the decision log still holds the virgin anchor value.
+    let stillVirgin (snapshot: Snapshot) = virgin && snapshot.Anchor = initial && snapshot.Gate.Decided.IsEmpty
     // Section 5: a measurement host key is rotated only with no unresolved work and no restore fence. Other trust entries pass.
     // A measurement host key rotation cites the decision log head it was checked at and a prepared chain marker written
     // right after the checked prepared head, for the audit. None refuses the write; Some None is not a rotation.
@@ -607,7 +625,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         try
             match read () with
             | Some before when not (isNull (box record)) && not (isNull signature) && before.Registered && ObserverGate.canDecide record.ServiceGeneration record.OperationId before.Gate &&
-                               preparedFor before.Prepared record && admitted before ->
+                               preparedFor before.Prepared record && admitted before && bootstrapAllowed before record ->
                 let decisionHead: LogHead = { Sequence = record.Sequence; Hash = ObserverReplay.decisionHash record signature }
                 let entry: DecisionEntry = { Previous = before.Head; Head = decisionHead; Record = record; Signature = signature }
                 let previous: ObserverReplay.Replay = { Head = before.Head; State = before.Anchor; Operations = before.Gate.Decided }
@@ -751,6 +769,34 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             (trust.Read(containsOf snapshot) |> Option.exists (fun ledger -> separated ledger approval.KeyId)) &&
             trust.Approve(containsOf snapshot, approval, signature, snapshot.Head)
          | None -> false))
+    /// Unit 14: the installer's reservation, accepted only while the decision log holds the virgin anchor value.
+    member _.ReserveBootstrap(record: BootstrapReservation, signature: byte array) : bool = exclusive false (fun () ->
+        restoreReady () && (match read () with
+                            | Some snapshot -> stillVirgin snapshot && trust.Reserve(containsOf snapshot, record, signature)
+                            | None -> false))
+    /// Unit 14: a runner consumes the first-state proof under the same writer lock as decisions, so the anchor is still virgin.
+    member _.ConsumeProof(proof: FirstStateProof, signature: byte array, runnerToken: string) : bool = exclusive false (fun () ->
+        restoreReady () && (match read () with
+                            | Some snapshot -> stillVirgin snapshot && trust.Consume(containsOf snapshot, proof, signature, runnerToken)
+                            | None -> false))
+    /// Unit 14: records the activation once the decision log holds the applied first CAS of the consuming runner token.
+    member _.CompleteBootstrap(runnerToken: string) : bool = exclusive false (fun () ->
+        restoreReady () &&
+        (match read () with
+         | Some snapshot ->
+            let activation =
+                snapshot.Decisions |> Map.toList |> List.map snd
+                |> List.tryFind (fun entry -> entry.Record.OperationId = runnerToken && entry.Record.Decision = "applied")
+                |> Option.bind (fun entry -> decodeStateText entry.Record.Requested)
+            match activation, trust.Read(containsOf snapshot) with
+            | Some active, Some ledger when activeGenesis active && ledger.Consumption |> Option.exists (fun c -> c.RunnerToken = runnerToken) ->
+                trust.CompleteBootstrap(containsOf snapshot, runnerToken, active.Hash)
+            | _ -> false
+         | None -> false))
+    /// Unit 14: the install history and the current anchor value, for automatic initialization and its restart.
+    member _.Bootstrap() : (Ledger * AnchorState) option = lock gate (fun () ->
+        if not (restoreReady ()) then None else
+        read () |> Option.bind (fun snapshot -> trust.Read(containsOf snapshot) |> Option.map (fun ledger -> ledger, snapshot.Anchor)))
     member _.AuditView() : AuditView option = lock gate (fun () ->
         try
             if not (restoreReady ()) then None else

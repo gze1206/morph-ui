@@ -3407,6 +3407,7 @@ let private verifiedFormalReport (input: JsonElement) =
 
 let run args =
     match args with
+    | _ when Array.length args > 0 && Array.head args = "installer-sign" -> MeasurementHost.InstallerTool.command (Array.tail args)
     | [| "formal-attempt-collectors" |] ->
         use doc = readJsonInput()
         checkDepth doc.RootElement
