@@ -8,7 +8,6 @@ open System.Text.Json
 open MeasurementHost.AnchorContract
 
 let private hash (value: string) = SHA256.HashData(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
-let private sign (key: string) (value: string) = use mac = new HMACSHA256(Encoding.UTF8.GetBytes(key)) in mac.ComputeHash(Encoding.UTF8.GetBytes(value)) |> Convert.ToHexString
 let private digest (bytes: byte array) = SHA256.HashData(bytes) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
 
 // P-256 test keys generated per process. They are fixtures, not secrets, and nothing outside this process trusts them.
@@ -74,8 +73,19 @@ type internal FixtureIssuer() =
         let authorization: RecoveryAuthorization = { OperationId = r.Id; RequestHash = r.Hash; Fence = fence; Issuer = "fixture-approver"; Signature = "" }
         { authorization with Signature = signWith approverKey (authorizationBytes authorization) }
 
-type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startBlocked: bool) =
+// `trust` reads the trust chain whose guard removal approvals release an offline recovery (unit 14). Whoever builds the
+// anchor injects it; without it every release and every verification of release history is refused.
+type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startBlocked: bool, ?trust: unit -> KeyTrust.Ledger option) =
     let gate = defaultArg syncRoot (obj ())
+    let trust = defaultArg trust (fun () -> None)
+    let removalApproved (recoveryId: string) (fenceId: string) (generation: int64) (recordHash: string) (evidence: ReleaseEvidence) (sequence: int64) =
+        try
+            if obj.ReferenceEquals(evidence, null) || not (AnchorRecord.isGuardIdentity evidence.GuardIdentity) then None
+            else trust () |> Option.bind (fun ledger -> KeyTrust.guardRemovalApproval ledger sequence recoveryId fenceId generation recordHash (KeyTrust.guardRemovalDetails evidence))
+        with _ -> None
+    let removalFor (record: RecoveryValidation.Record) evidence sequence =
+        if obj.ReferenceEquals(record, null) then None
+        else removalApproved record.RecoveryId record.FenceId record.FenceGeneration (RecoveryValidation.recordHash record) evidence sequence
     let mutable current = saved |> Option.map _.Current |> Option.defaultValue initial
     let mutable operations = saved |> Option.map _.Operations |> Option.defaultValue Map.empty
     let mutable recoveryFence = saved |> Option.bind _.RecoveryFence
@@ -109,7 +119,10 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     let mutable receiptSent: Set<string> = Set.empty
     let valid (r: Request) = not (String.IsNullOrWhiteSpace r.Id || String.IsNullOrWhiteSpace r.Hash)
     let unresolved () = operations |> Map.exists (fun id _ -> not (confirmed.Contains id || recoveredOperations.Contains id))
-    static member Restore(snapshot: Snapshot, ?syncRoot: obj, ?startBlocked: bool) = TestDouble(snapshot.Current, snapshot, ?syncRoot = syncRoot, ?startBlocked = startBlocked)
+    static member Restore(snapshot: Snapshot, ?syncRoot: obj, ?startBlocked: bool, ?trust: unit -> KeyTrust.Ledger option) =
+        TestDouble(snapshot.Current, snapshot, ?syncRoot = syncRoot, ?startBlocked = startBlocked, ?trust = trust)
+    /// The trust entry hash of the guard removal approval at `sequence` for the record and release evidence, or None.
+    member _.GuardRemovalApproved(record: RecoveryValidation.Record, evidence: ReleaseEvidence, sequence: int64) = removalFor record evidence sequence
     member _.Current = lock gate (fun () -> current)
     member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
     member _.SetRecoveryReleaseSink(sink: Snapshot -> bool) = lock gate (fun () -> recoveryReleaseSink <- sink)
@@ -117,7 +130,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     member _.Find(id) = lock gate (fun () -> Map.tryFind id operations)
     member _.Snapshot() = lock gate snapshot
     member _.VerifyRecovery(saved: RecoveryValidation.Snapshot, observation: RecoveryValidation.Evidence) = lock gate (fun () ->
-        if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ())) then false
+        if not (RecoveryValidation.verify (snapshot ()) saved observation (unresolved ()) removalFor) then false
         else verifiedRecovery <- true; requiresPriorHistoryValidation <- false; true)
     member _.InvalidateRecoveryVerification() = lock gate (fun () ->
         verifiedRecovery <- false; requiresPriorHistoryValidation <- hasHistory (); localBlocked <- true; restoreRequired <- true; publishStorage ())
@@ -158,19 +171,24 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     member _.CompleteOfflineRecovery(id: string, expectedHead: string) = lock gate (fun () ->
         if recoveryFence <> Some id || not recoveryApplied || recoveryCompleted || recoverySuspended || expectedHead <> recoveryHead then false
         else recoveryCompleted <- true; publishStorage (); true)
-    member _.ReleaseOfflineRecovery(id: string, operatorId: string, recordBytes: byte array, evidence: ReleaseEvidence, now: DateTimeOffset, approval: string) = lock gate (fun () ->
+    /// `approval` is the trust chain sequence of the guard removal approval for this record and release evidence.
+    member _.ReleaseOfflineRecovery(id: string, operatorId: string, recordBytes: byte array, evidence: ReleaseEvidence, now: DateTimeOffset, approval: int64) = lock gate (fun () ->
         try
             let digest = SHA256.HashData(recordBytes) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
             use document = JsonDocument.Parse(recordBytes.AsMemory())
             let issued = document.RootElement.GetProperty("approvalTime").GetDateTimeOffset()
             let expiry = document.RootElement.GetProperty("approvalExpiry").GetDateTimeOffset()
+            let recoveryId = document.RootElement.GetProperty("recoveryId").GetString()
+            let fenceId = document.RootElement.GetProperty("fenceId").GetString()
+            let recordGeneration = document.RootElement.GetProperty("fenceGeneration").GetInt64()
             let options = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
             let payload = Array.append recordBytes (JsonSerializer.SerializeToUtf8Bytes(evidence, options))
-            let signature = sign "recovery-fixture-release" (Encoding.UTF8.GetString(payload)) |> fun x -> x.ToLowerInvariant()
-            let releaseHash = SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(recoveryReleaseHash); payload; Encoding.UTF8.GetBytes(approval)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+            let approvalHash = removalApproved recoveryId fenceId recordGeneration digest evidence approval
             if recoveryFence <> Some id || not recoveryApplied || not recoveryCompleted || recoverySuspended || operatorId <> "fixture-operator" || digest <> recoveryHead ||
-               issued > now || now >= expiry || signature <> approval || not (evidence.GuardIdentityValid && evidence.RemovalApproved && evidence.GuardRemoved && evidence.ParentFlushed && evidence.NormalLockHeld && evidence.AccessHeld && evidence.DescendantsEnded && evidence.CompletionReviewed) then false
+               recoveryId <> id || fenceId <> id || recordGeneration <> fenceGeneration || approvalHash.IsNone ||
+               issued > now || now >= expiry || not (evidence.GuardIdentityValid && evidence.RemovalApproved && evidence.GuardRemoved && evidence.ParentFlushed && evidence.NormalLockHeld && evidence.AccessHeld && evidence.DescendantsEnded && evidence.CompletionReviewed) then false
             else
+                let releaseHash = SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(recoveryReleaseHash); payload; Encoding.UTF8.GetBytes(approvalHash.Value)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
                 let proposed = { snapshot () with RecoveryFence = None; RestoreRequired = false; RecoveryApplied = false; RecoveryCompleted = false; RecoverySuspended = false; RecoveryReleaseHash = releaseHash }
                 if not (recoveryReleaseSink proposed) then false
                 else recoveryFence <- None; restoreRequired <- false; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; recoveryReleaseHash <- releaseHash; (if not requiresPriorHistoryValidation then localBlocked <- false); publishStorage (); true

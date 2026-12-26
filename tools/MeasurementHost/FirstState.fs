@@ -49,7 +49,8 @@ module FirstState =
         member val BeforeConsume: unit -> unit = ignore with get, set
         member val BeforeFence: unit -> unit = ignore with get, set
 
-    type internal Fixture(host: string, install: string, scopes: Set<string>, history: int, ?saved: Snapshot, ?service: Service) =
+    // `trust` is the trust chain source of the recovery anchor this fixture creates (unit 14); without it a release is refused.
+    type internal Fixture(host: string, install: string, scopes: Set<string>, history: int, ?saved: Snapshot, ?service: Service, ?trust: unit -> KeyTrust.Ledger option) =
         let initial = saved |> Option.defaultWith (fun () ->
             { Anchor = TestDouble(0).Snapshot(); State = Virgin; Reservation = None
               UsedNonces = Set.empty; History = history; RestoreRequired = false; InitialRegistry = None; InitialBarrier = None })
@@ -245,7 +246,7 @@ module FirstState =
                 match shared.RecoveryAuthority with
                 | Some existing -> Some existing
                 | None ->
-                    let candidate = TestDouble.Restore(shared.State.Anchor, syncRoot = gate, startBlocked = true)
+                    let candidate = TestDouble.Restore(shared.State.Anchor, syncRoot = gate, startBlocked = true, ?trust = trust)
                     let genesis kind : MeasurementHost.CleanupBarrier.Record = { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, host, install) }
                     let registry = genesis MeasurementHost.CleanupBarrier.Registry
                     let barrier = genesis MeasurementHost.CleanupBarrier.Barrier
@@ -546,7 +547,6 @@ module Recovery =
     type Snapshot = RecoveryValidation.Snapshot
     let internal recordBytes = RecoveryValidation.recordBytes
     let internal sign = RecoveryValidation.sign
-    let internal releaseSignature = RecoveryValidation.releaseSignature
     let internal recordHash = RecoveryValidation.recordHash
     let internal signSnapshots = RecoveryValidation.signSnapshots
     let internal validAttestation = RecoveryValidation.validAttestation
@@ -567,7 +567,7 @@ module Recovery =
         member val Records: Record list = saved |> Option.map _.Records |> Option.defaultValue [] with get, set
         member val Intent: Record option = saved |> Option.bind _.Intent with get, set
         member val ReleaseEvidence: ReleaseEvidence option = saved |> Option.bind _.ReleaseEvidence with get, set
-        member val ReleaseSignature: string option = saved |> Option.bind _.ReleaseSignature with get, set
+        member val ReleaseApproval: int64 option = saved |> Option.bind _.ReleaseApproval with get, set
         member val ReleaseProofs: ReleaseProof list = saved |> Option.map _.ReleaseProofs |> Option.defaultValue [] with get, set
         member val NormalLockCreated = saved |> Option.map _.NormalLockCreated |> Option.defaultValue false with get, set
         member val GuardRemoved = saved |> Option.map _.GuardRemoved |> Option.defaultValue false with get, set
@@ -590,10 +590,10 @@ module Recovery =
             if shared.Anchor.BeginOfflineRecovery id then shared.Phase <- "fence"; true else false)
         member _.CanRun() = lock shared.Gate (fun () ->
             let state = shared.Anchor.Snapshot()
-            let saved = { RestoreRequired = shared.RestoreRequired; Fence = state.RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates }
+            let saved = { RestoreRequired = shared.RestoreRequired; Fence = state.RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseApproval = shared.ReleaseApproval; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates }
             shared.Anchor.VerifyRecovery(saved, shared.Observation) && shared.Anchor.EnableVerifiedRecoveryIfStandalone())
         member _.Snapshot() = lock shared.Gate (fun () ->
-            { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseSignature = shared.ReleaseSignature; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
+            { RestoreRequired = shared.RestoreRequired; Fence = shared.Anchor.Snapshot().RecoveryFence; Registry = shared.Registry; Barrier = shared.Barrier; Records = shared.Records; Intent = shared.Intent; ReleaseEvidence = shared.ReleaseEvidence; ReleaseApproval = shared.ReleaseApproval; ReleaseProofs = shared.ReleaseProofs; NormalLockCreated = shared.NormalLockCreated; GuardRemoved = shared.GuardRemoved; GuardDeletionDurable = shared.GuardDeletionDurable; Completed = shared.Completed; Stopped = shared.Stopped; Phase = shared.Phase; BackupCandidates = shared.BackupCandidates })
         member _.ChangeObservation(value) = lock shared.Gate (fun () ->
             if value <> shared.Observation then
                 shared.Observation <- copyEvidence value
@@ -761,11 +761,13 @@ module Recovery =
                 | _ -> false
             | _ when state.RecoveryFence.IsSome && operatorId = "fixture-operator" && not validEvidence -> fail ()
             | _ -> false)
-        member _.Release(operatorId: string, record: Record, evidence: Evidence, completion: ReleaseEvidence, now: DateTimeOffset, release: string, fault: string) =
+        /// `approval` is the trust chain sequence of the guard removal approval for this record and release evidence.
+        member _.Release(operatorId: string, record: Record, evidence: Evidence, completion: ReleaseEvidence, now: DateTimeOffset, approval: int64, fault: string) =
           if obj.ReferenceEquals(record, null) || not (validEvidenceShape evidence) || obj.ReferenceEquals(completion, null) then false
           else lock shared.Gate (fun () ->
             let evidence = copyEvidence evidence
             let state = shared.Anchor.Snapshot()
+            let approvalHash = shared.Anchor.GuardRemovalApproved(record, completion, approval)
             let barrierValid =
                 match state.Baselines, shared.Barrier with
                 | Some b, first :: _ when not (obj.ReferenceEquals(first, null)) ->
@@ -782,9 +784,9 @@ module Recovery =
                 evidence.ProcessesStopped && evidence.DescendantsEnded && evidence.Offline && evidence.NotRevoked && evidence.ClockTrusted &&
                 completion.GuardIdentityValid && completion.RemovalApproved && completion.GuardRemoved && completion.ParentFlushed &&
                 completion.NormalLockHeld && completion.AccessHeld && completion.DescendantsEnded && completion.CompletionReviewed &&
-                record.ApprovalTime <= now && now < record.ApprovalExpiry && release = releaseSignature record completion
+                record.ApprovalTime <= now && now < record.ApprovalExpiry && approvalHash.IsSome
             if not valid && operatorId = "fixture-operator" && shared.Completed && state.RecoveryFence = Some record.FenceId &&
-               release = releaseSignature record completion && completion.GuardRemoved && not completion.ParentFlushed then
+               approvalHash.IsSome && completion.GuardRemoved && not completion.ParentFlushed then
                 shared.GuardRemoved <- true
                 shared.Phase <- "guard-remove"
                 shared.Stopped <- true
@@ -802,7 +804,7 @@ module Recovery =
                     if fault = "after-guard-flush" || fault = "release-lost" then fail ()
                     else
                         shared.ReleaseEvidence <- Some completion
-                        shared.ReleaseSignature <- Some release
-                        shared.ReleaseProofs <- shared.ReleaseProofs @ [{ RecoveryId = record.RecoveryId; Evidence = completion; Signature = release }]
-                        if not (shared.Anchor.ReleaseOfflineRecovery(record.FenceId, operatorId, recordBytes record, completion, now, release)) then fail ()
+                        shared.ReleaseApproval <- Some approval
+                        shared.ReleaseProofs <- shared.ReleaseProofs @ [{ RecoveryId = record.RecoveryId; Evidence = completion; Approval = approval; ApprovalHash = approvalHash.Value }]
+                        if not (shared.Anchor.ReleaseOfflineRecovery(record.FenceId, operatorId, recordBytes record, completion, now, approval)) then fail ()
                         else shared.RestoreRequired <- false; shared.Phase <- "released"; true)

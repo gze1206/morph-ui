@@ -179,6 +179,24 @@ let restorePlansFor (ledger: Ledger) (subjectHash: string) (through: int64) =
 /// The first approved restore plan for a subject, approved no later than `through`.
 let restorePlanFor (ledger: Ledger) (subjectHash: string) (through: int64) = restorePlansFor ledger subjectHash through |> Seq.tryHead
 
+/// Unit 14: the detail hashes a guard removal approval carries for an offline recovery release. The first binds the guard file
+/// identity and the second the release evidence the operator reports: guard identity checked, removal approved, guard removed
+/// through its handle and its parent flushed, normal lock and access held, descendants ended and the completion reviewed.
+let guardRemovalDetails (e: MeasurementHost.AnchorContract.ReleaseEvidence) : string list =
+    let flag value = Number (if value then 1L else 0L)
+    [ canonical "guard-identity" [ "guardIdentity", Text e.GuardIdentity ] |> signingInput |> sha256Hex
+      canonical "guard-release-evidence" [ "guardIdentityValid", flag e.GuardIdentityValid; "removalApproved", flag e.RemovalApproved; "guardRemoved", flag e.GuardRemoved
+                                           "parentFlushed", flag e.ParentFlushed; "normalLockHeld", flag e.NormalLockHeld; "accessHeld", flag e.AccessHeld
+                                           "descendantsEnded", flag e.DescendantsEnded; "completionReviewed", flag e.CompletionReviewed ] |> signingInput |> sha256Hex ]
+
+/// Unit 14: the trust entry hash of the approved guard removal at `sequence` for one offline recovery record. The approval names
+/// the recovery, its fence and fence generation, carries the record hash as its subject and `details` as its detail hashes, and
+/// cites a completion confirmation of the same record; the ledger accepted it only after the fence release of that recovery.
+/// A permanently closed chain, an open revocation fence or a suspect approval refuses. None refuses the release.
+let guardRemovalApproval (ledger: Ledger) (sequence: int64) (recoveryId: string) (fenceId: string) (fenceGeneration: int64) (recordHash: string) (details: string list) : string option =
+    // Red stub: only checks that the trust chain has an entry at the sequence.
+    if isNull (box ledger) then None else ledger.Heads.TryFind sequence
+
 let private cited (ledger: Ledger) (e: ApprovalEvidence) (action: string) =
     match ledger.Approvals.TryFind e.Cites with
     | Some a when a.Approval.Action = action && a.Approval.RecoveryId = e.RecoveryId && a.Evidence.FenceId = e.FenceId &&

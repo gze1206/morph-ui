@@ -150,20 +150,22 @@ module RecoveryValidation =
         ResolvedOperationIds: string list; PreviousRecoveryHash: string; Signature: string
     }
     type ReleaseEvidence = AnchorContract.ReleaseEvidence
-    type ReleaseProof = { RecoveryId: string; Evidence: ReleaseEvidence; Signature: string }
+    /// One release in the history: the evidence and the trust chain sequence and entry hash of its guard removal approval.
+    type ReleaseProof = { RecoveryId: string; Evidence: ReleaseEvidence; Approval: int64; ApprovalHash: string }
 
     // Exact fixture bytes are deterministic camel-case JSON in declared field order, encoded as UTF-8.
     let internal jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
     let internal recordBytes (record: Record) = JsonSerializer.SerializeToUtf8Bytes(record, jsonOptions)
+    // The plan approval and snapshot attestations remain fixture HMACs. The release is approved by a guard removal
+    // approval in the trust chain (unit 14), not by this function.
     let internal mac purpose (data: byte array) =
         use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-fixture-" + purpose))
         hmac.ComputeHash(data) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let internal sign (record: Record) = { record with Signature = mac "approval" (recordBytes { record with Signature = "" }) }
-    let internal releaseSignature record (evidence: ReleaseEvidence) =
-        mac "release" (Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions)))
-    let internal releaseHash (previous: string) record (evidence: ReleaseEvidence) (signature: string) =
+    /// The release chain links the record, the release evidence and the trust entry hash of the guard removal approval.
+    let internal releaseHash (previous: string) record (evidence: ReleaseEvidence) (approvalHash: string) =
         let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
-        SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(previous); payload; Encoding.UTF8.GetBytes(signature)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+        SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(previous); payload; Encoding.UTF8.GetBytes(approvalHash)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let internal recordHash record = SHA256.HashData(recordBytes record) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
     let internal attestationSignature issuer (value: Attestation) =
         mac ("snapshot-" + issuer) (JsonSerializer.SerializeToUtf8Bytes({ value with Signature = "" }, jsonOptions))
@@ -207,10 +209,12 @@ module RecoveryValidation =
                    ids.Count <> record.ResolvedOperationIds.Length || not (Set.intersect ids resolved).IsEmpty then valid <- false
                 else previous <- recordHash record; seen <- seen.Add record.RecoveryId; resolved <- Set.union resolved ids
         valid && previous = state.RecoveryHead && seen = state.RecoveryIds && resolved = state.RecoveredOperations
-    type Snapshot = { RestoreRequired: bool; Fence: string option; Registry: RootRegistryValidation.Record list; Barrier: CleanupBarrier.Record list; Records: Record list; Intent: Record option; ReleaseEvidence: ReleaseEvidence option; ReleaseSignature: string option; ReleaseProofs: ReleaseProof list; NormalLockCreated: bool; GuardRemoved: bool; GuardDeletionDurable: bool; Completed: bool; Stopped: bool; Phase: string; BackupCandidates: string list }
+    type Snapshot = { RestoreRequired: bool; Fence: string option; Registry: RootRegistryValidation.Record list; Barrier: CleanupBarrier.Record list; Records: Record list; Intent: Record option; ReleaseEvidence: ReleaseEvidence option; ReleaseApproval: int64 option; ReleaseProofs: ReleaseProof list; NormalLockCreated: bool; GuardRemoved: bool; GuardDeletionDurable: bool; Completed: bool; Stopped: bool; Phase: string; BackupCandidates: string list }
 
 
-    let internal verify (state: AnchorContract.Snapshot) (saved: Snapshot) (observation: Evidence) unresolved =
+    /// `removal record evidence sequence` returns the trust entry hash of the guard removal approval at `sequence` for the
+    /// record and release evidence, or None. The anchor supplies it from its injected trust chain.
+    let internal verify (state: AnchorContract.Snapshot) (saved: Snapshot) (observation: Evidence) unresolved (removal: Record -> ReleaseEvidence -> int64 -> string option) =
         let chainValid =
             match state.Baselines, saved.Barrier with
             | Some b, first :: _ when not (obj.ReferenceEquals(first, null)) ->
@@ -218,23 +222,23 @@ module RecoveryValidation =
                 RootRegistryValidation.validRecords b saved.Registry && first.Event = Genesis(Barrier, b.Host, b.Install) && inspect (Some a) saved.Barrier = Some StructurallyResolved
             | _ -> false
         let releaseValid =
-            match List.tryLast saved.Records, saved.ReleaseEvidence, saved.ReleaseSignature with
-            | Some record, Some proof, Some signature when not (obj.ReferenceEquals(record, null) || obj.ReferenceEquals(proof, null)) && not (isNull signature) ->
+            match List.tryLast saved.Records, saved.ReleaseEvidence, saved.ReleaseApproval with
+            | Some record, Some proof, Some approval when not (obj.ReferenceEquals(record, null) || obj.ReferenceEquals(proof, null)) ->
                 let mutable previous = ""
                 let mutable proofsValid = saved.Records.Length = saved.ReleaseProofs.Length
                 if proofsValid then
                     for record, entry in List.zip saved.Records saved.ReleaseProofs do
-                        if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(entry, null) || obj.ReferenceEquals(entry.Evidence, null) || isNull entry.Signature then proofsValid <- false
+                        if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(entry, null) || obj.ReferenceEquals(entry.Evidence, null) || isNull entry.ApprovalHash then proofsValid <- false
                         else
                             let e = entry.Evidence
-                            if entry.RecoveryId <> record.RecoveryId || entry.Signature <> releaseSignature record e ||
+                            if entry.RecoveryId <> record.RecoveryId || removal record e entry.Approval <> Some entry.ApprovalHash ||
                                not (e.GuardIdentityValid && e.RemovalApproved && e.GuardRemoved && e.ParentFlushed && e.NormalLockHeld && e.AccessHeld && e.DescendantsEnded && e.CompletionReviewed) then proofsValid <- false
-                            previous <- releaseHash previous record e entry.Signature
+                            previous <- releaseHash previous record e entry.ApprovalHash
                 saved.Completed && saved.GuardRemoved && saved.GuardDeletionDurable && saved.Intent = Some record &&
                 proof.GuardIdentityValid && proof.RemovalApproved && proof.GuardRemoved && proof.ParentFlushed && proof.NormalLockHeld &&
-                proof.AccessHeld && proof.DescendantsEnded && proof.CompletionReviewed && signature = releaseSignature record proof &&
+                proof.AccessHeld && proof.DescendantsEnded && proof.CompletionReviewed &&
                 proofsValid && state.RecoveryReleaseHash = previous &&
-                (saved.ReleaseProofs |> List.tryLast |> Option.exists (fun last -> last.RecoveryId = record.RecoveryId && last.Evidence = proof && last.Signature = signature))
+                (saved.ReleaseProofs |> List.tryLast |> Option.exists (fun last -> last.RecoveryId = record.RecoveryId && last.Evidence = proof && last.Approval = approval))
             | _ -> false
         let observerValid =
             match List.tryLast saved.Records with
