@@ -274,6 +274,45 @@ let ``host qualification is checked again while the lock is held`` () =
     refused (Source(chain, encodeHostEvidence full, chain.Sign full, observe))
     Assert.Equal(2, calls)
 
+// A source whose second read of each part comes from `second`; the first read is the qualifying one.
+type private Rechecked(chain: Chain, r: HostEvidence, second: string) =
+    let mutable calls = Map.empty<string, int>
+    let call (part: string) =
+        let count = (calls.TryFind part |> Option.defaultValue 0) + 1
+        calls <- calls.Add(part, count)
+        count = 2 && part = second
+    member _.Calls(part: string) = calls.TryFind part |> Option.defaultValue 0
+    interface IQualificationSource with
+        member _.Record() = if call "record" then raise (InvalidOperationException("record read failed")) else encodeHostEvidence r, chain.Sign r
+        member _.Trust() =
+            if call "trust" then raise (InvalidOperationException("trust read failed"))
+            elif second = "revoke" && (calls.TryFind "trust" = Some 2) then
+                if not (chain.Revoke("approver", "rotation")) then failwith "revocation refused"
+                Some (chain.Ledger())
+            else Some (chain.Ledger())
+        member _.Observe() = if call "observe" then raise (InvalidOperationException("observation failed")) else Some (observationOf r)
+
+// GH-164 unit 15: a revocation of the approver key between the two checks, and an exception while reading the record, the
+// trust chain or the observation during the check made with the lock held, refuse and release the lock (fail closed).
+[<Fact>]
+let ``host qualification fails closed when the check made with the lock held fails`` () =
+    for second in [ "revoke"; "record"; "trust"; "observe" ] do
+        use chain = new Chain()
+        Assert.True(chain.Qualify full)
+        let source = Rechecked(chain, full, second)
+        refused source
+        Assert.Equal(2, source.Calls(if second = "revoke" then "trust" else second))
+    // A revocation after the lock was taken refuses the next acquisition.
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    let path = lockFile ()
+    try
+        let held = acquireFormal (sourceFor chain full (observationOf full)) path
+        Assert.True(chain.Revoke("approver", "compromise"))
+        held.Dispose()
+    finally File.Delete(path)
+    refused (sourceFor chain full (observationOf full))
+
 // GH-164 unit 15: without a configured source the formal lock refuses and creates nothing.
 [<Fact>]
 let ``formal lock refuses without host evidence`` () =
@@ -368,6 +407,9 @@ let ``host evidence signing tool signs only test keys and fills the flags`` () =
             use doc = System.Text.Json.JsonDocument.Parse(output)
             let bytes = doc.RootElement.GetProperty("record").GetString() |> Convert.FromBase64String
             Assert.True(verifyHostEvidenceForKey "test-approver" key bytes (doc.RootElement.GetProperty("signature").GetString() |> Convert.FromBase64String))
+            let approval = doc.RootElement.GetProperty("approval").GetString() |> Convert.FromBase64String
+            Assert.Equal(Some (hostQualificationApproval testRecord), decodeHostQualificationApproval approval)
+            Assert.True(verifySignature key approval (doc.RootElement.GetProperty("approvalSignature").GetString() |> Convert.FromBase64String))
             Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "other"; recordPath |]))
             Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver" |]))
         finally Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", previousFlag))
