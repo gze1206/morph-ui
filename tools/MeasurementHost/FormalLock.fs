@@ -74,8 +74,6 @@ let acquireFormal (source: IQualificationSource) (path: string) : IDisposable =
         held.Dispose()
         reraise ()
 
-
-
 /// Test-only composition: supplied checks are observations, not evidence of a trusted host.
 /// No storage is created, flushed, or repaired by this layer.
 let internal acquireExperimental (policy: unit -> bool) (anchor: unit -> bool) (provider: ILockProvider) (path: string) : IDisposable =
@@ -133,7 +131,3 @@ type RefusingAnchorStore() =
         member _.Acknowledge(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Complete(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.ConfirmFinalResponse(_) = raise (NotSupportedException("anchor storage is unavailable"))
-
-
-
-

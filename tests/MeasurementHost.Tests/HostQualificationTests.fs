@@ -150,6 +150,11 @@ let ``host evidence decoding refuses malformed records`` () =
         { full with Runtime = "" }; { full with ManagementPath = "" }; { full with Acl = "" }; { full with ServiceVersion = "" }
         { full with ObserverVersion = "" }; { full with HostId = "" }; { full with InstallId = "" }; { full with KeyId = "" } ]
     for variant in variants do Assert.Equal(None, decodeHostEvidence (encodeHostEvidence variant))
+    // A malformed hash refuses the record even on a failed item, and never counts as passed evidence.
+    let badFailed = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Passed = false; Hash = "ab" } else item)
+    Assert.Equal(None, decodeHostEvidence (encodeHostEvidence (record badFailed)))
+    let badPassed = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Hash = "ab" } else item)
+    Assert.Equal(allFlags.Length - 1, (hostFlags badPassed).Length)
 
 // GH-164 unit 15: a record whose host fields differ from the current host in one field, such as the OS build or the
 // volume, is refused.
@@ -202,6 +207,8 @@ let ``host qualification refuses while a revocation fence is open`` () =
     Assert.True(chain.RegisterService())
     Assert.True(chain.Revoke("service", "loss"))
     refused (sourceFor chain full (observationOf full))
+    // The trust chain records no host evidence while the fence is open.
+    Assert.False(chain.Qualify { full with Volume = "volume-2" })
 
 // GH-164 unit 15: the host is judged again while the OS lock is held; a change releases the handle.
 [<Fact>]

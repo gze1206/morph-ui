@@ -570,4 +570,3 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
     member _.Qualify(containsLog: LogHead -> bool, record: HostEvidence, signature: byte array) : bool = lock gate (fun () ->
         if isNull (box record) || isNull signature then false
         else (write containsLog None (fun _ _ -> Some (Qualified (record, Array.copy signature)))).IsSome)
-

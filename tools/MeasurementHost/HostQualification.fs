@@ -28,9 +28,8 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
         | Some r ->
             // A revocation of the approver key at any sequence up to the current head refuses a record recorded before it.
             not (isNull (box ledger)) && not (isNull (box observed)) && admits ledger && r.Verified = allFlags &&
-            r.HostId = ledger.HostId && r.InstallId = ledger.InstallId && ledger.Qualifications.ContainsKey(hostEvidenceHash r) &&
+            ledger.Qualifications.ContainsKey(hostEvidenceHash r) &&
             verifyTrustedThrough ledger r.KeyId "approver" ledger.Head.Sequence bytes signature &&
             observationOf r = observed
         | None -> false
-
     with _ -> false
