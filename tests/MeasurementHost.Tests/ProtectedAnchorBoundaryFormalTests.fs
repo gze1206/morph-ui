@@ -97,7 +97,8 @@ let private withFixture (qualifyOther: bool) (action: Fixture -> unit) =
         try
             use fixture = new Fixture(root, ?qualifyDirectory = (if qualifyOther then Some (Path.Combine(root, "other")) else None))
             action fixture
-        finally Directory.Delete(root, true)
+        // Best effort: a handle a failed run left open must not replace the assertion that reported it.
+        finally try Directory.Delete(root, true) with _ -> ()
 
 let private lockFree (fixture: Fixture) =
     try (observedAcquire (Path.Combine(fixture.Management, LockName))).Dispose(); true with :? IOException -> false
