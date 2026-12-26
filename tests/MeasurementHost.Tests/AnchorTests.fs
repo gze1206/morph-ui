@@ -2362,6 +2362,34 @@ let ``recovery release refuses a suspect guard removal approval`` () =
     Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
     Assert.False(service.Snapshot().GuardRemoved)
 
+// Unit 14: every approval the guard removal depends on must be outside a compromised key's suspect range: the restore plan
+// the completion cites, the cited completion and the fence release of that completion. "none" signs them all with keys
+// that stay trusted and is released.
+[<Theory>]
+[<InlineData("none")>]
+[<InlineData("restore-plan")>]
+[<InlineData("restore-completion")>]
+[<InlineData("fence-release")>]
+let ``recovery release refuses a guard removal whose dependency approval is suspect`` (compromised: string) =
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, service = recoveryFixture trust
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    let subject = MeasurementHost.Recovery.recordHash approval
+    let actions = if compromised = "none" then [] else [ compromised ]
+    let sequences = trust.ApproveChain(approval, releaseEvidence, subject, subject, actions)
+    let removal = sequences["guard-removal"]
+    if compromised <> "none" then
+        Assert.True(trust.RevokeApprover(sequences[compromised] - 1L))
+        let revokedAt = trust.Ledger().Head.Sequence
+        Assert.True(trust.CloseRevocationFence(revokedAt, approval))
+        Assert.True(MeasurementHost.KeyTrust.suspect (trust.Ledger()) "approver" sequences[compromised])
+        Assert.False(MeasurementHost.KeyTrust.suspect (trust.Ledger()) "second" removal)
+    let released = compromised = "none"
+    Assert.Equal(released, service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
+    Assert.Equal((if released then None else Some "recovery"), anchor.Snapshot().RecoveryFence)
+    Assert.Equal(released, service.Snapshot().GuardRemoved)
+
 // Unit 14: the guard removal and the completion it cites must both carry the released record as their subject. "completion"
 // cites a completion of another record of the same recovery, "removal" approves the removal of another record, "none" is
 // released.
