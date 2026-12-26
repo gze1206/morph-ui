@@ -1740,8 +1740,21 @@ let ``resolution refuses a plan approved by a later compromised approver`` () = 
     use approver2 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let registration: KeyRegistration = { RegisteredKeyId = "approver-2"; Role = "approver"; PublicKey = publicKeyHex approver2; Sequence = after.Head.Sequence + 1L; PreviousHash = after.Head.Hash; KeyId = "root" }
     Assert.True(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
-    Assert.False(signer.Resolve(record, sign approver2 (encodeProcessResolution record)))
-    Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1")))
+    let resolutionSignature = sign approver2 (encodeProcessResolution record)
+    Assert.False(signer.Resolve(record, resolutionSignature))
+    // A trusted plan for the same record that names other operation ids, or that has expired, does not let the suspect
+    // matching plan through: the match, the expiry and the suspect range are judged on one plan.
+    let mismatched = { Action = "restore-plan"; RecoveryId = "recovery-mismatched"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L; SubjectHash = resolutionHash record
+                       OperationIds = [ "op-9" ]; DetailHashes = []; ExpiresAt = fixture.Now + 10L * WaitMilliseconds }
+    Assert.True(fixture.ApproveEvidence(signer, mismatched, approver2, "approver-2"))
+    Assert.False(signer.Resolve(record, resolutionSignature))
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2", expires = fixture.Now + RequiredGap + 1000L))
+    fixture.Wait(1000L)
+    Assert.False(signer.Resolve(record, resolutionSignature))
+    Assert.Equal(Some [ "op-1" ], signer.Unresolved("process-1"))
+    // A matching, unexpired plan from the trusted approver resolves it.
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2"))
+    Assert.True(signer.Resolve(record, resolutionSignature)))
 
 // GH-164 unit 12: a resolution that the trust chain judged at an earlier position stays readable after the key is revoked.
 [<Fact>]
@@ -1896,6 +1909,41 @@ let ``an open revocation fence refuses new decisions until its release`` () = wi
     Assert.True(fixture.ApproveEvidence(signer, release, approver2, "approver-2"))
     Assert.True((fixture.TryDecide(signer, "op-2", 1L)).IsSome))
 
+// GH-164 unit 12 delta review: a revocation fence opened when no work is outstanding is released through a review
+// operation: the operator prepares it, seals it, resolves it under a plan naming the fence, confirms the completion
+// and approves the release. Without that restore cycle the fence stays open and new decisions stay refused.
+[<Fact>]
+let ``a revocation fence with no outstanding work is released through a sealed review operation`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "loss"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    let fence = revocationFence revocation.Sequence
+    use approver2 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let registration: KeyRegistration = { RegisteredKeyId = "approver-2"; Role = "approver"; PublicKey = publicKeyHex approver2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RegisterKey(registration, sign fixture.Recovery (encodeKeyRegistration registration)))
+    let review, reviewSignature = fixture.Prepare(prepared, "review-1", "review")
+    Assert.True((prepared.Prepare(review, reviewSignature)).IsSome)
+    Assert.Equal(None, fixture.TryDecide(signer, "review-1", 1L))
+    Assert.True(signer.Seal("review-1"))
+    let original, _ = fixture.Resolution(signer, prepared, [ "review-1" ], "review")
+    let record = { original with KeyId = "approver-2" }
+    Assert.True(fixture.ApproveResolution(signer, record, approver2, "approver-2", recoveryId = "recovery-review", fence = fence))
+    Assert.True(signer.Resolve(record, sign approver2 (encodeProcessResolution record)))
+    let completion = { Action = "restore-completion"; RecoveryId = "recovery-review"; FenceId = fence; FenceGeneration = 1L; Cites = fixture.ApprovalSequence(signer, "restore-plan", "recovery-review")
+                       SubjectHash = resolutionHash record; OperationIds = [ "review-1" ]; DetailHashes = []; ExpiresAt = 0L }
+    Assert.True(fixture.ApproveEvidence(signer, completion, approver2, "approver-2"))
+    Assert.False(admits (signer.TrustLedger() |> Option.get))
+    let release = { completion with Action = "fence-release"; Cites = fixture.ApprovalSequence(signer, "restore-completion", "recovery-review"); OperationIds = [] }
+    Assert.True(fixture.ApproveEvidence(signer, release, approver2, "approver-2"))
+    Assert.True(admits (signer.TrustLedger() |> Option.get))
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    Assert.True((fixture.TryDecide(signer, "op-1", 1L)).IsSome))
+
 // GH-164 unit 12 review, section 5: a measurement host key is rotated only with no unresolved work and no restore fence.
 // A compromise revocation is never held back.
 [<Fact>]
@@ -2040,6 +2088,13 @@ let ``signer refuses a trust chain configured for another host or store`` () = w
     let otherObserver = build (TrustChain(DirectoryLog(directory "trust-observer"), "host", "install", fixture.Observer, "observer-x", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
     Assert.Equal(None, otherObserver.TrustLedger())
     Assert.False(registration otherObserver)
+    let otherInstall = build (TrustChain(DirectoryLog(directory "trust-install"), "host", "other-install", fixture.Observer, "observer", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
+    Assert.Equal(None, otherInstall.TrustLedger())
+    Assert.False(registration otherInstall)
+    use otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let otherObserverKey = build (TrustChain(DirectoryLog(directory "trust-observer-key"), "host", "install", otherKey, "observer", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
+    Assert.Equal(None, otherObserverKey.TrustLedger())
+    Assert.False(registration otherObserverKey)
     let matching = build (fixture.NewTrust(store, directory = directory "trust-match")) store
     Assert.True(registration matching))
 
