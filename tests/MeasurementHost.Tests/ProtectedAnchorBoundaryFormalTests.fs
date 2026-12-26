@@ -333,20 +333,24 @@ let ``reentry from a dependency blocks the boundary`` () = withFixture false (fu
 
 // GH-164 unit 16: requests for another host or install, and the default boundary, are refused before any dependency.
 [<Fact>]
-let ``formal boundary refuses other identities and by default`` () = withFixture false (fun fixture ->
-    let faults = Faults()
-    let request = fixture.Next "op-1"
-    let others =
-        [ { request with Expected = { request.Expected with HostId = "other" } }; { request with Expected = { request.Expected with InstallId = "other" } }
-          { request with Next = { request.Next with HostId = "other" } }; { request with Next = { request.Next with InstallId = "other" } }
-          { request with OperationId = " " } ]
-    for other in others do
-        let boundary = FormalBoundary(faulty fixture faults)
-        Assert.Equal(None, boundary.Execute other)
-        Assert.Equal(0, faults.Calls)
-        Assert.Equal(None, boundary.Execute request)
-    Assert.Equal(None, (refusingFormal ()).Execute request)
-    Assert.Equal(Some fixture.State, fixture.Service.Read()))
+let ``formal boundary refuses other identities and by default`` () =
+    // A refusal blocks the whole management directory, so each case gets its own fixture and directory.
+    let changes: (CasRequest -> CasRequest) list =
+        [ (fun r -> { r with Expected = { r.Expected with HostId = "other" } }); (fun r -> { r with Expected = { r.Expected with InstallId = "other" } })
+          (fun r -> { r with Next = { r.Next with HostId = "other" } }); (fun r -> { r with Next = { r.Next with InstallId = "other" } })
+          (fun r -> { r with OperationId = " " }) ]
+    for change in changes do
+        withFixture false (fun fixture ->
+            let faults = Faults()
+            let request = fixture.Next "op-1"
+            let boundary = FormalBoundary(faulty fixture faults)
+            Assert.Equal(None, boundary.Execute(change request))
+            Assert.Equal(0, faults.Calls)
+            Assert.Equal(None, boundary.Execute request)
+            Assert.Equal(Some fixture.State, fixture.Service.Read()))
+    withFixture false (fun fixture ->
+        Assert.Equal(None, (refusingFormal ()).Execute(fixture.Next "op-1"))
+        Assert.Equal(Some fixture.State, fixture.Service.Read()))
 
 // GH-164 unit 16: the management guard needs an existing fully qualified directory without a bootstrap guard.
 [<Fact>]
@@ -408,3 +412,14 @@ let ``management guard refuses a junction`` () = withFixture false (fun fixture 
         Assert.True(Directory.Exists junction)
         Assert.True((ManagementGuard.Open(junction)).IsNone)
     finally Directory.Delete(junction))
+
+// GH-164 unit 16: when another boundary of the same directory fails during an operation, the running one stops too.
+[<Fact>]
+let ``a failure of another boundary of the directory stops a running operation`` () = withFixture false (fun fixture ->
+    let inner = fixture.Dependencies
+    let mutable other = Some MeasurementHost.AnchorContract.Applied
+    // The second boundary cannot take the lock the first one holds, so it fails and blocks the directory.
+    let deps = { inner with Prepare = fun request -> other <- FormalBoundary(fixture.Dependencies).Execute(fixture.Next "op-2"); inner.Prepare request }
+    Assert.Equal(None, FormalBoundary(deps).Execute(fixture.Next "op-1"))
+    Assert.Equal(None, other)
+    Assert.Equal(Some fixture.State, fixture.Service.Read()))
