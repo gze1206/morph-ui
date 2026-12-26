@@ -282,7 +282,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
     // The trust head is the trust chain position the resolution was checked at; key validity and the plan approval are judged there.
     // `observedAt` is the observer time of the resolution entry; the plan must be approved before it and expire after it.
     // A lost or leaked recovery root fences every host for good, so no resolution reads or is written after it.
-    let resolutionAccepted (snapshot: Snapshot) (ledger: Ledger option) (trustHead: LogHead) (observedAt: int64) (chain: LogHead) (resolved: Set<string>) (record: ProcessResolution) (signature: byte array) =
+    // `writing` adds the suspect range: a plan approval that a later compromise made suspect is no basis for a new resolution,
+    // while a resolution already written on it stays readable. Every condition is judged on the same plan.
+    let resolutionAccepted (writing: bool) (snapshot: Snapshot) (ledger: Ledger option) (trustHead: LogHead) (observedAt: int64) (chain: LogHead) (resolved: Set<string>) (record: ProcessResolution) (signature: byte array) =
         restoreReady () && not (isNull (box record)) && not (isNull signature) && record.HostId = initial.HostId &&
         chain.Sequence < Int64.MaxValue && record.Sequence = chain.Sequence + 1L && record.PreviousHash = chain.Hash &&
         snapshot.Heads.TryFind record.LogSequence = Some record.LogHash &&
@@ -302,7 +304,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             verifyTrustedThrough ledger record.KeyId "approver" trustHead.Sequence (encodeProcessResolution record) signature &&
             (restorePlansFor ledger (resolutionHash record) trustHead.Sequence
              |> Seq.exists (fun plan -> plan.Evidence.OperationIds = record.ResolvedOperationIds && separated ledger plan.Approval.KeyId &&
-                                        plan.ObservedAt <= observedAt && observedAt < plan.Evidence.ExpiresAt))
+                                        plan.ObservedAt <= observedAt && observedAt < plan.Evidence.ExpiresAt &&
+                                        (not writing || not (suspect ledger plan.Approval.KeyId plan.Sequence))))
          | _ -> false)
     let genesis () : LogHead =
         let prefix = System.Text.Encoding.ASCII.GetBytes("morph-ui.gh-164.observer-genesis.v1\000")
@@ -438,7 +441,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     let trustHead: LogHead = { Sequence = root.GetProperty("trustSequence").GetInt64(); Hash = root.GetProperty("trustHash").GetString() }
                     let observedAt = root.GetProperty("observedAt").GetInt64()
                     match decodeProcessResolution bytes with
-                    | Some record when resolutionBody chain trustHead observedAt bytes signature = entry && resolutionAccepted snapshot ledger trustHead observedAt chain resolved record signature ->
+                    | Some record when resolutionBody chain trustHead observedAt bytes signature = entry && resolutionAccepted false snapshot ledger trustHead observedAt chain resolved record signature ->
                         records <- records.Add(resolutionHash record, record.ResolvedOperationIds)
                         chain <- { Sequence = chain.Sequence + 1L; Hash = hash wire }
                         heads <- heads.Add(chain.Sequence, chain.Hash)
@@ -622,12 +625,10 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
             match state () with
             | Some(before, chain, resolved, saved, Some ledger, _) when not (isNull (box record)) && not (isNull signature) &&
                                                  before.Head.Sequence = record.LogSequence && before.Head.Hash = record.LogHash &&
-                                                 (match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) &&
-                                                 // A plan approval that a later compromise made suspect is not a basis for a new resolution.
-                                                 (restorePlansFor ledger (resolutionHash record) ledger.Head.Sequence |> Seq.exists (fun plan -> not (suspect ledger plan.Approval.KeyId plan.Sequence))) ->
+                                                 (match before.Prepared with Some view -> view.PreparedHead.Sequence = record.PreparedSequence && view.PreparedHead.Hash = record.PreparedHash | None -> false) ->
                 // The observer stamps the entry by the clock rule; the plan expiry is checked at this time and again on replay.
                 match trust.Now(containsOf before) with
-                | Some observedAt when resolutionAccepted before (Some ledger) ledger.Head observedAt chain resolved record signature ->
+                | Some observedAt when resolutionAccepted true before (Some ledger) ledger.Head observedAt chain resolved record signature ->
                     let bytes = encodeProcessResolution record
                     if decodeProcessResolution bytes <> Some record then false else
                     let body = resolutionBody chain ledger.Head observedAt bytes (Array.copy signature)

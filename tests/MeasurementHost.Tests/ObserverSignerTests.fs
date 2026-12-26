@@ -1775,6 +1775,26 @@ let ``resolution judged before a revocation stays readable`` () = withCompletion
     Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
     Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
 
+// GH-164 unit 12 delta review: a resolution written on a plan whose approver is later revoked as compromised stays readable;
+// the suspect range refuses new resolutions only, and the revocation fence holds new decisions.
+[<Fact>]
+let ``resolution written before a compromise of its plan approver stays readable`` () = withCompletion (fun fixture ->
+    let prepared = fixture.NewPrepared()
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    let request, requestSignature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(request, requestSignature) |> ignore
+    fixture.Decide(signer, "op-1", 1L) |> ignore
+    let record, signature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    Assert.True(fixture.ApproveResolution(signer, record))
+    Assert.True(signer.Resolve(record, signature))
+    let before = signer.TrustLedger() |> Option.get
+    let revocation: KeyRevocation = { RevokedKeyId = "approver"; Reason = "compromise"; Sequence = before.Head.Sequence + 1L; PreviousHash = before.Head.Hash; KeyId = "root" }
+    Assert.True(signer.RevokeKey(revocation, sign fixture.Recovery (encodeTrustRevocation revocation 0L), 0L))
+    let restarted = fixture.NewSigner(true)
+    Assert.Equal(signer.ResolutionHead(), restarted.ResolutionHead())
+    Assert.Equal(Some ([]: string list), restarted.Unresolved("process-1")))
+
 // GH-164 unit 12 carry-forward: truncating the resolution chain below its retained checkpoint fails closed.
 [<Fact>]
 let ``resolution chain truncation below its checkpoint is refused`` () = withCompletion (fun fixture ->
