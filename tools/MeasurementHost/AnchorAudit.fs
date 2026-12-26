@@ -72,6 +72,7 @@ let private rotationFailures (view: AuditView) =
             [ if not step.Before.OpenFences.IsEmpty then "host-rotation-revocation-fence"
               if not (contains view.Heads cited.Log) || (view.FencedAt |> Option.exists (fun at -> at <= cited.Log.Sequence)) then "host-rotation-decision-fence"
               if not (contains view.PreparedHeads cited.Prepared) then "host-rotation-prepared"
+              elif view.PreparedMarkers.TryFind cited.Prepared.Sequence <> Some (step.Sequence, step.Before.Head.Hash) then "host-rotation-stale-prepared"
               elif view.PreparedOrder |> List.exists (fun (id, at) -> at <= cited.Prepared.Sequence && not (resolvedBefore.Contains id)) then "host-rotation-unresolved" ])
 
 let private viewFailures (binding: IHostChainBinding) (input: AuditInput) (view: AuditView) =

@@ -918,7 +918,11 @@ try {
         @{ Name = 'anchor-audit-trust-cited-log'; File = 'KeyTrust.fs'; Old = '(cited |> Option.forall (fun c -> containsLog c.Log)) ->'; New = 'true ->' }
         @{ Name = 'anchor-audit-trust-write-cited'; File = 'KeyTrust.fs'; Old = 'when cited |> Option.forall (fun c -> not (isNull (box c)) && containsLog c.Log) ->'; New = '->' }
         @{ Name = 'anchor-audit-resolution-skew'; File = 'ObserverSigner.fs'; Old = 'bytes signature = entry && withinSkew observedAt serverAt &&'; New = 'bytes signature = entry &&' }
-        @{ Name = 'anchor-audit-signer-cites'; File = 'ObserverSigner.fs'; Old = 'when rotatesHostKey ledger event -> Some { Log = snapshot.Head; Prepared = view.PreparedHead }'; New = 'when rotatesHostKey ledger event -> None' }
+        @{ Name = 'anchor-audit-signer-cites'; File = 'ObserverSigner.fs'; Old = 'prepared.Mark(view.PreparedHead, ledger.Head.Sequence + 1L, ledger.Head.Hash) |> Option.map (fun marker -> Some { Log = snapshot.Head; Prepared = marker })'; New = 'Some None' }
+        @{ Name = 'anchor-audit-signer-marks'; File = 'ObserverSigner.fs'; Old = 'prepared.Mark(view.PreparedHead, ledger.Head.Sequence + 1L, ledger.Head.Hash) |> Option.map (fun marker -> Some { Log = snapshot.Head; Prepared = marker })'; New = 'Some (Some { Log = snapshot.Head; Prepared = view.PreparedHead })' }
+        @{ Name = 'anchor-audit-rotation-stale'; File = 'AnchorAudit.fs'; Old = 'elif view.PreparedMarkers.TryFind cited.Prepared.Sequence <> Some (step.Sequence, step.Before.Head.Hash) then'; New = 'elif false then' }
+        @{ Name = 'anchor-audit-host-install'; File = 'AnchorAudit.fs'; Old = 'host.InstallId <> input.Initial.InstallId ||'; New = '' }
+        @{ Name = 'anchor-audit-host-null'; File = 'AnchorAudit.fs'; Old = 'isNull (box host.Registry) || isNull (box host.Barrier) || '; New = '' }
         @{ Name = 'anchor-audit-fenced-generation'; File = 'ObserverSigner.fs'; Old = 'FencedAt = (if fenced then Some newHead.Sequence else snapshot.FencedAt) }'; New = 'FencedAt = snapshot.FencedAt }' }
         @{ Name = 'anchor-audit-fenced-entry'; File = 'ObserverSigner.fs'; Old = 'LastRegistration = None; FencedAt = Some newHead.Sequence }'; New = 'LastRegistration = None }' }
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
