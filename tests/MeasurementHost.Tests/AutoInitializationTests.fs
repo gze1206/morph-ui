@@ -96,14 +96,17 @@ let private withInit (action: InitFixture -> unit) =
 let private guardPath (fixture: InitFixture) = Path.Combine(fixture.Management, BootstrapGuard.FileName)
 let private isRestore = function RestoreRequired _ -> true | _ -> false
 let private release = function Initialized lock -> lock.Dispose() | _ -> ()
+// Releases a lock a mutated run may have taken, so the assertion reports the outcome rather than a held file.
+let private settled outcome = release outcome; outcome
 
 // GH-164 unit 14: one run over the real signer, service and trust chain activates the two genesis heads.
 [<Fact>]
 let ``automatic initialization activates the genesis heads and removes the guard`` () = withInit (fun fixture ->
-    let guard = fixture.Ready()
+    use guard = fixture.Ready()
     let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
     let outcome = run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault
-    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "%A" outcome)
+    use _held = { new IDisposable with member _.Dispose() = release outcome }
+    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "unexpected result: %A" outcome)
     let active = activeValue fixture.Virgin
     Assert.Equal(Some active, fixture.Service.Read())
     Assert.False(File.Exists(guardPath fixture))
@@ -116,57 +119,56 @@ let ``automatic initialization activates the genesis heads and removes the guard
     Assert.Equal<byte>(MeasurementHost.FileBarrierLedger.bytes { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(MeasurementHost.CleanupBarrier.Registry, "host", "install") }, registry)
     // A second run is not a first run.
     let again, againSignature = fixture.Proof(fixture.Now, ProofLifetimeMilliseconds)
-    Assert.Equal(Refused "already-initialized", run (fixture.Dependencies("runner-b", None)) again againSignature NoFault)
-    release outcome)
+    Assert.Equal(Refused "already-initialized", settled (run (fixture.Dependencies("runner-b", None)) again againSignature NoFault)))
 
 // GH-164 unit 14 red: a partial creation followed by a restart requires restore, at every boundary after consumption.
 [<Fact>]
 let ``partial initialization requires restore after restart`` () =
     for fault in [ AfterConsume; AfterLock; AfterRegistry; AfterBarrier; AfterActivation; AfterGuardDisposition; AfterGuardClose; BeforeCompletion ] do
         withInit (fun fixture ->
-            let guard = fixture.Ready()
+            use guard = fixture.Ready()
             let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
-            let first = run (fixture.Dependencies("runner-a", Some guard)) proof signature fault
-            Assert.True(isRestore first, sprintf "%A: %A" fault first)
+            let first = settled (run (fixture.Dependencies("runner-a", Some guard)) proof signature fault)
+            Assert.True(isRestore first, sprintf "unexpected result: %A: %A" fault first)
             let filesBefore = Directory.GetFileSystemEntries(fixture.Management, "*", SearchOption.AllDirectories) |> Array.sort
             // The restarted process has a new token and no guard handle; the same proof and a fresh one both stop.
             for token, (p, s) in [ "runner-b", (proof, signature); "runner-c", fixture.Proof(fixture.Now, ProofLifetimeMilliseconds) ] do
-                let restarted = run (fixture.Dependencies(token, None)) p s NoFault
-                Assert.True(isRestore restarted, sprintf "%A restart: %A" fault restarted)
+                let restarted = settled (run (fixture.Dependencies(token, None)) p s NoFault)
+                Assert.True(isRestore restarted, sprintf "unexpected result: %A restart: %A" fault restarted)
             Assert.Equal<string array>(filesBefore, Directory.GetFileSystemEntries(fixture.Management, "*", SearchOption.AllDirectories) |> Array.sort)
             // The guard file stays unless its deletion was already requested through the handle.
-            if fault <> AfterGuardDisposition && fault <> AfterGuardClose && fault <> BeforeCompletion then Assert.True(File.Exists(guardPath fixture), sprintf "%A guard" fault)
+            if fault <> AfterGuardDisposition && fault <> AfterGuardClose && fault <> BeforeCompletion then Assert.True(File.Exists(guardPath fixture), sprintf "unexpected result: %A guard" fault)
             let ledger, _ = fixture.Signer.Bootstrap() |> Option.get
             Assert.True(ledger.BootstrapCompleted.IsNone))
 
 // GH-164 unit 14 red: of two runners that start the first run together, only one proceeds.
 [<Fact>]
 let ``only one of two concurrent first runs proceeds`` () = withInit (fun fixture ->
-    let guard = fixture.Ready()
+    use guard = fixture.Ready()
     let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
     let start token = Task.Run(fun () -> run (fixture.Dependencies(token, Some guard)) proof signature NoFault)
     let outcomes = Task.WhenAll([| start "runner-a"; start "runner-b" |]).GetAwaiter().GetResult()
+    use _held = { new IDisposable with member _.Dispose() = for outcome in outcomes do release outcome }
     let winners = outcomes |> Array.filter (function Initialized _ -> true | _ -> false)
-    Assert.True(winners.Length = 1, sprintf "%A" outcomes)
+    Assert.True(winners.Length = 1, sprintf "unexpected result: %A" outcomes)
     Assert.True(outcomes |> Array.forall (function Initialized _ -> true | RestoreRequired _ | Refused _ -> true))
     let ledger, anchor = fixture.Signer.Bootstrap() |> Option.get
     Assert.Equal(activeValue fixture.Virgin, anchor)
     Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory)).Length)
-    Assert.True(ledger.BootstrapCompleted.IsSome)
-    for outcome in outcomes do release outcome)
+    Assert.True(ledger.BootstrapCompleted.IsSome))
 
 // GH-164 unit 14 red: an expired proof, one not yet valid or one valid for too long is refused and leaves nothing behind.
 [<Fact>]
 let ``expired proof is refused before anything is created`` () = withInit (fun fixture ->
-    let guard = fixture.Ready()
+    use guard = fixture.Ready()
     let expired, expiredSignature = fixture.Proof(fixture.Now - ProofLifetimeMilliseconds - 1L, ProofLifetimeMilliseconds)
-    Assert.Equal(Refused "proof-refused", run (fixture.Dependencies("runner-a", Some guard)) expired expiredSignature NoFault)
+    Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) expired expiredSignature NoFault))
     let edge, edgeSignature = fixture.Proof(fixture.Now - ProofLifetimeMilliseconds, ProofLifetimeMilliseconds)
-    Assert.Equal(Refused "proof-refused", run (fixture.Dependencies("runner-a", Some guard)) edge edgeSignature NoFault)
+    Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) edge edgeSignature NoFault))
     let early, earlySignature = fixture.Proof(fixture.Now + 1L, ProofLifetimeMilliseconds)
-    Assert.Equal(Refused "proof-refused", run (fixture.Dependencies("runner-a", Some guard)) early earlySignature NoFault)
+    Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) early earlySignature NoFault))
     let long, longSignature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds + 1L)
-    Assert.Equal(Refused "proof-refused", run (fixture.Dependencies("runner-a", Some guard)) long longSignature NoFault)
+    Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) long longSignature NoFault))
     Assert.Equal<string array>([| guardPath fixture |], Directory.GetFileSystemEntries(fixture.Management))
     let ledger, anchor = fixture.Signer.Bootstrap() |> Option.get
     Assert.True(ledger.Consumption.IsNone)
@@ -174,8 +176,8 @@ let ``expired proof is refused before anything is created`` () = withInit (fun f
     // Control: a proof valid at the observer stamp proceeds.
     let valid, validSignature = fixture.Proof(fixture.Now - ProofLifetimeMilliseconds + 1L, ProofLifetimeMilliseconds)
     let outcome = run (fixture.Dependencies("runner-a", Some guard)) valid validSignature NoFault
-    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "%A" outcome)
-    release outcome)
+    use _held = { new IDisposable with member _.Dispose() = release outcome }
+    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "unexpected result: %A" outcome))
 
 // GH-164 unit 14: the observer refuses the first CAS and the install history entries outside their rules.
 [<Fact>]
@@ -218,12 +220,49 @@ let ``observer refuses bootstrap entries and the first CAS outside the install h
     Assert.True(fixture.Signer.CompleteBootstrap "runner-a")
     Assert.False(fixture.Signer.CompleteBootstrap "runner-a"))
 
+// GH-164 unit 14: local state with a virgin anchor and no consumption is not a first run; nothing is consumed.
+[<Fact>]
+let ``local state before any consumption requires restore`` () =
+    for local in [ LockName; RegistryDirectory; BarrierDirectory ] do
+        withInit (fun fixture ->
+            use guard = fixture.Ready()
+            let path = Path.Combine(fixture.Management, local)
+            if local = LockName then File.WriteAllBytes(path, [||]) else Directory.CreateDirectory(path) |> ignore
+            let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+            Assert.Equal(RestoreRequired "local-state-present", settled (run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault))
+            let ledger, _ = fixture.Signer.Bootstrap() |> Option.get
+            Assert.True(ledger.Consumption.IsNone))
+
+// GH-164 unit 14: a guard handle that is no longer held is refused before the proof is consumed.
+[<Fact>]
+let ``closed guard handle is refused before consumption`` () = withInit (fun fixture ->
+    use guard = fixture.Ready()
+    guard.Abandon()
+    Assert.True(File.Exists(guardPath fixture))
+    let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+    Assert.Equal(Refused "guard", settled (run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault))
+    let ledger, _ = fixture.Signer.Bootstrap() |> Option.get
+    Assert.True(ledger.Consumption.IsNone))
+
+// GH-164 unit 14: the consuming runner token itself cannot move the virgin anchor to anything but the genesis heads.
+[<Fact>]
+let ``observer refuses a first CAS of the consuming token to another value`` () = withInit (fun fixture ->
+    use _guard = fixture.Ready()
+    let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+    Assert.True(fixture.Signer.ConsumeProof(proof, signature, "runner-a"))
+    let active = activeValue fixture.Virgin
+    let wrongTarget: CasRequest = { OperationId = "runner-a"; Expected = fixture.Virgin; Next = { active with Hash = String.replicate 64 "e" } }
+    Assert.True(fixture.Prepare wrongTarget)
+    Assert.Equal(None, fixture.AppendDirect wrongTarget)
+    Assert.Equal(Some fixture.Virgin, fixture.Service.Read()))
+
 // GH-164 unit 14: the audit binds the host chain heads to the active anchor and checks the install history.
 [<Fact>]
 let ``audit binds the real host chain heads after initialization`` () = withInit (fun fixture ->
-    let guard = fixture.Ready()
+    use guard = fixture.Ready()
     let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
     let outcome = run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault
+    use _held = { new IDisposable with member _.Dispose() = release outcome }
     let hash kind = MeasurementHost.CleanupBarrier.recordHash { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, "host", "install") }
     let host: HostChainHeads = { HostId = "host"; InstallId = "install"; Registry = { Sequence = 0L; Hash = hash MeasurementHost.CleanupBarrier.Registry }; Barrier = { Sequence = 0L; Hash = hash MeasurementHost.CleanupBarrier.Barrier } }
     let anchor = fixture.Service.Read() |> Option.get
@@ -234,10 +273,9 @@ let ``audit binds the real host chain heads after initialization`` () = withInit
           Checkpoints = [ fixture.Signer.Checkpoint() |> Option.get ]; ChainCheckpoints = fixture.Checkpoints.Saved |> Map.toList |> List.map snd }
     let signed = { input with ServiceAnchorSignature = sign fixture.Keys.Service input.ServiceAnchor }
     let result = audit (HostChainBinding()) signed
-    Assert.True(result.Passed, sprintf "%A" result.Failures)
+    Assert.True(result.Passed, sprintf "unexpected result: %A" result.Failures)
     Assert.Contains("host-chains", (audit (HostChainBinding()) { signed with Host = { host with Barrier = { host.Barrier with Sequence = 1L } } }).Failures)
-    Assert.Contains("host-chains", (audit (HostChainBinding()) { signed with Host = { host with Registry = { host.Registry with Hash = String.replicate 64 "f" } } }).Failures)
-    release outcome)
+    Assert.Contains("host-chains", (audit (HostChainBinding()) { signed with Host = { host with Registry = { host.Registry with Hash = String.replicate 64 "f" } } }).Failures))
 
 let private withDirectory (action: string -> unit) =
     if OperatingSystem.IsWindows() then
@@ -319,9 +357,9 @@ let ``installer tool signs reservations and proofs with the named installer key`
 // GH-164 unit 14: an anchor that left the virgin value without the install history is refused by the audit.
 [<Fact>]
 let ``audit refuses an activation without a recorded consumption or completion`` () = withInit (fun fixture ->
-    let guard = fixture.Ready()
+    use guard = fixture.Ready()
     let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
-    Assert.True(isRestore (run (fixture.Dependencies("runner-a", Some guard)) proof signature BeforeCompletion))
+    Assert.True(isRestore (settled (run (fixture.Dependencies("runner-a", Some guard)) proof signature BeforeCompletion)))
     let hash kind = MeasurementHost.CleanupBarrier.recordHash { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, "host", "install") }
     let anchor = activeValue fixture.Virgin
     let bytes = encodeAnchorState anchor
