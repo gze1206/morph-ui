@@ -65,8 +65,17 @@ type private Chain() =
               | _ -> reading <- false ]
     member _.Ledger() = ledger ()
     member _.Sign(r: HostEvidence) = sign approver (encodeHostEvidence r)
-    member _.Qualify(r: HostEvidence, signature: byte array) = chain.Qualify(contains, r, signature)
-    member this.Qualify(r: HostEvidence) = this.Qualify(r, this.Sign r)
+    /// The approver's signature over the trust chain approval of a record.
+    member _.SignApproval(r: HostEvidence) = sign approver (encodeHostQualificationApproval (hostQualificationApproval r))
+    /// Records the approval of a record's hash; `signature` is over the approval bytes.
+    member _.Qualify(r: HostEvidence, signature: byte array) = chain.Qualify(contains, hostQualificationApproval r, signature)
+    member this.Qualify(r: HostEvidence) = this.Qualify(r, this.SignApproval r)
+    member _.QualifyApproval(a: HostQualificationApproval, signature: byte array) = chain.Qualify(contains, a, signature)
+    /// Registers a second approver key with the recovery root and returns it.
+    member _.AddApprover(keyId: string) =
+        let key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        if not (register recovery "root" keyId "approver" key) then failwith "approver registration refused"
+        key
     member _.RegisterService() = register approver "approver" "service" "service" service
     member _.Revoke(keyId: string, reason: string) =
         let current = ledger ()
@@ -145,7 +154,8 @@ let ``host qualification refuses a claimed flag without its evidence`` () =
     for name in (hostFlagEvidence |> List.collect snd) do
         let claimed = { full with Evidence = passedAll |> List.filter (fun i -> i.Name <> name) }
         Assert.Equal(None, decodeHostEvidence (encodeHostEvidence claimed))
-        Assert.False(chain.Qualify claimed, name)
+        // The trust chain sees only the hash; the local record itself is refused.
+        Assert.True(chain.Qualify claimed, name)
         refused (sourceFor chain claimed (observationOf claimed))
     for unit in units do Assert.Contains(unit, hostFlagEvidence |> List.collect snd)
     // A claimed flag list that is not in flag order, repeats a flag or names an unknown flag is refused too.
@@ -195,7 +205,8 @@ let ``host qualification refuses unsigned and unrecorded records`` () =
     use other = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let bytes = encodeHostEvidence full
     Assert.False(chain.Qualify(full, [||]))
-    Assert.False(chain.Qualify(full, sign other bytes))
+    Assert.False(chain.Qualify(full, sign other (encodeHostQualificationApproval (hostQualificationApproval full))))
+    Assert.False(chain.Qualify(full, chain.Sign full))
     // Not recorded yet.
     refused (sourceFor chain full (observationOf full))
     Assert.True(chain.Qualify full)
@@ -204,8 +215,22 @@ let ``host qualification refuses unsigned and unrecorded records`` () =
     // A record of another host or install is not recorded.
     Assert.False(chain.Qualify { full with HostId = "other" })
     Assert.False(chain.Qualify { full with InstallId = "other" })
-    // The record must name the key that signed it.
-    Assert.False(chain.Qualify({ full with KeyId = "other" }, chain.Sign { full with KeyId = "other" }))
+    // The approval must name the key that signed it.
+    Assert.False(chain.Qualify({ full with KeyId = "other" }, chain.SignApproval { full with KeyId = "other" }))
+    // An approval of another scope version or a malformed hash is refused.
+    for approval in [ { hostQualificationApproval full with ScopeVersion = "gh164-host-scope-v2" }; { hostQualificationApproval full with EvidenceHash = "ab" } ] do
+        Assert.False(chain.QualifyApproval(approval, sign chain.Approver (encodeHostQualificationApproval approval)))
+
+// GH-164 unit 15: the approval of a record's hash must come from the key that signed the local record.
+[<Fact>]
+let ``host qualification refuses an approval by another approver key`` () =
+    use chain = new Chain()
+    use second = chain.AddApprover "second"
+    let approval = { hostQualificationApproval full with KeyId = "second" }
+    Assert.True(chain.QualifyApproval(approval, sign second (encodeHostQualificationApproval approval)))
+    refused (sourceFor chain full (observationOf full))
+    Assert.True(chain.Qualify full)
+    acquires (sourceFor chain full (observationOf full))
 
 // GH-164 unit 15: a record signed by a revoked approver key is refused even though it was recorded before the revocation.
 [<Fact>]
@@ -299,13 +324,15 @@ let ``host evidence signing tool signs only test keys and fills the flags`` () =
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let testRecord = { full with KeyId = "test-approver" }
     match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) with
-    | Some (bytes, signature) ->
+    | Some (bytes, signature, approval, approvalSignature) ->
         Assert.Equal(Some testRecord, decodeHostEvidence bytes)
         Assert.True(verifyHostEvidenceForKey "test-approver" key bytes signature)
+        Assert.Equal(Some (hostQualificationApproval testRecord), decodeHostQualificationApproval approval)
+        Assert.True(verifySignature key approval approvalSignature)
     | None -> failwith "signing refused"
     let partial = { testRecord with Evidence = passedAll |> List.filter (fun i -> i.Name <> "collector-workloads") }
     match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson partial) with
-    | Some (bytes, _) -> Assert.Equal<string list>(allFlags |> List.filter ((<>) "collector"), (decodeHostEvidence bytes).Value.Verified)
+    | Some (bytes, _, _, _) -> Assert.Equal<string list>(allFlags |> List.filter ((<>) "collector"), (decodeHostEvidence bytes).Value.Verified)
     | None -> failwith "signing refused"
     Assert.True((MeasurementHost.HostQualificationTool.signRecord key "approver" (recordJson { testRecord with KeyId = "approver" })).IsNone)
     Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-other" (recordJson testRecord)).IsNone)

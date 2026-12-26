@@ -33,7 +33,8 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
         | Some r ->
             // A revocation of the approver key at any sequence up to the current head refuses a record recorded before it.
             not (isNull (box ledger)) && not (isNull (box observed)) && admits ledger && r.Verified = allFlags &&
-            ledger.Qualifications.ContainsKey(hostEvidenceHash r) &&
+            // The trust chain approved this record's hash with the key that signed the local record.
+            ledger.Qualifications.TryFind(hostEvidenceHash r) |> Option.exists (fun (_, keyId) -> keyId = r.KeyId) &&
             verifyTrustedThrough ledger r.KeyId "approver" ledger.Head.Sequence bytes signature &&
             observationOf r = observed
         | None -> false

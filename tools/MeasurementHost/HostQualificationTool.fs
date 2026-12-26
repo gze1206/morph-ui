@@ -40,14 +40,19 @@ let canonicalRecord (json: string) : byte array option =
 [<Literal>]
 let TestKeyPrefix = "test-"
 
-/// Signs the canonical record with the approver key when the record names `keyId` and `keyId` is a test key id. None refuses.
-let signRecord (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array) option =
+/// Signs the canonical record and its trust chain approval with the approver key when the record names `keyId` and `keyId`
+/// is a test key id. Returns the record, its signature, the approval and its signature. None refuses.
+let signRecord (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array * byte array * byte array) option =
     try
         if isNull key || String.IsNullOrWhiteSpace keyId || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal)) || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
         match canonicalRecord json with
         | Some bytes ->
             let signature = sign key bytes
-            if verifyHostEvidenceForKey keyId key bytes signature then Some (bytes, signature) else None
+            match decodeHostEvidence bytes with
+            | Some r when verifyHostEvidenceForKey keyId key bytes signature ->
+                let approval = encodeHostQualificationApproval (hostQualificationApproval r)
+                Some (bytes, signature, approval, sign key approval)
+            | _ -> None
         | None -> None
     with _ -> None
 
@@ -65,7 +70,8 @@ let observationJson (o: HostObservation) : string =
     Text.Encoding.UTF8.GetString(stream.ToArray())
 
 /// `host-observe <directory> <service version> <observer version>` and
-/// `host-evidence-sign <key.pem> <key id> <record.json>`. Exit code 1 and `host-qualification-refused` on any refusal,
+/// `host-evidence-sign <key.pem> <key id> <record.json>`. The signing command prints the record and its signature for the
+/// local file and the approval and its signature for the trust chain, in base64. Exit code 1 and `host-qualification-refused` on any refusal,
 /// including a signing run without GH164_HOST_EVIDENCE_TEST_SIGNING=1.
 let command (name: string) (args: string array) : int =
     let refuse () = Console.Error.Write("host-qualification-refused\n"); 1
@@ -79,8 +85,9 @@ let command (name: string) (args: string array) : int =
             use key = ECDsa.Create()
             key.ImportFromPem(File.ReadAllText keyPath)
             match signRecord key keyId (File.ReadAllText recordPath) with
-            | Some (bytes, signature) ->
-                Console.Write(sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}\n" (Convert.ToBase64String bytes) (Convert.ToBase64String signature))
+            | Some (bytes, signature, approval, approvalSignature) ->
+                Console.Write(sprintf "{\"record\":\"%s\",\"signature\":\"%s\",\"approval\":\"%s\",\"approvalSignature\":\"%s\"}\n"
+                                  (Convert.ToBase64String bytes) (Convert.ToBase64String signature) (Convert.ToBase64String approval) (Convert.ToBase64String approvalSignature))
                 0
             | None -> refuse ()
         | _ -> refuse ()

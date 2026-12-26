@@ -971,15 +971,19 @@ try {
         @{ Name = 'host-qual-ordered'; File = 'AnchorRecord.fs'; Old = ' && ordered names && '; New = ' && ' }
         @{ Name = 'host-qual-item-hash'; File = 'AnchorRecord.fs'; Old = ' && r.Evidence |> List.forall (fun i -> isSha256 i.Hash)) then None'; New = ') then None' }
         @{ Name = 'host-qual-claimed'; File = 'AnchorRecord.fs'; Old = 'elif r.Verified <> hostFlags r.Evidence then None'; New = 'elif false then None' }
-        @{ Name = 'host-qual-trust-signature'; File = 'KeyTrust.fs'; Old = 'admits ledger && byApprover r.KeyId bytes signature then'; New = 'admits ledger then' }
-        @{ Name = 'host-qual-trust-host'; File = 'KeyTrust.fs'; Old = 'r.HostId = ledger.HostId && r.InstallId = ledger.InstallId && admits ledger && byApprover'; New = 'r.InstallId = ledger.InstallId && admits ledger && byApprover' }
-        @{ Name = 'host-qual-trust-install'; File = 'KeyTrust.fs'; Old = 'r.HostId = ledger.HostId && r.InstallId = ledger.InstallId && admits ledger && byApprover'; New = 'r.HostId = ledger.HostId && admits ledger && byApprover' }
-        @{ Name = 'host-qual-trust-fence'; File = 'KeyTrust.fs'; Old = 'r.InstallId = ledger.InstallId && admits ledger && byApprover'; New = 'r.InstallId = ledger.InstallId && byApprover' }
+        @{ Name = 'host-qual-trust-signature'; File = 'KeyTrust.fs'; Old = 'admits ledger && byApprover a.KeyId bytes signature then'; New = 'admits ledger then' }
+        @{ Name = 'host-qual-trust-host'; File = 'KeyTrust.fs'; Old = 'a.HostId = ledger.HostId && a.InstallId = ledger.InstallId && admits ledger && byApprover'; New = 'a.InstallId = ledger.InstallId && admits ledger && byApprover' }
+        @{ Name = 'host-qual-trust-install'; File = 'KeyTrust.fs'; Old = 'a.HostId = ledger.HostId && a.InstallId = ledger.InstallId && admits ledger && byApprover'; New = 'a.HostId = ledger.HostId && admits ledger && byApprover' }
+        @{ Name = 'host-qual-trust-fence'; File = 'KeyTrust.fs'; Old = 'a.InstallId = ledger.InstallId && admits ledger && byApprover'; New = 'a.InstallId = ledger.InstallId && byApprover' }
+        @{ Name = 'host-qual-trust-decode'; File = 'KeyTrust.fs'; Old = 'if decodeHostQualificationApproval bytes = Some a && a.HostId'; New = 'if a.HostId' }
+        @{ Name = 'host-qual-approval-hash'; File = 'AnchorRecord.fs'; Old = 'if not (isSha256 a.EvidenceHash) || a.ScopeVersion'; New = 'if a.ScopeVersion' }
+        @{ Name = 'host-qual-approval-scope'; File = 'AnchorRecord.fs'; Old = 'a.EvidenceHash) || a.ScopeVersion <> HostScopeVersion then None'; New = 'a.EvidenceHash) then None' }
         @{ Name = 'host-qual-admits'; File = 'HostQualification.fs'; Old = 'admits ledger && r.Verified = allFlags'; New = 'r.Verified = allFlags' }
         @{ Name = 'host-qual-all-flags'; File = 'HostQualification.fs'; Old = 'admits ledger && r.Verified = allFlags &&'; New = 'admits ledger &&' }
-        @{ Name = 'host-qual-recorded'; File = 'HostQualification.fs'; Old = 'ledger.Qualifications.ContainsKey(hostEvidenceHash r) &&'; New = '' }
+        @{ Name = 'host-qual-recorded'; File = 'HostQualification.fs'; Old = 'ledger.Qualifications.TryFind(hostEvidenceHash r) |> Option.exists (fun (_, keyId) -> keyId = r.KeyId) &&'; New = '' }
+        @{ Name = 'host-qual-approval-key'; File = 'HostQualification.fs'; Old = 'Option.exists (fun (_, keyId) -> keyId = r.KeyId)'; New = 'Option.isSome' }
         @{ Name = 'host-qual-approver'; File = 'HostQualification.fs'; Old = 'verifyTrustedThrough ledger r.KeyId "approver" ledger.Head.Sequence bytes signature &&'; New = '' }
-        @{ Name = 'host-qual-head'; File = 'HostQualification.fs'; Old = 'r.KeyId "approver" ledger.Head.Sequence bytes'; New = 'r.KeyId "approver" ledger.Qualifications[hostEvidenceHash r] bytes' }
+        @{ Name = 'host-qual-head'; File = 'HostQualification.fs'; Old = 'r.KeyId "approver" ledger.Head.Sequence bytes'; New = 'r.KeyId "approver" (fst ledger.Qualifications[hostEvidenceHash r]) bytes' }
         @{ Name = 'host-qual-observed'; File = 'HostQualification.fs'; Old = 'observationOf r = observed'; New = 'true' }
         @{ Name = 'host-qual-precheck'; File = 'FormalLock.fs'; Old = 'if isNull (box source) || not (qualifiedBy source ()) then raise'; New = 'if isNull (box source) then raise' }
         @{ Name = 'host-qual-recheck'; File = 'FormalLock.fs'; Old = '        if not (qualifiedBy source ()) then raise (NotSupportedException("host evidence does not qualify this host"))'; New = '' }

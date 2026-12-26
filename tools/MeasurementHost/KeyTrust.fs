@@ -105,8 +105,8 @@ type Ledger = {
     // Unit 14 install history: one reservation, one proof consumption and one completion per host and install.
     HostId: string; InstallId: string; Reservation: BootstrapReservation option; Consumption: Consumption option; UsedNonces: Set<string>
     BootstrapCompleted: string option
-    // Unit 15: approver-signed host evidence records by record hash, with the trust sequence that recorded each.
-    Qualifications: Map<string, int64>
+    // Unit 15: approved host evidence record hashes, with the trust sequence and the approving key id of each.
+    Qualifications: Map<string, int64 * string>
 }
 /// A consumed first-state proof: the proof, the runner token that may make the first CAS and the trust sequence of the entry.
 and Consumption = { Proof: FirstStateProof; RunnerToken: string; Sequence: int64; ObservedAt: int64 }
@@ -130,8 +130,9 @@ type TrustEvent =
     /// Unit 14: the observer records the activation of the consuming runner token, the active anchor hash and the identity
     /// of the guard whose removal through its handle was confirmed.
     | BootstrapDone of string * string * string
-    /// Unit 15: an approver-signed host evidence record of this host and install (decision 12).
-    | Qualified of HostEvidence * byte array
+    /// Unit 15: an approver-signed approval of a host evidence record hash of this host and install (decisions 9 and 12).
+    /// The record itself is not in the chain.
+    | Qualified of HostQualificationApproval * byte array
 
 let start (rootKeyId: string) (rootKey: string) (observerKeyId: string) (observerKey: string) (genesis: LogHead) : Ledger option =
     let point hex = match importPoint hex with Some key -> key.Dispose(); true | None -> false
@@ -333,11 +334,11 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
             | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && anchorHash = active.Hash && guard = c.Proof.GuardIdentity ->
                 Some { advanced with BootstrapCompleted = Some anchorHash }
             | _ -> None
-        | Qualified (r, signature) ->
-            let bytes = encodeHostEvidence r
-            // Decision 12: an approver key valid at this sequence signs a record of this host and install; a fenced chain refuses.
-            if decodeHostEvidence bytes = Some r && r.HostId = ledger.HostId && r.InstallId = ledger.InstallId && admits ledger && byApprover r.KeyId bytes signature then
-                Some { advanced with Qualifications = advanced.Qualifications.Add(hostEvidenceHash r, sequence) }
+        | Qualified (a, signature) ->
+            let bytes = encodeHostQualificationApproval a
+            // Decision 12: an approver key valid at this sequence signs an approval for this host and install; a fenced chain refuses.
+            if decodeHostQualificationApproval bytes = Some a && a.HostId = ledger.HostId && a.InstallId = ledger.InstallId && admits ledger && byApprover a.KeyId bytes signature then
+                Some { advanced with Qualifications = advanced.Qualifications.Add(a.EvidenceHash, (sequence, a.KeyId)) }
             else None
 
     with _ -> None
@@ -365,7 +366,7 @@ let internal trustEntryBody (observerKeyId: string) (previous: LogHead) (observe
         | Reserved (r, s) -> "bootstrap-reservation", encodeBootstrapReservation r, s, [||], None, 0L
         | Consumed (p, s, token) -> "bootstrap-consumption", encodeFirstStateProof p, s, System.Text.Encoding.UTF8.GetBytes(token: string), None, 0L
         | BootstrapDone (token, hash, guard) -> "bootstrap-completion", canonical "bootstrap-completion" [ "runnerToken", Text token; "anchorHash", Text hash; "guardIdentity", Text guard ], [||], [||], None, 0L
-        | Qualified (r, s) -> "host-evidence", encodeHostEvidence r, s, [||], None, 0L
+        | Qualified (a, s) -> "host-qualification", encodeHostQualificationApproval a, s, [||], None, 0L
     let prepared = cited |> Option.map (fun c -> c.Prepared)
     canonical "trust-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash; "observedAt", Number observedAt
                               "serverAt", Number serverAt; "event", Text kind; "record", Text (Convert.ToBase64String record); "signature", Text (Convert.ToBase64String signature)
@@ -450,7 +451,7 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
             use completion = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes "record"))
             let field (name: string) = completion.RootElement.GetProperty(name).GetString()
             Some (BootstrapDone (field "runnerToken", field "anchorHash", field "guardIdentity"), None)
-        | "host-evidence" -> decodeHostEvidence (bytes "record") |> Option.map (fun r -> Qualified (r, bytes "signature"), None)
+        | "host-qualification" -> decodeHostQualificationApproval (bytes "record") |> Option.map (fun a -> Qualified (a, bytes "signature"), None)
         | _ -> None
     // Replays every entry and keeps each step for the audit.
     let replaySteps (containsLog: LogHead -> bool) : (Ledger * TrustStep list) option =
@@ -566,7 +567,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
     member internal _.CompleteBootstrap(containsLog: LogHead -> bool, runnerToken: string, anchorHash: string, guardIdentity: string) : bool = lock gate (fun () ->
         if String.IsNullOrWhiteSpace runnerToken || isNull anchorHash || isNull guardIdentity then false
         else (write containsLog None (fun _ _ -> Some (BootstrapDone (runnerToken, anchorHash, guardIdentity)))).IsSome)
-    /// Unit 15: records an approver-signed host evidence record. The formal lock opens only for a record recorded here.
-    member _.Qualify(containsLog: LogHead -> bool, record: HostEvidence, signature: byte array) : bool = lock gate (fun () ->
-        if isNull (box record) || isNull signature then false
-        else (write containsLog None (fun _ _ -> Some (Qualified (record, Array.copy signature)))).IsSome)
+    /// Unit 15: records an approver-signed approval of a host evidence record hash. The formal lock opens only for a local
+    /// record whose hash is approved here.
+    member _.Qualify(containsLog: LogHead -> bool, approval: HostQualificationApproval, signature: byte array) : bool = lock gate (fun () ->
+        if isNull (box approval) || isNull signature then false
+        else (write containsLog None (fun _ _ -> Some (Qualified (approval, Array.copy signature)))).IsSome)

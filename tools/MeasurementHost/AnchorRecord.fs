@@ -672,3 +672,24 @@ let verifyHostEvidenceForKey (keyId: string) key (bytes: byte array) (signature:
 
 /// The hash the trust chain and the formal lock use for a host evidence record: the domain-prefixed record bytes.
 let hostEvidenceHash (r: HostEvidence) = encodeHostEvidence r |> signingInput |> sha256Hex
+
+/// Unit 15, decisions 9 and 12: what the off-site trust chain keeps of a host evidence record. The approver signs the record
+/// hash with the host and install, which the trust chain already names, the scope version and the signing key id. The record
+/// itself, with its host fields, stays in the administrator's local file.
+type HostQualificationApproval = { EvidenceHash: string; HostId: string; InstallId: string; ScopeVersion: string; KeyId: string }
+
+let encodeHostQualificationApproval (a: HostQualificationApproval) =
+    canonical "host-qualification" [ "evidenceHash", Text a.EvidenceHash; "hostId", Text a.HostId; "installId", Text a.InstallId
+                                     "scopeVersion", Text a.ScopeVersion; "keyId", Text a.KeyId ]
+
+let decodeHostQualificationApproval (bytes: byte array) : HostQualificationApproval option =
+    bytes |> decodeWith (fun root ->
+        let a = { EvidenceHash = root.GetProperty("evidenceHash").GetString(); HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString()
+                  ScopeVersion = root.GetProperty("scopeVersion").GetString(); KeyId = root.GetProperty("keyId").GetString() }
+        if not (isSha256 a.EvidenceHash) || a.ScopeVersion <> HostScopeVersion then None
+        elif [ a.HostId; a.InstallId; a.KeyId ] |> List.exists (present >> not) then None
+        else Some a) encodeHostQualificationApproval
+
+/// The approval of a record: its hash and the record's host, install, scope version and key id.
+let hostQualificationApproval (r: HostEvidence) : HostQualificationApproval =
+    { EvidenceHash = hostEvidenceHash r; HostId = r.HostId; InstallId = r.InstallId; ScopeVersion = r.ScopeVersion; KeyId = r.KeyId }
