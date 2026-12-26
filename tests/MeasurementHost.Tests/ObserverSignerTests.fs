@@ -1644,6 +1644,11 @@ let ``resolution chain rejects an entry citing heads outside the logs`` () = wit
     trustHead <- (signer.TrustLedger() |> Option.get).Head
     observedAt <- (signer.TrustLedger() |> Option.get).LastObservedAt
     Assert.True((write record).IsSome)
+    // An entry stamped before its plan approval does not read.
+    let stamped = observedAt
+    observedAt <- 0L
+    Assert.Equal(None, write record)
+    observedAt <- stamped
     Assert.Equal(None, write { record with LogHash = String.replicate 64 "d" })
     Assert.Equal(None, write { record with PreparedHash = String.replicate 64 "d" }))
 
@@ -1693,6 +1698,14 @@ let ``resolution needs a waited plan approval and a trusted approver key`` () = 
     Assert.True(fixture.ApproveResolution(signer, other))
     Assert.False(signer.Resolve(record, signature))
     Assert.False(fixture.ApproveResolution(signer, record, fixture.Runner))
+    Assert.False(signer.Resolve(record, signature))
+    // A plan for another record with the same operation ids, and a plan for this record that names other operation ids,
+    // do not cover this record either.
+    Assert.True(fixture.ApproveResolution(signer, { record with Sequence = record.Sequence + 5L }))
+    Assert.False(signer.Resolve(record, signature))
+    let otherIds = { Action = "restore-plan"; RecoveryId = "recovery-other-ids"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L; SubjectHash = resolutionHash record
+                     OperationIds = [ "op-9" ]; DetailHashes = []; ExpiresAt = fixture.Now + 10L * WaitMilliseconds }
+    Assert.True(fixture.ApproveEvidence(signer, otherIds))
     Assert.False(signer.Resolve(record, signature))
     Assert.True(fixture.ApproveResolution(signer, record))
     // The approval cites the decision log head current at approval time.
@@ -1912,10 +1925,26 @@ let ``host key rotation needs resolved work and no fence`` () = withCompletion (
     Assert.True(signer.Resolve(record, signature))
     Assert.True(register "host-2" host2)
     Assert.True(revoke "host-1" "rotation")
-    Assert.True(signer.Fence())
+    // A loss revocation of another key opens a revocation fence; the host key waits for its release.
+    use other = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let service: KeyRegistration = { RegisteredKeyId = "service-2"; Role = "service"; PublicKey = publicKeyHex other; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+    Assert.True(signer.RegisterKey(service, sign fixture.Approver (encodeKeyRegistration service)))
+    Assert.True(revoke "service-2" "loss")
     Assert.False(register "host-3" host3)
     Assert.False(revoke "host-2" "rotation")
     Assert.True(revoke "host-2" "compromise"))
+
+// GH-164 unit 12 review, section 5: a fenced decision log is a restore fence, so no host key rotation is accepted.
+[<Fact>]
+let ``host key rotation waits while the decision log is fenced`` () = withCompletion (fun fixture ->
+    let signer = fixture.NewSigner(true)
+    started fixture signer 1L
+    use host1 = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = signer.TrustLedger() |> Option.get
+    let record: KeyRegistration = { RegisteredKeyId = "host-1"; Role = "host"; PublicKey = publicKeyHex host1; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+    Assert.True(signer.Fence())
+    Assert.False(signer.RegisterKey(record, sign fixture.Approver (encodeKeyRegistration record))))
 
 // GH-164 unit 12 review, section 6: an approver key must differ from the service, executor and observer keys even when the
 // trust chain registered it, so a resolution signed with the executor key is refused.
@@ -1936,7 +1965,16 @@ let ``approver key must differ from the service runner and observer keys`` () = 
     // The trust chain alone does not know the executor key, so the signer checks again where the key is used.
     let record, signature = registration "approver-2" fixture.Runner
     Assert.True(fixture.NewTrust().Register(signer.ContainsHead, record, signature))
-    let original, _ = fixture.Resolution(signer, prepared, [ "op-1" ])
+    let original, originalSignature = fixture.Resolution(signer, prepared, [ "op-1" ])
+    // A plan approved with the executor key through the trust chain is no basis for a resolution signed by the approver.
+    let e = { Action = "restore-plan"; RecoveryId = "recovery-runner"; FenceId = "fence-1"; FenceGeneration = 1L; Cites = 0L
+              SubjectHash = resolutionHash original; OperationIds = original.ResolvedOperationIds; DetailHashes = []; ExpiresAt = fixture.Now + 10L * WaitMilliseconds }
+    let receipt = signer.ReceivePlan(encodeApprovalEvidence e) |> Option.get
+    fixture.Wait(RequiredGap)
+    let ledger = signer.TrustLedger() |> Option.get
+    let approval: PlanApproval = { Action = receipt.Action; RecoveryId = receipt.RecoveryId; PlanHash = receipt.PlanHash; ReceiptSequence = receipt.Sequence; ReceiptHash = ledger.Heads[receipt.Sequence]; KeyId = "approver-2" }
+    Assert.True(fixture.NewTrust().Approve(signer.ContainsHead, approval, sign fixture.Runner (encodePlanApproval approval), signer.Head() |> Option.get))
+    Assert.False(signer.Resolve(original, originalSignature))
     let byRunner = { original with KeyId = "approver-2" }
     Assert.False(fixture.ApproveResolution(signer, byRunner, fixture.Runner, "approver-2"))
     Assert.True(fixture.ApproveResolution(signer, byRunner))
@@ -1999,6 +2037,9 @@ let ``signer refuses a trust chain configured for another host or store`` () = w
     let otherStore = build (fixture.NewTrust(store, directory = directory "trust-store")) (MemoryChainCheckpoints())
     Assert.Equal(None, otherStore.TrustLedger())
     Assert.False(registration otherStore)
+    let otherObserver = build (TrustChain(DirectoryLog(directory "trust-observer"), "host", "install", fixture.Observer, "observer-x", "root", fixture.Recovery, (fun () -> fixture.Now, fixture.Now), store)) store
+    Assert.Equal(None, otherObserver.TrustLedger())
+    Assert.False(registration otherObserver)
     let matching = build (fixture.NewTrust(store, directory = directory "trust-match")) store
     Assert.True(registration matching))
 
