@@ -229,6 +229,8 @@ let ``host qualification refuses unsigned and unrecorded records`` () =
     // An approval of another scope version or a malformed hash is refused.
     for approval in [ { hostQualificationApproval full with ScopeVersion = "gh164-host-scope-v2" }; { hostQualificationApproval full with EvidenceHash = "ab" } ] do
         Assert.False(chain.QualifyApproval(approval, sign chain.Approver (encodeHostQualificationApproval approval)))
+    // A refused approval writes nothing; the chain still reads and records a valid approval.
+    Assert.True(chain.Qualify full)
 
 // GH-164 unit 15: the approval of a record's hash must come from the key that signed the local record.
 [<Fact>]
