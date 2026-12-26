@@ -27,6 +27,8 @@ type private InitFixture(root: string) =
     do for d in dirs.Values do Directory.CreateDirectory(d) |> ignore
     let checkpoints = MemoryChainCheckpoints()
     let mutable now = 1_800_000_000_000L
+    // The identity of the guard the proofs name; Ready sets it to the created guard.
+    let mutable guardIdentity = guardIdentityText 1UL 0UL 1UL
     let prepared = PreparedLog(DirectoryLog(dirs["prepared"]), "host", "install", observer, "observer", runner, "runner")
     let trust = TrustChain(DirectoryLog(dirs["trust"]), "host", "install", observer, "observer", "root", recovery, (fun () -> now, now), checkpoints)
     let signer = Signer(DirectoryLog(dirs["log"]), virgin, observer, "observer", service, "service", prepared = prepared, trust = trust, chainCheckpoints = checkpoints, resolutions = DirectoryLog(dirs["resolutions"]))
@@ -62,9 +64,10 @@ type private InitFixture(root: string) =
         let ledger = signer.TrustLedger() |> Option.get
         let record: BootstrapReservation = { HostId = "host"; InstallId = "install"; Token = token; HistoryVersion = 3L; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "installer" }
         signer.ReserveBootstrap(record, sign installer (encodeBootstrapReservation record))
+    member _.GuardIdentity with get () = guardIdentity and set value = guardIdentity <- value
     member _.Proof(issuedAt: int64, lifetime: int64) : FirstStateProof * byte array =
         let proof = { ProofId = "proof-" + Guid.NewGuid().ToString("N"); HostId = "host"; InstallId = "install"; ReservationToken = "reservation"
-                      Scopes = [ "C:\\morph"; "D:\\morph" ]; InspectionHash = String.replicate 64 "d"; HistoryVersion = 3L
+                      Scopes = [ "C:\\morph"; "D:\\morph" ]; InspectionHash = String.replicate 64 "d"; GuardIdentity = guardIdentity; HistoryVersion = 3L
                       IssuedAt = issuedAt; ExpiresAt = issuedAt + lifetime; Nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes 32).ToLowerInvariant(); KeyId = "installer" }
         proof, sign installer (encodeFirstStateProof proof)
     /// The runner-signed prepared record of a CAS request, written to the prepared chain.
@@ -80,7 +83,9 @@ type private InitFixture(root: string) =
     member this.Ready() =
         this.RegisterInstaller()
         Assert.True(this.Reserve "reservation")
-        BootstrapGuard.Guard.Create(dirs["management"]) |> Option.get
+        let guard = BootstrapGuard.Guard.Create(dirs["management"]) |> Option.get
+        guardIdentity <- guard.IdentityText
+        guard
     interface IDisposable with
         member _.Dispose() = for key in [ observer; service; runner; recovery; installer ] do key.Dispose()
 
@@ -158,6 +163,7 @@ let ``only one of two concurrent first runs proceeds`` () = withInit (fun fixtur
     Assert.True(ledger.BootstrapCompleted.IsSome))
 
 // GH-164 unit 14 red: an expired proof, one not yet valid or one valid for too long is refused and leaves nothing behind.
+// The observer stamp may be up to d behind the server time, so a proof within d of its expiry is refused too.
 [<Fact>]
 let ``expired proof is refused before anything is created`` () = withInit (fun fixture ->
     use guard = fixture.Ready()
@@ -165,6 +171,8 @@ let ``expired proof is refused before anything is created`` () = withInit (fun f
     Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) expired expiredSignature NoFault))
     let edge, edgeSignature = fixture.Proof(fixture.Now - ProofLifetimeMilliseconds, ProofLifetimeMilliseconds)
     Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) edge edgeSignature NoFault))
+    let skew, skewSignature = fixture.Proof(fixture.Now + SkewMilliseconds - ProofLifetimeMilliseconds, ProofLifetimeMilliseconds)
+    Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) skew skewSignature NoFault))
     let early, earlySignature = fixture.Proof(fixture.Now + 1L, ProofLifetimeMilliseconds)
     Assert.Equal(Refused "proof-refused", settled (run (fixture.Dependencies("runner-a", Some guard)) early earlySignature NoFault))
     let long, longSignature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds + 1L)
@@ -173,8 +181,8 @@ let ``expired proof is refused before anything is created`` () = withInit (fun f
     let ledger, anchor = fixture.Signer.Bootstrap() |> Option.get
     Assert.True(ledger.Consumption.IsNone)
     Assert.Equal(fixture.Virgin, anchor)
-    // Control: a proof valid at the observer stamp proceeds.
-    let valid, validSignature = fixture.Proof(fixture.Now - ProofLifetimeMilliseconds + 1L, ProofLifetimeMilliseconds)
+    // Control: a proof that stays valid for more than d after the observer stamp proceeds.
+    let valid, validSignature = fixture.Proof(fixture.Now + SkewMilliseconds - ProofLifetimeMilliseconds + 1L, ProofLifetimeMilliseconds)
     let outcome = run (fixture.Dependencies("runner-a", Some guard)) valid validSignature NoFault
     use _held = { new IDisposable with member _.Dispose() = release outcome }
     Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "unexpected result: %A" outcome))
@@ -213,12 +221,14 @@ let ``observer refuses bootstrap entries and the first CAS outside the install h
     Assert.True(fixture.Prepare wrongTarget)
     Assert.Equal(None, fixture.AppendDirect wrongTarget)
     Assert.Equal(Some fixture.Virgin, fixture.Service.Read())
-    Assert.False(fixture.Signer.CompleteBootstrap "runner-a")
+    Assert.False(fixture.Signer.CompleteBootstrap("runner-a", proof.GuardIdentity))
     // The consuming token activates the genesis heads; reservation and consumption are no longer accepted.
     Assert.Equal(Some MeasurementHost.AnchorContract.Applied, fixture.Service.Compare request)
-    Assert.False(fixture.Signer.CompleteBootstrap "runner-b")
-    Assert.True(fixture.Signer.CompleteBootstrap "runner-a")
-    Assert.False(fixture.Signer.CompleteBootstrap "runner-a"))
+    Assert.False(fixture.Signer.CompleteBootstrap("runner-b", proof.GuardIdentity))
+    // The completion names the guard the proof was issued under.
+    Assert.False(fixture.Signer.CompleteBootstrap("runner-a", guardIdentityText 9UL 9UL 9UL))
+    Assert.True(fixture.Signer.CompleteBootstrap("runner-a", proof.GuardIdentity))
+    Assert.False(fixture.Signer.CompleteBootstrap("runner-a", proof.GuardIdentity)))
 
 // GH-164 unit 14: local state with a virgin anchor and no consumption is not a first run; nothing is consumed.
 [<Fact>]
@@ -320,38 +330,52 @@ let ``bootstrap guard removal stops at an injected boundary and a replaced path`
     Assert.False(third.Matches())
     Assert.Equal(BootstrapGuard.Uncertain, third.Remove()))
 
-// GH-164 unit 14: the installer signing tool signs only canonical records the decoder accepts, with the named key.
+// GH-164 unit 14: the installer signing tool signs only canonical records the decoder accepts, with the named key, and
+// only as a test tool: the key id must start with `test-` and the command needs GH164_INSTALLER_TEST_SIGNING=1.
 [<Fact>]
 let ``installer tool signs reservations and proofs with the named installer key`` () = withDirectory (fun root ->
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let keyPath = Path.Combine(root, "installer.pem")
     File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem())
     let proofJson (lifetime: int64) (keyId: string) =
-        sprintf "{\"proofId\":\"p\",\"hostId\":\"host\",\"installId\":\"install\",\"reservationToken\":\"r\",\"scopes\":[\"C:\\\\morph\"],\"inspectionHash\":\"%s\",\"historyVersion\":3,\"issuedAt\":1000,\"expiresAt\":%d,\"nonce\":\"%s\",\"keyId\":\"%s\"}"
-            (String.replicate 64 "d") (1000L + lifetime) (String.replicate 64 "a") keyId
-    match MeasurementHost.InstallerTool.signRecord "proof" key "installer" (proofJson ProofLifetimeMilliseconds "installer") with
+        sprintf "{\"proofId\":\"p\",\"hostId\":\"host\",\"installId\":\"install\",\"reservationToken\":\"r\",\"scopes\":[\"C:\\\\morph\"],\"inspectionHash\":\"%s\",\"guardIdentity\":\"%s\",\"historyVersion\":3,\"issuedAt\":1000,\"expiresAt\":%d,\"nonce\":\"%s\",\"keyId\":\"%s\"}"
+            (String.replicate 64 "d") (guardIdentityText 1UL 2UL 3UL) (1000L + lifetime) (String.replicate 64 "a") keyId
+    match MeasurementHost.InstallerTool.signRecord "proof" key "test-installer" (proofJson ProofLifetimeMilliseconds "test-installer") with
     | Some (bytes, signature) ->
-        Assert.True(verifyFirstStateProofForKey "installer" key bytes signature)
+        Assert.True(verifyFirstStateProofForKey "test-installer" key bytes signature)
         Assert.Equal(Some 1000L, decodeFirstStateProof bytes |> Option.map _.IssuedAt)
     | None -> failwith "proof refused"
-    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" key "installer" (proofJson (ProofLifetimeMilliseconds + 1L) "installer")).IsNone)
-    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" key "installer" (proofJson ProofLifetimeMilliseconds "other")).IsNone)
+    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" key "test-installer" (proofJson (ProofLifetimeMilliseconds + 1L) "test-installer")).IsNone)
+    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" key "test-installer" (proofJson ProofLifetimeMilliseconds "other")).IsNone)
     use rsa = ECDsa.Create(ECCurve.NamedCurves.nistP384)
-    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" rsa "installer" (proofJson ProofLifetimeMilliseconds "installer")).IsNone)
-    let reservation = sprintf "{\"hostId\":\"host\",\"installId\":\"install\",\"token\":\"r\",\"historyVersion\":3,\"sequence\":2,\"previousHash\":\"%s\",\"keyId\":\"installer\"}" (String.replicate 64 "b")
-    Assert.True((MeasurementHost.InstallerTool.signRecord "reservation" key "installer" reservation).IsSome)
-    Assert.True((MeasurementHost.InstallerTool.signRecord "other" key "installer" reservation).IsNone)
+    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" rsa "test-installer" (proofJson ProofLifetimeMilliseconds "test-installer")).IsNone)
+    let reservation = sprintf "{\"hostId\":\"host\",\"installId\":\"install\",\"token\":\"r\",\"historyVersion\":3,\"sequence\":2,\"previousHash\":\"%s\",\"keyId\":\"test-installer\"}" (String.replicate 64 "b")
+    Assert.True((MeasurementHost.InstallerTool.signRecord "reservation" key "test-installer" reservation).IsSome)
+    Assert.True((MeasurementHost.InstallerTool.signRecord "other" key "test-installer" reservation).IsNone)
+    // A key id without the test prefix is refused even when the record names it.
+    Assert.True((MeasurementHost.InstallerTool.signRecord "reservation" key "installer" (reservation.Replace("test-installer", "installer"))).IsNone)
+    Assert.True((MeasurementHost.InstallerTool.signRecord "proof" key "installer" (proofJson ProofLifetimeMilliseconds "installer")).IsNone)
     // The command prints the canonical record and signature, and refuses with exit code 1.
     let recordPath = Path.Combine(root, "reservation.json")
     File.WriteAllText(recordPath, reservation)
     let output = new StringWriter()
     let previous = Console.Out
+    let previousFlag = Environment.GetEnvironmentVariable("GH164_INSTALLER_TEST_SIGNING")
     Console.SetOut(output)
-    let code = try MeasurementHost.InstallerTool.command [| "reservation"; keyPath; "installer"; recordPath |] finally Console.SetOut(previous)
+    let code, refusedWithoutFlag =
+        try
+            Environment.SetEnvironmentVariable("GH164_INSTALLER_TEST_SIGNING", null)
+            let refused = MeasurementHost.InstallerTool.command [| "reservation"; keyPath; "test-installer"; recordPath |]
+            Environment.SetEnvironmentVariable("GH164_INSTALLER_TEST_SIGNING", "1")
+            MeasurementHost.InstallerTool.command [| "reservation"; keyPath; "test-installer"; recordPath |], refused
+        finally
+            Console.SetOut(previous)
+            Environment.SetEnvironmentVariable("GH164_INSTALLER_TEST_SIGNING", previousFlag)
+    Assert.Equal(1, refusedWithoutFlag)
     Assert.Equal(0, code)
     use doc = System.Text.Json.JsonDocument.Parse(output.ToString())
     let bytes = doc.RootElement.GetProperty("record").GetString() |> Convert.FromBase64String
-    Assert.True(verifyBootstrapReservationForKey "installer" key bytes (doc.RootElement.GetProperty("signature").GetString() |> Convert.FromBase64String))
+    Assert.True(verifyBootstrapReservationForKey "test-installer" key bytes (doc.RootElement.GetProperty("signature").GetString() |> Convert.FromBase64String))
     Assert.Equal(1, MeasurementHost.InstallerTool.command [| "reservation"; keyPath; "other"; recordPath |]))
 
 // GH-164 unit 14: an anchor that left the virgin value without the install history is refused by the audit.
@@ -369,6 +393,120 @@ let ``audit refuses an activation without a recorded consumption or completion``
           Host = { HostId = "host"; InstallId = "install"; Registry = { Sequence = 0L; Hash = hash MeasurementHost.CleanupBarrier.Registry }; Barrier = { Sequence = 0L; Hash = hash MeasurementHost.CleanupBarrier.Barrier } }
           Checkpoints = [ fixture.Signer.Checkpoint() |> Option.get ]; ChainCheckpoints = fixture.Checkpoints.Saved |> Map.toList |> List.map snd }
     Assert.Equal<string list>([ "bootstrap-incomplete" ], (audit (HostChainBinding()) input).Failures))
+
+// Trust chain copy helpers for audit tests that forge observer-signed entries the signer would not write.
+let private trustEntryPath (directory: string) (sequence: int64) = Path.Combine(directory, sequence.ToString("D20"), "entry")
+let private trustWire (directory: string) (sequence: int64) = let bytes = File.ReadAllBytes(trustEntryPath directory sequence) in bytes[..bytes.Length - 33]
+let private hashOf (bytes: byte array) = SHA256.HashData bytes |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+let private trustRoot (directory: string) (sequence: int64) =
+    let wire = trustWire directory sequence
+    System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(wire[..wire.Length - 65]))
+let private trustSequenceOf (directory: string) (kind: string) =
+    Directory.GetDirectories(directory) |> Array.map (fun d -> Int64.Parse(Path.GetFileName d)) |> Array.sort
+    |> Array.find (fun at -> use doc = trustRoot directory at in doc.RootElement.GetProperty("event").GetString() = kind)
+
+/// Rewrites the trust chain copy from `sequence` on with `events`, observer-signed with each entry's original stamps, and
+/// returns a trust chain checkpoint over the new head.
+let private rewriteTrust (fixture: InitFixture) (sequence: int64) (events: TrustEvent list) : SignedChainCheckpoint =
+    let directory = fixture.Dir "trust"
+    let mutable previous: LogHead = { Sequence = sequence - 1L; Hash = hashOf (trustWire directory (sequence - 1L)) }
+    for index, event in List.indexed events do
+        let at = sequence + int64 index
+        let observedAt, serverAt = (use doc = trustRoot directory at in doc.RootElement.GetProperty("observedAt").GetInt64(), doc.RootElement.GetProperty("serverAt").GetInt64())
+        let body = trustEntryBody "observer" previous observedAt serverAt None event
+        let wire = Array.append body (sign fixture.Keys.Observer body)
+        File.WriteAllBytes(trustEntryPath directory at, Array.append wire (SHA256.HashData wire))
+        previous <- { Sequence = at; Hash = hashOf wire }
+    let head: ChainCheckpoint = { Chain = "trust"; Sequence = previous.Sequence; Hash = previous.Hash; KeyId = "observer" }
+    { Head = head; Signature = sign fixture.Keys.Observer (encodeChainCheckpoint head) }
+
+/// The audit input over the fixture's copies after an initialization to the genesis heads.
+let private initializedInput (fixture: InitFixture) (trustCheckpoint: SignedChainCheckpoint option) : AuditInput =
+    let hash kind = MeasurementHost.CleanupBarrier.recordHash { Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, "host", "install") }
+    let bytes = encodeAnchorState (fixture.Service.Read() |> Option.get)
+    let saved = fixture.Checkpoints.Saved |> Map.toList |> List.map snd
+    { Copy = { DecisionLog = fixture.Dir "log"; Prepared = fixture.Dir "prepared"; Resolutions = fixture.Dir "resolutions"; Trust = fixture.Dir "trust" }
+      Initial = fixture.Virgin; Keys = fixture.Keys; ServiceAnchor = bytes; ServiceAnchorSignature = sign fixture.Keys.Service bytes
+      Host = { HostId = "host"; InstallId = "install"; Registry = { Sequence = 0L; Hash = hash MeasurementHost.CleanupBarrier.Registry }; Barrier = { Sequence = 0L; Hash = hash MeasurementHost.CleanupBarrier.Barrier } }
+      Checkpoints = [ fixture.Signer.Checkpoint() |> Option.get ]
+      ChainCheckpoints = match trustCheckpoint with Some c -> c :: (saved |> List.filter (fun s -> s.Head.Chain <> "trust")) | None -> saved }
+
+// GH-164 unit 14 red: the audit recomputes the first CAS rule. An observer-signed history whose consuming token is not the
+// operation of the activating CAS, or whose completion names another hash, is refused although each entry is signed.
+[<Fact>]
+let ``audit recomputes the first CAS token and the completion hash`` () = withInit (fun fixture ->
+    use guard = fixture.Ready()
+    let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+    let outcome = run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault
+    use _held = { new IDisposable with member _.Dispose() = release outcome }
+    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "unexpected result: %A" outcome)
+    let control = audit (HostChainBinding()) (initializedInput fixture None)
+    Assert.True(control.Passed, sprintf "unexpected result: %A" control.Failures)
+    let active = activeValue fixture.Virgin
+    let consumed = trustSequenceOf (fixture.Dir "trust") "bootstrap-consumption"
+    // Another runner token in the consumption and the completion than the operation of the activating CAS.
+    let forged = rewriteTrust fixture consumed [ Consumed (proof, signature, "runner-z"); BootstrapDone ("runner-z", active.Hash, proof.GuardIdentity) ]
+    let result = audit (HostChainBinding()) (initializedInput fixture (Some forged))
+    Assert.False(result.Passed)
+    Assert.Contains("bootstrap-token", result.Failures))
+
+// GH-164 unit 14 red: a completion entry with another anchor hash or guard identity does not replay.
+[<Fact>]
+let ``trust replay refuses a completion with another hash or guard`` () = withInit (fun fixture ->
+    use guard = fixture.Ready()
+    let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+    let outcome = run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault
+    use _held = { new IDisposable with member _.Dispose() = release outcome }
+    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "unexpected result: %A" outcome)
+    let active = activeValue fixture.Virgin
+    let completed = trustSequenceOf (fixture.Dir "trust") "bootstrap-completion"
+    for event in [ BootstrapDone ("runner-a", String.replicate 64 "e", proof.GuardIdentity); BootstrapDone ("runner-a", active.Hash, guardIdentityText 9UL 9UL 9UL) ] do
+        let forged = rewriteTrust fixture completed [ event ]
+        let result = audit (HostChainBinding()) (initializedInput fixture (Some forged))
+        Assert.False(result.Passed, sprintf "unexpected result: %A" event))
+
+// GH-164 unit 14: reservation and consumption need a decision log that never decided anything, not only a virgin anchor.
+// A not-applied CAS from another expected value leaves the anchor virgin and still closes the install history.
+[<Fact>]
+let ``reservation is refused after a logged not applied decision`` () = withInit (fun fixture ->
+    fixture.RegisterInstaller()
+    let other = { fixture.Virgin with Sequence = 4L; Hash = String.replicate 64 "c" }
+    let request: CasRequest = { OperationId = "stray"; Expected = other; Next = { other with Sequence = 5L } }
+    Assert.True(fixture.Prepare request)
+    Assert.Equal(Some MeasurementHost.AnchorContract.NotApplied, fixture.Service.Compare request)
+    Assert.Equal(Some fixture.Virgin, fixture.Service.Read())
+    Assert.False(fixture.Reserve "reservation"))
+
+// GH-164 unit 14 red: the proof names the guard the installer held; a handed-over guard with another identity is refused
+// before consumption, and a reservation whose guard was never created requires restore.
+[<Fact>]
+let ``guard identity is bound to the proof and a reservation without guard requires restore`` () =
+    withInit (fun fixture ->
+        use guard = fixture.Ready()
+        fixture.GuardIdentity <- guardIdentityText 9UL 9UL 9UL
+        let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+        Assert.Equal(Refused "guard-identity", settled (run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault))
+        let ledger, _ = fixture.Signer.Bootstrap() |> Option.get
+        Assert.True(ledger.Consumption.IsNone))
+    withInit (fun fixture ->
+        fixture.RegisterInstaller()
+        Assert.True(fixture.Reserve "reservation")
+        let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+        Assert.Equal(RestoreRequired "reservation-without-guard", settled (run (fixture.Dependencies("runner-a", None)) proof signature NoFault))
+        let ledger, _ = fixture.Signer.Bootstrap() |> Option.get
+        Assert.True(ledger.Consumption.IsNone))
+
+// GH-164 unit 14 red: after a completed initialization, a part of the local state missing is restored, not reported as done.
+[<Fact>]
+let ``completed initialization with partial local state requires restore`` () = withInit (fun fixture ->
+    use guard = fixture.Ready()
+    let proof, signature = fixture.Proof(fixture.Now - 1000L, ProofLifetimeMilliseconds)
+    let outcome = run (fixture.Dependencies("runner-a", Some guard)) proof signature NoFault
+    Assert.True((match outcome with Initialized _ -> true | _ -> false), sprintf "unexpected result: %A" outcome)
+    release outcome
+    Directory.Delete(Path.Combine(fixture.Management, BarrierDirectory), true)
+    let again, againSignature = fixture.Proof(fixture.Now, ProofLifetimeMilliseconds)
+    Assert.True(isRestore (settled (run (fixture.Dependencies("runner-b", None)) again againSignature NoFault))))
 
 // GH-164 unit 14 experiment: separate processes race to create the guard, and a holder is killed at the deletion
 // boundaries. Runs only on Windows with GH164_BOOTSTRAP_EXPERIMENT=1 outside CI. Results go to the platform results document.

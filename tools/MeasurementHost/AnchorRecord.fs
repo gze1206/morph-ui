@@ -532,6 +532,18 @@ let bindsHostChainHeads (anchor: AnchorState) (hostId: string) (installId: strin
     isSha256 registryHash && isSha256 barrierHash && anchor.Sequence = 1L + registrySequence + barrierSequence &&
     anchor.Hash = hostChainHeadsHash hostId installId registrySequence registryHash barrierSequence barrierHash
 
+/// The active anchor value over the two genesis records of a virgin anchor's host and install: the target of the
+/// first CAS. The observer, its replay and the audit all compare with this value.
+let genesisActiveState (virgin: AnchorState) : AnchorState =
+    let genesis kind = MeasurementHost.CleanupBarrier.recordHash ({ Sequence = 0L; PreviousHash = ""; Event = MeasurementHost.CleanupBarrier.Genesis(kind, virgin.HostId, virgin.InstallId) }: MeasurementHost.CleanupBarrier.Record)
+    { virgin with Sequence = 1L; Hash = hostChainHeadsHash virgin.HostId virgin.InstallId 0L (genesis MeasurementHost.CleanupBarrier.Registry) 0L (genesis MeasurementHost.CleanupBarrier.Barrier) }
+
+/// The text form of a guard file identity: 16 hex digits of the volume serial, a colon and 32 hex digits of the file id.
+let guardIdentityText (volume: uint64) (idHigh: uint64) (idLow: uint64) = sprintf "%016x:%016x%016x" volume idHigh idLow
+let isGuardIdentity (value: string) =
+    not (isNull value) && value.Length = 49 && value[16] = ':' &&
+    value |> Seq.mapi (fun i c -> i = 16 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) |> Seq.forall id
+
 /// The longest validity of a first-state proof, from issue to expiry (platform proposal: 15 minutes). A policy value.
 let ProofLifetimeMilliseconds = 15L * 60L * 1000L
 
@@ -556,14 +568,15 @@ let verifyBootstrapReservationForKey (keyId: string) key (bytes: byte array) (si
     verifyDecoded (decodeBootstrapReservation bytes) (fun (r: BootstrapReservation) -> r.KeyId) keyId key bytes signature
 
 /// An installer-signed first-state proof. Times are milliseconds; the observer checks them against its own stamp.
-/// Scopes lists every storage scope where a previous root could exist, in ordinal order.
+/// Scopes lists every storage scope where a previous root could exist, in ordinal order. GuardIdentity is the file identity
+/// of the `bootstrap.guard` the installer held when it inspected and issued; the runner and the completion are bound to it.
 type FirstStateProof = {
     ProofId: string; HostId: string; InstallId: string; ReservationToken: string; Scopes: string list; InspectionHash: string
-    HistoryVersion: int64; IssuedAt: int64; ExpiresAt: int64; Nonce: string; KeyId: string }
+    GuardIdentity: string; HistoryVersion: int64; IssuedAt: int64; ExpiresAt: int64; Nonce: string; KeyId: string }
 
 let encodeFirstStateProof (p: FirstStateProof) =
     canonical "first-state-proof" [ "proofId", Text p.ProofId; "hostId", Text p.HostId; "installId", Text p.InstallId; "reservationToken", Text p.ReservationToken
-                                    "scopes", Texts p.Scopes; "inspectionHash", Text p.InspectionHash; "historyVersion", Number p.HistoryVersion
+                                    "scopes", Texts p.Scopes; "inspectionHash", Text p.InspectionHash; "guardIdentity", Text p.GuardIdentity; "historyVersion", Number p.HistoryVersion
                                     "issuedAt", Number p.IssuedAt; "expiresAt", Number p.ExpiresAt; "nonce", Text p.Nonce; "keyId", Text p.KeyId ]
 
 let decodeFirstStateProof (bytes: byte array) : FirstStateProof option =
@@ -573,13 +586,13 @@ let decodeFirstStateProof (bytes: byte array) : FirstStateProof option =
         let p = { ProofId = root.GetProperty("proofId").GetString(); HostId = root.GetProperty("hostId").GetString(); InstallId = root.GetProperty("installId").GetString()
                   ReservationToken = root.GetProperty("reservationToken").GetString()
                   Scopes = [ for scope in scopes.EnumerateArray() -> (if scope.ValueKind = JsonValueKind.String then scope.GetString() else failwith "scope") ]
-                  InspectionHash = root.GetProperty("inspectionHash").GetString(); HistoryVersion = root.GetProperty("historyVersion").GetInt64()
+                  InspectionHash = root.GetProperty("inspectionHash").GetString(); GuardIdentity = root.GetProperty("guardIdentity").GetString(); HistoryVersion = root.GetProperty("historyVersion").GetInt64()
                   IssuedAt = root.GetProperty("issuedAt").GetInt64(); ExpiresAt = root.GetProperty("expiresAt").GetInt64(); Nonce = root.GetProperty("nonce").GetString()
                   KeyId = root.GetProperty("keyId").GetString() }
         let ordered = p.Scopes |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
         if [ p.ProofId; p.HostId; p.InstallId; p.ReservationToken; p.KeyId ] |> List.exists (present >> not) then None
         elif p.Scopes.IsEmpty || (p.Scopes |> List.exists (present >> not)) || not ordered then None
-        elif not (isSha256 p.InspectionHash && isSha256 p.Nonce) || p.HistoryVersion < 0L then None
+        elif not (isSha256 p.InspectionHash && isSha256 p.Nonce && isGuardIdentity p.GuardIdentity) || p.HistoryVersion < 0L then None
         elif p.IssuedAt < 0L || p.ExpiresAt <= p.IssuedAt || p.ExpiresAt - p.IssuedAt > ProofLifetimeMilliseconds then None
         else Some p) encodeFirstStateProof
 

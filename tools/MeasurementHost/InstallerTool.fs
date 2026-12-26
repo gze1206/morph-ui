@@ -3,7 +3,9 @@ module MeasurementHost.InstallerTool
 // Unit 14: the installer's signing tool for the bootstrap reservation and the first-state proof.
 // It reads a record as JSON and a P-256 PKCS#8 PEM key, re-encodes the record canonically, refuses anything the
 // decoder refuses (including a proof valid for longer than 15 minutes) and prints the canonical bytes and signature.
-// It never chooses times, nonces or scopes itself. Tests use generated test keys only.
+// It never chooses times, nonces or scopes itself. It is a test tool: it signs only for a key id that starts with
+// `test-`, and the command runs only with GH164_INSTALLER_TEST_SIGNING=1. It cannot tell a test key from a real one, so
+// a real installer key must never be used with it; real issuance waits for the trust boundary checks of the proposal.
 open System
 open System.IO
 open System.Security.Cryptography
@@ -27,6 +29,7 @@ let canonicalRecord (kind: string) (json: string) : byte array option =
         | "proof" ->
             let p: FirstStateProof = { ProofId = text root "proofId"; HostId = text root "hostId"; InstallId = text root "installId"; ReservationToken = text root "reservationToken"
                                        Scopes = [ for scope in root.GetProperty("scopes").EnumerateArray() -> scope.GetString() ]; InspectionHash = text root "inspectionHash"
+                                       GuardIdentity = text root "guardIdentity"
                                        HistoryVersion = number root "historyVersion"; IssuedAt = number root "issuedAt"; ExpiresAt = number root "expiresAt"
                                        Nonce = text root "nonce"; KeyId = text root "keyId" }
             let bytes = encodeFirstStateProof p
@@ -34,7 +37,11 @@ let canonicalRecord (kind: string) (json: string) : byte array option =
         | _ -> None
     with _ -> None
 
-/// Signs a canonical record with the installer key when the record names `keyId`. None refuses.
+/// The key id prefix the tool requires; it marks the key as a test key in every record the tool signs.
+[<Literal>]
+let TestKeyPrefix = "test-"
+
+/// Signs a canonical record with the installer key when the record names `keyId` and `keyId` is a test key id. None refuses.
 let signRecord (kind: string) (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array) option =
     try
         if isNull key || String.IsNullOrWhiteSpace keyId || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
@@ -50,7 +57,7 @@ let signRecord (kind: string) (key: ECDsa) (keyId: string) (json: string) : (byt
     with _ -> None
 
 /// `installer-sign <reservation|proof> <key.pem> <key id> <record.json>`: prints {"record":..., "signature":...} in base64.
-/// Exit code 1 and `installer-refused` on any refusal.
+/// Exit code 1 and `installer-refused` on any refusal, including a run without GH164_INSTALLER_TEST_SIGNING=1.
 let command (args: string array) : int =
     try
         match args with

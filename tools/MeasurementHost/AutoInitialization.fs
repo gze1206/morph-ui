@@ -18,20 +18,21 @@ open MeasurementHost.CleanupBarrier
 type IInstallHistory =
     abstract Read: unit -> (Ledger * AnchorState) option
     abstract Consume: FirstStateProof * byte array * string -> bool
-    abstract Complete: string -> bool
+    /// Records completion for a runner token and the identity of the guard it removed.
+    abstract Complete: string * string -> bool
 
 type RefusingInstallHistory() =
     interface IInstallHistory with
         member _.Read() = None
         member _.Consume(_, _, _) = false
-        member _.Complete(_) = false
+        member _.Complete(_, _) = false
 
 /// The install history of an injected observer signer.
 type SignerInstallHistory(signer: Signer) =
     interface IInstallHistory with
         member _.Read() = if isNull (box signer) then None else signer.Bootstrap()
         member _.Consume(proof, signature, token) = not (isNull (box signer)) && signer.ConsumeProof(proof, signature, token)
-        member _.Complete(token) = not (isNull (box signer)) && signer.CompleteBootstrap(token)
+        member _.Complete(token, guard) = not (isNull (box signer)) && signer.CompleteBootstrap(token, guard)
 
 /// An in-process anchor client over the anchor service: Read, the CAS (`Decide`) and `Lookup`. The rest refuses.
 /// `HostTransport.Client` is the network client with the same CAS.
@@ -60,7 +61,7 @@ type Outcome =
     /// The anchor is active over the two genesis heads, the guard is removed and the history records completion.
     /// The caller holds the normal lock.
     | Initialized of IDisposable
-    /// Nothing was consumed and nothing local was created by this run.
+    /// This run consumed nothing and created nothing local. `already-initialized` reports a completed earlier initialization.
     | Refused of string
     /// A partial or unknown initialization: keep every file, record and the guard, and restore offline.
     | RestoreRequired of string
@@ -77,16 +78,17 @@ type Dependencies = {
 let private genesis kind host install = { Sequence = 0L; PreviousHash = ""; Event = Genesis(kind, host, install) }
 
 /// The anchor value that activates the two genesis heads of a host and install.
-let activeValue (virgin: AnchorState) =
-    let registry = recordHash (genesis Registry virgin.HostId virgin.InstallId)
-    let barrier = recordHash (genesis Barrier virgin.HostId virgin.InstallId)
-    { virgin with Sequence = 1L; Hash = hostChainHeadsHash virgin.HostId virgin.InstallId 0L registry 0L barrier }
+let activeValue (virgin: AnchorState) = genesisActiveState virgin
 
 let private isVirgin (d: Dependencies) (anchor: AnchorState) =
     anchor.HostId = d.HostId && anchor.InstallId = d.InstallId && anchor.Sequence = 0L && anchor.Hash = virginAnchorHash d.HostId d.InstallId
 
 let private localPresent (d: Dependencies) =
     File.Exists(Path.Combine(d.Directory, LockName)) || Directory.Exists(Path.Combine(d.Directory, RegistryDirectory)) ||
+    Directory.Exists(Path.Combine(d.Directory, BarrierDirectory))
+// A completed initialization leaves all three; a part of them is a partial state that is restored.
+let private localComplete (d: Dependencies) =
+    File.Exists(Path.Combine(d.Directory, LockName)) && Directory.Exists(Path.Combine(d.Directory, RegistryDirectory)) &&
     Directory.Exists(Path.Combine(d.Directory, BarrierDirectory))
 
 // Creates the normal lock file exclusively and holds it with the OS lock. The file is kept on failure.
@@ -128,7 +130,10 @@ let run (d: Dependencies) (proof: FirstStateProof) (signature: byte array) (faul
         elif not (isVirgin d anchor) then RestoreRequired "anchor-not-virgin"
         elif localPresent d then RestoreRequired "local-state-present"
         elif ledger.Reservation.IsNone then Refused "no-reservation"
+        // Platform proposal: an installer that stopped after the reservation and before creating the guard leaves a
+        // reservation the history keeps; that is restored, not retried.
         elif not (d.Guard |> Option.exists (fun guard -> guard.Matches())) then Refused "guard"
+        // The proof names the guard the installer held when it issued; the handle handed over must be that guard.
         elif proof.HostId <> d.HostId || proof.InstallId <> d.InstallId then Refused "proof-identity"
         elif not (try d.History.Consume(proof, signature, d.RunnerToken) with _ -> false) then
             // A refused or lost response: when a consumption is now recorded, it may be this run's or a racing runner's.
@@ -137,6 +142,7 @@ let run (d: Dependencies) (proof: FirstStateProof) (signature: byte array) (faul
             | _ -> RestoreRequired "consumption-uncertain"
         else
         let guard = d.Guard.Value
+        let guardIdentity = guard.IdentityText
         let mutable held: IDisposable option = None
         let stop reason =
             // The normal lock and the guard stay on disk; the handles close as a crash would close them.
@@ -167,7 +173,7 @@ let run (d: Dependencies) (proof: FirstStateProof) (signature: byte array) (faul
                     | _ -> guard.Remove()
                 if removal <> BootstrapGuard.Confirmed then stop "guard-removal"
                 elif fault = BeforeCompletion then stop "before-completion"
-                elif not (d.History.Complete d.RunnerToken) then stop "completion"
+                elif not (d.History.Complete(d.RunnerToken, guardIdentity)) then stop "completion"
                 else
                     match d.History.Read() with
                     | Some (done', current) when done'.BootstrapCompleted = Some next.Hash && current = next -> Initialized held.Value

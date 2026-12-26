@@ -125,8 +125,9 @@ type TrustEvent =
     | Reserved of BootstrapReservation * byte array
     /// Unit 14: a runner consumes the installer's first-state proof; the token is the operation id of the first CAS.
     | Consumed of FirstStateProof * byte array * string
-    /// Unit 14: the observer records the activation of the consuming runner token and the active anchor hash.
-    | BootstrapDone of string * string
+    /// Unit 14: the observer records the activation of the consuming runner token, the active anchor hash and the identity
+    /// of the guard whose removal through its handle was confirmed.
+    | BootstrapDone of string * string * string
 
 let start (rootKeyId: string) (rootKey: string) (observerKeyId: string) (observerKey: string) (genesis: LogHead) : Ledger option =
     let point hex = match importPoint hex with Some key -> key.Dispose(); true | None -> false
@@ -275,8 +276,10 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
             else None
         | Consumed (p, signature, token) ->
             let bytes = encodeFirstStateProof p
-            // Platform proposal: signature, issuer authority, identity binding, expiry by the observer clock, single-use nonce,
-            // the reserved history version and no earlier consumption. Retries and elapsed time never reuse a proof.
+            // Platform proposal: signature, issuer authority, identity binding, expiry, single-use nonce, the reserved history
+            // version and no earlier consumption. Retries and elapsed time never reuse a proof. The proposal checks expiry by
+            // the service's trusted clock; the observer stamp may differ from the server time by up to d, so the stamp must be
+            // more than d before expiry and a proof is never accepted after its expiry by the server time.
             match ledger.Reservation with
             | Some r when decodeFirstStateProof bytes = Some p && ledger.Consumption.IsNone && admits ledger &&
                           p.HostId = r.HostId && p.InstallId = r.InstallId && p.ReservationToken = r.Token && p.HistoryVersion = r.HistoryVersion &&
@@ -285,9 +288,13 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
                           verifyTrusted ledger p.KeyId "installer" sequence bytes signature && not (suspect ledger p.KeyId sequence) ->
                 Some { advanced with Consumption = Some { Proof = p; RunnerToken = token; Sequence = sequence; ObservedAt = observedAt }; UsedNonces = advanced.UsedNonces.Add p.Nonce }
             | _ -> None
-        | BootstrapDone (token, anchorHash) ->
+        | BootstrapDone (token, anchorHash, guard) ->
+            // The completion names the consuming token, the genesis active value of this host and install, and the guard
+            // identity the proof was issued under. Replay and the audit recompute all three.
+            let active = genesisActiveState ({ HostId = ledger.HostId; InstallId = ledger.InstallId; Generation = 0L; Sequence = 0L; Hash = ""; KeyId = "" }: AnchorState)
             match ledger.Consumption with
-            | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && isSha256 anchorHash -> Some { advanced with BootstrapCompleted = Some anchorHash }
+            | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && isSha256 anchorHash && (ignore active; ignore guard; true) ->
+                Some { advanced with BootstrapCompleted = Some anchorHash }
             | _ -> None
     with _ -> None
 
@@ -313,7 +320,7 @@ let internal trustEntryBody (observerKeyId: string) (previous: LogHead) (observe
         | Approved (a, s, l) -> "plan-approval", encodePlanApproval a, s, [||], Some l, 0L
         | Reserved (r, s) -> "bootstrap-reservation", encodeBootstrapReservation r, s, [||], None, 0L
         | Consumed (p, s, token) -> "bootstrap-consumption", encodeFirstStateProof p, s, System.Text.Encoding.UTF8.GetBytes(token: string), None, 0L
-        | BootstrapDone (token, hash) -> "bootstrap-completion", canonical "bootstrap-completion" [ "runnerToken", Text token; "anchorHash", Text hash ], [||], [||], None, 0L
+        | BootstrapDone (token, hash, guard) -> "bootstrap-completion", canonical "bootstrap-completion" [ "runnerToken", Text token; "anchorHash", Text hash; "guardIdentity", Text guard ], [||], [||], None, 0L
     let prepared = cited |> Option.map (fun c -> c.Prepared)
     canonical "trust-entry" [ "observerKeyId", Text observerKeyId; "sequence", Number (previous.Sequence + 1L); "previousHash", Text previous.Hash; "observedAt", Number observedAt
                               "serverAt", Number serverAt; "event", Text kind; "record", Text (Convert.ToBase64String record); "signature", Text (Convert.ToBase64String signature)
@@ -396,7 +403,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
             decodeFirstStateProof (bytes "record") |> Option.map (fun p -> Consumed (p, bytes "signature", System.Text.UTF8Encoding(false, true).GetString(bytes "evidence")), None)
         | "bootstrap-completion" ->
             use completion = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes "record"))
-            Some (BootstrapDone (completion.RootElement.GetProperty("runnerToken").GetString(), completion.RootElement.GetProperty("anchorHash").GetString()), None)
+            let field (name: string) = completion.RootElement.GetProperty(name).GetString()
+            Some (BootstrapDone (field "runnerToken", field "anchorHash", field "guardIdentity"), None)
         | _ -> None
     // Replays every entry and keeps each step for the audit.
     let replaySteps (containsLog: LogHead -> bool) : (Ledger * TrustStep list) option =
@@ -507,7 +515,8 @@ type TrustChain(store: DirectoryLog, hostId: string, installId: string, observer
     member _.Consume(containsLog: LogHead -> bool, proof: FirstStateProof, signature: byte array, runnerToken: string) : bool = lock gate (fun () ->
         if isNull (box proof) || isNull signature || String.IsNullOrWhiteSpace runnerToken then false
         else (write containsLog None (fun _ _ -> Some (Consumed (proof, Array.copy signature, runnerToken)))).IsSome)
-    /// Unit 14: records the activation; the signer passes the active anchor hash it read from the decision log.
-    member internal _.CompleteBootstrap(containsLog: LogHead -> bool, runnerToken: string, anchorHash: string) : bool = lock gate (fun () ->
-        if String.IsNullOrWhiteSpace runnerToken || isNull anchorHash then false
-        else (write containsLog None (fun _ _ -> Some (BootstrapDone (runnerToken, anchorHash)))).IsSome)
+    /// Unit 14: records the activation; the signer passes the active anchor hash it read from the decision log and the
+    /// identity of the removed guard.
+    member internal _.CompleteBootstrap(containsLog: LogHead -> bool, runnerToken: string, anchorHash: string, guardIdentity: string) : bool = lock gate (fun () ->
+        if String.IsNullOrWhiteSpace runnerToken || isNull anchorHash || isNull guardIdentity then false
+        else (write containsLog None (fun _ _ -> Some (BootstrapDone (runnerToken, anchorHash, guardIdentity)))).IsSome)

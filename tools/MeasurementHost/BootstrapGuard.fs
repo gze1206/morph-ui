@@ -58,6 +58,8 @@ type Guard private (directory: string, handle: SafeFileHandle, identity: RootIde
     let mutable closed = false
     member _.Path = Path.Combine(directory, FileName)
     member internal _.Identity = identity
+    /// The file identity of the held guard in the text form a first-state proof names.
+    member _.IdentityText = MeasurementHost.AnchorRecord.guardIdentityText identity.Volume identity.IdHigh identity.IdLow
     /// The handle's file identity equals the identity of the fixed path, and the handle is still open.
     member this.Matches() = lock gate (fun () ->
         not closed && not handle.IsInvalid && not handle.IsClosed &&

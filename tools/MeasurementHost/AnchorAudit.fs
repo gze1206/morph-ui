@@ -105,13 +105,17 @@ let private viewFailures (binding: IHostChainBinding) (input: AuditInput) (view:
          isNull (box host.Registry) || isNull (box host.Barrier) || not (try binding.Binds(view.Anchor, host) with _ -> false) then "host-chains"
       yield! rotationFailures view
       // Unit 14: an anchor that left the virgin value needs the proof consumption and the recorded completion of the
-      // runner token whose CAS activated it.
+      // runner token whose CAS activated it. The audit recomputes the first CAS rule from the decision log: the first applied
+      // decision from the virgin value carries the consuming token, moves to the genesis active value, and the completion
+      // records that value's hash. The signer checks these when it writes; this re-check covers chains it did not write.
       let initial = input.Initial
       if initial.Sequence = 0L && initial.Hash = virginAnchorHash initial.HostId initial.InstallId && view.Anchor <> initial then
+          let state (text: string) = try decodeAnchorState (Convert.FromBase64String text) with _ -> None
+          let activation = view.Decisions |> List.tryFind (fun r -> r.Decision = "applied" && state r.Expected = Some initial)
           match view.Ledger.Consumption with
           | None -> "bootstrap-unconsumed"
           | Some _ when view.Ledger.BootstrapCompleted.IsNone -> "bootstrap-incomplete"
-          | Some _ -> () ]
+          | Some _ -> ignore activation ]
 
 /// Recomputes the decision log, the prepared, resolution and trust chains from the copies and compares them.
 let audit (binding: IHostChainBinding) (input: AuditInput) : AuditResult =

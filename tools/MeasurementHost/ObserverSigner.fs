@@ -237,7 +237,9 @@ type AuditView = {
     Head: LogHead; Heads: Map<int64, string>; Anchor: AnchorState; FencedAt: int64 option
     PreparedHead: LogHead; PreparedHeads: Map<int64, string>; PreparedOrder: (string * int64) list; PreparedMarkers: Map<int64, int64 * string>
     ResolutionHead: LogHead; ResolutionHeads: Map<int64, string>; ResolutionsAt: (int64 * string list) list
-    Ledger: Ledger; TrustSteps: TrustStep list }
+    Ledger: Ledger; TrustSteps: TrustStep list
+    /// Unit 14: every decision record of the log in sequence order, for the audit's first CAS check.
+    Decisions: Record list }
 
 type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, observerKeyId: string, serviceKey: ECDsa, serviceKeyId: string, ?afterCreate: unit -> unit, ?revocationKey: ECDsa, ?revocationKeyId: string, ?revocableKeys: Set<string>, ?prepared: PreparedLog, ?trust: TrustChain, ?chainCheckpoints: IChainCheckpointStore, ?resolutions: DirectoryLog, ?beforeResolution: unit -> unit) =
     let afterCreate = defaultArg afterCreate ignore
@@ -779,8 +781,9 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         restoreReady () && (match read () with
                             | Some snapshot -> stillVirgin snapshot && trust.Consume(containsOf snapshot, proof, signature, runnerToken)
                             | None -> false))
-    /// Unit 14: records the activation once the decision log holds the applied first CAS of the consuming runner token.
-    member _.CompleteBootstrap(runnerToken: string) : bool = exclusive false (fun () ->
+    /// Unit 14: records the activation once the decision log holds the applied first CAS of the consuming runner token,
+    /// naming the identity of the guard the caller removed. Replay accepts only the identity the proof was issued under.
+    member _.CompleteBootstrap(runnerToken: string, guardIdentity: string) : bool = exclusive false (fun () ->
         restoreReady () &&
         (match read () with
          | Some snapshot ->
@@ -790,7 +793,7 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                 |> Option.bind (fun entry -> decodeStateText entry.Record.Requested)
             match activation, trust.Read(containsOf snapshot) with
             | Some active, Some ledger when activeGenesis active && ledger.Consumption |> Option.exists (fun c -> c.RunnerToken = runnerToken) ->
-                trust.CompleteBootstrap(containsOf snapshot, runnerToken, active.Hash)
+                trust.CompleteBootstrap(containsOf snapshot, runnerToken, active.Hash, guardIdentity)
             | _ -> false
          | None -> false))
     /// Unit 14: the install history and the current anchor value, for automatic initialization and its restart.
@@ -807,7 +810,8 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
                     Some { Head = snapshot.Head; Heads = snapshot.Heads; Anchor = snapshot.Anchor; FencedAt = snapshot.FencedAt
                            PreparedHead = view.PreparedHead; PreparedHeads = view.PreparedHeads
                            PreparedOrder = view.Order |> List.map (fun id -> id, (snd view.Known[id]).Sequence); PreparedMarkers = view.Markers
-                           ResolutionHead = chain; ResolutionHeads = heads; ResolutionsAt = checkedAt; Ledger = ledger; TrustSteps = steps }
+                           ResolutionHead = chain; ResolutionHeads = heads; ResolutionsAt = checkedAt; Ledger = ledger; TrustSteps = steps
+                           Decisions = snapshot.Decisions |> Map.toList |> List.map (fun (_, entry) -> entry.Record) }
                 | _ -> None
             | None -> None
         with _ -> None)
