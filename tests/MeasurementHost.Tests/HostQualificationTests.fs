@@ -1,0 +1,468 @@
+module MeasurementHost.HostQualificationTests
+
+open System
+open System.IO
+open System.Security.Cryptography
+open Xunit
+open MeasurementHost.AnchorRecord
+open MeasurementHost.AnchorService
+open MeasurementHost.ObserverDirectory
+open MeasurementHost.KeyTrust
+open MeasurementHost.HostQualification
+open MeasurementHost.FormalLock
+
+// Unit 15 tests: a trust chain in a temporary directory with P-256 test keys generated per run, an in-memory checkpoint
+// store and an injected clock. No real key, account or deployed service is used.
+type private Checkpoints() =
+    let mutable saved: Map<string, SignedChainCheckpoint> = Map.empty
+    interface IChainCheckpointStore with
+        member _.Read(chain) = match saved.TryFind chain with Some value -> CheckpointSaved value | None -> CheckpointAbsent
+        member _.Advance(chain, expected, next) =
+            if saved.TryFind chain <> expected then false else saved <- saved.Add(chain, next); true
+
+let private hashOf (text: string) = SHA256.HashData(Text.Encoding.UTF8.GetBytes text) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+
+let private passedAll =
+    hostFlagEvidence |> List.collect snd |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
+    |> List.map (fun name -> { Name = name; Passed = true; Hash = hashOf name; Run = "0f8fad5b-d9cb-469f-a165-70867728950e" })
+
+let private record (evidence: HostEvidenceItem list) : HostEvidence =
+    { ScopeVersion = HostScopeVersion; HostId = "host"; InstallId = "install"; OsBuild = "26300.1"; FileSystem = "NTFS"; Volume = "volume-1"
+      Device = "device-1"; Runtime = ".NET 11.0.0"; ManagementPath = "path-1"; Acl = hashOf "acl"; ServiceVersion = "service-1"; ObserverVersion = "observer-1"
+      SourceCommit = String.replicate 40 "a"; Build = hashOf "build"; Evidence = evidence; Verified = hostFlags evidence; KeyId = "approver" }
+
+let private full = { record passedAll with Verified = allFlags }
+
+type private Chain() =
+    let root = Path.Combine(Path.GetTempPath(), "morph-host-qualification-" + Guid.NewGuid().ToString("N"))
+    do Directory.CreateDirectory(root) |> ignore
+    let recovery = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let mutable now = 1_800_000_000_000L
+    let log: LogHead = { Sequence = 3L; Hash = String.replicate 64 "c" }
+    let contains (head: LogHead) = head = log
+    let chain = TrustChain(DirectoryLog(root), "host", "install", observer, "observer", "root", recovery, (fun () -> now, now), Checkpoints())
+    let ledger () = chain.Read(contains) |> Option.get
+    let register (key: ECDsa) (keyId: string) (registered: string) (role: string) (publicKey: ECDsa) =
+        let current = ledger ()
+        let r: KeyRegistration = { RegisteredKeyId = registered; Role = role; PublicKey = publicKeyHex publicKey; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = keyId }
+        chain.Register(contains, r, sign key (encodeKeyRegistration r))
+    do if not (register recovery "root" "approver" "approver" approver) then failwith "approver registration refused"
+    member _.Approver = approver
+    /// The record bytes of every trust chain entry, as the off-site observer log keeps them.
+    member _.EntryRecords() =
+        let store = DirectoryLog(root)
+        [ let mutable sequence = 1L
+          let mutable reading = true
+          while reading do
+              match store.Read sequence with
+              | Found wire ->
+                  use doc = System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(wire[..wire.Length - 65]))
+                  yield doc.RootElement.GetProperty("event").GetString(), Convert.FromBase64String(doc.RootElement.GetProperty("record").GetString())
+                  sequence <- sequence + 1L
+              | _ -> reading <- false ]
+    member _.Ledger() = ledger ()
+    member _.Sign(r: HostEvidence) = sign approver (encodeHostEvidence r)
+    /// The approver's signature over the trust chain approval of a record.
+    member _.SignApproval(r: HostEvidence) = sign approver (encodeHostQualificationApproval (hostQualificationApproval r))
+    /// Records the approval of a record's hash; `signature` is over the approval bytes.
+    member _.Qualify(r: HostEvidence, signature: byte array) = chain.Qualify(contains, hostQualificationApproval r, signature)
+    member this.Qualify(r: HostEvidence) = this.Qualify(r, this.SignApproval r)
+    member _.QualifyApproval(a: HostQualificationApproval, signature: byte array) = chain.Qualify(contains, a, signature)
+    /// Registers a second approver key with the recovery root and returns it.
+    member _.AddApprover(keyId: string) =
+        let key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        if not (register recovery "root" keyId "approver" key) then failwith "approver registration refused"
+        key
+    member _.RegisterService() = register approver "approver" "service" "service" service
+    member _.Revoke(keyId: string, reason: string) =
+        let current = ledger ()
+        let r: KeyRevocation = { RevokedKeyId = keyId; Reason = reason; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
+        let through = current.Head.Sequence
+        chain.Revoke(contains, r, sign recovery (encodeTrustRevocation r through), through)
+    interface IDisposable with
+        member _.Dispose() =
+            for key in [ recovery; observer; approver; service ] do key.Dispose()
+            try Directory.Delete(root, true) with _ -> ()
+
+type private Source(chain: Chain, bytes: byte array, signature: byte array, observe: unit -> HostObservation option) =
+    interface IQualificationSource with
+        member _.Record() = bytes, signature
+        member _.Trust() = Some (chain.Ledger())
+        member _.Observe() = observe ()
+
+let private sourceFor (chain: Chain) (r: HostEvidence) (observed: HostObservation) =
+    Source(chain, encodeHostEvidence r, chain.Sign r, fun () -> Some observed) :> IQualificationSource
+
+let private lockFile () = Path.GetTempFileName()
+
+let private refused (source: IQualificationSource) =
+    let path = lockFile ()
+    try
+        // A lock granted by mistake is released first so the assertion, not the cleanup, reports the failure.
+        let mutable granted: IDisposable = null
+        let error = Record.Exception(fun () -> granted <- acquireFormal source path)
+        if not (isNull granted) then granted.Dispose()
+        Assert.IsType<NotSupportedException>(error) |> ignore
+        // A refusal never leaves the OS lock held.
+        let free = try (observedAcquire path).Dispose(); true with :? IOException -> false
+        Assert.True(free, "a refusal left the OS lock held")
+    finally try File.Delete(path) with _ -> ()
+
+let private acquires (source: IQualificationSource) =
+    let path = lockFile ()
+    try
+        let held = acquireFormal source path
+        Assert.Throws<IOException>(fun () -> observedAcquire path |> ignore) |> ignore
+        held.Dispose()
+        use again = observedAcquire path
+        ()
+    finally File.Delete(path)
+
+// GH-164 unit 15: a recorded record with all required evidence opens the real OS lock and holds it until disposed.
+[<Fact>]
+let ``host qualification opens the formal lock for a recorded complete record`` () =
+    use chain = new Chain()
+    Assert.Equal<string list>(allFlags, hostFlags passedAll)
+    Assert.Equal(Some full, decodeHostEvidence (encodeHostEvidence full))
+    Assert.True(chain.Qualify full)
+    acquires (sourceFor chain full (observationOf full))
+
+// GH-164 unit 15: every required evidence, including every prerequisite unit pass record, removed or failed makes its flag
+// false; the record then claims fewer flags and the formal lock refuses it.
+[<Fact>]
+let ``host qualification refuses each missing or failed required evidence`` () =
+    use chain = new Chain()
+    for flag, required in hostFlagEvidence do
+        for name in required do
+            for evidence in [ passedAll |> List.filter (fun i -> i.Name <> name)
+                              passedAll |> List.map (fun i -> if i.Name = name then { i with Passed = false } else i) ] do
+                let flags = hostFlags evidence
+                Assert.DoesNotContain(flag, flags)
+                Assert.Equal(allFlags.Length - 1, flags.Length)
+                let r = record evidence
+                Assert.True(chain.Qualify r, name)
+                refused (sourceFor chain r (observationOf r))
+
+// GH-164 unit 15: a flag claimed without its evidence, including a missing prerequisite unit pass record, is refused.
+[<Fact>]
+let ``host qualification refuses a claimed flag without its evidence`` () =
+    use chain = new Chain()
+    let units = [ "unit-1-pass"; "unit-3-pass"; "unit-4-pass"; "unit-5-pass"; "unit-7-pass"; "unit-8-pass"; "unit-9-pass"; "unit-10-pass"; "unit-11-pass" ]
+    for name in (hostFlagEvidence |> List.collect snd) do
+        let claimed = { full with Evidence = passedAll |> List.filter (fun i -> i.Name <> name) }
+        Assert.Equal(None, decodeHostEvidence (encodeHostEvidence claimed))
+        // The trust chain sees only the hash; the local record itself is refused.
+        Assert.True(chain.Qualify claimed, name)
+        refused (sourceFor chain claimed (observationOf claimed))
+    for unit in units do Assert.Contains(unit, hostFlagEvidence |> List.collect snd)
+    // A claimed flag list that is not in flag order, repeats a flag or names an unknown flag is refused too.
+    for verified in [ List.rev allFlags; allFlags @ [ "lock" ]; allFlags @ [ "other" ] ] do
+        Assert.Equal(None, decodeHostEvidence (encodeHostEvidence { full with Verified = verified }))
+
+// GH-164 unit 15: a record of another scope version, with an unknown, repeated or unordered evidence name, a malformed
+// hash or a missing host field is refused.
+[<Fact>]
+let ``host evidence decoding refuses malformed records`` () =
+    let variants = [
+        { full with ScopeVersion = "gh164-host-scope-v2" }
+        // Sorts after every known name, so only the known-name check refuses it.
+        { full with Evidence = passedAll @ [ { Name = "zz-unknown"; Passed = true; Hash = hashOf "other"; Run = (List.head passedAll).Run } ] }
+
+        { full with Evidence = passedAll @ [ List.last passedAll ] }
+        { full with Evidence = List.rev passedAll }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Hash = "ab" } else item) }
+        { full with OsBuild = "" }; { full with FileSystem = " " }; { full with Volume = "" }; { full with Device = "" }
+        { full with Runtime = "" }; { full with ManagementPath = "" }; { full with Acl = "" }; { full with ServiceVersion = "" }
+        { full with ObserverVersion = "" }; { full with HostId = "" }; { full with InstallId = "" }; { full with KeyId = "" }
+        // The record binds the source commit, the build and the test run of each item; a malformed one is refused.
+        { full with SourceCommit = "" }; { full with SourceCommit = String.replicate 39 "a" }; { full with SourceCommit = String.replicate 40 "A" }
+        { full with SourceCommit = String.replicate 64 "a" }; { full with Build = "" }; { full with Build = "ab" }; { full with Build = String.replicate 64 "A" }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = "" } else item) }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = "run-1" } else item) }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = item.Run.ToUpperInvariant() } else item) }
+        { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Run = "{" + item.Run + "}" } else item) } ]
+    for variant in variants do Assert.Equal(None, decodeHostEvidence (encodeHostEvidence variant))
+    // A malformed hash refuses the record even on a failed item, and never counts as passed evidence.
+    let badFailed = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Passed = false; Hash = "ab" } else item)
+    Assert.Equal(None, decodeHostEvidence (encodeHostEvidence (record badFailed)))
+    let badPassed = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Hash = "ab" } else item)
+    Assert.Equal(allFlags.Length - 1, (hostFlags badPassed).Length)
+
+// GH-164 unit 15: a record whose host fields differ from the current host in one field, such as the OS build or the
+// volume, is refused.
+[<Fact>]
+let ``host qualification refuses a changed host field`` () =
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    let observed = observationOf full
+    let variants = [
+        { observed with OsBuild = "26300.2" }; { observed with FileSystem = "ReFS" }; { observed with Volume = "volume-2" }
+        { observed with Device = "device-2" }; { observed with Runtime = ".NET 11.0.1" }; { observed with ManagementPath = "path-2" }
+        { observed with Acl = hashOf "other" }; { observed with ServiceVersion = "service-2" }; { observed with ObserverVersion = "observer-2" }
+        // A record made with another build of the measurement host does not qualify this one.
+        { observed with Build = hashOf "other" } ]
+    for variant in variants do refused (sourceFor chain full variant)
+    refused (Source(chain, encodeHostEvidence full, chain.Sign full, fun () -> None))
+
+// GH-164 unit 15: an unsigned record, a record signed by another key and a record the trust chain did not record are refused.
+[<Fact>]
+let ``host qualification refuses unsigned and unrecorded records`` () =
+    use chain = new Chain()
+    use other = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let bytes = encodeHostEvidence full
+    Assert.False(chain.Qualify(full, [||]))
+    Assert.False(chain.Qualify(full, sign other (encodeHostQualificationApproval (hostQualificationApproval full))))
+    Assert.False(chain.Qualify(full, chain.Sign full))
+    // Not recorded yet.
+    refused (sourceFor chain full (observationOf full))
+    Assert.True(chain.Qualify full)
+    for signature in [ [||]; sign other bytes; Array.zeroCreate 64 ] do
+        refused (Source(chain, bytes, signature, fun () -> Some (observationOf full)))
+    // A record of another host or install is not recorded.
+    Assert.False(chain.Qualify { full with HostId = "other" })
+    Assert.False(chain.Qualify { full with InstallId = "other" })
+    // The approval must name the key that signed it.
+    Assert.False(chain.Qualify({ full with KeyId = "other" }, chain.SignApproval { full with KeyId = "other" }))
+    // An approval of another scope version or a malformed hash is refused.
+    for approval in [ { hostQualificationApproval full with ScopeVersion = "gh164-host-scope-v2" }; { hostQualificationApproval full with EvidenceHash = "ab" } ] do
+        Assert.False(chain.QualifyApproval(approval, sign chain.Approver (encodeHostQualificationApproval approval)))
+    // A refused approval writes nothing; the chain still reads and records a valid approval.
+    Assert.True(chain.Qualify full)
+
+// GH-164 unit 15: the approval of a record's hash must come from the key that signed the local record.
+[<Fact>]
+let ``host qualification refuses an approval by another approver key`` () =
+    use chain = new Chain()
+    use second = chain.AddApprover "second"
+    let approval = { hostQualificationApproval full with KeyId = "second" }
+    Assert.True(chain.QualifyApproval(approval, sign second (encodeHostQualificationApproval approval)))
+    refused (sourceFor chain full (observationOf full))
+    Assert.True(chain.Qualify full)
+    acquires (sourceFor chain full (observationOf full))
+
+// GH-164 unit 15: a record signed by a revoked approver key is refused even though it was recorded before the revocation.
+[<Fact>]
+let ``host qualification refuses a revoked approver key`` () =
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    acquires (sourceFor chain full (observationOf full))
+    Assert.True(chain.Revoke("approver", "rotation"))
+    refused (sourceFor chain full (observationOf full))
+    Assert.False(chain.Qualify { full with Volume = "volume-2" })
+
+// GH-164 unit 15: an open revocation fence refuses the formal lock.
+[<Fact>]
+let ``host qualification refuses while a revocation fence is open`` () =
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    Assert.True(chain.RegisterService())
+    Assert.True(chain.Revoke("service", "loss"))
+    refused (sourceFor chain full (observationOf full))
+    // The trust chain records no host evidence while the fence is open.
+    Assert.False(chain.Qualify { full with Volume = "volume-2" })
+
+// GH-164 unit 15: the host is judged again while the OS lock is held; a change releases the handle.
+[<Fact>]
+let ``host qualification is checked again while the lock is held`` () =
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    let mutable calls = 0
+    let observe () =
+        calls <- calls + 1
+        Some (if calls = 1 then observationOf full else { observationOf full with Volume = "changed" })
+    refused (Source(chain, encodeHostEvidence full, chain.Sign full, observe))
+    Assert.Equal(2, calls)
+
+// A source whose second read of each part comes from `second`; the first read is the qualifying one.
+type private Rechecked(chain: Chain, r: HostEvidence, second: string) =
+    let mutable calls = Map.empty<string, int>
+    let call (part: string) =
+        let count = (calls.TryFind part |> Option.defaultValue 0) + 1
+        calls <- calls.Add(part, count)
+        count = 2 && part = second
+    member _.Calls(part: string) = calls.TryFind part |> Option.defaultValue 0
+    interface IQualificationSource with
+        member _.Record() = if call "record" then raise (InvalidOperationException("record read failed")) else encodeHostEvidence r, chain.Sign r
+        member _.Trust() =
+            if call "trust" then raise (InvalidOperationException("trust read failed"))
+            elif second = "revoke" && (calls.TryFind "trust" = Some 2) then
+                if not (chain.Revoke("approver", "rotation")) then failwith "revocation refused"
+                Some (chain.Ledger())
+            else Some (chain.Ledger())
+        member _.Observe() = if call "observe" then raise (InvalidOperationException("observation failed")) else Some (observationOf r)
+
+// GH-164 unit 15: a revocation of the approver key between the two checks, and an exception while reading the record, the
+// trust chain or the observation during the check made with the lock held, refuse and release the lock (fail closed).
+[<Fact>]
+let ``host qualification fails closed when the check made with the lock held fails`` () =
+    for second in [ "revoke"; "record"; "trust"; "observe" ] do
+        use chain = new Chain()
+        Assert.True(chain.Qualify full)
+        let source = Rechecked(chain, full, second)
+        refused source
+        Assert.Equal(2, source.Calls(if second = "revoke" then "trust" else second))
+    // A revocation after the lock was taken refuses the next acquisition.
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    let path = lockFile ()
+    try
+        let held = acquireFormal (sourceFor chain full (observationOf full)) path
+        Assert.True(chain.Revoke("approver", "compromise"))
+        held.Dispose()
+    finally File.Delete(path)
+    refused (sourceFor chain full (observationOf full))
+
+// GH-164 unit 15: without a configured source the formal lock refuses and creates nothing.
+[<Fact>]
+let ``formal lock refuses without host evidence`` () =
+    let path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Assert.Throws<NotSupportedException>(fun () -> acquireFormal (RefusingQualificationSource()) path |> ignore) |> ignore
+    Assert.Throws<NotSupportedException>(fun () -> acquireFormal Unchecked.defaultof<IQualificationSource> path |> ignore) |> ignore
+    Assert.False(File.Exists(path))
+
+let private withDirectory (action: string -> unit) =
+    let directory = Path.Combine(Path.GetTempPath(), "morph-host-observe-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(directory) |> ignore
+    try action directory finally Directory.Delete(directory, true)
+
+// GH-164 unit 15: the Windows observation reads every host field from the current host and the management directory.
+[<Fact>]
+let ``windows host observation reads every host field`` () =
+    if OperatingSystem.IsWindows() then
+        withDirectory (fun directory ->
+            let observed = observeWindows directory "service-1" "observer-1"
+            Assert.True(observed.IsSome)
+            let o = observed.Value
+            for value in [ o.OsBuild; o.FileSystem; o.Volume; o.Device; o.Runtime; o.ManagementPath; o.Acl ] do Assert.False(String.IsNullOrWhiteSpace value)
+            Assert.Equal("service-1", o.ServiceVersion)
+            Assert.Equal("observer-1", o.ObserverVersion)
+            Assert.Equal(observed, observeWindows directory "service-1" "observer-1")
+            Assert.Matches("^[0-9]+\\.[0-9]+$", o.OsBuild)
+            Assert.True(isGuardIdentity o.ManagementPath)
+            Assert.Matches("^[0-9a-f]{64}$", o.Device)
+            Assert.Matches("^[0-9a-f]{64}$", o.Acl)
+            // The build is the SHA-256 of the measurement host assembly that observes.
+            let assembly = typeof<HostObservation>.Assembly.Location
+            let expectedBuild = SHA256.HashData(File.ReadAllBytes assembly) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+            Assert.Equal(expectedBuild, o.Build)
+            // Another directory on the same volume differs only in its identity and, possibly, its ACL.
+            withDirectory (fun other ->
+                let second = (observeWindows other "service-1" "observer-1").Value
+                Assert.NotEqual<string>(o.ManagementPath, second.ManagementPath)
+                Assert.Equal({ o with ManagementPath = second.ManagementPath; Acl = second.Acl }, second))
+            for service, observer in [ "", "observer-1"; "service-1", " "; null, "observer-1" ] do
+                Assert.Equal(None, observeWindows directory service observer)
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "missing")) "service-1" "observer-1")
+            File.WriteAllText(Path.Combine(directory, "file"), "")
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1"))
+    else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1")
+
+let private recordJson (r: HostEvidence) =
+    let items = r.Evidence |> List.map (fun i -> sprintf "{\"name\":\"%s\",\"passed\":%s,\"hash\":\"%s\",\"run\":\"%s\"}" i.Name (if i.Passed then "true" else "false") i.Hash i.Run) |> String.concat ","
+    sprintf "{\"scopeVersion\":\"%s\",\"hostId\":\"%s\",\"installId\":\"%s\",\"osBuild\":\"%s\",\"fileSystem\":\"%s\",\"volume\":\"%s\",\"device\":\"%s\",\"runtime\":\"%s\",\"managementPath\":\"%s\",\"acl\":\"%s\",\"serviceVersion\":\"%s\",\"observerVersion\":\"%s\",\"sourceCommit\":\"%s\",\"build\":\"%s\",\"evidence\":[%s],\"keyId\":\"%s\"}"
+        r.ScopeVersion r.HostId r.InstallId r.OsBuild r.FileSystem r.Volume r.Device r.Runtime r.ManagementPath r.Acl r.ServiceVersion r.ObserverVersion r.SourceCommit r.Build items r.KeyId
+
+let private runCommand (name: string) (args: string array) =
+    let output = new StringWriter()
+    let previous = Console.Out
+    Console.SetOut(output)
+    try MeasurementHost.HostQualificationTool.command name args, output.ToString()
+    finally Console.SetOut(previous)
+
+// GH-164 unit 15: the signing tool fills the verified flags from the evidence, signs only a test key id and only with its flag.
+[<Fact>]
+let ``host evidence signing tool signs only test keys and fills the flags`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let testRecord = { full with KeyId = "test-approver" }
+    match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) with
+    | Some (bytes, signature, approval, approvalSignature) ->
+        Assert.Equal(Some testRecord, decodeHostEvidence bytes)
+        Assert.True(verifyHostEvidenceForKey "test-approver" key bytes signature)
+        Assert.Equal(Some (hostQualificationApproval testRecord), decodeHostQualificationApproval approval)
+        Assert.True(verifySignature key approval approvalSignature)
+    | None -> failwith "signing refused"
+    let partial = { testRecord with Evidence = passedAll |> List.filter (fun i -> i.Name <> "collector-workloads") }
+    match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson partial) with
+    | Some (bytes, _, _, _) -> Assert.Equal<string list>(allFlags |> List.filter ((<>) "collector"), (decodeHostEvidence bytes).Value.Verified)
+    | None -> failwith "signing refused"
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "approver" (recordJson { testRecord with KeyId = "approver" })).IsNone)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-other" (recordJson testRecord)).IsNone)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson { testRecord with ScopeVersion = "gh164-host-scope-v2" })).IsNone)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" "{}").IsNone)
+    use rsa = ECDsa.Create(ECCurve.NamedCurves.nistP384)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord rsa "test-approver" (recordJson testRecord)).IsNone)
+    withDirectory (fun root ->
+        let keyPath = Path.Combine(root, "key.pem")
+        File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem())
+        let recordPath = Path.Combine(root, "record.json")
+        File.WriteAllText(recordPath, recordJson testRecord)
+        let previousFlag = Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING")
+        try
+            Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", null)
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver"; recordPath |]))
+            Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", "1")
+            let code, output = runCommand "host-evidence-sign" [| keyPath; "test-approver"; recordPath |]
+            Assert.Equal(0, code)
+            use doc = System.Text.Json.JsonDocument.Parse(output)
+            let bytes = doc.RootElement.GetProperty("record").GetString() |> Convert.FromBase64String
+            Assert.True(verifyHostEvidenceForKey "test-approver" key bytes (doc.RootElement.GetProperty("signature").GetString() |> Convert.FromBase64String))
+            let approval = doc.RootElement.GetProperty("approval").GetString() |> Convert.FromBase64String
+            Assert.Equal(Some (hostQualificationApproval testRecord), decodeHostQualificationApproval approval)
+            Assert.True(verifySignature key approval (doc.RootElement.GetProperty("approvalSignature").GetString() |> Convert.FromBase64String))
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "other"; recordPath |]))
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver" |]))
+        finally Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", previousFlag))
+
+// GH-164 unit 15: the observe command prints the observation; a missing directory is refused.
+[<Fact>]
+let ``host observe command prints the observation`` () =
+    if OperatingSystem.IsWindows() then
+        withDirectory (fun directory ->
+            let code, output = runCommand "host-observe" [| directory; "service-1"; "observer-1" |]
+            Assert.Equal(0, code)
+            use doc = System.Text.Json.JsonDocument.Parse(output)
+            let field (name: string) = doc.RootElement.GetProperty(name).GetString()
+            let expected = (observeWindows directory "service-1" "observer-1").Value
+            Assert.Equal(expected, { OsBuild = field "osBuild"; FileSystem = field "fileSystem"; Volume = field "volume"; Device = field "device"; Runtime = field "runtime"
+                                     ManagementPath = field "managementPath"; Acl = field "acl"; ServiceVersion = field "serviceVersion"; ObserverVersion = field "observerVersion"; Build = field "build" })
+            Assert.Equal(1, fst (runCommand "host-observe" [| Path.Combine(directory, "missing"); "service-1"; "observer-1" |]))
+            Assert.Equal(1, fst (runCommand "host-observe" [| directory |])))
+
+// GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
+[<Fact>]
+let ``file qualification source opens the lock for the observed directory`` () =
+    if OperatingSystem.IsWindows() then
+        use chain = new Chain()
+        withDirectory (fun directory ->
+            let o = (observeWindows directory "service-1" "observer-1").Value
+            let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
+                                ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
+            Assert.True(chain.Qualify r)
+            let signed = Path.Combine(directory, "host-evidence.json")
+            File.WriteAllText(signed, sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r)))
+            let source (dir: string) (service: string) = FileQualificationSource(signed, (fun () -> Some (chain.Ledger())), dir, service, "observer-1") :> IQualificationSource
+            acquires (source directory "service-1")
+            refused (source directory "service-2")
+            withDirectory (fun other -> refused (source other "service-1"))
+            File.WriteAllText(signed, "{}")
+            refused (source directory "service-1")
+            File.Delete(signed)
+            refused (source directory "service-1"))
+
+// GH-164 unit 15, decisions 9 and 12: the off-site trust chain keeps only the hash of the host evidence record and
+// non-identifying fields; the record with its host fields stays in the local file.
+[<Fact>]
+let ``trust chain keeps only the host evidence hash`` () =
+    use chain = new Chain()
+    Assert.True(chain.Qualify full)
+    let entries = chain.EntryRecords() |> List.filter (fun (kind, _) -> kind <> "key-registration")
+    Assert.Equal(1, entries.Length)
+    let _, bytes = entries.Head
+    let text = Text.Encoding.UTF8.GetString bytes
+    Assert.Equal(None, decodeHostEvidence bytes)
+    Assert.Contains(hostEvidenceHash full, text)
+    for value in [ full.OsBuild; full.FileSystem; full.Volume; full.Device; full.Runtime; full.ManagementPath; full.Acl ] do
+        Assert.DoesNotContain(value, text)

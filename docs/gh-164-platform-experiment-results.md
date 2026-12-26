@@ -242,3 +242,36 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~bootstrap g
 시험은 44초에 통과했고 임시 디렉터리를 삭제했다. 삭제 표시 뒤 종료하면 가드는 사라진다. 그래서 자동 초기화는 가드가 아니라 신뢰 사슬의 소비 기록으로 이전 시도를 알아보고, 소비가 있으면 가드 유무와 관계없이 복원을 요구한다. 이 동작은 단위 시험(`partial initialization requires restore after restart`)이 같은 프로세스 안에서 확인한다.
 
 닫기 뒤 확인 전의 종료, 다른 운영체제·파일 시스템, 네트워크 드라이브, 전원 차단과 장치 캐시의 내구성, 설치 관리자에서 실행기로의 핸들 상속과 프로세스 간 전달, 별도 비관리자 계정에서의 생성·삭제 거부는 측정하지 않았다. 권한 상승과 계정 생성은 하지 않았다. 이 결과는 호스트 자격이나 정식 실행 승인 근거가 아니다.
+
+## 호스트 자격 명령 (단위 15)
+
+2026-12-27 Windows 11 Pro 빌드 26300, 사용자 임시 디렉터리(NTFS), .NET SDK 11.0.100, 런타임 .NET 11.0.0 win-x64에서 다음 명령을 단독으로 한 번 실행했다. 관리 디렉터리는 새로 만든 빈 임시 디렉터리다. 서비스와 관찰자 버전은 배포가 없어 기본값 `not-deployed`다.
+
+```powershell
+$env:GH164_HOST_QUALIFICATION='1'
+pwsh -NoProfile -File tests/MeasurementHost.Tests/host-qualification.ps1 -ManagementDirectory <빈 임시 디렉터리> -Output <새 출력 디렉터리>
+```
+
+이 실행은 기록을 원본 커밋·빌드·시험 실행 ID에 묶기 전(검수 반영 전)의 명령으로 했으므로 기록에 그 세 값이 없다. 지금 명령으로 만든 기록만 서명할 수 있다. 명령은 4분 57초 걸렸다. 각 실행의 TRX 결과는 다음과 같다. "건너뜀"은 콘솔 요약의 값이며 환경 변수로 켜는 다른 실험이다.
+
+| 증거 이름 | 시험 | 결과 |
+| --- | --- | --- |
+| `lock-race-reacquire`, `publication-race-flush` | `publish flush and lock between processes` (`GH164_PUBLISH_LOCK_EXPERIMENT=1`) | 1개 통과, 57초 |
+| `publication-kill-injection` | `publisher termination preserves complete visible file` (`GH164_FILE_STORE_CRASH_EXPERIMENT=1`) | 1개 통과, 4초 |
+| `isolation-job-parent-exit` | `WindowsJobParentDeathExperiment` 세 시나리오 (`GH164_WINDOWS_JOB_EXPERIMENT=1`) | 3개 통과, 25초 |
+| `isolation-inheritable-breakaway` | 상속 가능 Job 핸들 거부와 breakaway 거부 (`GH164_WINDOWS_JOB_BOUNDARY_EXPERIMENT=1`) | 2개 통과, 982 ms |
+| `unit-1-pass` | `FilePublicationTests` | 17개 통과, 1개 건너뜀 |
+| `unit-3-pass` | `FileRootRegistryTests` | 30개 통과, 1개 건너뜀 |
+| `unit-4-pass` | `WindowsJobBoundaryTests` | 15개 통과, 3개 건너뜀 |
+| `unit-5-pass` | `CollectionAdapterTests`, `FixedInputChecksTests` | 18개 통과 |
+| `unit-7-pass` | `AnchorServiceTests`, `FileAnchorCopyTests` | 43개 통과 |
+| `unit-8-pass` | `ObserverDirectoryTests`, `ObserverGateTests`, `ObserverReplayTests`, `ObserverSignerTests` | 87개 통과 |
+| `unit-9-pass` | `ObserverSignerTests` | 79개 통과 |
+| `unit-10-pass` | `AnchorAuthenticationTests`, `AuthenticatedAnchorRequestTests`, `HostTransportTests`, `SignerTransportTests` | 65개 통과 |
+| `unit-11-pass` | `AnchorRecordTests`, `AnchorServiceTests`, `FileAnchorCopyTests`, `ObserverSignerTests` | 157개 통과 |
+
+명령은 다음 일곱 증거를 만들지 않았다: `lock-management-path-acl`(관리 디렉터리 ACL의 승인된 정책이 없음), `lock-nonadmin-path-replacement`(별도 비관리자 계정이 필요하며 만들지 않음), `anchor-deployed-units-7-11`, `anchor-service-crash-durability`(배포된 앵커 서비스와 관찰자 서명자가 없음), `anchor-nonadmin-key-refusal`(배포된 서비스와 비관리자 계정이 없음), `anchor-provider-consistency`(로그 제공자를 고르지 않음), `collector-workloads`(단위 5가 네 workload의 전이 입력 완전성을 입증하지 않음).
+
+출력한 서명 전 기록을 실행 중 만든 시험 키로 `host-evidence-sign`에 넣었더니 14개 증거 항목에서 `isolation`, `publication` 두 플래그만 참이었다. `lock`, `anchor`, `collector`는 거짓이므로 이 기록으로는 정식 잠금이 열리지 않는다. 시험 키는 서명 뒤 지웠고 기록을 신뢰 사슬에 쓰지 않았다. 관측한 볼륨, 저장 장치, 관리 경로와 ACL 값은 이 문서에 적지 않는다.
+
+이 결과는 이 호스트의 한 번 실행이다. 명령은 시험의 통과 여부만 기록한다. 앞 절의 Job 종료 관측 시각이나 경쟁별 승자 수 같은 세부 관측은 이번 실행에서 따로 남기지 않았다. 전원 차단, 다른 운영체제와 파일 시스템, 비관리자 계정의 경로 교체 저항, 배포된 서비스에서의 시험은 측정하지 않았다. 권한 상승과 계정 생성은 하지 않았다. 이 결과는 호스트 자격이나 정식 실행 승인 근거가 아니다.

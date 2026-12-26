@@ -4,29 +4,41 @@ open System
 open System.IO
 open System.Runtime.InteropServices
 
-/// Test-only observations; these values do not establish host trust.
-type internal HostEvidence = {
-    OsBuild: string; FileSystem: string; Volume: string; Device: string
-    Runtime: string; ManagementPath: string; Acl: string
-    ServiceVersion: string; ObserverVersion: string
-    LockVerified: bool; PublicationVerified: bool; AnchorVerified: bool
-    IsolationVerified: bool; CollectorVerified: bool
-}
+/// Unit 15: what the formal lock reads to judge the host. Record returns the approver-signed host evidence record and its
+/// signature, Trust the replayed trust chain and Observe the host fields of the current host.
+type IQualificationSource =
+    abstract Record: unit -> byte array * byte array
+    abstract Trust: unit -> MeasurementHost.KeyTrust.Ledger option
+    abstract Observe: unit -> MeasurementHost.HostQualification.HostObservation option
 
-let private completeEvidence (e: HostEvidence) =
-    not (obj.ReferenceEquals(e, null)) &&
-    [e.OsBuild; e.FileSystem; e.Volume; e.Device; e.Runtime; e.ManagementPath;
-     e.Acl; e.ServiceVersion; e.ObserverVersion]
-    |> List.forall (String.IsNullOrWhiteSpace >> not)
-    && e.LockVerified && e.PublicationVerified && e.AnchorVerified
-    && e.IsolationVerified && e.CollectorVerified
+/// No host evidence record, trust chain or host observation is configured for formal execution.
+type RefusingQualificationSource() =
+    interface IQualificationSource with
+        member _.Record() = raise (NotSupportedException("host evidence is unavailable"))
+        member _.Trust() = raise (NotSupportedException("host evidence is unavailable"))
+        member _.Observe() = raise (NotSupportedException("host evidence is unavailable"))
 
-/// Comparison of injected test data only; it neither authenticates observations nor enables execution.
-let internal matchesHostEvidence (approved: HostEvidence list) (observed: HostEvidence) =
-    not (obj.ReferenceEquals(approved, null)) && completeEvidence observed &&
-    List.forall completeEvidence approved &&
-    (approved |> List.distinct |> List.length) = List.length approved &&
-    (approved |> List.filter ((=) observed) |> List.length) = 1
+/// Unit 15: a source over a signed record file (the `host-evidence-sign` output), a trust chain read and the Windows host
+/// observation of the management directory. Every call reads the file, the chain and the host again.
+type FileQualificationSource(recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string) =
+    interface IQualificationSource with
+        member _.Record() =
+            if FileInfo(recordPath).Length > 262144L then raise (IOException("host evidence file is too large"))
+            use doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes recordPath |> ReadOnlyMemory<byte>)
+            let field (name: string) = doc.RootElement.GetProperty(name).GetString() |> Convert.FromBase64String
+            field "record", field "signature"
+        member _.Trust() = trust ()
+        member _.Observe() = MeasurementHost.HostQualification.observeWindows directory serviceVersion observerVersion
+
+// Reads the source again on every call; any refusal or error is false.
+
+let private qualifiedBy (source: IQualificationSource) () =
+    try
+        let bytes, signature = source.Record()
+        match source.Trust(), source.Observe() with
+        | Some ledger, Some observed -> MeasurementHost.HostQualification.qualified ledger bytes signature observed
+        | _ -> false
+    with _ -> false
 
 /// Acquisition is independent of registration and never initializes storage.
 type ILockProvider =
@@ -63,9 +75,17 @@ type internal ObservedLockProvider() =
     interface ILockProvider with
         member _.Acquire(path) = observedAcquire path
 
-/// Formal acquisition remains disabled until host policy and protected anchor verification exist.
-let acquireFormal (_path: string) : IDisposable =
-    raise (NotSupportedException("host policy and protected anchor are unverified"))
+/// Unit 15: the formal lock. It takes the OS lock only when the source qualifies the host, and checks the source again while
+/// the lock is held; a refusal releases the handle. The protected anchor is checked by the boundary of unit 16, not here.
+let acquireFormal (source: IQualificationSource) (path: string) : IDisposable =
+    if isNull (box source) || not (qualifiedBy source ()) then raise (NotSupportedException("host evidence does not qualify this host"))
+    let held = observedAcquire path
+    try
+        if not (qualifiedBy source ()) then raise (NotSupportedException("host evidence does not qualify this host"))
+        held
+    with _ ->
+        held.Dispose()
+        reraise ()
 
 /// Test-only composition: supplied checks are observations, not evidence of a trusted host.
 /// No storage is created, flushed, or repaired by this layer.
@@ -124,7 +144,3 @@ type RefusingAnchorStore() =
         member _.Acknowledge(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.Complete(_, _, _) = raise (NotSupportedException("anchor storage is unavailable"))
         member _.ConfirmFinalResponse(_) = raise (NotSupportedException("anchor storage is unavailable"))
-
-
-
-

@@ -41,7 +41,7 @@ extern uint32 private descriptorLength(nativeint descriptor)
 extern nativeint private localFree(nativeint memory)
 
 // Read from the supplied handle, never by path. A successful result is a point-in-time DACL observation only.
-let private readSnapshot (handle: SafeFileHandle) =
+let internal readSnapshot (handle: SafeFileHandle) =
     let mutable owner, group, dacl, sacl, descriptor = 0n, 0n, 0n, 0n, 0n
     try
         let status = getSecurityInfo(handle, 1, 4u, &owner, &group, &dacl, &sacl, &descriptor)
