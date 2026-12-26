@@ -1,6 +1,8 @@
 # GH-164 unit 15: the host qualification command of section 8 of the anchor trust contract.
 # It runs the existing experiments and the prerequisite unit tests on this host, observes the host fields of the management
 # directory and writes an unsigned host evidence record (the input of `host-evidence-sign`) with one item per evidence it ran.
+# The record names the clean source commit, the SHA-256 of the measurement host assembly it built and tested, and the TRX
+# test run id of each item; keep the TRX files beside the signed record.
 # Evidence it cannot produce on this host is left out and listed in summary.json with the reason; a flag whose evidence is
 # missing stays false. It never signs, records the evidence in a trust chain, elevates privileges or creates accounts.
 param(
@@ -20,6 +22,10 @@ if (Test-Path -LiteralPath $Output) { throw 'The output directory must not exist
 New-Item -ItemType Directory -Path $Output | Out-Null
 $Output = (Resolve-Path $Output).Path
 
+# The record binds the source commit; a working tree with changes is not that commit.
+$dirty = & git -C $root status --porcelain
+if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'The working tree must be clean' }
+$commit = (& git -C $root rev-parse HEAD).Trim()
 & dotnet build $project --nologo -v q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 $hostDll = Get-ChildItem (Join-Path $root 'tests/MeasurementHost.Tests/bin') -Recurse -Filter 'MeasurementHost.dll' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -42,12 +48,13 @@ function Invoke-Evidence([string]$name, [string]$filter, [hashtable]$variables, 
     }
     if (-not (Test-Path -LiteralPath $trx)) { return @{ Name = $name; Passed = $false; Hash = ''; Reason = 'no test result' } }
     [xml]$result = Get-Content -LiteralPath $trx -Raw
+    $run = ([string]$result.TestRun.id).ToLowerInvariant()
     $counters = $result.TestRun.ResultSummary.Counters
     $total = [int]$counters.total; $passedCount = [int]$counters.passed; $failed = [int]$counters.failed; $notExecuted = [int]$counters.notExecuted
     # An experiment passes only when every selected test ran and passed. A unit pass record allows the skipped opt-in experiments.
     $passed = $exit -eq 0 -and $passedCount -gt 0 -and $failed -eq 0 -and ((-not $experiment) -or ($notExecuted -eq 0 -and $passedCount -eq $total))
     $hash = (Get-FileHash -LiteralPath $trx -Algorithm SHA256).Hash.ToLowerInvariant()
-    @{ Name = $name; Passed = $passed; Hash = $hash; Total = $total; PassedCount = $passedCount; Failed = $failed; NotExecuted = $notExecuted }
+    @{ Name = $name; Passed = $passed; Hash = $hash; Run = $run; Total = $total; PassedCount = $passedCount; Failed = $failed; NotExecuted = $notExecuted }
 }
 
 $runs = @(
@@ -80,8 +87,8 @@ $items = @()
 $results = @()
 foreach ($run in $runs) {
     $result = Invoke-Evidence $run.Names[0] $run.Filter $run.Variables $run.Experiment
-    $results += [pscustomobject]@{ names = $run.Names; filter = $run.Filter; passed = $result.Passed; hash = $result.Hash; total = $result.Total; passedCount = $result.PassedCount; failed = $result.Failed; notExecuted = $result.NotExecuted }
-    if ($result.Hash) { foreach ($name in $run.Names) { $items += [pscustomobject]@{ name = $name; passed = $result.Passed; hash = $result.Hash } } }
+    $results += [pscustomobject]@{ names = $run.Names; filter = $run.Filter; passed = $result.Passed; hash = $result.Hash; run = $result.Run; total = $result.Total; passedCount = $result.PassedCount; failed = $result.Failed; notExecuted = $result.NotExecuted }
+    if ($result.Hash) { foreach ($name in $run.Names) { $items += [pscustomobject]@{ name = $name; passed = $result.Passed; hash = $result.Hash; run = $result.Run } } }
 }
 # The record lists evidence names in ordinal order.
 $list = [Collections.Generic.List[object]]::new()
@@ -93,10 +100,11 @@ $record = [ordered]@{
     scopeVersion = 'gh164-host-scope-v1'; hostId = $HostId; installId = $InstallId
     osBuild = $observed.osBuild; fileSystem = $observed.fileSystem; volume = $observed.volume; device = $observed.device; runtime = $observed.runtime
     managementPath = $observed.managementPath; acl = $observed.acl; serviceVersion = $observed.serviceVersion; observerVersion = $observed.observerVersion
+    sourceCommit = $commit; build = $observed.build
     evidence = $items; keyId = $KeyId
 }
 [IO.File]::WriteAllText((Join-Path $Output 'host-evidence.json'), ($record | ConvertTo-Json -Depth 5))
-$summary = [ordered]@{ runs = $results; missing = $missing; os = [Environment]::OSVersion.VersionString; runtime = $observed.runtime; fileSystem = $observed.fileSystem }
+$summary = [ordered]@{ sourceCommit = $commit; build = $observed.build; runs = $results; missing = $missing; os = [Environment]::OSVersion.VersionString; runtime = $observed.runtime; fileSystem = $observed.fileSystem }
 [IO.File]::WriteAllText((Join-Path $Output 'summary.json'), ($summary | ConvertTo-Json -Depth 5))
 foreach ($r in $results) { '{0}: passed={1} total={2} passedCount={3} failed={4} notExecuted={5}' -f ($r.names -join ','), $r.passed, $r.total, $r.passedCount, $r.failed, $r.notExecuted }
 foreach ($key in $missing.Keys) { 'missing {0}: {1}' -f $key, $missing[$key] }

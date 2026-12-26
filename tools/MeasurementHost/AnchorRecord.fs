@@ -633,6 +633,13 @@ let hostFlags (evidence: HostEvidenceItem list) : string list =
     let passed = evidence |> List.filter (fun i -> i.Passed && isSha256 i.Hash) |> List.map (fun i -> i.Name) |> set
     hostFlagEvidence |> List.filter (fun (_, required) -> required |> List.forall passed.Contains) |> List.map fst
 
+// A full lowercase git commit hash.
+let private isGitCommit (value: string) = not (isNull value) && value.Length = 40 && isLowerHex value
+// A TRX test run id: a lowercase GUID in the hyphenated form.
+let private isRunId (value: string) =
+    let mutable parsed = Guid.Empty
+    not (isNull value) && Guid.TryParseExact(value, "D", &parsed) && parsed.ToString("D") = value
+
 let private evidenceText (item: HostEvidenceItem) = item.Name + ":" + (if item.Passed then "passed" else "failed") + ":" + item.Hash + ":" + item.Run
 
 let encodeHostEvidence (r: HostEvidence) =
@@ -664,6 +671,8 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
         let ordered (values: string list) = values |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
         if r.ScopeVersion <> HostScopeVersion then None
         elif not (List.forall known.Contains names && ordered names && r.Evidence |> List.forall (fun i -> isSha256 i.Hash)) then None
+        // The record binds the source commit, the measurement host build and the test run of each item.
+        elif not (isGitCommit r.SourceCommit && isSha256 r.Build && r.Evidence |> List.forall (fun i -> isRunId i.Run)) then None
         elif r.Verified <> hostFlags r.Evidence then None
         elif [ r.HostId;
  r.InstallId; r.OsBuild; r.FileSystem; r.Volume; r.Device; r.Runtime; r.ManagementPath; r.Acl; r.ServiceVersion; r.ObserverVersion; r.KeyId ]

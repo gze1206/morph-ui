@@ -36,7 +36,7 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
             // The trust chain approved this record's hash with the key that signed the local record.
             ledger.Qualifications.TryFind(hostEvidenceHash r) |> Option.exists (fun (_, keyId) -> keyId = r.KeyId) &&
             verifyTrustedThrough ledger r.KeyId "approver" ledger.Head.Sequence bytes signature &&
-            { observationOf r with Build = observed.Build } = observed
+            observationOf r = observed
         | None -> false
     with _ -> false
 
@@ -86,6 +86,9 @@ let private acl (handle: SafeFileHandle) =
         let aces = snapshot.Aces |> List.map (fun a -> sprintf "%d:%d:%x:%s" a.Kind a.Flags a.Mask a.Sid)
         hex (Encoding.UTF8.GetBytes(String.Join("\n", (if snapshot.Protected then "protected" else "inherits") :: aces))))
 
+// The SHA-256 of the measurement host assembly that observes; a record made with another build does not qualify it.
+let private assemblyBuild () = File.ReadAllBytes(typeof<HostObservation>.Assembly.Location) |> hex
+
 let observeWindows (directory: string) (serviceVersion: string) (observerVersion: string) : HostObservation option =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || String.IsNullOrWhiteSpace serviceVersion || String.IsNullOrWhiteSpace observerVersion then None else
@@ -103,7 +106,7 @@ let observeWindows (directory: string) (serviceVersion: string) (observerVersion
                 Some { OsBuild = build; FileSystem = fileSystem.ToString(); Volume = sprintf "%016x" identity.Volume; Device = storage
                        Runtime = RuntimeInformation.FrameworkDescription + " " + RuntimeInformation.RuntimeIdentifier
                        ManagementPath = guardIdentityText identity.Volume identity.IdHigh identity.IdLow; Acl = dacl
-                       ServiceVersion = serviceVersion; ObserverVersion = observerVersion; Build = "" }
+                       ServiceVersion = serviceVersion; ObserverVersion = observerVersion; Build = assemblyBuild () }
             | _ -> None
         | _ -> None
     with _ -> None
