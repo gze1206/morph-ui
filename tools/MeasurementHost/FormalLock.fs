@@ -67,7 +67,13 @@ type internal ObservedLockProvider() =
 let acquireFormal (source: IQualificationSource) (path: string) : IDisposable =
     if isNull (box source) || not (qualifiedBy source ()) then raise (NotSupportedException("host evidence does not qualify this host"))
     let held = observedAcquire path
-    held
+    try
+        if not (qualifiedBy source ()) then raise (NotSupportedException("host evidence does not qualify this host"))
+        held
+    with _ ->
+        held.Dispose()
+        reraise ()
+
 
 
 /// Test-only composition: supplied checks are observations, not evidence of a trusted host.

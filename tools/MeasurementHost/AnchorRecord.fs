@@ -628,7 +628,8 @@ type HostEvidence = {
 
 /// The flags the evidence supports, in flag order.
 let hostFlags (evidence: HostEvidenceItem list) : string list =
-    []
+    let passed = evidence |> List.filter (fun i -> i.Passed && isSha256 i.Hash) |> List.map (fun i -> i.Name) |> set
+    hostFlagEvidence |> List.filter (fun (_, required) -> required |> List.forall passed.Contains) |> List.map fst
 
 let private evidenceText (item: HostEvidenceItem) = item.Name + ":" + (if item.Passed then "passed" else "failed") + ":" + item.Hash
 
@@ -657,7 +658,12 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
                   Evidence = items |> List.choose id; Verified = texts "verified"; KeyId = root.GetProperty("keyId").GetString() }
         let known = hostFlagEvidence |> List.collect snd |> set
         let names = r.Evidence |> List.map (fun i -> i.Name)
-        if [ r.HostId; r.InstallId; r.OsBuild; r.FileSystem; r.Volume; r.Device; r.Runtime; r.ManagementPath; r.Acl; r.ServiceVersion; r.ObserverVersion; r.KeyId ]
+        let ordered (values: string list) = values |> List.pairwise |> List.forall (fun (left, right) -> String.CompareOrdinal(left, right) < 0)
+        if r.ScopeVersion <> HostScopeVersion then None
+        elif not (List.forall known.Contains names && ordered names && r.Evidence |> List.forall (fun i -> isSha256 i.Hash)) then None
+        elif r.Verified <> hostFlags r.Evidence then None
+        elif [ r.HostId;
+ r.InstallId; r.OsBuild; r.FileSystem; r.Volume; r.Device; r.Runtime; r.ManagementPath; r.Acl; r.ServiceVersion; r.ObserverVersion; r.KeyId ]
            |> List.exists (present >> not) then None
         else Some r) encodeHostEvidence
 

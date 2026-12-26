@@ -333,8 +333,13 @@ let apply (ledger: Ledger) (sequence: int64) (observedAt: int64) (entryHash: str
             | Some c when c.RunnerToken = token && ledger.BootstrapCompleted.IsNone && anchorHash = active.Hash && guard = c.Proof.GuardIdentity ->
                 Some { advanced with BootstrapCompleted = Some anchorHash }
             | _ -> None
-        | Qualified (r, _) ->
-            Some { advanced with Qualifications = advanced.Qualifications.Add(hostEvidenceHash r, sequence) }
+        | Qualified (r, signature) ->
+            let bytes = encodeHostEvidence r
+            // Decision 12: an approver key valid at this sequence signs a record of this host and install; a fenced chain refuses.
+            if decodeHostEvidence bytes = Some r && r.HostId = ledger.HostId && r.InstallId = ledger.InstallId && admits ledger && byApprover r.KeyId bytes signature then
+                Some { advanced with Qualifications = advanced.Qualifications.Add(hostEvidenceHash r, sequence) }
+            else None
+
     with _ -> None
 
 /// Section 5: whether an entry rotates a measurement host key, which is allowed only with no unresolved work and no restore fence.
