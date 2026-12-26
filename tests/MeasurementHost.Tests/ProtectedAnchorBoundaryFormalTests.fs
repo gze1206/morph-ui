@@ -143,6 +143,7 @@ type private Faults() =
     member val Fault = "" with get, set
     member val Throws = false with get, set
     member val Calls = 0 with get, set
+    member val Reads = 0 with get, set
     member this.Hit(name: string) =
         this.Calls <- this.Calls + 1
         if this.Fault = name && this.Throws then raise (IOException name)
@@ -162,25 +163,32 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
             { new IAnchorStore with
                 member _.Read() =
                     let value = inner.Anchor.Read()
-                    if faults.Hit "read" then value |> Option.map (fun state -> { state with Hash = String.replicate 64 "e" }) else value
+                    faults.Reads <- faults.Reads + 1
+                    // "read" alters the read under the lock before the CAS, "read-after" the read after completion.
+                    if faults.Hit (if faults.Reads = 1 then "read" else "read-after") then value |> Option.map (fun state -> { state with Hash = String.replicate 64 "e" }) else value
                 member _.Prepare(r) = inner.Anchor.Prepare(r)
                 member _.Decide(r) =
-                    if faults.Fault = "decide-not-applied" then (faults.Hit "decide-not-applied" |> ignore; Some MeasurementHost.AnchorContract.NotApplied)
-                    elif faults.Hit "decide" then None else inner.Anchor.Decide(r)
+                    // A lost or misreported response: the service decided, the boundary sees no decision or NotApplied.
+                    if faults.Hit "decide-not-applied" then (inner.Anchor.Decide(r) |> ignore; Some MeasurementHost.AnchorContract.NotApplied)
+                    elif faults.Hit "decide" then (inner.Anchor.Decide(r) |> ignore; None) else inner.Anchor.Decide(r)
                 member _.Lookup(r) = inner.Anchor.Lookup(r)
                 member _.DeliverDecision(r) = inner.Anchor.DeliverDecision(r)
                 member _.SendReceipt(r) = inner.Anchor.SendReceipt(r)
                 member _.Acknowledge(r, receipt, durable) = inner.Anchor.Acknowledge(r, receipt, durable)
                 member _.Complete(r, evidence, durable) = inner.Anchor.Complete(r, evidence, durable)
                 member _.ConfirmFinalResponse(r) = inner.Anchor.ConfirmFinalResponse(r) }
-        Prepare = fun request -> if faults.Hit "prepare" then false else inner.Prepare request
+        // A lost response: the prepared record is written and the boundary sees a refusal.
+        Prepare = fun request -> if faults.Hit "prepare" then (inner.Prepare request |> ignore; false) else inner.Prepare request
         Completion =
             { new ICompletionPath with
                 member _.Decision(operation) =
                     let value = inner.Completion.Decision(operation)
                     if faults.Hit "decision" then value |> Option.map (fun entry -> { entry with Signature = flip entry.Signature }) else value
                 member _.Complete(bytes, signature) =
-                    if faults.Hit "complete" then None else inner.Completion.Complete(bytes, signature)
+                    if faults.Hit "complete" then None
+                    else
+                        let value = inner.Completion.Complete(bytes, signature)
+                        if faults.Hit "completion-signature" then value |> Option.map (fun entry -> { entry with CompletionSignature = flip entry.CompletionSignature }) else value
                 member _.Receipt(sequence) =
                     let value = inner.Completion.Receipt(sequence)
                     if faults.Hit "proof" then value |> Option.map (fun entry -> { entry with ProofSignature = flip entry.ProofSignature }) else value } }
@@ -189,7 +197,7 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
 // same process is refused without calling any dependency.
 [<Fact>]
 let ``each dependency failure blocks the boundary permanently`` () =
-    let cases = [ for name in [ "record"; "trust"; "observe"; "read"; "prepare"; "decide"; "decision"; "complete"; "proof" ] do
+    let cases = [ for name in [ "record"; "trust"; "observe"; "read"; "prepare"; "decide"; "decision"; "complete"; "completion-signature"; "proof"; "read-after" ] do
                     yield name, false
                     yield name, true
                   yield "decide-not-applied", false ]
@@ -201,8 +209,9 @@ let ``each dependency failure blocks the boundary permanently`` () =
             Assert.True((boundary.Execute request).IsNone, sprintf "%s %b was not refused" fault throws)
             Assert.True(faults.Calls > 0, fault)
             Assert.True(lockFree fixture, sprintf "%s %b left the lock held" fault throws)
-            // No completion is reported for a refused request.
-            Assert.Empty(fixture.Completed "op-1")
+            // Before the receipt submission nothing completes. A bad completion signature, storage proof or final read is seen
+            // after the service completed, so the completion exists while the boundary still refuses.
+            if List.contains fault [ "completion-signature"; "proof"; "read-after" ] then Assert.Equal(1, (fixture.Completed "op-1").Length) else Assert.Empty(fixture.Completed "op-1")
             faults.Fault <- ""
             let calls = faults.Calls
             Assert.True((boundary.Execute request).IsNone, sprintf "%s %b: the next request was not refused" fault throws)
@@ -260,17 +269,29 @@ let ``reentry from a dependency blocks the boundary`` () = withFixture false (fu
 let ``formal boundary refuses other identities and by default`` () = withFixture false (fun fixture ->
     let faults = Faults()
     let request = fixture.Next "op-1"
-    let other = { request with Expected = { request.Expected with HostId = "other" }; Next = { request.Next with HostId = "other" } }
-    let boundary = FormalBoundary(faulty fixture faults)
-    Assert.Equal(None, boundary.Execute other)
-    Assert.Equal(0, faults.Calls)
-    Assert.Equal(None, boundary.Execute request)
+    let others =
+        [ { request with Expected = { request.Expected with HostId = "other" } }; { request with Expected = { request.Expected with InstallId = "other" } }
+          { request with Next = { request.Next with HostId = "other" } }; { request with Next = { request.Next with InstallId = "other" } }
+          { request with OperationId = " " } ]
+    for other in others do
+        let boundary = FormalBoundary(faulty fixture faults)
+        Assert.Equal(None, boundary.Execute other)
+        Assert.Equal(0, faults.Calls)
+        Assert.Equal(None, boundary.Execute request)
     Assert.Equal(None, (refusingFormal ()).Execute request)
     Assert.Equal(Some fixture.State, fixture.Service.Read()))
 
 // GH-164 unit 16: the management guard needs an existing fully qualified directory without a bootstrap guard.
 [<Fact>]
 let ``management guard opens only a plain management directory`` () = withFixture false (fun fixture ->
+    // The guard alone, without the lock file open inside the directory, blocks renaming the directory.
+    let alone = ManagementGuard.Open(fixture.Management) |> Option.get
+    let renamed = Record.Exception(fun () -> Directory.Move(fixture.Management, fixture.Management + "-moved"))
+    (alone :> IDisposable).Dispose()
+    Assert.True(renamed :? IOException || renamed :? UnauthorizedAccessException, sprintf "rename was not refused: %A" renamed)
+    Assert.True(Directory.Exists fixture.Management)
+    Directory.Move(fixture.Management, fixture.Management + "-moved")
+    Directory.Move(fixture.Management + "-moved", fixture.Management)
     use guard = ManagementGuard.Open(fixture.Management) |> Option.get
     Assert.True(guard.Matches())
     Assert.Equal(fixture.Observed.ManagementPath, guard.IdentityText)
