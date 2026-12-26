@@ -379,11 +379,18 @@ let ``audit re-checks host key rotation at its cited heads`` () = withAudit (fun
     let unknown = fixture.Copy "unknown"
     writeTrustEntry fixture unknown.Trust at at (Some { Log = log; Prepared = { resolvedPrepared with Hash = String.replicate 64 "f" } }) event
     refusedWith "host-rotation-prepared" (fixture.Input unknown)
+    // A cited decision log head that is not in the log makes the trust chain unreadable.
+    let unknownLog = fixture.Copy "unknown-log"
+    writeTrustEntry fixture unknownLog.Trust at at (Some { Log = { log with Hash = String.replicate 64 "f" }; Prepared = resolvedPrepared }) event
+    refusedWith "trust-chain" (fixture.Input unknownLog)
     let uncited = fixture.Copy "uncited"
     writeTrustEntry fixture uncited.Trust at at None event
     refusedWith "host-rotation-uncited" (fixture.Input uncited)
     // A rotation written directly to the trust chain, past the signer, carries no cited heads.
     let record, signature = match event with Registered (r, s) -> r, s | _ -> failwith "registration"
+    // The trust chain refuses to write cited heads outside the decision log and leaves the chain readable.
+    Assert.False(fixture.Trust.Register(fixture.Signer.ContainsHead, record, signature, { Log = { log with Hash = String.replicate 64 "f" }; Prepared = resolvedPrepared }))
+    Assert.True((fixture.Signer.TrustLedger()).IsSome)
     Assert.True(fixture.Trust.Register(fixture.Signer.ContainsHead, record, signature))
     refusedWith "host-rotation-uncited" (fixture.Input(fixture.Copy "direct")))
 
@@ -404,3 +411,30 @@ let ``audit refuses host key rotation under a decision log or revocation fence``
     let decisionFence = fixture.Copy "decision"
     writeTrustEntry fixture decisionFence.Trust at at (Some { Log = fixture.Signer.Head() |> Option.get; Prepared = prepared }) (rotation fixture)
     refusedWith "host-rotation-decision-fence" (fixture.Input decisionFence))
+
+[<Fact>]
+let ``audit counts only resolutions checked before a host key rotation`` () = withAudit (fun fixture ->
+    fixture.PrepareOp "op-5"
+    let ledger = fixture.Ledger()
+    let record: KeyRegistration = { RegisteredKeyId = "host-2"; Role = "host"; PublicKey = publicKeyHex fixture.HostKey2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+    // The rotation is written past the signer with op-5 unresolved; op-5 is resolved only after it.
+    let at = lastObservedAt (fixture.Dir "trust") + 1L
+    writeTrustEntry fixture (fixture.Dir "trust") at at (Some { Log = fixture.Signer.Head() |> Option.get; Prepared = fixture.Prepared.Head() |> Option.get })
+                    (Registered (record, sign fixture.Approver (encodeKeyRegistration record)))
+    fixture.Now <- at
+    Assert.True(fixture.Signer.Seal "op-5")
+    fixture.ResolveAll()
+    refusedWith "host-rotation-unresolved" (fixture.Input(fixture.Copy "copy")))
+
+[<Fact>]
+let ``audit refuses host key rotation after a restore fence generation`` () = withAudit (fun fixture ->
+    let prepared = fixture.Prepared.Head() |> Option.get
+    let stale: LogHead = { Sequence = 1L; Hash = readWire (fixture.Dir "log") 1L |> hashHex }
+    let fenced = fixture.Signer.StartGeneration(stale, 2L) |> Option.get
+    Assert.True(fenced.Fenced)
+    let ledger = fixture.Ledger()
+    let record: KeyRegistration = { RegisteredKeyId = "host-2"; Role = "host"; PublicKey = publicKeyHex fixture.HostKey2; Sequence = ledger.Head.Sequence + 1L; PreviousHash = ledger.Head.Hash; KeyId = "approver" }
+    let copy = fixture.Copy "copy"
+    let at = lastObservedAt copy.Trust + 1L
+    writeTrustEntry fixture copy.Trust at at (Some { Log = fenced.Head; Prepared = prepared }) (Registered (record, sign fixture.Approver (encodeKeyRegistration record)))
+    refusedWith "host-rotation-decision-fence" (fixture.Input copy))
