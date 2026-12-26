@@ -188,7 +188,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
                recoveryId <> id || fenceId <> id || recordGeneration <> fenceGeneration || approvalHash.IsNone ||
                issued > now || now >= expiry || not (evidence.GuardIdentityValid && evidence.RemovalApproved && evidence.GuardRemoved && evidence.ParentFlushed && evidence.NormalLockHeld && evidence.AccessHeld && evidence.DescendantsEnded && evidence.CompletionReviewed) then false
             else
-                let releaseHash = SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(recoveryReleaseHash); payload; Encoding.UTF8.GetBytes(approvalHash.Value)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
+                let releaseHash = SHA256.HashData(Array.concat [Encoding.UTF8.GetBytes(recoveryReleaseHash); payload; Encoding.UTF8.GetBytes(Option.defaultValue "" approvalHash)]) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
                 let proposed = { snapshot () with RecoveryFence = None; RestoreRequired = false; RecoveryApplied = false; RecoveryCompleted = false; RecoverySuspended = false; RecoveryReleaseHash = releaseHash }
                 if not (recoveryReleaseSink proposed) then false
                 else recoveryFence <- None; restoreRequired <- false; recoveryApplied <- false; recoveryCompleted <- false; recoverySuspended <- false; recoveryReleaseHash <- releaseHash; (if not requiresPriorHistoryValidation then localBlocked <- false); publishStorage (); true

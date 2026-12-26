@@ -805,6 +805,6 @@ module Recovery =
                     else
                         shared.ReleaseEvidence <- Some completion
                         shared.ReleaseApproval <- Some approval
-                        shared.ReleaseProofs <- shared.ReleaseProofs @ [{ RecoveryId = record.RecoveryId; Evidence = completion; Approval = approval; ApprovalHash = approvalHash.Value }]
+                        shared.ReleaseProofs <- shared.ReleaseProofs @ [{ RecoveryId = record.RecoveryId; Evidence = completion; Approval = approval; ApprovalHash = Option.defaultValue "" approvalHash }]
                         if not (shared.Anchor.ReleaseOfflineRecovery(record.FenceId, operatorId, recordBytes record, completion, now, approval)) then fail ()
                         else shared.RestoreRequired <- false; shared.Phase <- "released"; true)

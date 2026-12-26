@@ -127,7 +127,15 @@ try {
         @{ Name = 'verified-standalone-enable'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'if not requiresHandoff then localBlocked <- false'; New = '()' }) },
         @{ Name = 'crash-stop'; Edits = @(@{ File = 'FirstState.fs'; Old = 'not shared.Stopped && steps.Contains fault'; New = 'steps.Contains fault' }, @{ File = 'FirstState.fs'; Old = '&& not state.RecoverySuspended &&'; New = '&&' }, @{ File = 'AnchorProtocol.fs'; Old = 'let mutable recoverySuspended = saved |> Option.map (fun s -> s.RecoverySuspended || s.RecoveryFence.IsSome) |> Option.defaultValue false'; New = 'let mutable recoverySuspended = false' }, @{ File = 'AnchorProtocol.fs'; Old = 'else recoverySuspended <- true; publishStorage (); true)'; New = 'else publishStorage (); true)' }) },
         @{ Name = 'lock-scope'; Edits = @(@{ File = 'FirstState.fs'; Old = '(if evidence.NormalLockPresent then evidence.NormalLockHeld else not evidence.NormalLockHeld && (record.Scope = "host-create-lock" || record.Scope = "host-bootstrap"))'; New = 'true' }) },
-        @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) }
+        @{ Name = 'registry-chain'; Edits = @(@{ File = 'FirstState.fs'; Old = '&& RootRegistry.validRecords baseline shared.Registry &&'; New = '&&' }) },
+        @{ Name = 'guard-removal-details'; Edits = @(@{ File = 'KeyTrust.fs'; Old = ' && a.Evidence.DetailHashes = details'; New = '' }) },
+        @{ Name = 'guard-removal-subject'; Edits = @(@{ File = 'KeyTrust.fs'; Old = 'a.Evidence.SubjectHash = recordHash && a.Evidence.DetailHashes'; New = 'a.Evidence.DetailHashes' }, @{ File = 'KeyTrust.fs'; Old = 'completion.Approval.Action = "restore-completion" && completion.Evidence.SubjectHash = recordHash'; New = 'completion.Approval.Action = "restore-completion"' }) },
+        @{ Name = 'guard-removal-admits'; Edits = @(@{ File = 'KeyTrust.fs'; Old = 'if isNull (box ledger) || not (admits ledger) ||'; New = 'if isNull (box ledger) ||' }) },
+        @{ Name = 'guard-removal-suspect'; Edits = @(@{ File = 'KeyTrust.fs'; Old = 'not (suspect ledger a.Approval.KeyId a.Sequence) && ledger.Done'; New = 'ledger.Done' }) },
+        @{ Name = 'guard-removal-anchor'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = 'recordGeneration <> fenceGeneration || approvalHash.IsNone ||'; New = 'recordGeneration <> fenceGeneration ||' }) },
+        @{ Name = 'guard-removal-identity'; Edits = @(@{ File = 'AnchorProtocol.fs'; Old = ' || not (AnchorRecord.isGuardIdentity evidence.GuardIdentity)'; New = '' }) },
+        @{ Name = 'guard-removal-fixture'; Edits = @(@{ File = 'FirstState.fs'; Old = 'now < record.ApprovalExpiry && approvalHash.IsSome'; New = 'now < record.ApprovalExpiry' }) },
+        @{ Name = 'guard-removal-history'; Edits = @(@{ File = 'CleanupBarrier.fs'; Old = ' || removal record e entry.Approval <> Some entry.ApprovalHash'; New = '' }) }
     )
     foreach ($mutation in $recoveryMutations) {
         if ($OnlyPublicationMutation -or $OnlyAbortMutation -or $OnlyAdapterMutation -or $OnlyAttemptMutation -or $OnlyProbeMutation -or $OnlyRunMutation -or ($OnlyRecoveryMutation -and $mutation.Name -ne $OnlyRecoveryMutation)) { continue }

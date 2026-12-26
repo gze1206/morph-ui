@@ -2293,7 +2293,8 @@ let ``recovery release refuses a guard removal approval of other evidence or ano
     let otherRecord = MeasurementHost.Recovery.sign { approval with RecoveryId = "recovery-other"; FenceId = "recovery-other" }
     let otherGeneration = MeasurementHost.Recovery.sign { approval with FenceGeneration = 2L }
     let malformed = { releaseEvidence with GuardIdentity = "not-a-guard" }
-    for approved, release in [ approval, otherGuard; approval, { releaseEvidence with CompletionReviewed = false }; otherRecord, releaseEvidence; otherGeneration, releaseEvidence; approval, malformed ] do
+    let otherReason = MeasurementHost.Recovery.sign { approval with Reason = "other-reason" }
+    for approved, release in [ approval, otherGuard; approval, { releaseEvidence with CompletionReviewed = false }; otherRecord, releaseEvidence; otherGeneration, releaseEvidence; otherReason, releaseEvidence; approval, malformed ] do
         use trust = new MeasurementHost.GuardRemovalTrust.Trust()
         let anchor, service = recoveryFixture trust
         Assert.True(service.Fence("recovery"))
@@ -2344,3 +2345,19 @@ let ``recovery release is refused while a revocation fence is open`` () =
     Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
     Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
     Assert.False(service.CanRun())
+
+// GH-164 unit 14: an approval inside a compromised approver's suspect range stays refused after the revocation fence closes.
+[<Fact>]
+let ``recovery release refuses a suspect guard removal approval`` () =
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, service = recoveryFixture trust
+    Assert.True(service.Fence("recovery"))
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    let removal = trust.Approve(approval, releaseEvidence)
+    Assert.True(trust.RevokeApprover(removal - 1L))
+    let revokedAt = trust.Ledger().Head.Sequence
+    Assert.True(trust.CloseRevocationFence(revokedAt, approval))
+    Assert.True(MeasurementHost.KeyTrust.suspect (trust.Ledger()) "approver" removal)
+    Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
+    Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
+    Assert.False(service.Snapshot().GuardRemoved)

@@ -25,6 +25,7 @@ type Trust() =
     let recovery = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let reviewer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let mutable now = 1_800_000_000_000L
     let log: LogHead = { Sequence = 3L; Hash = String.replicate 64 "c" }
     let contains (head: LogHead) = head = log
@@ -36,10 +37,12 @@ type Trust() =
         let record: KeyRegistration = { RegisteredKeyId = registered; Role = role; PublicKey = publicKeyHex publicKey; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = keyId }
         chain.Register(contains, record, sign key (encodeKeyRegistration record))
     do if not (register recovery "root" "approver" "approver" approver) then failwith "approver registration refused"
+    let mutable signer = approver, "approver"
     let approve (receipt: PlanReceipt) =
         let current = ledger ()
-        let approval: PlanApproval = { Action = receipt.Action; RecoveryId = receipt.RecoveryId; PlanHash = receipt.PlanHash; ReceiptSequence = receipt.Sequence; ReceiptHash = current.Heads[receipt.Sequence]; KeyId = "approver" }
-        chain.Approve(contains, approval, sign approver (encodePlanApproval approval), log)
+        let key, keyId = signer
+        let approval: PlanApproval = { Action = receipt.Action; RecoveryId = receipt.RecoveryId; PlanHash = receipt.PlanHash; ReceiptSequence = receipt.Sequence; ReceiptHash = current.Heads[receipt.Sequence]; KeyId = keyId }
+        chain.Approve(contains, approval, sign key (encodePlanApproval approval), log)
     let sequenceOf (action: string) (recoveryId: string) =
         ledger().Approvals |> Map.toSeq |> Seq.find (fun (_, a) -> a.Approval.Action = action && a.Approval.RecoveryId = recoveryId) |> fst
     let evidence (action: string) (record: MeasurementHost.Recovery.Record) (cites: int64) (subject: string) (details: string list) =
@@ -85,7 +88,15 @@ type Trust() =
         let current = ledger ()
         let record: KeyRevocation = { RevokedKeyId = "approver"; Reason = "compromise"; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
         chain.Revoke(contains, record, sign recovery (encodeTrustRevocation record verifiedThrough), verifiedThrough)
+    /// Closes the fence a compromise revocation at `revokedAt` opened: the root registers a second approver, which approves a
+    /// review recovery of that fence through its fence release. Later approvals are signed by the second approver.
+    member this.CloseRevocationFence(revokedAt: int64, template: MeasurementHost.Recovery.Record) =
+        if not (register recovery "root" "reviewer" "approver" reviewer) then failwith "reviewer registration refused"
+        signer <- reviewer, "reviewer"
+        let review = { template with RecoveryId = "review"; FenceId = revocationFence revokedAt; OperationId = "review" }
+        this.ApproveUntilRelease review |> ignore
+        admits (ledger ())
     interface IDisposable with
         member _.Dispose() =
-            for key in [ recovery; observer; approver ] do key.Dispose()
+            for key in [ recovery; observer; approver; reviewer ] do key.Dispose()
             try Directory.Delete(root, true) with _ -> ()
