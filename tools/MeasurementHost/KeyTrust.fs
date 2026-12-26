@@ -194,8 +194,15 @@ let guardRemovalDetails (e: MeasurementHost.AnchorContract.ReleaseEvidence) : st
 /// cites a completion confirmation of the same record; the ledger accepted it only after the fence release of that recovery.
 /// A permanently closed chain, an open revocation fence or a suspect approval refuses. None refuses the release.
 let guardRemovalApproval (ledger: Ledger) (sequence: int64) (recoveryId: string) (fenceId: string) (fenceGeneration: int64) (recordHash: string) (details: string list) : string option =
-    // Red stub: only checks that the trust chain has an entry at the sequence.
-    if isNull (box ledger) then None else ledger.Heads.TryFind sequence
+    if isNull (box ledger) || not (admits ledger) || not (present recoveryId && present fenceId && isSha256 recordHash) then None else
+    match ledger.Approvals.TryFind sequence with
+    | Some a when a.Approval.Action = "guard-removal" && a.Approval.RecoveryId = recoveryId && a.Evidence.RecoveryId = recoveryId && a.Evidence.FenceId = fenceId &&
+                  a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.SubjectHash = recordHash && a.Evidence.DetailHashes = details &&
+                  not (suspect ledger a.Approval.KeyId a.Sequence) && ledger.Done.Contains(recoveryId, "fence-release") ->
+        match ledger.Approvals.TryFind a.Evidence.Cites with
+        | Some completion when completion.Approval.Action = "restore-completion" && completion.Evidence.SubjectHash = recordHash -> ledger.Heads.TryFind sequence
+        | _ -> None
+    | _ -> None
 
 let private cited (ledger: Ledger) (e: ApprovalEvidence) (action: string) =
     match ledger.Approvals.TryFind e.Cites with
