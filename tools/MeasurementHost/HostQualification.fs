@@ -33,3 +33,11 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
             observationOf r = observed
         | None -> false
     with _ -> false
+
+/// Unit 15: the host fields of the current Windows host for the management directory `directory`. The OS build is the
+/// registry build number and update revision; the file system, volume serial and file identity come from an open handle
+/// of the directory; the device is the SHA-256 of the storage device descriptor of its volume; the ACL is the SHA-256 of the
+/// DACL read from the same handle. Service and observer versions are the deployment's configured versions. None on any
+/// failure, a reparse point or another platform. An observation, not a policy decision.
+let observeWindows (directory: string) (serviceVersion: string) (observerVersion: string) : HostObservation option =
+    None

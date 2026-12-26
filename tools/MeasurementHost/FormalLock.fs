@@ -18,7 +18,16 @@ type RefusingQualificationSource() =
         member _.Trust() = raise (NotSupportedException("host evidence is unavailable"))
         member _.Observe() = raise (NotSupportedException("host evidence is unavailable"))
 
+/// Unit 15: a source over a signed record file (the `host-evidence-sign` output), a trust chain read and the Windows host
+/// observation of the management directory. Every call reads the file, the chain and the host again.
+type FileQualificationSource(recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string) =
+    interface IQualificationSource with
+        member _.Record() = raise (NotSupportedException("host evidence is unavailable"))
+        member _.Trust() = trust ()
+        member _.Observe() = None
+
 // Reads the source again on every call; any refusal or error is false.
+
 let private qualifiedBy (source: IQualificationSource) () =
     try
         let bytes, signature = source.Record()

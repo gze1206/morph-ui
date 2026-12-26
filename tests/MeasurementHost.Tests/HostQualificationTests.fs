@@ -142,7 +142,9 @@ let ``host qualification refuses a claimed flag without its evidence`` () =
 let ``host evidence decoding refuses malformed records`` () =
     let variants = [
         { full with ScopeVersion = "gh164-host-scope-v2" }
-        { full with Evidence = passedAll @ [ { Name = "other"; Passed = true; Hash = hashOf "other" } ] }
+        // Sorts after every known name, so only the known-name check refuses it.
+        { full with Evidence = passedAll @ [ { Name = "zz-unknown"; Passed = true; Hash = hashOf "other" } ] }
+
         { full with Evidence = passedAll @ [ List.last passedAll ] }
         { full with Evidence = List.rev passedAll }
         { full with Evidence = passedAll |> List.mapi (fun i item -> if i = 0 then { item with Hash = "ab" } else item) }
@@ -229,3 +231,123 @@ let ``formal lock refuses without host evidence`` () =
     Assert.Throws<NotSupportedException>(fun () -> acquireFormal (RefusingQualificationSource()) path |> ignore) |> ignore
     Assert.Throws<NotSupportedException>(fun () -> acquireFormal Unchecked.defaultof<IQualificationSource> path |> ignore) |> ignore
     Assert.False(File.Exists(path))
+
+let private withDirectory (action: string -> unit) =
+    let directory = Path.Combine(Path.GetTempPath(), "morph-host-observe-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(directory) |> ignore
+    try action directory finally Directory.Delete(directory, true)
+
+// GH-164 unit 15: the Windows observation reads every host field from the current host and the management directory.
+[<Fact>]
+let ``windows host observation reads every host field`` () =
+    if OperatingSystem.IsWindows() then
+        withDirectory (fun directory ->
+            let observed = observeWindows directory "service-1" "observer-1"
+            Assert.True(observed.IsSome)
+            let o = observed.Value
+            for value in [ o.OsBuild; o.FileSystem; o.Volume; o.Device; o.Runtime; o.ManagementPath; o.Acl ] do Assert.False(String.IsNullOrWhiteSpace value)
+            Assert.Equal("service-1", o.ServiceVersion)
+            Assert.Equal("observer-1", o.ObserverVersion)
+            Assert.Equal(observed, observeWindows directory "service-1" "observer-1")
+            Assert.Matches("^[0-9]+\\.[0-9]+$", o.OsBuild)
+            Assert.True(isGuardIdentity o.ManagementPath)
+            Assert.Matches("^[0-9a-f]{64}$", o.Device)
+            Assert.Matches("^[0-9a-f]{64}$", o.Acl)
+            // Another directory on the same volume differs only in its identity and, possibly, its ACL.
+            withDirectory (fun other ->
+                let second = (observeWindows other "service-1" "observer-1").Value
+                Assert.NotEqual<string>(o.ManagementPath, second.ManagementPath)
+                Assert.Equal({ o with ManagementPath = second.ManagementPath; Acl = second.Acl }, second))
+            for service, observer in [ "", "observer-1"; "service-1", " "; null, "observer-1" ] do
+                Assert.Equal(None, observeWindows directory service observer)
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "missing")) "service-1" "observer-1")
+            File.WriteAllText(Path.Combine(directory, "file"), "")
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1"))
+    else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1")
+
+let private recordJson (r: HostEvidence) =
+    let items = r.Evidence |> List.map (fun i -> sprintf "{\"name\":\"%s\",\"passed\":%s,\"hash\":\"%s\"}" i.Name (if i.Passed then "true" else "false") i.Hash) |> String.concat ","
+    sprintf "{\"scopeVersion\":\"%s\",\"hostId\":\"%s\",\"installId\":\"%s\",\"osBuild\":\"%s\",\"fileSystem\":\"%s\",\"volume\":\"%s\",\"device\":\"%s\",\"runtime\":\"%s\",\"managementPath\":\"%s\",\"acl\":\"%s\",\"serviceVersion\":\"%s\",\"observerVersion\":\"%s\",\"evidence\":[%s],\"keyId\":\"%s\"}"
+        r.ScopeVersion r.HostId r.InstallId r.OsBuild r.FileSystem r.Volume r.Device r.Runtime r.ManagementPath r.Acl r.ServiceVersion r.ObserverVersion items r.KeyId
+
+let private runCommand (name: string) (args: string array) =
+    let output = new StringWriter()
+    let previous = Console.Out
+    Console.SetOut(output)
+    try MeasurementHost.HostQualificationTool.command name args, output.ToString()
+    finally Console.SetOut(previous)
+
+// GH-164 unit 15: the signing tool fills the verified flags from the evidence, signs only a test key id and only with its flag.
+[<Fact>]
+let ``host evidence signing tool signs only test keys and fills the flags`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let testRecord = { full with KeyId = "test-approver" }
+    match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) with
+    | Some (bytes, signature) ->
+        Assert.Equal(Some testRecord, decodeHostEvidence bytes)
+        Assert.True(verifyHostEvidenceForKey "test-approver" key bytes signature)
+    | None -> failwith "signing refused"
+    let partial = { testRecord with Evidence = passedAll |> List.filter (fun i -> i.Name <> "collector-workloads") }
+    match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson partial) with
+    | Some (bytes, _) -> Assert.Equal<string list>(allFlags |> List.filter ((<>) "collector"), (decodeHostEvidence bytes).Value.Verified)
+    | None -> failwith "signing refused"
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "approver" (recordJson { testRecord with KeyId = "approver" })).IsNone)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-other" (recordJson testRecord)).IsNone)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson { testRecord with ScopeVersion = "gh164-host-scope-v2" })).IsNone)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" "{}").IsNone)
+    use rsa = ECDsa.Create(ECCurve.NamedCurves.nistP384)
+    Assert.True((MeasurementHost.HostQualificationTool.signRecord rsa "test-approver" (recordJson testRecord)).IsNone)
+    withDirectory (fun root ->
+        let keyPath = Path.Combine(root, "key.pem")
+        File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem())
+        let recordPath = Path.Combine(root, "record.json")
+        File.WriteAllText(recordPath, recordJson testRecord)
+        let previousFlag = Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING")
+        try
+            Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", null)
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver"; recordPath |]))
+            Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", "1")
+            let code, output = runCommand "host-evidence-sign" [| keyPath; "test-approver"; recordPath |]
+            Assert.Equal(0, code)
+            use doc = System.Text.Json.JsonDocument.Parse(output)
+            let bytes = doc.RootElement.GetProperty("record").GetString() |> Convert.FromBase64String
+            Assert.True(verifyHostEvidenceForKey "test-approver" key bytes (doc.RootElement.GetProperty("signature").GetString() |> Convert.FromBase64String))
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "other"; recordPath |]))
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver" |]))
+        finally Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", previousFlag))
+
+// GH-164 unit 15: the observe command prints the observation; a missing directory is refused.
+[<Fact>]
+let ``host observe command prints the observation`` () =
+    if OperatingSystem.IsWindows() then
+        withDirectory (fun directory ->
+            let code, output = runCommand "host-observe" [| directory; "service-1"; "observer-1" |]
+            Assert.Equal(0, code)
+            use doc = System.Text.Json.JsonDocument.Parse(output)
+            let field (name: string) = doc.RootElement.GetProperty(name).GetString()
+            let expected = (observeWindows directory "service-1" "observer-1").Value
+            Assert.Equal(expected, { OsBuild = field "osBuild"; FileSystem = field "fileSystem"; Volume = field "volume"; Device = field "device"; Runtime = field "runtime"
+                                     ManagementPath = field "managementPath"; Acl = field "acl"; ServiceVersion = field "serviceVersion"; ObserverVersion = field "observerVersion" })
+            Assert.Equal(1, fst (runCommand "host-observe" [| Path.Combine(directory, "missing"); "service-1"; "observer-1" |]))
+            Assert.Equal(1, fst (runCommand "host-observe" [| directory |])))
+
+// GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
+[<Fact>]
+let ``file qualification source opens the lock for the observed directory`` () =
+    if OperatingSystem.IsWindows() then
+        use chain = new Chain()
+        withDirectory (fun directory ->
+            let o = (observeWindows directory "service-1" "observer-1").Value
+            let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
+                                ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion }
+            Assert.True(chain.Qualify r)
+            let signed = Path.Combine(directory, "host-evidence.json")
+            File.WriteAllText(signed, sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r)))
+            let source (dir: string) (service: string) = FileQualificationSource(signed, (fun () -> Some (chain.Ledger())), dir, service, "observer-1") :> IQualificationSource
+            acquires (source directory "service-1")
+            refused (source directory "service-2")
+            withDirectory (fun other -> refused (source other "service-1"))
+            File.WriteAllText(signed, "{}")
+            refused (source directory "service-1")
+            File.Delete(signed)
+            refused (source directory "service-1"))
