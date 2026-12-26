@@ -244,15 +244,24 @@ let private proofOf (keys: FormalKeys) (decision: DecisionEntry) (bytes: byte ar
     verifyStorageProofForKey keys.ObserverKeyId keys.ObserverKey (encodeStorageProof p) stored.ProofSignature
 
 // Unit 16 (contract row 16): management directories whose boundary failed in this process. A failure blocks every
-// boundary of that directory for the life of the process, not only the failed instance.
+// boundary of that directory for the life of the process, not only the failed instance. A directory is recorded under its
+// normalized path and, when it can be read, under its file identity (volume serial and file id), so any spelling that opens
+// the same directory (the `\\?\` prefix, a UNC share, a parent junction) maps to a recorded key.
 let private failedDirectories = Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
 let private directoryKey (directory: string) =
     try
         if String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then directory
         else Path.TrimEndingDirectorySeparator(Path.GetFullPath directory)
     with _ -> directory
-let private directoryFailed (key: string) = lock failedDirectories (fun () -> not (isNull key) && failedDirectories.Contains key)
-let private failDirectory (key: string) = lock failedDirectories (fun () -> if not (isNull key) then failedDirectories.Add key |> ignore)
+let private identityKey (identity: string) = "identity:" + identity
+// The file identity of the plain directory a path opens now; None when it cannot be read (then only the path key applies).
+let private pathIdentityKey (directory: string) =
+    try
+        if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None
+        else directoryIdentity directory |> Option.map (fun i -> identityKey (guardIdentityText i.Volume i.IdHigh i.IdLow))
+    with _ -> None
+let private directoryFailed (keys: string list) = lock failedDirectories (fun () -> keys |> List.exists (fun key -> not (isNull key) && failedDirectories.Contains key))
+let private failDirectory (keys: string list) = lock failedDirectories (fun () -> for key in keys do if not (isNull key) then failedDirectories.Add key |> ignore)
 
 /// One process-local boundary over the real components. Under the held management directory and the formal lock it reads
 /// the anchor, writes the prepared record, sends the CAS, signs the receipt for the confirmed decision, submits it and
@@ -268,12 +277,14 @@ type FormalBoundary(dependencies: FormalDependencies) =
     let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
     let key = if isNull (box dependencies) then null else directoryKey dependencies.Directory
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
-        if blocked || directoryFailed key then
+        // The path key, the identity the path opens now and, once held, the identity of the guard.
+        let mutable blockKeys = key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))
+        if blocked || directoryFailed blockKeys then
             blocked <- true
             None
         elif active then
             blocked <- true
-            failDirectory key
+            failDirectory blockKeys
             None
         else
             active <- true
@@ -282,7 +293,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
             let mutable result = None
             let mutable releaseFailed = false
             try
-                let require condition = if blocked || directoryFailed key || not condition then raise (InvalidOperationException("formal boundary refused"))
+                let require condition = if blocked || directoryFailed blockKeys || not condition then raise (InvalidOperationException("formal boundary refused"))
                 let d = dependencies
                 require (not (isNull (box d)) && not (isNull (box request)))
                 let keys = d.Keys
@@ -298,6 +309,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
                 let verify () = require (qualifiedAt d.Qualification guard)
                 verify ()
                 guard <- ManagementGuard.Open d.Directory
+                guard |> Option.iter (fun held -> blockKeys <- blockKeys @ [ identityKey held.IdentityText ])
                 require guard.IsSome
                 verify ()
                 held <- acquireFormal d.Qualification (Path.Combine(d.Directory, AutoInitialization.LockName))
@@ -335,7 +347,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
             active <- false
             if blocked || releaseFailed || result.IsNone then
                 blocked <- true
-                failDirectory key
+                failDirectory blockKeys
                 None
             else result)
 
