@@ -136,8 +136,9 @@ type ManagementGuard private (directory: string, handle: SafeFileHandle, volume:
     /// Opens an existing, fully qualified management directory; None on any failure or another platform.
     static member Open(directory: string) : ManagementGuard option =
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
+        let mutable handle: SafeFileHandle = null
         try
-            let handle = createFile(directory, ListDirectory ||| ReadAttributes, ShareReadWrite, 0n, OpenExisting, DirectoryFlags, 0n)
+            handle <- createFile(directory, ListDirectory ||| ReadAttributes, ShareReadWrite, 0n, OpenExisting, DirectoryFlags, 0n)
             if handle.IsInvalid then handle.Dispose(); None
             else
                 match MeasurementHost.RootObservation.observe handle with
@@ -145,7 +146,10 @@ type ManagementGuard private (directory: string, handle: SafeFileHandle, volume:
                     let guard = new ManagementGuard(directory, handle, identity.Volume, identity.IdHigh, identity.IdLow)
                     if guard.Matches() then Some guard else (guard :> IDisposable).Dispose(); None
                 | None -> handle.Dispose(); None
-        with _ -> None
+        with _ ->
+            // The handle shares no delete; an exception must not leave it to the finalizer.
+            if not (isNull handle) then handle.Dispose()
+            None
     interface IDisposable with
         member _.Dispose() = lock gate (fun () -> if not closed then closed <- true; handle.Dispose())
 
@@ -239,10 +243,22 @@ let private proofOf (keys: FormalKeys) (decision: DecisionEntry) (bytes: byte ar
     p.ServiceGeneration = decision.Record.ServiceGeneration && p.KeyId = keys.ObserverKeyId && storageProofHash p = completion.Completion.ProofHash &&
     verifyStorageProofForKey keys.ObserverKeyId keys.ObserverKey (encodeStorageProof p) stored.ProofSignature
 
+// Unit 16 (contract row 16): management directories whose boundary failed in this process. A failure blocks every
+// boundary of that directory for the life of the process, not only the failed instance.
+let private failedDirectories = Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
+let private directoryKey (directory: string) =
+    try
+        if String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then directory
+        else Path.TrimEndingDirectorySeparator(Path.GetFullPath directory)
+    with _ -> directory
+let private directoryFailed (key: string) = lock failedDirectories (fun () -> not (isNull key) && failedDirectories.Contains key)
+let private failDirectory (key: string) = lock failedDirectories (fun () -> if not (isNull key) then failedDirectories.Add key |> ignore)
+
 /// One process-local boundary over the real components. Under the held management directory and the formal lock it reads
 /// the anchor, writes the prepared record, sends the CAS, signs the receipt for the confirmed decision, submits it and
 /// checks the completion and its storage proof, and reads the anchor again; the host qualification and the guard are checked
-/// again after every step. Any refusal, exception or reentry blocks the boundary for the life of the process, and a decision
+/// again after every step. Any refusal, exception or reentry blocks this boundary and every boundary of the same management
+/// directory for the life of the process, and a decision
 /// that may have been written stays pending for offline resolution. Only `Applied` is a success: under the lock the anchor
 /// read equalled the expected value, so a `NotApplied` decision means another writer and also blocks.
 type FormalBoundary(dependencies: FormalDependencies) =
@@ -250,10 +266,14 @@ type FormalBoundary(dependencies: FormalDependencies) =
     let mutable blocked = false
     let mutable active = false
     let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
+    let key = if isNull (box dependencies) then null else directoryKey dependencies.Directory
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
-        if blocked then None
+        if blocked || directoryFailed key then
+            blocked <- true
+            None
         elif active then
             blocked <- true
+            failDirectory key
             None
         else
             active <- true
@@ -262,7 +282,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
             let mutable result = None
             let mutable releaseFailed = false
             try
-                let require condition = if blocked || not condition then raise (InvalidOperationException("formal boundary refused"))
+                let require condition = if blocked || directoryFailed key || not condition then raise (InvalidOperationException("formal boundary refused"))
                 let d = dependencies
                 require (not (isNull (box d)) && not (isNull (box request)))
                 let keys = d.Keys
@@ -294,7 +314,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
                 let decision = decision.Value
                 verify ()
                 let receipt: CasReceipt =
-                    { HostId = keys.HostId; OperationId = request.OperationId; Decision = decision.Record.Decision; DecisionSequence = decision.Head.Sequence
+                    { HostId = keys.HostId; OperationId = request.OperationId; Decision = "applied"; DecisionSequence = decision.Head.Sequence
                       DecisionHash = decision.Head.Hash; ServiceGeneration = decision.Record.ServiceGeneration; RunnerProcess = keys.RunnerProcess; KeyId = keys.RunnerKeyId }
                 let bytes = encodeCasReceipt receipt
                 let signature = sign keys.RunnerKey bytes
@@ -315,6 +335,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
             active <- false
             if blocked || releaseFailed || result.IsNone then
                 blocked <- true
+                failDirectory key
                 None
             else result)
 
