@@ -128,6 +128,13 @@ let ``service sends signed decision over mutual TLS`` (mode: string) : Task = ta
                     do! stream.WriteAsync(ReadOnlyMemory<byte>(header), cancel.Token)
                     do! stream.WriteAsync(ReadOnlyMemory<byte>(raw), cancel.Token)
                     do! stream.FlushAsync(cancel.Token)
+                    // Except for the truncated frame, wait until the server closes so that closing first cannot reset the
+                    // connection and drop the request before the server reads it.
+                    if mode <> "truncated" then
+                        try
+                            let! _ = receive stream cancel.Token
+                            ()
+                        with _ -> ()
                     return None
             } else append IPAddress.Loopback port (if mode = "wrong-host" then "wrong.example" else "localhost") (if mode = "wrong-client-cert" then otherCert else clientCert) serverPolicy (if mode = "wrong-observer-key" then otherKey else observer) "observer" record signature cancel.Token
         let! served = accepting
