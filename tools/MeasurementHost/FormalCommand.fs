@@ -177,8 +177,8 @@ type Outcome =
     | Ran of AttemptResult list
     /// The in-run re-judgement failed: the host stopped qualifying, the guard or the observed management path changed,
     /// the anchor no longer holds the value binding both heads, or a failed CAS blocked the management directory. It is
-    /// made before each attempt, each group, each launch and each publication; no child started and nothing was
-    /// published after it.
+    /// made before each attempt, before each group's active record, in every chain CAS and before each publication; no
+    /// child started and nothing was published after it.
     | QualificationLost of AttemptResult list
 
 let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
@@ -233,16 +233,13 @@ let execute (config: Config) : Outcome =
                 { new IStopStore with
                     member _.Recorded runId = not (check ()) || (store :> IStopStore).Recorded runId
                     member _.PublishStop bytes = if check () then (store :> IStopStore).PublishStop bytes else Failed }
-            // A lost qualification halts the attempt before the next group's active record, as an abort does; the outcome
-            // reports it as a lost qualification, not as an operator abort.
+            // A lost qualification halts the attempt before the next group's active record is written, as an abort does; the
+            // outcome reports it as a lost qualification, not as an operator abort. The abort source is read first, so the
+            // check is the last read before the record. The record's CAS is the last re-judgement before the launch: the
+            // boundary checks again after every step, and the ledger reads the anchor binding again before it reports Durable.
             let operator =
                 { new IOperatorStops with
-                    member _.Aborted runId = not (check ()) || config.Operator.Aborted runId }
-            let boundary =
-                { new IIsolationBoundary with
-                    member _.Method = config.Boundary.Method
-                    member _.JobHandle = config.Boundary.JobHandle
-                    member _.Launch spec = if check () then config.Boundary.Launch spec else NotStarted IsolationUnsupported }
+                    member _.Aborted runId = config.Operator.Aborted runId || not (check ()) }
             let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
             // A boundary failure inside a chain advance blocks the directory, which the session check sees here.
             let ended (results: AttemptResult list) = if lost || not (check ()) then QualificationLost(List.rev results) else Ran(List.rev results)
@@ -255,7 +252,7 @@ let execute (config: Config) : Outcome =
                     | None -> ended results
                     | Some permit ->
                         let next = { request with Attempt = recovered.NextAttempt }
-                        let result = attempt ledger (store :> IAttemptStore) stops operator boundary config.Lookup publisher permit next
+                        let result = attempt ledger (store :> IAttemptStore) stops operator config.Boundary config.Lookup publisher permit next
                         match result with
                         | Recorded(_, evidence) ->
                             loop (attempts @ [ recovered.NextAttempt, { Marker = true; Samples = true; Evidence = Some evidence } ]) (result :: results)
