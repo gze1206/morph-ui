@@ -26,11 +26,11 @@ open MeasurementHost.FormalAttemptTests
 // cleanup barrier), an anchor whose value binds those two heads, the real observer signer and anchor service, a host
 // evidence record approved in a trust chain, and P-256 test keys generated per run. Children are test doubles; no real
 // key, account, browser or deployed service is used.
-type private Setup =
-    { QualifyOther: bool; Evidence: string list option; BarrierActive: bool; AnchorSkew: bool }
-let private normal = { QualifyOther = false; Evidence = None; BarrierActive = false; AnchorSkew = false }
+type internal Setup =
+    { QualifyOther: bool; Evidence: string list option; BarrierActive: bool; AnchorSkew: bool; Live: bool }
+let internal normal = { QualifyOther = false; Evidence = None; BarrierActive = false; AnchorSkew = false; Live = false }
 
-type private Fixture(root: string, setup: Setup) =
+type internal Fixture(root: string, setup: Setup) =
     let observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let runner = ECDsa.Create(ECCurve.NamedCurves.nistP256)
@@ -112,8 +112,8 @@ type private Fixture(root: string, setup: Setup) =
             member _.Observe() =
                 this.Reads <- this.Reads + 1
                 // The observation made at construction: observing again on every check costs seconds per run, and live
-                // re-observation of the guard and path is covered by the unit 16 tests.
-                if this.Reads >= this.FailFrom then None else Some observed }
+                // re-observation of the guard and path is covered by the unit 16 tests. The unit 18 trial observes live.
+                if this.Reads >= this.FailFrom then None elif setup.Live then observe () else Some observed }
     /// When set, the anchor reads a value this run did not write (another writer moved it).
     member val AnchorMoved = false with get, set
     member this.Anchor: IAnchorStore =
@@ -134,7 +134,7 @@ type private Fixture(root: string, setup: Setup) =
     interface IDisposable with
         member _.Dispose() = for key in [ observer; service; runner; recovery; approver ] do key.Dispose()
 
-let private withFixture (setup: Setup) (action: Fixture -> unit) =
+let internal withFixture (setup: Setup) (action: Fixture -> unit) =
     if OperatingSystem.IsWindows() then
         let root = Path.Combine(Path.GetTempPath(), "morph-command-" + Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(root) |> ignore
@@ -151,7 +151,7 @@ let private enabledLookup (key: string) =
     | _ -> null
 
 // A permitting test protection of the run root's contents; the default refuses registration.
-let private protection (_: string) = Some { new IDisposable with member _.Dispose() = () }
+let internal protection (_: string) = Some { new IDisposable with member _.Dispose() = () }
 
 let private configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operator: IOperatorStops) : Config =
     { Lookup = enabledLookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
@@ -165,7 +165,7 @@ let private noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
 let private unexpected (value: obj) =
     let text = sprintf "%A" value
     Assert.True(false, "unexpected result: " + (if text.Length > 300 then text.Substring(0, 300) else text))
-let private lockFree (fixture: Fixture) =
+let internal lockFree (fixture: Fixture) =
     try (observedAcquire (Path.Combine(fixture.Management, LockName))).Dispose(); true with :? IOException -> false
 
 // GH-164 unit 17 (contract row 17): without the explicit environment variable, or under CI, the command refuses before it
