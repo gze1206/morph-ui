@@ -80,9 +80,9 @@ let ``run record refuses a registration of another plan or time`` () =
           "null run id", { record with RunId = null }
           "null registration", { record with Registration = Unchecked.defaultof<Registration> } ]
     for name, changed in changes do
-        Assert.True((bytes changed).IsNone, sprintf "%s was accepted" name)
-        Assert.False(valid changed, sprintf "%s was valid" name)
+        Assert.True((try (bytes changed).IsNone with _ -> false), sprintf "%s was accepted" name)
+        Assert.False((try valid changed with _ -> true), sprintf "%s was valid" name)
     Assert.True(registered planId "formal-1" registration)
     Assert.False(registered (String('b', 64)) "formal-1" registration)
     Assert.False(registered planId "trial-1" registration)
-    Assert.False(registered planId "formal-1" Unchecked.defaultof<Registration>)
+    Assert.False((try registered planId "formal-1" Unchecked.defaultof<Registration> with _ -> true), "a missing registration was registered")

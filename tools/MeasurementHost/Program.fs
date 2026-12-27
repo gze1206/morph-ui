@@ -2475,7 +2475,7 @@ let internal formalRunPlan (bytes: byte array) (runId: string) : MeasurementHost
     try
         if isNull bytes || bytes.Length = 0 || bytes.Length > rawLimit || isNull runId then None else
         let text = UTF8Encoding(false, true).GetString(bytes)
-        if text.Length > 0 && text[0] = '﻿' then None else
+        if text.Length > 0 && text[0] = '\uFEFF' then None else
         use plan = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
         let root = plan.RootElement
         checkDepth root
@@ -2508,7 +2508,7 @@ let internal formalApproved (mapping: byte array) (bytes: byte array) (platform:
     try
         if isNull mapping || mapping.Length > rawLimit || isNull bytes || bytes.Length > rawLimit then false else
         let mappingText, planText = UTF8Encoding(false, true).GetString(mapping), UTF8Encoding(false, true).GetString(bytes)
-        if (mappingText.Length > 0 && mappingText[0] = '﻿') || (planText.Length > 0 && planText[0] = '﻿') then false else
+        if (mappingText.Length > 0 && mappingText[0] = '\uFEFF') || (planText.Length > 0 && planText[0] = '\uFEFF') then false else
         use mappingDocument = JsonDocument.Parse(mappingText, JsonDocumentOptions(MaxDepth = 8192))
         use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
         checkDepth mappingDocument.RootElement

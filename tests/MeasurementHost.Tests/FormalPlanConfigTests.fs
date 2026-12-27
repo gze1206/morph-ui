@@ -187,9 +187,12 @@ let ``formal approval needs the plan's own fsharpSeries entry`` () =
     let host, browser = String('c', 64), String('d', 64)
     let approved mapping plan platform h b = MeasurementHost.Program.formalApproved mapping plan platform h b
     Assert.True(approved (approvals (entry id "win32-x64")) bytes "win32-x64" host browser)
+    // The repository mapping, when the tests run in a checkout that has it (the mutation harness copies only the sources).
     let rec repository (directory: DirectoryInfo) =
-        if File.Exists(Path.Combine(directory.FullName, "tools", "measurement-host-approvals.json")) then directory.FullName else repository directory.Parent
-    let mapping = File.ReadAllBytes(Path.Combine(repository (DirectoryInfo AppContext.BaseDirectory), "tools", "measurement-host-approvals.json"))
+        if isNull directory then None
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "measurement-host-approvals.json")) then Some(Path.Combine(directory.FullName, "tools", "measurement-host-approvals.json"))
+        else repository directory.Parent
+    let mapping = repository (DirectoryInfo AppContext.BaseDirectory) |> Option.map File.ReadAllBytes |> Option.defaultValue (approvals "")
     let linux = Encoding.UTF8.GetBytes(planText fillers "linux-x64")
     let extra = Encoding.UTF8.GetBytes((planText fillers "win32-x64").Replace("\"schema\":", "\"extra\":1,\"schema\":"))
     let cases =

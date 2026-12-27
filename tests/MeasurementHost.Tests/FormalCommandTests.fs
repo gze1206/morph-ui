@@ -658,6 +658,7 @@ let ``formal command publishes run.json before the first attempt`` () = withFixt
     match execute (configFor fixture boundary noAbort) with
     | Ran _ ->
         let path = Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName)
+        Assert.True(File.Exists path, "run.json was not published")
         let expected: MeasurementHost.FormalRunRecord.RunRecord =
             { PlanId = plan; RunId = "formal-1"; StartedUtc = DateTime(2026, 12, 27, 1, 2, 3, 456, DateTimeKind.Utc); Registration = registration }
         Assert.True(MeasurementHost.FormalRunRecord.bytes expected = Some(File.ReadAllBytes path), "run.json does not hold the run record")
@@ -684,7 +685,7 @@ let ``formal command blocks the directory when run.json is not published`` () =
         withFixture normal (fun fixture ->
             let log = Log()
             let config = { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Clock = time }
-            match executeWith publish config with
+            match (try executeWith publish config with e -> failwithf "unexpected exception: %s: %s" name e.Message) with
             | Refused "run" ->
                 Assert.Empty(launches log)
                 let names = Directory.GetFileSystemEntries(fixture.Run) |> Array.map Path.GetFileName
