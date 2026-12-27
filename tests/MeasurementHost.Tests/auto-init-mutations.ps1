@@ -996,6 +996,22 @@ try {
         @{ Name = 'host-qual-sign-prefix'; File = 'HostQualificationTool.fs'; Old = ' || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal))'; New = '' }
         @{ Name = 'host-qual-sign-env'; File = 'HostQualificationTool.fs'; Old = ' when Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING") = "1" ->'; New = ' ->' }
         @{ Name = 'host-qual-release'; File = 'FormalLock.fs'; Old = 'held.Dispose()'; New = '()'; After = 'let acquireFormal'; Evidence = 'a refusal left the OS lock held' }
+        # Remaining list item 13: the signing tool checks every item against a TRX file beside the record.
+        @{ Name = 'host-qual-trx-sign'; File = 'HostQualificationTool.fs'; Old = '| Some r when resultsMatch results r && '; New = '| Some r when ' }
+        @{ Name = 'host-qual-trx-hash'; File = 'HostQualificationTool.fs'; Old = 'match byHash.TryFind item.Hash with'; New = 'match byHash |> Map.tryPick (fun _ t -> if t.Run = item.Run then Some t else None) with' }
+        @{ Name = 'host-qual-trx-run'; File = 'HostQualificationTool.fs'; Old = '                t.Run = item.Run &&'; New = '                true &&' }
+        @{ Name = 'host-qual-trx-passed'; File = 'HostQualificationTool.fs'; Old = '(not item.Passed || (t.Passed > 0 && '; New = '(not item.Passed || (' }
+        @{ Name = 'host-qual-trx-failed'; File = 'HostQualificationTool.fs'; Old = 't.Passed > 0 && t.Failed = 0 && '; New = 't.Passed > 0 && ' }
+        @{ Name = 'host-qual-trx-error'; File = 'HostQualificationTool.fs'; Old = ' && t.Error = 0'; New = '' }
+        @{ Name = 'host-qual-trx-timeout'; File = 'HostQualificationTool.fs'; Old = ' && t.Timeout = 0'; New = '' }
+        @{ Name = 'host-qual-trx-aborted'; File = 'HostQualificationTool.fs'; Old = ' && t.Aborted = 0))'; New = '))' }
+        @{ Name = 'host-qual-trx-unreadable'; File = 'HostQualificationTool.fs'; Old = 'read |> Array.forall (fun (_, result) -> result.IsSome) &&'; New = '' }
+        @{ Name = 'host-qual-trx-directory-reparse'; File = 'HostQualificationTool.fs'; Old = 'if directory.Attributes.HasFlag(FileAttributes.ReparsePoint) then false else'; New = '' }
+        @{ Name = 'host-qual-trx-dtd'; File = 'HostQualificationTool.fs'; Old = 'DtdProcessing = Xml.DtdProcessing.Prohibit'; New = 'DtdProcessing = Xml.DtdProcessing.Ignore' }
+        @{ Name = 'host-qual-trx-root'; File = 'HostQualificationTool.fs'; Old = 'root.LocalName <> "TestRun" || '; New = '' }
+        @{ Name = 'host-qual-trx-namespace'; File = 'HostQualificationTool.fs'; Old = ' || root.NamespaceURI <> TrxNamespace'; New = '' }
+        @{ Name = 'host-qual-trx-run-form'; File = 'HostQualificationTool.fs'; Old = ' || parsed.ToString("D") <> run'; New = '' }
+        @{ Name = 'host-qual-trx-required'; File = 'HostQualificationTool.fs'; Old = 'if value = "" && not required then Some 0'; New = 'if value = "" then Some 0' }
         @{ Name = 'protected-boundary-guard-path'; File = 'ProtectedAnchorBoundary.fs'; Old = '             | Some held -> held.Matches() && observed.ManagementPath = held.IdentityText'; New = '             | Some held -> held.Matches()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
         @{ Name = 'protected-boundary-guard-pending'; File = 'ProtectedAnchorBoundary.fs'; Old = 'not (File.Exists pending) && not (Directory.Exists pending)'; New = 'true'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
         @{ Name = 'protected-boundary-guard-share'; File = 'ProtectedAnchorBoundary.fs'; Old = 'ListDirectory ||| ReadAttributes, ShareReadWrite,'; New = 'ListDirectory ||| ReadAttributes, ShareAll,'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
