@@ -28,7 +28,9 @@ type Trust() =
     let reviewer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let second = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let mutable secondRegistered = false
-    let mutable now = 1_800_000_000_000L
+    // The chain clock starts before the recovery records' approval time, so a restore plan can carry the record's approval
+    // expiry as its own expiry and still be waited and approved before it.
+    let mutable now = DateTimeOffset.Parse("2026-11-01T00:00:00Z").ToUnixTimeMilliseconds()
     let log: LogHead = { Sequence = 3L; Hash = String.replicate 64 "c" }
     let contains (head: LogHead) = head = log
     let approved = System.Collections.Generic.Dictionary<string * string list, int64>()
@@ -53,7 +55,7 @@ type Trust() =
         let ids = if action = "restore-plan" || action = "restore-completion" then [ record.OperationId ] else []
         encodeApprovalEvidence { Action = action; RecoveryId = record.RecoveryId; FenceId = record.FenceId; FenceGeneration = record.FenceGeneration; Cites = cites
                                  SubjectHash = subject; OperationIds = ids; DetailHashes = details
-                                 ExpiresAt = (if action = "restore-plan" then now + 10L * WaitMilliseconds else 0L) }
+                                 ExpiresAt = (if action = "restore-plan" then record.ApprovalExpiry.ToUnixTimeMilliseconds() else 0L) }
     let step (action: string) (record: MeasurementHost.Recovery.Record) (cites: int64) (subject: string) (details: string list) (wait: bool) =
         let receipt = chain.Receive(contains, evidence action record cites subject details) |> Option.get
         if wait then now <- now + RequiredGap
@@ -79,6 +81,9 @@ type Trust() =
     /// The waited restore plan approval of one recovery record, made before the recovery is applied, or the existing plan of
     /// the same recovery. None when the ledger refuses it.
     member _.ApprovePlan(record: MeasurementHost.Recovery.Record) = plan record id
+    /// The restore plan receipt of one recovery record alone, without the waited approval.
+    member _.ReceivePlan(record: MeasurementHost.Recovery.Record) =
+        chain.Receive(contains, evidence "restore-plan" record 0L (MeasurementHost.Recovery.recordHash record) [])
     /// A plan whose evidence `change` alters, to show which plans the recovery refuses.
     member _.ApprovePlanWith(record: MeasurementHost.Recovery.Record, change: ApprovalEvidence -> ApprovalEvidence) = plan record change
     /// Plan approval (waited), completion confirmation and fence release approval (waited) for one recovery record.
@@ -108,7 +113,7 @@ type Trust() =
                 sequence)
     /// The approver actions after the plan for one recovery record with a chosen signer per action: actions in `compromised`
     /// are signed by the approver `RevokeApprover` revokes and the rest by a second approver. The plan is the one approved
-    /// before the recovery was applied. The completion carries `completionSubject` (the ledger requires it to match the
+    /// before the recovery was applied, which the revoked approver always signed; `compromised` does not change it. The completion carries `completionSubject` (the ledger requires it to match the
     /// plan), the fence release the record hash and the guard removal `removalSubject`. Returns the trust chain sequence of
     /// each action.
     member _.ApproveChain(record: MeasurementHost.Recovery.Record, release: MeasurementHost.Recovery.ReleaseEvidence, completionSubject: string, removalSubject: string, compromised: string list) =
@@ -126,6 +131,11 @@ type Trust() =
         let removal = step "guard-removal" record completion removalSubject (guardRemovalDetails release) false
         signer <- approver, "approver"
         Map [ "restore-plan", plan; "restore-completion", completion; "fence-release", fence; "guard-removal", removal ]
+    /// A compromise revocation of the recovery root; the ledger stays fenced for good.
+    member _.RevokeRoot() =
+        let current = ledger ()
+        let record: KeyRevocation = { RevokedKeyId = "root"; Reason = "compromise"; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
+        chain.Revoke(contains, record, sign recovery (encodeTrustRevocation record current.Head.Sequence), current.Head.Sequence)
     /// A compromise revocation of the approver; the fence it opens refuses every later release.
     member _.RevokeApprover(verifiedThrough: int64) =
         let current = ledger ()

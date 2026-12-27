@@ -1977,9 +1977,14 @@ let ``recovery requires the restore plan approval of the record in the trust cha
           "suspect plan with a completion", (fun t ->
               let s = (t.ApprovePlan approval).Value
               let subject = MeasurementHost.Recovery.recordHash approval
-              t.ApproveChain(approval, releaseEvidence, subject, subject, [ "restore-plan" ]) |> ignore
+              t.ApproveChain(approval, releaseEvidence, subject, subject, []) |> ignore
               Assert.True(t.RevokeApprover(s - 1L))), approval
-          "signature", (fun t -> Assert.True((t.ApprovePlan forged).IsSome)), forged ]
+          "signature", (fun t -> Assert.True((t.ApprovePlan forged).IsSome)), forged
+          "receipt without approval", (fun t -> Assert.True((t.ReceivePlan approval).IsSome)), approval
+          // A revoked recovery root leaves the host fenced for good, so a plan approved before it is not applied.
+          "revoked root", (fun t -> Assert.True((t.ApprovePlan approval).IsSome); Assert.True(t.RevokeRoot())), approval
+          // The plan expiry is the record's approval expiry, so the record's expiry check is the plan's.
+          "other expiry", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with ExpiresAt = e.ExpiresAt + 1L })).IsSome)), approval ]
     for name, prepare, record in cases do
         use trust = new MeasurementHost.GuardRemovalTrust.Trust()
         let observed = MeasurementHost.Recovery.signSnapshots record evidence
@@ -2359,7 +2364,10 @@ let ``recovery release refuses a guard removal approval of other evidence or ano
             Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, removal))
             Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
             if release = malformed then Assert.False(service.Release("fixture-operator", approval, evidence, malformed, recoveryNow, removal, "none"))
-        | None -> Assert.True(approved.RecoveryId = approval.RecoveryId && approved <> approval, "the chain refused an approval of the applied record")
+        | None ->
+            Assert.True(approved.RecoveryId = approval.RecoveryId && approved <> approval, "the chain refused an approval of the applied record")
+            // The ledger refused the completion receipt itself; nothing else failed.
+            Assert.Equal(0, trust.Ledger().Receipts |> Map.filter (fun _ r -> r.Evidence.Action = "restore-completion") |> Map.count)
         Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
         Assert.False(service.CanRun())
 
