@@ -623,8 +623,9 @@ let ``formal command refuses an in-process restart after a lost run`` () = withF
         | other -> unexpected other
     | other -> unexpected other)
 
-// GH-164 remaining item 9: run.json records the verified registration, so a registration of another plan or run, or one
-// without the form run.json needs, is refused before the run root is registered.
+// GH-164 remaining item 9: run.json records the verified registration, so a registration of another plan or run, one
+// without the form run.json needs, or a host clock whose start run.json cannot hold after the comment, is refused before
+// the run root is registered.
 [<Fact>]
 let ``formal command refuses a registration run.json cannot record before registering the run root`` () =
     let changes: (string * (Config -> Config)) list =
@@ -633,7 +634,11 @@ let ``formal command refuses a registration run.json cannot record before regist
           "blob url", (fun c -> { c with Registration = { c.Registration with BlobUrl = "https://example.com/plan.json" } })
           "comment url", (fun c -> { c with Registration = { c.Registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1" } })
           "comment time", (fun c -> { c with Registration = { c.Registration with CommentCreatedUtc = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Local) } })
-          "null", (fun c -> { c with Registration = Unchecked.defaultof<MeasurementHost.FormalRunRecord.Registration> }) ]
+          "null", (fun c -> { c with Registration = Unchecked.defaultof<MeasurementHost.FormalRunRecord.Registration> })
+          "clock before comment", (fun c -> { c with Clock = fun () -> c.Registration.CommentCreatedUtc.AddMilliseconds -1.0 })
+          "clock at comment", (fun c -> { c with Clock = fun () -> c.Registration.CommentCreatedUtc })
+          "local clock", (fun c -> { c with Clock = fun () -> DateTime(2026, 12, 27, 1, 2, 3, DateTimeKind.Local) })
+          "clock throws", (fun c -> { c with Clock = fun () -> failwith "clock" }) ]
     for name, change in changes do
         withFixture normal (fun fixture ->
             let log = Log()
@@ -669,22 +674,29 @@ let ``formal command publishes run.json before the first attempt`` () = withFixt
     | other -> unexpected other)
 
 // GH-164 remaining item 9: when run.json is not published durably after the registration (an uncertain or failed
-// publication, a failing publisher, or a clock whose start run.json cannot hold), no child starts, nothing else is written
-// to the run root, and the management directory is blocked for the process.
+// publication, a failing publisher, or a clock that passed the check before registration and then gives a start run.json
+// cannot hold), no child starts, nothing else is written to the run root, and the management directory is blocked for the
+// process.
 [<Fact>]
 let ``formal command blocks the directory when run.json is not published`` () =
     let durable = MeasurementHost.FilePublication.Publish
-    let cases: (string * (string -> string -> byte array -> Publication) * (unit -> DateTime)) list =
-        [ "uncertain", (fun d n b -> durable d n b |> ignore; Uncertain), clock
-          "failed", (fun _ _ _ -> Failed), clock
-          "throws", (fun _ _ _ -> failwith "publication"), clock
-          "clock before comment", durable, (fun () -> registration.CommentCreatedUtc)
-          "local clock", durable, (fun () -> DateTime(2026, 12, 27, 1, 2, 3, DateTimeKind.Local))
-          "clock throws", durable, (fun () -> failwith "clock") ]
+    // The clock gives the test start at the check before registration and the later value afterwards.
+    let later (value: unit -> DateTime) =
+        let calls = ref 0
+        fun () ->
+            calls.Value <- calls.Value + 1
+            if calls.Value = 1 then clock () else value ()
+    let cases: (string * (string -> string -> byte array -> Publication) * (unit -> unit -> DateTime)) list =
+        [ "uncertain", (fun d n b -> durable d n b |> ignore; Uncertain), (fun () -> clock)
+          "failed", (fun _ _ _ -> Failed), (fun () -> clock)
+          "throws", (fun _ _ _ -> failwith "publication"), (fun () -> clock)
+          "clock back to comment", durable, (fun () -> later (fun () -> registration.CommentCreatedUtc))
+          "local clock later", durable, (fun () -> later (fun () -> DateTime(2026, 12, 27, 1, 2, 3, DateTimeKind.Local)))
+          "clock throws later", durable, (fun () -> later (fun () -> failwith "clock")) ]
     for name, publish, time in cases do
         withFixture normal (fun fixture ->
             let log = Log()
-            let config = { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Clock = time }
+            let config = { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Clock = time () }
             match (try executeWith publish config with e -> failwithf "unexpected exception: %s: %s" name e.Message) with
             | Refused "run" ->
                 Assert.Empty(launches log)

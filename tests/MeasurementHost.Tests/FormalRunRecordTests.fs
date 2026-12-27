@@ -70,8 +70,21 @@ let ``run record refuses a registration of another plan or time`` () =
           "blob parent", { record with Registration = { registration with BlobUrl = blob + "docs/../plan.json" } }
           "blob extension", { record with Registration = { registration with BlobUrl = blob + "docs/plan.txt" } }
           "blob query", { record with Registration = { registration with BlobUrl = registration.BlobUrl + "?raw=1" } }
+          "blob repository suffix", { record with Registration = { registration with BlobUrl = registration.BlobUrl.Replace("gze1206/morph-ui/", "gze1206/morph-ui-x/") } }
+          "blob userinfo", { record with Registration = { registration with BlobUrl = registration.BlobUrl.Replace("https://", "https://u@") } }
+          "blob port", { record with Registration = { registration with BlobUrl = registration.BlobUrl.Replace("github.com", "github.com:443") } }
+          "blob host case", { record with Registration = { registration with BlobUrl = registration.BlobUrl.Replace("github.com", "GitHub.com") } }
+          "blob fragment", { record with Registration = { registration with BlobUrl = registration.BlobUrl + "#L1" } }
+          "blob final LF", { record with Registration = { registration with BlobUrl = registration.BlobUrl + "\n" } }
+          "blob encoded slash", { record with Registration = { registration with BlobUrl = blob + "docs%2Fplan.json" } }
+          "blob dot segment", { record with Registration = { registration with BlobUrl = blob + ".git/plan.json" } }
           "comment issue", { record with Registration = { registration with CommentUrl = "https://github.com/gze1206/morph-ui/issues/1#issuecomment-2" } }
           "comment zero", { record with Registration = { registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/0#issuecomment-2" } }
+          "comment leading zero", { record with Registration = { registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/01#issuecomment-2" } }
+          "comment repository suffix", { record with Registration = { registration with CommentUrl = registration.CommentUrl.Replace("gze1206/morph-ui/", "gze1206/morph-ui-x/") } }
+          "comment files", { record with Registration = { registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1/files#issuecomment-2" } }
+          "comment port", { record with Registration = { registration with CommentUrl = registration.CommentUrl.Replace("github.com", "github.com:443") } }
+          "comment final LF", { record with Registration = { registration with CommentUrl = registration.CommentUrl + "\n" } }
           "comment at start", { record with Registration = { registration with CommentCreatedUtc = record.StartedUtc } }
           "comment after start", { record with Registration = { registration with CommentCreatedUtc = record.StartedUtc.AddMilliseconds 1.0 } }
           "local start", { record with StartedUtc = DateTime(2026, 12, 27, 1, 2, 3, 456, DateTimeKind.Local) }
@@ -86,3 +99,21 @@ let ``run record refuses a registration of another plan or time`` () =
     Assert.False(registered (String('b', 64)) "formal-1" registration)
     Assert.False(registered planId "trial-1" registration)
     Assert.False((try registered planId "formal-1" Unchecked.defaultof<Registration> with _ -> true), "a missing registration was registered")
+
+// GH-164 remaining item 9: run.json is at most 4096 bytes. The writer refuses a longer record and the reader refuses
+// longer bytes before decoding them.
+[<Fact>]
+let ``run record bytes are capped`` () =
+    let cap = 4096
+    let withPath n = { record with Registration = { registration with BlobUrl = "https://github.com/gze1206/morph-ui/blob/" + String('c', 40) + "/" + String('p', n) + ".json" } }
+    let short = (bytes (withPath 1)).Value.Length
+    let fits = withPath (cap - short + 1)
+    match bytes fits with
+    | Some data ->
+        Assert.Equal(cap, data.Length)
+        Assert.Equal(Some fits, parse data)
+        let longer = Encoding.ASCII.GetBytes((Encoding.ASCII.GetString data).Replace(".json\"", "p.json\""))
+        Assert.Equal(cap + 1, longer.Length)
+        Assert.True((parse longer).IsNone, "bytes over the cap were read")
+    | None -> Assert.True(false, "a record of the cap was refused")
+    Assert.True((bytes (withPath (cap - short + 2))).IsNone, "a record over the cap was accepted")
