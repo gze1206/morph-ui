@@ -281,13 +281,14 @@ let ``default formal command refuses with the variable set`` () =
 // GH-164 unit 17: a boundary that borrows a session's guard and lock completes a CAS without releasing them.
 [<Fact>]
 let ``formal boundary under a session keeps the session lock`` () = withFixture normal (fun fixture ->
-    match FormalSession.Open(fixture.Management, fixture.Source) with
+    let dependencies = fixture.Dependencies
+    match FormalSession.Open(dependencies.Directory, dependencies.Qualification) with
     | Some session ->
         use held = session
         Assert.False(lockFree fixture)
         let state = fixture.Initial
         let next = { state with Sequence = state.Sequence + 1L; Hash = String.replicate 64 "d" }
-        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, FormalBoundary(fixture.Dependencies, Some session).Execute { OperationId = "op-1"; Expected = state; Next = next })
+        Assert.Equal(Some MeasurementHost.AnchorContract.Applied, FormalBoundary(dependencies, Some session).Execute { OperationId = "op-1"; Expected = state; Next = next })
         Assert.False(lockFree fixture)
         Assert.True(session.Check())
         (held :> IDisposable).Dispose()
