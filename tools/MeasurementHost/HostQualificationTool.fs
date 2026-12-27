@@ -37,7 +37,7 @@ let canonicalRecord (json: string) : byte array option =
     with _ -> None
 
 /// Remaining list item 13: what the signing tool reads from a TRX file: the test run id and the result counters.
-type TrxResult = { Run: string; Passed: int; Failed: int; Error: int; Timeout: int; Aborted: int }
+type TrxResult = { Run: string; Total: int; Passed: int; NotExecuted: int; Failed: int; Error: int; Timeout: int; Aborted: int }
 
 [<Literal>]
 let private TrxNamespace = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
@@ -68,17 +68,21 @@ let readTrx (bytes: byte array) : TrxResult option =
             else match Int32.TryParse(value, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture) with
                  | true, n -> Some n
                  | _ -> None
-        match count "total" true, count "passed" true, count "failed" true, count "error" false, count "timeout" false, count "aborted" false with
-        | Some _, Some passed, Some failed, Some error, Some timeout, Some aborted ->
-            Some { Run = run; Passed = passed; Failed = failed; Error = error; Timeout = timeout; Aborted = aborted }
+        match count "total" true, count "passed" true, count "failed" true, count "error" false, count "timeout" false, count "aborted" false, count "notExecuted" false with
+        | Some total, Some passed, Some failed, Some error, Some timeout, Some aborted, Some notExecuted ->
+            Some { Run = run; Total = total; Passed = passed; NotExecuted = notExecuted; Failed = failed; Error = error; Timeout = timeout; Aborted = aborted }
         | _ -> None
     with _ -> None
 
+// A prerequisite unit pass record, `unit-N-pass`, may leave the opt-in experiments of its test suite not executed.
+let private unitRecord (name: string) = name.StartsWith("unit-", StringComparison.Ordinal) && name.EndsWith("-pass", StringComparison.Ordinal)
+
 /// Remaining list item 13: whether every evidence item names a TRX file directly in `results` (the qualification command's
 /// output directory, beside the record) by its SHA-256 and its test run id, and every passed item's file ran at least one
-/// passed test with no failed, errored, timed out or aborted test. A reparse point, an unreadable TRX file or an item with
-/// no file refuses. The experiments' expected test counts and the build that ran the tests are not in the TRX file and
-/// stay with the approver.
+/// passed test with no failed, errored, timed out or aborted test. A passed experiment item (any name but a `unit-N-pass`
+/// record) also ran every test of its file: nothing not executed and as many passed as in total, as the qualification
+/// command requires. A reparse point, a TRX file over 64 MiB, an unreadable TRX file or an item with no file refuses. The
+/// experiments' expected test counts and the build that ran the tests are not in the TRX file and stay with the approver.
 let resultsMatch (results: string) (r: HostEvidence) : bool =
     try
         if isNull (box r) || String.IsNullOrWhiteSpace results || not (Directory.Exists results) then false else
@@ -88,7 +92,11 @@ let resultsMatch (results: string) (r: HostEvidence) : bool =
         if files |> Array.exists (fun f -> f.Attributes.HasFlag(FileAttributes.ReparsePoint)) then false else
         let read =
             files |> Array.map (fun f ->
-                let bytes = File.ReadAllBytes f.FullName
+                // One handle, its length checked before reading.
+                use stream = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.Read)
+                if stream.Length > 67108864L then failwith "TRX file is too large"
+                let bytes = Array.zeroCreate<byte> (int stream.Length)
+                stream.ReadExactly(bytes, 0, bytes.Length)
                 (SHA256.HashData bytes |> Convert.ToHexString).ToLowerInvariant(), readTrx bytes)
         let byHash = read |> Array.choose (fun (hash, result) -> result |> Option.map (fun t -> hash, t)) |> Map.ofArray
         read |> Array.forall (fun (_, result) -> result.IsSome) &&
@@ -96,7 +104,8 @@ let resultsMatch (results: string) (r: HostEvidence) : bool =
             match byHash.TryFind item.Hash with
             | Some t ->
                 t.Run = item.Run &&
-                (not item.Passed || (t.Passed > 0 && t.Failed = 0 && t.Error = 0 && t.Timeout = 0 && t.Aborted = 0))
+                (not item.Passed || (t.Passed > 0 && t.Failed = 0 && t.Error = 0 && t.Timeout = 0 && t.Aborted = 0 &&
+                                     (unitRecord item.Name || (t.NotExecuted = 0 && t.Passed = t.Total))))
             | None -> false)
     with _ -> false
 

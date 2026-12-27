@@ -1004,7 +1004,7 @@ try {
         @{ Name = 'host-qual-trx-failed'; File = 'HostQualificationTool.fs'; Old = 't.Passed > 0 && t.Failed = 0 && '; New = 't.Passed > 0 && ' }
         @{ Name = 'host-qual-trx-error'; File = 'HostQualificationTool.fs'; Old = ' && t.Error = 0'; New = '' }
         @{ Name = 'host-qual-trx-timeout'; File = 'HostQualificationTool.fs'; Old = ' && t.Timeout = 0'; New = '' }
-        @{ Name = 'host-qual-trx-aborted'; File = 'HostQualificationTool.fs'; Old = ' && t.Aborted = 0))'; New = '))' }
+        @{ Name = 'host-qual-trx-aborted'; File = 'HostQualificationTool.fs'; Old = ' && t.Aborted = 0 &&'; New = ' &&' }
         @{ Name = 'host-qual-trx-unreadable'; File = 'HostQualificationTool.fs'; Old = 'read |> Array.forall (fun (_, result) -> result.IsSome) &&'; New = '' }
         @{ Name = 'host-qual-trx-directory-reparse'; File = 'HostQualificationTool.fs'; Old = 'if directory.Attributes.HasFlag(FileAttributes.ReparsePoint) then false else'; New = '' }
         @{ Name = 'host-qual-trx-dtd'; File = 'HostQualificationTool.fs'; Old = 'DtdProcessing = Xml.DtdProcessing.Prohibit'; New = 'DtdProcessing = Xml.DtdProcessing.Ignore' }
@@ -1012,6 +1012,10 @@ try {
         @{ Name = 'host-qual-trx-namespace'; File = 'HostQualificationTool.fs'; Old = ' || root.NamespaceURI <> TrxNamespace'; New = '' }
         @{ Name = 'host-qual-trx-run-form'; File = 'HostQualificationTool.fs'; Old = ' || parsed.ToString("D") <> run'; New = '' }
         @{ Name = 'host-qual-trx-required'; File = 'HostQualificationTool.fs'; Old = 'if value = "" && not required then Some 0'; New = 'if value = "" then Some 0' }
+        # Review of #309: a passed experiment item ran every test of its TRX file; a unit pass record may leave opt-in experiments not executed.
+        @{ Name = 'host-qual-trx-experiment-not-executed'; File = 'HostQualificationTool.fs'; Old = 't.NotExecuted = 0 && t.Passed = t.Total'; New = 't.Passed = t.Total' }
+        @{ Name = 'host-qual-trx-experiment-total'; File = 'HostQualificationTool.fs'; Old = 't.NotExecuted = 0 && t.Passed = t.Total'; New = 't.NotExecuted = 0' }
+        @{ Name = 'host-qual-trx-unit-record'; File = 'HostQualificationTool.fs'; Old = '(unitRecord item.Name || ('; New = '((' }
         # Remaining list item 14: the host evidence file is an administrator-owned local setting and no directory on its path or the management directory's path is a reparse point.
         @{ Name = 'host-acl-owner'; File = 'WindowsAclVerification.fs'; Old = 'trusted.Contains owner && snapshot.Present &&'; New = 'snapshot.Present &&' }
         @{ Name = 'host-acl-present'; File = 'WindowsAclVerification.fs'; Old = 'trusted.Contains owner && snapshot.Present &&'; New = 'trusted.Contains owner &&' }
@@ -1027,6 +1031,11 @@ try {
         @{ Name = 'host-acl-read-owner'; File = 'WindowsAclVerification.fs'; Old = 'readDescriptor handle 5u'; New = 'readDescriptor handle 4u'; Evidence = 'was accepted|owner was not read|Assert\.\w+\(\) Failure' }
         # The public constructor must not trust the current user; the trusted-owner override is internal and for tests.
         @{ Name = 'host-acl-public-trusted'; File = 'FormalLock.fs'; Old = 'observerVersion, MeasurementHost.WindowsAclVerification.administratorSids)'; New = 'observerVersion, MeasurementHost.WindowsAclVerification.administratorSids |> Set.add (System.Security.Principal.WindowsIdentity.GetCurrent().User.Value))' }
+        # Review of #309: only the administrator constructor is public.
+        @{ Name = 'host-acl-primary-internal'; File = 'FormalLock.fs'; Old = 'type FileQualificationSource internal ('; New = 'type FileQualificationSource (' }
+        # A directory or a reparse point at the record path: opening a directory without backup semantics already fails, and a
+        # file symbolic link needs a privilege or developer mode to create, so no test tells this check apart.
+        @{ Name = 'host-acl-file-reparse'; File = 'FormalLock.fs'; Old = '| Some flags when flags &&& 0x10u = 0u && flags &&& 0x400u = 0u && owned held.Parent'; New = '| Some _ when owned held.Parent'; Equivalent = $true }
         @{ Name = 'host-acl-file-parent'; File = 'FormalLock.fs'; Old = ' && owned held.Parent && owned handle ->'; New = ' && owned handle ->' }
         @{ Name = 'host-acl-file-self'; File = 'FormalLock.fs'; Old = ' && owned held.Parent && owned handle ->'; New = ' && owned held.Parent ->' }
         @{ Name = 'host-acl-hold-reparse'; File = 'WindowsPathObservation.fs'; Old = '| Some flags when flags &&& 0x10u <> 0u && flags &&& 0x400u = 0u -> ()'; New = '| Some _ -> ()' }
