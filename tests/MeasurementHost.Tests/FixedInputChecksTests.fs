@@ -354,15 +354,17 @@ type InputTraceFactAttribute() as this =
 
 let private tracePreload = """'use strict';
 // A failed write must not shorten the trace silently: the start line is written before anything else, a later write failure
-// sets a non-zero exit code and suppresses the end line, and the ESM hook lets its write error fail the load.
+// sets a non-zero exit code and suppresses the end line, and the ESM hook lets its write error fail the load. Node also runs
+// this preload in its module hooks thread; there it only wraps `fs`, and a write failure throws into the call.
 const fs = require('node:fs');
+const main = require('node:worker_threads').isMainThread;
 const path = require('node:path');
 const Module = require('node:module');
 const out = process.env.GH164_TRACE_OUT;
 const nonce = process.env.GH164_TRACE_NONCE;
 if (!out || !nonce) throw new Error('GH164_TRACE_OUT and GH164_TRACE_NONCE are required');
 const append = fs.appendFileSync;
-append(out, 'start\t' + nonce + '\n');
+if (main) append(out, 'start\t' + nonce + '\n');
 let failed = false;
 const seen = new Set();
 const record = (kind, value) => {
@@ -378,9 +380,10 @@ const record = (kind, value) => {
   } catch (error) {
     failed = true;
     process.exitCode = 97;
+    if (!main) throw error;
   }
 };
-process.on('exit', () => {
+if (main) process.on('exit', () => {
   if (failed) { process.exitCode = 97; return; }
   try { append(out, 'end\t' + nonce + '\n'); } catch { process.exitCode = 97; }
 });
@@ -398,13 +401,15 @@ for (const name of ['readFile', 'open', 'stat', 'lstat', 'access', 'readdir', 'r
   fs.promises[name] = function (p) { record('fsp.' + name, p); return original.apply(this, arguments); };
 }
 Module.syncBuiltinESMExports();
-Module.register('data:text/javascript,' + encodeURIComponent(`
+if (main) Module.register('data:text/javascript,' + encodeURIComponent(`
 import { appendFileSync } from 'node:fs';
 const out = ${JSON.stringify(out)};
 export async function load(url, context, next) { appendFileSync(out, 'esm\\t' + url + '\\n'); return next(url, context); }
 `));
-record('argv', process.argv.join(' '));
-record('exec', process.execPath);
+if (main) {
+  record('argv', process.argv.join(' '));
+  record('exec', process.execPath);
+}
 """
 
 // The fixed input list of the runner proposal ("수집기의 고정 입력 목록"): the collector, the common artifacts, each
