@@ -1,0 +1,289 @@
+module MeasurementHost.FormalCommand
+
+open System
+open System.IO
+open System.Security.Cryptography
+open FormalRunner
+open MeasurementHost.AnchorRecord
+open MeasurementHost.AnchorService
+open MeasurementHost.CleanupBarrier
+open MeasurementHost.CollectionAdapter
+open MeasurementHost.FormalAttempt
+open MeasurementHost.FormalRun
+open MeasurementHost.ProtectedAnchorBoundary
+
+// Unit 17 (contract wiring plan row 17): the formal run command. It joins the run directory stores (unit 1), the file
+// barrier ledger (2), the file root registry (3), the isolation boundary (4) and the after checks (5) to FormalRun.attempt,
+// under the formal lock and management directory guard (15, 16) held for the whole run. The registry and the barrier are
+// anchored in the one real anchor value that binds both heads (unit 14, `hostChainHeadsHash`); every chain advance is one
+// CAS through the protected anchor boundary (16) over the real anchor client (6~13). The command runs only with
+// GH164_FORMAL_RUN=1 on a host that is not CI. The defaults refuse: no qualification, anchor, contents protection,
+// isolation or abort source is configured. Not wired into a CLI command or a runner; `fsharpSeries` stays empty.
+
+/// The explicit opt-in. Any other value, or a CI host, refuses before anything is read.
+[<Literal>]
+let EnableVariable = "GH164_FORMAL_RUN"
+
+// Variables that mark a CI host. Any non-empty value refuses.
+let private ciVariables = [ "CI"; "GITHUB_ACTIONS"; "TF_BUILD" ]
+
+/// True only for GH164_FORMAL_RUN=1 with every CI variable unset or empty.
+let enabled (lookup: string -> string) =
+    try
+        not (isNull (box lookup)) && lookup EnableVariable = "1" && ciVariables |> List.forall (fun name -> String.IsNullOrEmpty(lookup name))
+    with _ -> false
+
+type ChainHead = { Sequence: int64; Hash: string }
+
+// The number of record files of a chain directory when they are numbered 0..n-1 without gaps. Other entries (generation
+// and operation markers) are left to the stores, which verify the whole chain against the head this command reports.
+let private recordCount (directory: string) =
+    let names = Directory.GetFiles(directory, "*.record") |> Array.map Path.GetFileName |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b))
+    if names.Length = 0 || names |> Array.mapi (fun i name -> name = sprintf "%020d.record" i) |> Array.exists not then None
+    else Some names.Length
+
+let private recordPath (directory: string) (sequence: int64) = Path.Combine(directory, sprintf "%020d.record" sequence)
+
+/// The last record of the cleanup barrier chain in a directory; the anchor must bind it.
+let internal barrierHead (directory: string) : ChainHead option =
+    try
+        match recordCount directory with
+        | Some count ->
+            let record = MeasurementHost.FileBarrierLedger.decode (File.ReadAllBytes(recordPath directory (int64 count - 1L)))
+            if record.Sequence = int64 count - 1L then Some { Sequence = record.Sequence; Hash = recordHash record } else None
+        | None -> None
+    with _ -> None
+
+/// The last record of the root registry chain: the genesis record hash, then the SHA-256 of each stored record's bytes.
+let internal registryHead (directory: string) (hostId: string) (installId: string) : ChainHead option =
+    try
+        match recordCount directory with
+        | Some 1 -> Some { Sequence = 0L; Hash = recordHash { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, hostId, installId) } }
+        | Some count ->
+            let bytes = File.ReadAllBytes(recordPath directory (int64 count - 1L))
+            Some { Sequence = int64 count - 1L; Hash = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant() }
+        | None -> None
+    with _ -> None
+
+/// The root registry and the cleanup barrier anchored in one anchor value. Each chain store sees its own head; a prepared
+/// advance is confirmed by one CAS from the current value to the value binding the new pair of heads, through the boundary
+/// over the run's session. The first prepared operation of a store's process generation stays recorded as its owner, as
+/// the stores require of a real anchor. Any refusal or a value the anchor does not hold blocks both chains; a refusal
+/// also blocks the management directory for the life of the process, as a failed boundary request does.
+type HostChains internal (boundary: FormalBoundary, anchor: MeasurementHost.FormalLock.IAnchorStore, hostId: string, installId: string,
+                          initial: AnchorState, registry: ChainHead, barrier: ChainHead) =
+    let gate = obj ()
+    let mutable state = initial
+    let mutable registryHead = registry
+    let mutable barrierHead = barrier
+    let mutable registryOwner: Guid option = None
+    let mutable barrierOwner: Guid option = None
+    let mutable pending: Guid option = None
+    let mutable blocked = false
+    let registryGenesis = recordHash { Sequence = 0L; PreviousHash = ""; Event = Genesis(Registry, hostId, installId) }
+    let barrierGenesis = recordHash { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, hostId, installId) }
+    let bound () =
+        not blocked && (try anchor.Read() = Some state with _ -> false) &&
+        bindsHostChainHeads state hostId installId registryHead.Sequence registryHead.Hash barrierHead.Sequence barrierHead.Hash
+    let barrierView () : Anchor = { InitialSequence = 0L; InitialHash = barrierGenesis; Sequence = barrierHead.Sequence; Hash = barrierHead.Hash; Pending = false }
+    let registryView () : MeasurementHost.FileRootRegistry.Head =
+        { Host = hostId; Install = installId; InitialHash = registryGenesis; Sequence = registryHead.Sequence; Hash = registryHead.Hash; Pending = false }
+    let refuse () =
+        blocked <- true
+        boundary.Fail()
+        false
+    let advance (id: Guid) (registryNext: ChainHead) (barrierNext: ChainHead) =
+        let next =
+            { state with
+                Sequence = 1L + registryNext.Sequence + barrierNext.Sequence
+                Hash = hostChainHeadsHash hostId installId registryNext.Sequence registryNext.Hash barrierNext.Sequence barrierNext.Hash }
+        let request: CasRequest = { OperationId = id.ToString("N"); Expected = state; Next = next }
+        if (try boundary.Execute request with _ -> None) = Some MeasurementHost.AnchorContract.Applied then
+            state <- next
+            registryHead <- registryNext
+            barrierHead <- barrierNext
+            pending <- None
+            true
+        else refuse ()
+    // An operation is prepared only from the current head, one at a time, by the store generation that owns the chain.
+    let prepare (owner: Guid option) (generation: Guid) (id: Guid) (matches: bool) =
+        if bound () && pending.IsNone && (owner.IsNone || owner = Some generation) && matches then
+            pending <- Some id
+            true
+        else refuse ()
+    /// The anchor still holds the value binding both current heads.
+    member _.Bound() = lock gate bound
+    member _.Barrier : MeasurementHost.FileBarrierLedger.IBarrierAnchor =
+        { new MeasurementHost.FileBarrierLedger.IBarrierAnchor with
+            member _.Read() = lock gate (fun () ->
+                if bound () then Some { Head = barrierView (); Owner = barrierOwner; HasOperations = barrierOwner.IsSome } else None)
+            member _.Prepare(operation) = lock gate (fun () ->
+                let record = operation.Record
+                let matches =
+                    operation.Expected = barrierView () && not (isNull (box record)) &&
+                    record.Sequence = barrierHead.Sequence + 1L && record.PreviousHash = barrierHead.Hash
+                if prepare barrierOwner operation.Generation operation.Id matches then
+                    barrierOwner <- Some operation.Generation
+                    true
+                else false)
+            member _.Confirm(operation) = lock gate (fun () ->
+                if bound () && pending = Some operation.Id && barrierOwner = Some operation.Generation && operation.Expected = barrierView () &&
+                   operation.Record.Sequence = barrierHead.Sequence + 1L && operation.Record.PreviousHash = barrierHead.Hash then
+                    advance operation.Id registryHead { Sequence = operation.Record.Sequence; Hash = recordHash operation.Record }
+                else refuse ()) }
+    member _.Registry : MeasurementHost.FileRootRegistry.IRegistryAnchor =
+        { new MeasurementHost.FileRootRegistry.IRegistryAnchor with
+            member _.Read() = lock gate (fun () ->
+                if bound () then Some { Head = registryView (); Owner = registryOwner; HasOperations = registryOwner.IsSome } else None)
+            member _.Prepare(operation) = lock gate (fun () ->
+                let next = operation.Next
+                let matches =
+                    operation.Expected = registryView () && not (isNull (box next)) &&
+                    next = { registryView () with Sequence = registryHead.Sequence + 1L; Hash = next.Hash } && not (isNull next.Hash) && next.Hash.Length = 64
+                if prepare registryOwner operation.Generation operation.Id matches then
+                    registryOwner <- Some operation.Generation
+                    true
+                else false)
+            member _.Confirm(operation) = lock gate (fun () ->
+                if bound () && pending = Some operation.Id && registryOwner = Some operation.Generation && operation.Expected = registryView () &&
+                   operation.Next = { registryView () with Sequence = registryHead.Sequence + 1L; Hash = operation.Next.Hash } then
+                    advance operation.Id { Sequence = operation.Next.Sequence; Hash = operation.Next.Hash } barrierHead
+                else refuse ()) }
+
+/// The series decision inputs of FormalRunner.decide: target valid attempts, maximum attempts and the session limit.
+type Series = { Target: int; Maximum: int; Limit: int }
+
+/// What one formal run needs. `Dependencies` are the unit 16 components; `RunRoot` is the run's empty output directory;
+/// `Protection` must exclude other writers of the run root while `Register` runs (the default refuses registration); the
+/// lease ends with the registration, and the run root's contents are not protected while the children run;
+/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables.
+type Config = {
+    Lookup: string -> string
+    Dependencies: FormalDependencies
+    RunRoot: string
+    Protection: string -> IDisposable option
+    Boundary: IIsolationBoundary
+    Operator: IOperatorStops
+    After: IAfterChecks
+    Target: MeasurementHost.FormalPublication.Target
+    Metrics: string list
+    Home: string
+    User: string
+    Series: Series
+    Request: AttemptRequest }
+
+type Outcome =
+    /// GH164_FORMAL_RUN is not 1, or the host is CI. Nothing was read.
+    | Disabled
+    /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
+    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier` or `registry`.
+    | Refused of string
+    /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
+    | Ran of AttemptResult list
+    /// The in-run re-judgement failed: the host stopped qualifying, the guard or the observed management path changed,
+    /// the anchor no longer holds the value binding both heads, or a failed CAS blocked the management directory. It is
+    /// made before each attempt, before each group's active record, in every chain CAS and before each publication; no
+    /// child started and nothing was published after it. An exception inside an attempt also ends the run here and blocks
+    /// the management directory for the life of the process.
+    | QualificationLost of AttemptResult list
+
+let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
+
+/// Runs a new formal run: refuses unless enabled, then opens the session, checks that the anchor binds the local registry
+/// and barrier heads, inspects the barrier, registers the run root and runs attempts while the series decision is StartNext.
+/// Only a run whose root is not yet registered is supported; resuming a registered run is not wired.
+let execute (config: Config) : Outcome =
+    if isNull (box config) || not (enabled config.Lookup) then Disabled else
+    let d = config.Dependencies
+    let request = config.Request
+    if isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
+       isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
+       not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
+       request.Attempt <> 0 then Refused "input"
+    else
+    match FormalSession.Open(d.Directory, d.Qualification) with
+    | None -> Refused "qualification"
+    | Some session ->
+    use _ = session
+    let hostId, installId = d.Keys.HostId, d.Keys.InstallId
+    let registryDirectory = Path.Combine(d.Directory, MeasurementHost.AutoInitialization.RegistryDirectory)
+    let barrierDirectory = Path.Combine(d.Directory, MeasurementHost.AutoInitialization.BarrierDirectory)
+    match (try d.Anchor.Read() with _ -> None), registryHead registryDirectory hostId installId, barrierHead barrierDirectory with
+    | Some state, Some registry, Some barrier ->
+        if not (bindsHostChainHeads state hostId installId registry.Sequence registry.Hash barrier.Sequence barrier.Hash) then Refused "anchor" else
+        let chains = HostChains(FormalBoundary(d, Some session), d.Anchor, hostId, installId, state, registry, barrier)
+        let ledger = MeasurementHost.FileBarrierLedger.create barrierDirectory chains.Barrier
+        match (try ledger.Inspect() with _ -> None) with
+        | Some StructurallyResolved ->
+            let roots = MeasurementHost.FileRootRegistry.createWithProtection config.RunRoot registryDirectory chains.Registry config.Protection
+            if not (session.Check()) then Refused "qualification"
+            elif not (try roots.Register(request.PlanId, request.RunId, config.RunRoot) with _ -> false) then Refused "registry"
+            else
+            // The in-run re-judgement: the session (qualification, guard, observed management path) and the anchor binding.
+            let mutable lost = false
+            let check () =
+                let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
+                if not ok then lost <- true
+                ok
+            let created =
+                try
+                    for cache in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(config.RunRoot, cache)) |> ignore
+                    true
+                with _ -> false
+            let store = MeasurementHost.FileAttemptStore.create config.RunRoot request.RunId
+            let results =
+                { new IResultStore with
+                    member _.PublishSamples(cache, number, bytes) = if check () then (store :> IResultStore).PublishSamples(cache, number, bytes) else Failed
+                    member _.PublishEvidence(cache, number, bytes) = if check () then (store :> IResultStore).PublishEvidence(cache, number, bytes) else Failed }
+            let stops =
+                { new IStopStore with
+                    member _.Recorded runId = not (check ()) || (store :> IStopStore).Recorded runId
+                    member _.PublishStop bytes = if check () then (store :> IStopStore).PublishStop bytes else Failed }
+            // A lost qualification halts the attempt before the next group's active record is written, as an abort does; the
+            // outcome reports it as a lost qualification, not as an operator abort. The abort source is read first, so the
+            // check is the last read before the record. The record's CAS is the last re-judgement before the launch: the
+            // boundary checks again after every step, and the ledger reads the anchor binding again before it reports Durable.
+            let operator =
+                { new IOperatorStops with
+                    member _.Aborted runId = config.Operator.Aborted runId || not (check ()) }
+            let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
+            // A boundary failure inside a chain advance blocks the directory, which the session check sees here.
+            let ended (results: AttemptResult list) = if lost || not (check ()) then QualificationLost(List.rev results) else Ran(List.rev results)
+            // The attempts so far, for the outcome of an exception.
+            let mutable sofar: AttemptResult list = []
+            let rec loop (attempts: (int * Attempt) list) (results: AttemptResult list) =
+                if not (check ()) then ended results else
+                match recover request.PlanId request.RunId request.Cache attempts None false false false false with
+                | Error _ -> ended results
+                | Ok recovered ->
+                    match mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered with
+                    | None -> ended results
+                    | Some permit ->
+                        let next = { request with Attempt = recovered.NextAttempt }
+                        let result = attempt ledger (store :> IAttemptStore) stops operator config.Boundary config.Lookup publisher permit next
+                        sofar <- result :: results
+                        match result with
+                        | Recorded(_, evidence) ->
+                            loop (attempts @ [ recovered.NextAttempt, { Marker = true; Samples = true; Evidence = Some evidence } ]) (result :: results)
+                        | _ -> ended (result :: results)
+            // Fail closed: an exception blocks the management directory, so no later run of this process starts on it.
+            if not created then Refused "registry"
+            else
+                try loop [] []
+                with _ ->
+                    session.Fail()
+                    QualificationLost(List.rev sofar)
+        | _ -> Refused "barrier"
+    | _ -> Refused "chains"
+
+/// No qualification, anchor, keys, contents protection, isolation or abort source: the command refuses.
+let refusingDependencies () : FormalDependencies =
+    { Directory = ""; Qualification = MeasurementHost.FormalLock.RefusingQualificationSource(); Anchor = MeasurementHost.FormalLock.RefusingAnchorStore()
+      Prepare = (fun _ -> false); Completion = RefusingCompletionPath(); Keys = Unchecked.defaultof<FormalKeys> }
+
+let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
+    { Lookup = Environment.GetEnvironmentVariable
+      Dependencies = refusingDependencies ()
+      RunRoot = runRoot; Protection = (fun _ -> None); Boundary = defaultBoundary (); Operator = defaultOperatorStops (); After = defaultAfter ()
+      Target = { Engine = "threejs"; Workload = request.Collection.Workload; Stage = "display"; Warmup = request.Collection.Warmup; Fixed = None }
+      Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request }

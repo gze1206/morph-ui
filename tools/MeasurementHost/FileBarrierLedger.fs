@@ -32,7 +32,7 @@ let internal bytes (record: Record) =
     writer.Flush()
     stream.ToArray()
 
-let private decode (data: byte array) =
+let internal decode (data: byte array) =
     if data.Length > 16384 then failwith "record too large"
     use stream = new MemoryStream(data)
     use reader = new BinaryReader(stream, UTF8Encoding(false, true))

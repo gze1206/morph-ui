@@ -263,6 +263,47 @@ let private pathIdentityKey (directory: string) =
 let private directoryFailed (keys: string list) = lock failedDirectories (fun () -> keys |> List.exists (fun key -> not (isNull key) && failedDirectories.Contains key))
 let private failDirectory (keys: string list) = lock failedDirectories (fun () -> for key in keys do if not (isNull key) then failedDirectories.Add key |> ignore)
 
+/// Unit 17: the management directory guard and the formal lock held for a whole formal run, from the registry lookup to
+/// the last publication. Boundaries built over the session borrow both and do not release them.
+/// The session is checked again with `Check`: open, its directory not blocked in this process, the host qualified, the
+/// guard matching and the observed management path the held directory. A failed boundary over the session blocks the
+/// directory, so the session's checks fail from then on. Opening reads and writes nothing but the lock and the guard.
+[<Sealed>]
+type FormalSession private (directory: string, qualification: IQualificationSource, guard: ManagementGuard, held: IDisposable, keys: string list) =
+    let gate = obj ()
+    let mutable closed = false
+    member _.Directory = directory
+    member internal _.Qualification = qualification
+    member internal _.Guard = guard
+    member internal _.Lock = held
+    member _.Check() = lock gate (fun () -> not closed && not (directoryFailed keys) && qualifiedAt qualification (Some guard))
+    /// Blocks the session's directory for the life of the process, as a failed boundary does.
+    member internal _.Fail() = failDirectory keys
+    static member Open(directory: string, qualification: IQualificationSource) : FormalSession option =
+        if not (OperatingSystem.IsWindows()) || isNull (box qualification) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
+        let start = directoryKey directory :: Option.toList (pathIdentityKey directory)
+        if directoryFailed start || not (qualifiedAt qualification None) then None else
+        match ManagementGuard.Open directory with
+        | None -> None
+        | Some guard ->
+            let keys = start @ [ identityKey guard.IdentityText ]
+            let mutable lockHeld: IDisposable = null
+            try
+                if directoryFailed keys || not (qualifiedAt qualification (Some guard)) then failwith "not qualified"
+                lockHeld <- acquireFormal qualification (Path.Combine(directory, AutoInitialization.LockName))
+                if isNull lockHeld || not (qualifiedAt qualification (Some guard)) then failwith "not qualified"
+                Some(new FormalSession(directory, qualification, guard, lockHeld, keys))
+            with _ ->
+                if not (isNull lockHeld) then (try lockHeld.Dispose() with _ -> ())
+                (guard :> IDisposable).Dispose()
+                None
+    /// Releases the lock, then the guard.
+    interface IDisposable with
+        member _.Dispose() = lock gate (fun () ->
+            if not closed then
+                closed <- true
+                try held.Dispose() finally (guard :> IDisposable).Dispose())
+
 /// One process-local boundary over the real components. Under the held management directory and the formal lock it reads
 /// the anchor, writes the prepared record, sends the CAS, signs the receipt for the confirmed decision, submits it and
 /// checks the completion and its storage proof, and reads the anchor again; the host qualification and the guard are checked
@@ -270,12 +311,20 @@ let private failDirectory (keys: string list) = lock failedDirectories (fun () -
 /// directory for the life of the process, and a decision
 /// that may have been written stays pending for offline resolution. Only `Applied` is a success: under the lock the anchor
 /// read equalled the expected value, so a `NotApplied` decision means another writer and also blocks.
-type FormalBoundary(dependencies: FormalDependencies) =
+type FormalBoundary(dependencies: FormalDependencies, session: FormalSession option) =
     let gate = obj ()
     let mutable blocked = false
     let mutable active = false
     let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
     let key = if isNull (box dependencies) then null else directoryKey dependencies.Directory
+    new(dependencies: FormalDependencies) = FormalBoundary(dependencies, None)
+    /// Blocks this boundary and its management directory for the life of the process, as a failed request does (unit 17:
+    /// a refusal of the anchored chains the boundary advances).
+    member internal _.Fail() = lock gate (fun () ->
+        blocked <- true
+        match session with
+        | Some s -> s.Fail()
+        | None -> failDirectory (key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))))
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
         // The path key, the identity the path opens now and, once held, the identity of the guard.
         let mutable blockKeys = key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))
@@ -292,6 +341,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
             let mutable held: IDisposable = null
             let mutable result = None
             let mutable releaseFailed = false
+            let mutable borrowed = false
             try
                 let require condition = if blocked || directoryFailed blockKeys || not condition then raise (InvalidOperationException("formal boundary refused"))
                 let d = dependencies
@@ -308,11 +358,17 @@ type FormalBoundary(dependencies: FormalDependencies) =
                 require (not (String.IsNullOrWhiteSpace d.Directory) && Path.IsPathFullyQualified d.Directory)
                 let verify () = require (qualifiedAt d.Qualification guard)
                 verify ()
-                guard <- ManagementGuard.Open d.Directory
+                match session with
+                | Some s ->
+                    // Unit 17: the run's session holds the guard and the lock; the boundary borrows them for this request.
+                    require (not (isNull (box s)) && obj.ReferenceEquals(s.Qualification, d.Qualification) && directoryKey s.Directory = key && s.Check())
+                    borrowed <- true
+                    guard <- Some s.Guard
+                | None -> guard <- ManagementGuard.Open d.Directory
                 guard |> Option.iter (fun held -> blockKeys <- blockKeys @ [ identityKey held.IdentityText ])
                 require guard.IsSome
                 verify ()
-                held <- acquireFormal d.Qualification (Path.Combine(d.Directory, AutoInitialization.LockName))
+                held <- if borrowed then session.Value.Lock else acquireFormal d.Qualification (Path.Combine(d.Directory, AutoInitialization.LockName))
                 require (not (isNull held))
                 verify ()
                 require (d.Anchor.Read() = Some request.Expected)
@@ -341,6 +397,11 @@ type FormalBoundary(dependencies: FormalDependencies) =
                 verify ()
                 result <- Some Applied
             with _ -> ()
+            // A borrowed guard and lock stay with the session. A failure still blocks the directory, which the session's
+            // checks see.
+            if borrowed then
+                held <- null
+                guard <- None
             if not (isNull held) then
                 try held.Dispose() with _ -> releaseFailed <- true
             guard |> Option.iter (fun g -> try (g :> IDisposable).Dispose() with _ -> releaseFailed <- true)
