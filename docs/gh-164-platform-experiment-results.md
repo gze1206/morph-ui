@@ -314,7 +314,7 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~FormalTrial
 | 기본 운영자 중단 원천 | `Ran [Refused RunAborted]`. 자식은 시작하지 않았지만 그 전에 실행 루트 등록(등록부 기록 2개)과 앵커 전진(순번 1에서 2)이 일어났고, 실행 루트에 `cold`·`warm` 디렉터리가 남았다. |
 | 변수 없음(`GH164_FORMAL_RUN`을 숨긴 조회) | `Disabled` |
 | 기본 구성(`defaultConfig`) | `Refused input` |
-| 같은 프로세스의 두 번째 실행(같은 관리 디렉터리, 새 빈 실행 루트) | `Refused barrier`. 저장소가 남긴 이전 세대 표지 때문이다. 자식은 시작하지 않았다. |
+| 같은 프로세스의 두 번째 실행(같은 관리 디렉터리, 새 빈 실행 루트) | `Refused barrier`. 저장소가 남긴 이전 세대 표지 때문이다. 자식은 시작하지 않았다. 남은 일 11 뒤 2026-12-27 같은 호스트의 재실행에서는 첫 실행이 두 저장소의 세대를 닫았고, 두 번째 실행은 등록부가 그 프로세스 세대를 다시 쓰지 않아 `Refused registry`였다. 첫 실행은 `Ran Recorded`, 앵커 순번 1에서 8, 등록부 기록 2개, 장벽 기록 7개였다. |
 
 검수 뒤 시험이 기록된 시도 하나, 증거 `valid: false`, `isolationAfter: unverified`, 두 번째 실행의 `Refused barrier`를 단언하도록 고친 뒤 `9cc48ea`에서 한 번 더 실행했다. 사례별 결과와 호스트 관측 93회는 같았고 벽시계 시간은 20639 ms였다.
 
@@ -360,6 +360,7 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~InputTraceE
 - 음성 대조: `wrappers pass-off warmup 0` 추적에서 Playwright 트리를 빼면 그 트리 아래의 서로 다른 경로 269개, `wrappers.json`을 빼면 그 경로 하나가 보고됐다.
 - 실행 뒤 재검사: 저장소 입력, `node.exe`, 두 트리가 모두 `unchanged`였다.
 - 실패 시 닫힘(수동 확인): 출력 디렉터리가 없거나 nonce가 없으면 종료 코드 1, 실행 중 추적 파일을 읽기 전용으로 바꾼 뒤의 쓰기 실패는 종료 코드 97이었고 end 줄이 없었다.
+- 주 스레드 밖 쓰기 실패 조사(#311 델타 검수 뒤): 추적을 읽기 전용으로 바꾸고 추적되는 호출의 오류를 잡은 뒤 다시 쓰기 가능하게 하는 조사 세 개다. 지금 사전 적재로는 주 스레드 종료 코드 97, worker 스레드 1, 동적 import 1이었고 셋 다 완전한 추적이 아니었다. 이전 사전 적재로는 worker와 동적 import 조사가 종료 코드 0과 완전한 추적을 남겼다.
 - 첫 재실험(#311 검수 뒤)에서는 Node가 모듈 훅 스레드에서도 사전 적재를 실행해 start 줄이 두 번 쓰였고, 24회 모두 불완전한 추적으로 실패했다. 표지를 주 스레드만 쓰게 고친 뒤 위 결과를 얻었다.
 
 측정하지 않은 것: 브라우저 프로세스의 파일 읽기, 러너가 시작하는 `git` 자식 프로세스의 읽기(`.git`, 전역·시스템 gitconfig), Node 내부 해석기의 `package.json` 읽기, 감싸지 않은 `fs` 함수와 파일 기술자로만 하는 읽기, Node 내부의 네이티브 읽기(실행 파일, 시스템 DLL), 실행 중 일시 교체, 다른 Node·Playwright 판, 다른 호스트·파일 시스템·운영체제. 이 결과는 호스트 자격 증거가 아니며 `collector-workloads` 증거를 채우지 않는다.
