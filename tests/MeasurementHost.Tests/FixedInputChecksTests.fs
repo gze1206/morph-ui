@@ -159,6 +159,8 @@ let private withTree (action: string -> unit) =
     try
         File.WriteAllText(Path.Combine(root, "tree", "index.mjs"), "index")
         File.WriteAllText(Path.Combine(root, "tree", "lib", "a.js"), "a")
+        // Ordinal order puts `lib-z.js` between `lib` and `lib/a.js`; a depth-first walk does not.
+        File.WriteAllText(Path.Combine(root, "tree", "lib-z.js"), "z")
         action root
     finally
         for link in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories) |> Seq.filter (fun d -> (File.GetAttributes d &&& FileAttributes.ReparsePoint) <> enum 0) |> Seq.toList do
@@ -175,7 +177,7 @@ let ``tree manifest covers every entry of a directory tree`` () = withTree (fun 
     let tree = Path.Combine(root, "tree")
     let manifest () = MeasurementHost.FixedInputChecks.treeManifest tree
     let line path (text: string) = sprintf "%s %d %s" (digest (Path.Combine(tree, path))) (Text.Encoding.UTF8.GetByteCount text) path
-    let expected = expectedManifest [ line "index.mjs" "index"; "- - lib"; line "lib/a.js" "a" ]
+    let expected = expectedManifest [ line "index.mjs" "index"; "- - lib"; line "lib/a.js" "a"; line "lib-z.js" "z" ]
     Assert.Equal(Some expected, manifest ())
     Assert.Equal(Some expected, manifest ())
     let changes: (string * (unit -> unit) * (unit -> unit)) list =
