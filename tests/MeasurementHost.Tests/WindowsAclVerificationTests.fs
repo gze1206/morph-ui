@@ -138,7 +138,7 @@ let ``administrator owned setting allows writes only by administrators and syste
     Assert.False(owned "S-1-5-32-544" (Unchecked.defaultof<Snapshot>))
     Assert.False(administratorOwned (Unchecked.defaultof<Set<string>>) "S-1-5-32-544" good)
 
-// Remaining list item 14: the owner and DACL are read from the handle; a file the current user created is owned by them.
+// Remaining list item 14: the owner and DACL are read from the handle and match what .NET reads by path.
 [<Fact>]
 let ``Windows reads the owner of a file through its handle`` () =
     if OperatingSystem.IsWindows() then
@@ -149,9 +149,12 @@ let ``Windows reads the owner of a file through its handle`` () =
             Assert.False(handle.IsInvalid)
             match readOwned handle with
             | Some (owner, snapshot) ->
-                Assert.Equal(System.Security.Principal.WindowsIdentity.GetCurrent().User.Value, owner)
+                // The default owner of a new file is the current user, or Administrators for an elevated administrator
+                // (as on the CI runner); compare with the owner .NET reads by path.
+                let expected = System.IO.FileSystemAclExtensions.GetAccessControl(System.IO.FileInfo(path)).GetOwner(typeof<System.Security.Principal.SecurityIdentifier>).Value
+                Assert.Equal(expected, owner)
                 Assert.True(snapshot.Present)
-                Assert.False(administratorOwned administratorSids owner snapshot)
+                if not (administratorSids.Contains owner) then Assert.False(administratorOwned administratorSids owner snapshot)
             | None -> failwith "owner was not read"
         finally System.IO.File.Delete(path)
     Assert.Equal(None, readOwned null)

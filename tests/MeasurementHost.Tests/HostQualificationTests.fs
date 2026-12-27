@@ -566,8 +566,9 @@ let ``host observe command prints the observation`` () =
 // GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
 // Remaining list item 14, decision 12: the record file and its directory must be owned and writable only by Administrators
 // or SYSTEM, and no directory from the drive root to the file may be a reparse point. A file this test creates is owned
-// by the current user, so the positive case trusts the current user through the internal constructor; the public
-// constructor trusts only Administrators and SYSTEM and refuses the same file.
+// by the current user (by Administrators for an elevated administrator) and the current user may write it, so the positive
+// case trusts the current user through the internal constructor; the public constructor trusts only Administrators and
+// SYSTEM and refuses the same file.
 [<Fact>]
 let ``file qualification source opens the lock for the observed directory`` () =
     if OperatingSystem.IsWindows() then
