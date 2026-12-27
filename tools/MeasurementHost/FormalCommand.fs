@@ -68,7 +68,8 @@ let internal registryHead (directory: string) (hostId: string) (installId: strin
 /// The root registry and the cleanup barrier anchored in one anchor value. Each chain store sees its own head; a prepared
 /// advance is confirmed by one CAS from the current value to the value binding the new pair of heads, through the boundary
 /// over the run's session. The first prepared operation of a store's process generation stays recorded as its owner, as
-/// the stores require of a real anchor. Any refusal or a value the anchor does not hold blocks both chains.
+/// the stores require of a real anchor. Any refusal or a value the anchor does not hold blocks both chains; a refusal
+/// also blocks the management directory for the life of the process, as a failed boundary request does.
 type HostChains internal (boundary: FormalBoundary, anchor: MeasurementHost.FormalLock.IAnchorStore, hostId: string, installId: string,
                           initial: AnchorState, registry: ChainHead, barrier: ChainHead) =
     let gate = obj ()
@@ -87,7 +88,10 @@ type HostChains internal (boundary: FormalBoundary, anchor: MeasurementHost.Form
     let barrierView () : Anchor = { InitialSequence = 0L; InitialHash = barrierGenesis; Sequence = barrierHead.Sequence; Hash = barrierHead.Hash; Pending = false }
     let registryView () : MeasurementHost.FileRootRegistry.Head =
         { Host = hostId; Install = installId; InitialHash = registryGenesis; Sequence = registryHead.Sequence; Hash = registryHead.Hash; Pending = false }
-    let refuse () = blocked <- true; false
+    let refuse () =
+        blocked <- true
+        boundary.Fail()
+        false
     let advance (id: Guid) (registryNext: ChainHead) (barrierNext: ChainHead) =
         let next =
             { state with
@@ -150,7 +154,8 @@ type HostChains internal (boundary: FormalBoundary, anchor: MeasurementHost.Form
 type Series = { Target: int; Maximum: int; Limit: int }
 
 /// What one formal run needs. `Dependencies` are the unit 16 components; `RunRoot` is the run's empty output directory;
-/// `Protection` must exclude other writers of the run root while it is registered (the default refuses registration);
+/// `Protection` must exclude other writers of the run root while `Register` runs (the default refuses registration); the
+/// lease ends with the registration, and the run root's contents are not protected while the children run;
 /// `Lookup` is the environment, read for the opt-in and for the children's allowed variables.
 type Config = {
     Lookup: string -> string
@@ -178,7 +183,8 @@ type Outcome =
     /// The in-run re-judgement failed: the host stopped qualifying, the guard or the observed management path changed,
     /// the anchor no longer holds the value binding both heads, or a failed CAS blocked the management directory. It is
     /// made before each attempt, before each group's active record, in every chain CAS and before each publication; no
-    /// child started and nothing was published after it.
+    /// child started and nothing was published after it. An exception inside an attempt also ends the run here and blocks
+    /// the management directory for the life of the process.
     | QualificationLost of AttemptResult list
 
 let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
@@ -192,7 +198,7 @@ let execute (config: Config) : Outcome =
     let request = config.Request
     if isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
        isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
-       not (valid d.Keys.HostId && valid d.Keys.InstallId) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
+       not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
        request.Attempt <> 0 then Refused "input"
     else
     match FormalSession.Open(d.Directory, d.Qualification) with
@@ -243,6 +249,8 @@ let execute (config: Config) : Outcome =
             let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
             // A boundary failure inside a chain advance blocks the directory, which the session check sees here.
             let ended (results: AttemptResult list) = if lost || not (check ()) then QualificationLost(List.rev results) else Ran(List.rev results)
+            // The attempts so far, for the outcome of an exception.
+            let mutable sofar: AttemptResult list = []
             let rec loop (attempts: (int * Attempt) list) (results: AttemptResult list) =
                 if not (check ()) then ended results else
                 match recover request.PlanId request.RunId request.Cache attempts None false false false false with
@@ -253,11 +261,18 @@ let execute (config: Config) : Outcome =
                     | Some permit ->
                         let next = { request with Attempt = recovered.NextAttempt }
                         let result = attempt ledger (store :> IAttemptStore) stops operator config.Boundary config.Lookup publisher permit next
+                        sofar <- result :: results
                         match result with
                         | Recorded(_, evidence) ->
                             loop (attempts @ [ recovered.NextAttempt, { Marker = true; Samples = true; Evidence = Some evidence } ]) (result :: results)
                         | _ -> ended (result :: results)
-            if not created then Refused "registry" else loop [] []
+            // Fail closed: an exception blocks the management directory, so no later run of this process starts on it.
+            if not created then Refused "registry"
+            else
+                try loop [] []
+                with _ ->
+                    session.Fail()
+                    QualificationLost(List.rev sofar)
         | _ -> Refused "barrier"
     | _ -> Refused "chains"
 

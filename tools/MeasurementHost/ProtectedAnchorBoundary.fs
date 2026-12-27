@@ -277,6 +277,8 @@ type FormalSession private (directory: string, qualification: IQualificationSour
     member internal _.Guard = guard
     member internal _.Lock = held
     member _.Check() = lock gate (fun () -> not closed && not (directoryFailed keys) && qualifiedAt qualification (Some guard))
+    /// Blocks the session's directory for the life of the process, as a failed boundary does.
+    member internal _.Fail() = failDirectory keys
     static member Open(directory: string, qualification: IQualificationSource) : FormalSession option =
         if not (OperatingSystem.IsWindows()) || isNull (box qualification) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
         let start = directoryKey directory :: Option.toList (pathIdentityKey directory)
@@ -316,6 +318,12 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
     let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
     let key = if isNull (box dependencies) then null else directoryKey dependencies.Directory
     new(dependencies: FormalDependencies) = FormalBoundary(dependencies, None)
+    /// Blocks this boundary and its management directory for the life of the process, as a failed request does (unit 17:
+    /// a refusal of the anchored chains the boundary advances).
+    member internal _.Fail() = lock gate (fun () ->
+        blocked <- true
+        failDirectory (key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory)))
+        session |> Option.iter (fun s -> s.Fail()))
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
         // The path key, the identity the path opens now and, once held, the identity of the guard.
         let mutable blockKeys = key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))
