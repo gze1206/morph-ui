@@ -193,8 +193,8 @@ let restorePlanApproved (ledger: Ledger) (recoveryId: string) (fenceId: string) 
     not (isNull (box ledger)) && not ledger.Permanent && approvalExpiry.UtcTicks % TimeSpan.TicksPerMillisecond = 0L &&
     ledger.Approvals |> Map.exists (fun _ a ->
         a.Approval.Action = "restore-plan" && a.Approval.RecoveryId = recoveryId && a.Evidence.FenceId = fenceId &&
-        a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.SubjectHash = recordHash &&
-        a.Evidence.ExpiresAt = approvalExpiry.ToUnixTimeMilliseconds() && not (suspect ledger a.Approval.KeyId a.Sequence))
+        a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.ExpiresAt = approvalExpiry.ToUnixTimeMilliseconds() &&
+        a.Evidence.SubjectHash = recordHash && not (suspect ledger a.Approval.KeyId a.Sequence))
 
 /// Unit 14: the detail hashes a guard removal approval carries for an offline recovery release. The first binds the guard file
 /// identity and the second the release evidence the operator reports: guard identity checked, removal approved, guard removed
