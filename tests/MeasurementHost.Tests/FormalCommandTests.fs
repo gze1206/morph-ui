@@ -259,6 +259,35 @@ let ``formal command starts no child when the anchor does not bind the local cha
 let ``formal command starts no child when the host record does not match`` () =
     refusesWithoutChild { normal with QualifyOther = true } "qualification"
 
+// GH-164 unit 18 (first formal run trial): a request the attempt or the run directory store would refuse is refused as
+// input before the run root is registered. The trial found a run ID without the `formal-` prefix registered and the anchor
+// advanced before the store refused it.
+[<Fact>]
+let ``formal command refuses a request the attempt would refuse before registering the run root`` () =
+    let requests: (string * (AttemptRequest -> AttemptRequest)) list =
+        [ "run", (fun r -> { r with RunId = "trial-1" })
+          "plan", (fun r -> { r with PlanId = "plan" })
+          "cache", (fun r -> { r with Cache = "hot" })
+          "groups", (fun r -> { r with Groups = [ "pass-on"; "pass-on"; "pass-off" ] })
+          "group-text", (fun r -> { r with Groups = [ "pass-on"; "manual-optimized"; String('g', 257) ] })
+          "collection", (fun r -> { r with Collection = { r.Collection with Node = "node" } })
+          "workload", (fun r -> { r with Collection = { r.Collection with Workload = "other" } }) ]
+    for name, change in requests do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let boundary = Boundary(log, WindowsJob, Map.empty)
+            let config = configFor fixture boundary noAbort
+            let before = fixture.Service.Read()
+            match execute { config with Request = change config.Request } with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
 // GH-164 unit 17: a host evidence record without a prior unit's test record (here unit 3, required by the lock flag) is
 // honest but does not qualify the host, so no child starts.
 [<Fact>]
