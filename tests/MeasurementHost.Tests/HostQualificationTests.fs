@@ -443,27 +443,48 @@ let ``host evidence signing tool checks every item against its TRX file`` () =
         Assert.True((sign (replace "unit-1-pass" (fun i -> { i with Run = lockRun }))).IsNone)
         Assert.True((sign (replace "unit-1-pass" (fun i -> { i with Run = Guid.NewGuid().ToString("D") }))).IsNone)
         Assert.True((sign (replace "unit-1-pass" (fun i -> { i with Hash = hashOf "other" }))).IsNone)
-        // A passed item whose TRX file has a failed test or no passed test.
-        let rewrite (name: string) (text: string) =
+        // A passed item whose TRX file has a failed test or no passed test. Each case restores the file afterwards.
+        let rewritten (name: string) (text: string) (check: HostEvidence -> unit) =
             let path = Path.Combine(results, name + ".trx")
-            File.WriteAllText(path, text)
-            replace name (fun i -> { i with Hash = fileHash path })
-        let failedRun = (items |> List.find (fun i -> i.Name = "unit-3-pass")).Run
-        Assert.True((sign (rewrite "unit-3-pass" (trxText failedRun 2 1))).IsNone)
-        let unit4 = (items |> List.find (fun i -> i.Name = "unit-4-pass")).Run
-        Assert.True((sign (rewrite "unit-4-pass" (trxText unit4 0 0))).IsNone)
-        // The same file reported as failed is still signed; the flag it supports stays false.
-        let failedItem = rewrite "unit-5-pass" (trxText ((items |> List.find (fun i -> i.Name = "unit-5-pass")).Run) 1 1)
-        match sign { failedItem with Evidence = failedItem.Evidence |> List.map (fun i -> if i.Name = "unit-5-pass" then { i with Passed = false } else i) } with
-        | Some (bytes, _, _, _) -> Assert.DoesNotContain("collector", (decodeHostEvidence bytes).Value.Verified)
-        | None -> failwith "signing refused"
-        // A run id in another form, a document type definition, another root element and malformed XML are refused.
-        let unit7 = (items |> List.find (fun i -> i.Name = "unit-7-pass")).Run
-        Assert.True((sign (rewrite "unit-7-pass" ((trxText unit7 1 0).Replace(unit7, unit7.ToUpperInvariant())))).IsNone)
-        Assert.True((sign (rewrite "unit-7-pass" ((trxText unit7 1 0).Replace("<TestRun ", "<!DOCTYPE TestRun [<!ENTITY a \"a\">]><TestRun ")))).IsNone)
-        Assert.True((sign (rewrite "unit-7-pass" ((trxText unit7 1 0).Replace("TestRun", "Other")))).IsNone)
-        Assert.True((sign (rewrite "unit-7-pass" ((trxText unit7 1 0).Replace("TeamTest/2010", "TeamTest/2011")))).IsNone)
-        Assert.True((sign (rewrite "unit-7-pass" "<TestRun")).IsNone))
+            let original = File.ReadAllBytes path
+            try
+                File.WriteAllText(path, text)
+                check (replace name (fun i -> { i with Hash = fileHash path }))
+            finally File.WriteAllBytes(path, original)
+            Assert.True((sign testRecord).IsSome)
+        let runOf (name: string) = (items |> List.find (fun i -> i.Name = name)).Run
+        let refusedBy (r: HostEvidence) = Assert.True((sign r).IsNone)
+        rewritten "unit-3-pass" (trxText (runOf "unit-3-pass") 2 1) refusedBy
+        rewritten "unit-4-pass" (trxText (runOf "unit-4-pass") 0 0) refusedBy
+        for counter in [ "error"; "timeout"; "aborted" ] do
+            rewritten "unit-4-pass" ((trxText (runOf "unit-4-pass") 1 0).Replace(counter + "=\"0\"", counter + "=\"1\"")) refusedBy
+        // The same failed file reported as failed is signed; the flag it supports stays false.
+        rewritten "unit-5-pass" (trxText (runOf "unit-5-pass") 1 1) (fun r ->
+            match sign { r with Evidence = r.Evidence |> List.map (fun i -> if i.Name = "unit-5-pass" then { i with Passed = false } else i) } with
+            | Some (bytes, _, _, _) -> Assert.DoesNotContain("collector", (decodeHostEvidence bytes).Value.Verified)
+            | None -> failwith "signing refused")
+        // A run id in another form, a document type definition, another root element or namespace, a missing counter and
+        // malformed XML are refused, also for a file no item names.
+        let unit7 = runOf "unit-7-pass"
+        let good = trxText unit7 1 0
+        for text in [ good.Replace(unit7, unit7.ToUpperInvariant()); good.Replace("<TestRun ", "<!DOCTYPE TestRun [<!ENTITY a \"a\">]><TestRun ")
+                      good.Replace("TestRun", "Other"); good.Replace("TeamTest/2010", "TeamTest/2011"); good.Replace(" failed=\"0\"", ""); good.Replace("passed=\"1\"", "passed=\"-1\""); "<TestRun" ] do
+            rewritten "unit-7-pass" text refusedBy
+        let stray = Path.Combine(results, "stray.trx")
+        File.WriteAllText(stray, "<TestRun")
+        refusedBy testRecord
+        File.Delete(stray)
+        Assert.True((sign testRecord).IsSome)
+        // The same files reached through a directory junction are refused. Creating a junction needs no privilege.
+        if OperatingSystem.IsWindows() then
+            withDirectory (fun parent ->
+                let link = Path.Combine(parent, "link")
+                use mklink = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", [| "/c"; "mklink"; "/J"; link; results |], UseShellExecute = false, RedirectStandardOutput = true))
+                mklink.StandardOutput.ReadToEnd() |> ignore
+                mklink.WaitForExit()
+                Assert.True(Directory.Exists link, "junction was not created")
+                Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) link).IsNone)
+                Directory.Delete(link)))
 
 // GH-164 unit 15: the signing command signs only with its flag. Remaining list item 13: it checks the record against the
 // TRX files in the record's directory.
