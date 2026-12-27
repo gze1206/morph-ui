@@ -70,7 +70,7 @@ type Trust() =
                 match chain.Receive(contains, encodeApprovalEvidence e) with
                 | Some receipt ->
                     now <- now + RequiredGap
-                    if approve receipt then approvedPlan record.RecoveryId else None
+                    if approve receipt then Some (ledger().Head.Sequence) else None
                 | None -> None
             with _ -> None
     /// The trust chain read the anchor double is given.

@@ -1971,7 +1971,14 @@ let ``recovery requires the restore plan approval of the record in the trust cha
           "other record", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with SubjectHash = MeasurementHost.Recovery.recordHash { approval with Reason = "other-reason" } })).IsSome)), approval
           "other fence", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with FenceId = "other-fence" })).IsSome)), approval
           "other generation", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with FenceGeneration = approval.FenceGeneration + 1L })).IsSome)), approval
+          "other recovery", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with RecoveryId = "other-recovery" })).IsSome)), approval
           "suspect approver", (fun t -> let s = (t.ApprovePlan approval).Value in Assert.True(t.RevokeApprover(s - 1L))), approval
+          // A completion confirmation of the record by a trusted second approver does not stand in for the suspect plan.
+          "suspect plan with a completion", (fun t ->
+              let s = (t.ApprovePlan approval).Value
+              let subject = MeasurementHost.Recovery.recordHash approval
+              t.ApproveChain(approval, releaseEvidence, subject, subject, [ "restore-plan" ]) |> ignore
+              Assert.True(t.RevokeApprover(s - 1L))), approval
           "signature", (fun t -> Assert.True((t.ApprovePlan forged).IsSome)), forged ]
     for name, prepare, record in cases do
         use trust = new MeasurementHost.GuardRemovalTrust.Trust()
@@ -2178,9 +2185,11 @@ let ``recovery cannot resolve an unsealed prepared request`` () =
 let ``recovery creates a missing normal lock only under an approved plan`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let noLock = { evidence with NormalLockPresent = false; NormalLockHeld = false }
-    let anchor, refused = recoveryFixtureWith trust noLock
+    // The refused barrier-scope record gets its own chain, since a chain holds one plan per recovery.
+    use refusedTrust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, refused = recoveryFixtureWith refusedTrust noLock
     Assert.True(refused.Fence("recovery"))
-    Assert.False(recover trust refused ("fixture-operator", approval, noLock, recoveryNow, "none"))
+    Assert.False(recover refusedTrust refused ("fixture-operator", approval, noLock, recoveryNow, "none"))
     Assert.False(refused.Snapshot().NormalLockCreated)
     Assert.Equal(0, anchor.Current)
     let _, service = recoveryFixtureWith trust noLock
@@ -2343,10 +2352,14 @@ let ``recovery release refuses a guard removal approval of other evidence or ano
         let anchor, service = recoveryFixture trust
         Assert.True(service.Fence("recovery"))
         Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
-        let removal = trust.Approve(approved, release)
-        Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, removal))
-        Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
-        if release = malformed then Assert.False(service.Release("fixture-operator", approval, evidence, malformed, recoveryNow, removal, "none"))
+        // Remaining list item 15: the plan approved before the recovery names the applied record, so the ledger refuses the
+        // completion of another record of the same recovery when it is received, and no removal approval exists for it.
+        match (try Some (trust.Approve(approved, release)) with _ -> None) with
+        | Some removal ->
+            Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, removal))
+            Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
+            if release = malformed then Assert.False(service.Release("fixture-operator", approval, evidence, malformed, recoveryNow, removal, "none"))
+        | None -> Assert.True(approved.RecoveryId = approval.RecoveryId && approved <> approval, "the chain refused an approval of the applied record")
         Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
         Assert.False(service.CanRun())
 

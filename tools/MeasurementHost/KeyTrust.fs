@@ -185,6 +185,15 @@ let restorePlansFor (ledger: Ledger) (subjectHash: string) (through: int64) =
 /// The first approved restore plan for a subject, approved no later than `through`.
 let restorePlanFor (ledger: Ledger) (subjectHash: string) (through: int64) = restorePlansFor ledger subjectHash through |> Seq.tryHead
 
+/// Remaining list item 15: whether the chain holds the waited restore plan approval of one offline recovery record. The
+/// approval names the recovery, its fence and fence generation and carries the record hash as its subject, and its key is
+/// not in a compromised range. The ledger accepted it only after the wait and before its expiry.
+let restorePlanApproved (ledger: Ledger) (recoveryId: string) (fenceId: string) (fenceGeneration: int64) (recordHash: string) =
+    not (isNull (box ledger)) &&
+    ledger.Approvals |> Map.exists (fun _ a ->
+        a.Approval.Action = "restore-plan" && a.Approval.RecoveryId = recoveryId && a.Evidence.FenceId = fenceId &&
+        a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.SubjectHash = recordHash && not (suspect ledger a.Approval.KeyId a.Sequence))
+
 /// Unit 14: the detail hashes a guard removal approval carries for an offline recovery release. The first binds the guard file
 /// identity and the second the release evidence the operator reports: guard identity checked, removal approved, guard removed
 /// through its handle and its parent flushed, normal lock and access held, descendants ended and the completion reviewed.
