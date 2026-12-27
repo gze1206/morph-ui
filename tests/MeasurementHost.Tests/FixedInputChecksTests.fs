@@ -356,8 +356,10 @@ type InputTraceFactAttribute() as this =
 
 let private tracePreload = """'use strict';
 // A failed write must not shorten the trace silently: the start line is written before anything else, a later write failure
-// sets a non-zero exit code and suppresses the end line, and the ESM hook lets its write error fail the load. Node also runs
-// this preload in its module hooks thread; there it only wraps `fs`, and a write failure throws into the call.
+// sets a non-zero exit code and suppresses the end line. Node also runs this preload in its module hooks thread and in worker
+// threads; there it only wraps `fs`. A write failure outside the main thread, and in the ESM hook, terminates the whole
+// process at once, because an error thrown there can be caught by its caller and the main thread would still write the end
+// line.
 const fs = require('node:fs');
 const main = require('node:worker_threads').isMainThread;
 const path = require('node:path');
@@ -382,7 +384,7 @@ const record = (kind, value) => {
   } catch (error) {
     failed = true;
     process.exitCode = 97;
-    if (!main) throw error;
+    if (!main) process.kill(process.pid, 'SIGKILL');
   }
 };
 if (main) process.on('exit', () => {
@@ -406,7 +408,10 @@ Module.syncBuiltinESMExports();
 if (main) Module.register('data:text/javascript,' + encodeURIComponent(`
 import { appendFileSync } from 'node:fs';
 const out = ${JSON.stringify(out)};
-export async function load(url, context, next) { appendFileSync(out, 'esm\\t' + url + '\\n'); return next(url, context); }
+export async function load(url, context, next) {
+  try { appendFileSync(out, 'esm\\t' + url + '\\n'); } catch { process.kill(process.pid, 'SIGKILL'); }
+  return next(url, context);
+}
 `));
 if (main) {
   record('argv', process.argv.join(' '));
