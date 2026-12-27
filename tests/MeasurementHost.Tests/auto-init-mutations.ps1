@@ -686,7 +686,7 @@ try {
         @{ Name = 'observer-signer-review-current-before'; File = 'ObserverSigner.fs'; Old = '| Some (actual, true) when observed = actual -> Some saved'; New = '| Some (actual, true) -> Some saved' }
         @{ Name = 'observer-signer-checkpoint-prior'; File = 'ObserverSigner.fs'; Old = 'signer.HeadContaining [ prior ]'; New = 'signer.HeadContaining []' }
         @{ Name = 'observer-signer-review-current-after'; File = 'ObserverSigner.fs'; Old = 'if observed <> actual || current.Record.Sequence < required.Sequence || not (signer.ContainsHead(required)) ||'; New = 'if not (signer.ContainsHead(required)) ||' }
-        @{ Name = 'observer-signer-checkpoint-ancestor'; File = 'ObserverSigner.fs'; Old = 'read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash)'; New = 'true' }
+        @{ Name = 'observer-signer-checkpoint-ancestor'; File = 'ObserverSigner.fs'; Old = 'read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash)'; New = 'true'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |was contained|was not contained' }
         @{ Name = 'observer-signer-checkpoint-signature'; File = 'ObserverSigner.fs'; Old = 'Some saved, Some current when verify saved && verify current ->'; New = 'Some saved, Some current when verify current ->' }
         @{ Name = 'observer-signer-checkpoint-write'; File = 'ObserverSigner.fs'; Old = 'elif checkpoints.Advance(saved, current) then'; New = 'elif false then' }
         @{ Name = 'observer-signer-conflict-own'; File = 'AnchorService.fs'; Old = 'other.Record.OperationId <> request.OperationId &&'; New = 'true &&' }
