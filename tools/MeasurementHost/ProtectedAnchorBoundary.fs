@@ -254,17 +254,17 @@ let private directoryKey (directory: string) =
         else Path.TrimEndingDirectorySeparator(Path.GetFullPath directory)
     with _ -> directory
 let private identityKey (identity: string) = "identity:" + identity
-// Remaining list item 18: a key of the path that does not need the directory itself. The `\\?\`, `\\.\` and `\\?\UNC\`
-// prefixes are removed, a local administrative share (`\\localhost\C$`, `\\127.0.0.1\C$`, `\\<this computer>\C$`) becomes
-// its drive, and the deepest existing ancestor is replaced by the final path it opens to (junctions, short names and
-// case resolved), with the missing components appended. So a failure seen while the directory is away blocks every
-// spelling of the same place once it is back. None when no ancestor can be opened or resolved to a drive path.
+// Remaining list item 18: a key of the path that does not need the directory itself. The `\\?\UNC\` and `\\.\UNC\`
+// prefixes become `\\`, a local administrative share (`\\localhost\C$`, `\\127.0.0.1\C$`, `\\<this computer>\C$`) becomes
+// its drive, and the deepest existing ancestor is replaced by the final path it opens to (junctions, short names, case and
+// a `\\?\` or `\\.\` drive prefix resolved), with the missing components appended. So a failure seen while the directory
+// is away blocks every spelling of the same place once it is back. None when no ancestor can be opened or resolved to a
+// drive path.
 let private resolvedKey (directory: string) =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
         let mutable path = directory.Replace('/', '\\')
         if path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || path.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) then path <- @"\\" + path.Substring 8
-        elif path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal) then path <- path.Substring 4
         if path.StartsWith(@"\\", StringComparison.Ordinal) then
             let parts = path.Substring(2).Split('\\')
             let local = [ "localhost"; "127.0.0.1"; Environment.MachineName ]

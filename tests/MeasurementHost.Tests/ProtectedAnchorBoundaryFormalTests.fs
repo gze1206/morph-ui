@@ -517,6 +517,68 @@ let ``a failure before the identity is read blocks every spelling of the path`` 
                     Assert.Equal(Some fixture.State, fixture.Service.Read())
                 finally link |> Option.iter Directory.Delete)
 
+// Remaining list item 18: the identity keys still block a directory that was moved after the failure, which no path key
+// reaches: the identity the path opened when the failure came before the guard was held ("path"), and the identity of the
+// held guard when the directory was away at the start ("guard").
+[<Fact>]
+let ``a failure blocks the moved directory by its identity`` () =
+    for case in [ "path"; "guard" ] do
+        withFixture false (fun fixture ->
+            let faults = Faults(Fault = (if case = "guard" then "prepare" else ""))
+            let failing = faulty fixture faults
+            let source = failing.Qualification
+            let aside = fixture.Management + "-aside"
+            if case = "guard" then Directory.Move(fixture.Management, aside)
+            let qualification =
+                { new IQualificationSource with
+                    member _.Record() =
+                        if case = "path" then raise (IOException "record")
+                        if Directory.Exists aside then Directory.Move(aside, fixture.Management)
+                        source.Record()
+                    member _.Trust() = source.Trust()
+                    member _.Observe() = source.Observe() }
+            try
+                Assert.True((FormalBoundary({ failing with Qualification = qualification }).Execute(fixture.Next "op-1")).IsNone, sprintf "%s: the failure was not refused" case)
+            finally if Directory.Exists aside then Directory.Move(aside, fixture.Management)
+            if case = "guard" then Assert.True(faults.Stage = "prepare", sprintf "the boundary stopped before prepare (%s)" faults.Stage)
+            let moved = fixture.Management + "-moved"
+            Directory.Move(fixture.Management, moved)
+            faults.Fault <- ""
+            let calls = faults.Calls
+            let mutable reads = 0
+            let counted =
+                { new IQualificationSource with
+                    member _.Record() = reads <- reads + 1; source.Record()
+                    member _.Trust() = reads <- reads + 1; source.Trust()
+                    member _.Observe() = reads <- reads + 1; source.Observe() }
+            Assert.True((FormalBoundary({ faulty fixture faults with Directory = moved; Qualification = counted }).Execute(fixture.Next "op-2")).IsNone, sprintf "%s: the moved directory was not refused" case)
+            Assert.True((calls = faults.Calls && reads = 0), sprintf "%s: a blocked directory called a dependency" case)
+            Directory.Move(moved, fixture.Management))
+
+// Remaining list item 18: on a path no ancestor of which can be opened (a drive that does not exist) only the normalized
+// path key applies, and it still refuses another spelling of the same path.
+[<Fact>]
+let ``a failure on a path with no existing ancestor blocks its normalized spelling`` () =
+    let used = DriveInfo.GetDrives() |> Array.map (fun d -> Char.ToUpperInvariant d.Name[0]) |> Set.ofArray
+    match [ 'Q' .. 'Z' ] |> List.tryFind (fun letter -> not (used.Contains letter)) with
+    | None -> ()
+    | Some letter ->
+        withFixture false (fun fixture ->
+            let path = sprintf @"%c:\morph-missing-%s\management" letter (Guid.NewGuid().ToString("N"))
+            let faults = Faults()
+            Assert.True((FormalBoundary({ faulty fixture faults with Directory = path }).Execute(fixture.Next "op-1")).IsNone, "a missing drive was not refused")
+            let calls = faults.Calls
+            let mutable reads = 0
+            let source = fixture.Source
+            let counted =
+                { new IQualificationSource with
+                    member _.Record() = reads <- reads + 1; source.Record()
+                    member _.Trust() = reads <- reads + 1; source.Trust()
+                    member _.Observe() = reads <- reads + 1; source.Observe() }
+            let spelled = Path.Combine(Path.GetDirectoryName path, ".", Path.GetFileName(path).ToUpperInvariant()) + string Path.DirectorySeparatorChar
+            Assert.True((FormalBoundary({ faulty fixture faults with Directory = spelled; Qualification = counted }).Execute(fixture.Next "op-2")).IsNone, "another spelling of the path was not refused")
+            Assert.True((calls = faults.Calls && reads = 0), "a blocked path called a dependency"))
+
 [<Fact>]
 let ``a failure blocks the identity of the held guard`` () =
     withFixture false (fun fixture ->
