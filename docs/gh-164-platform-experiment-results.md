@@ -323,3 +323,19 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~FormalTrial
 작성 중 찾은 빈틈: 첫 시험은 실행 ID를 `trial-1`로 두었다(커밋하지 않은 작업 커밋에서 실행). 명령은 실행 루트를 등록하고 앵커를 한 번 전진시킨 뒤 시도에서 `StopRecorded`로 끝났다. 실행 디렉터리 저장소와 시도는 `formal-`로 시작하는 실행 ID만 받기 때문이다. 이 빈틈은 이 PR의 red·green 커밋으로 고쳤다(시도나 저장소가 거부할 요청은 등록 전에 `Refused input`). 두 번째 시험은 기본 운영자 중단 원천으로 위의 `RunAborted`를 냈다.
 
 측정하지 않은 것: 홈 서버(지정된 기기가 없어 운영체제와 가용성을 기록하지 못했다), 외부 객체 저장소, 상호 TLS와 컴퓨터 인증서 저장소의 키, 실제 설치 관리자·승인자 키, 다른 workload(`hud`, `inventory-24`, `inventory-100`)와 warm 계열, warmup 1 이상, 두 번 이상의 시도, 별도 프로세스에서의 재시작, 실행 중 강제 종료와 정리 미확인, 실제 운영자 중단 기록, 사후 격리 확인, Playwright와 Node의 전이 파일, 다른 호스트·파일 시스템·운영체제. 이 결과는 호스트 자격 증거가 아니다.
+
+## 호스트 자격 기록 파일과 조상 경로 (남은 일 13·14)
+
+2026-12-27 Windows 11 Pro 빌드 26300, 사용자 임시 디렉터리(NTFS), .NET SDK 11.0.100, 비관리자 권한(권한 상승 없음)의 같은 프로세스에서 관측했다. 환경 변수 없이 기본 시험 묶음에서 실행하는 시험이며, 배치는 [측정 흐름의 남은 일 13·14 기록 배치](gh-164-measurement-flow.md#남은-일-1314-기록-배치)에 있다.
+
+```powershell
+dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~HostQualificationTests|FullyQualifiedName~WindowsAclVerificationTests|FullyQualifiedName~WindowsPathObservationTests'
+```
+
+- TRX 형식: `dotnet test --logger trx`가 이 호스트에서 쓴 파일은 루트 `TestRun`(이름공간 `http://microsoft.com/schemas/VisualStudio/TeamTest/2010`), 소문자 GUID `id`, `ResultSummary/Counters`의 `total`, `executed`, `passed`, `failed`, `error`, `timeout`, `aborted` 등 속성을 담았다. 서명 도구의 TRX 읽기는 이 형식을 받는다.
+- 임시 디렉터리의 ACL: 사용자 임시 디렉터리 아래에 새로 만든 디렉터리와 파일은 현재 사용자 소유였다. DACL은 현재 사용자, SYSTEM, Administrators의 모든 권한과 함께 다른 로컬 계정 SID 다섯 개의 수정 권한(넷은 `0x1301bf`, 하나는 `0x1301ff`)을 상속했다. 관리자 소유 설정 규칙은 이 파일을 거부했다. 시험은 설정 디렉터리에 보호된 DACL(SYSTEM, Administrators, 현재 사용자)을 건 뒤 내부 생성자로 현재 사용자를 더해 여는 경우를 확인했다. 공개 생성자는 같은 파일을 거부했다.
+- 쓰기 권한 추가: 파일에 Everyone 쓰기, 디렉터리에 Everyone 파일 추가 권한을 더하면 기록이 거부됐고, 그 규칙을 지우면 다시 열렸다.
+- 정션: 디렉터리 정션은 권한 없이 만들어졌다(`mklink /J`). 정션을 지나는 기록 경로, 결과 디렉터리, 관리 디렉터리는 모두 거부됐다.
+- 조상의 이름 변경: 조상 디렉터리를 속성 읽기와 `READ_CONTROL`만으로 삭제 공유 없이 연 핸들을 쥔 동안, 열린 자식이 없는 부모 디렉터리의 `Directory.Move`가 성공했다. 목록 권한을 더해 연 핸들을 쥔 동안에는 같은 이름 변경이 거부됐고, 핸들을 놓은 뒤에는 성공했다. 열린 자식 핸들이 있는 상위 디렉터리의 이름 변경은 두 경우 모두 거부됐다.
+
+측정하지 않은 것: Administrators 소유 파일로 실제로 여는 경우(소유자 변경에 권한 상승이 필요해 하지 않았다), 심볼릭 링크(만들려면 권한이나 개발자 모드가 필요하다), 별도 비관리자 계정의 상위 경로 교체 시도, 다른 파일 시스템과 원격 볼륨.
