@@ -7,7 +7,8 @@ open System.IO
 open MeasurementHost.FormalAttempt
 open MeasurementHost.FormalRun
 
-let private validRun (runId: string) =
+/// The run IDs the store accepts; FormalCommand refuses any other before it registers a run root.
+let internal validRun (runId: string) =
     not (String.IsNullOrWhiteSpace runId) && runId.StartsWith("formal-", StringComparison.Ordinal) &&
     runId.Length <= 128 && not (runId.Contains(':') || runId.Contains('\\') || runId.Contains('/'))
 

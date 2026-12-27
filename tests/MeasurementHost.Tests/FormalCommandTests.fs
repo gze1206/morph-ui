@@ -266,6 +266,7 @@ let ``formal command starts no child when the host record does not match`` () =
 let ``formal command refuses a request the attempt would refuse before registering the run root`` () =
     let requests: (string * (AttemptRequest -> AttemptRequest)) list =
         [ "run", (fun r -> { r with RunId = "trial-1" })
+          "run-store", (fun r -> { r with RunId = "formal-a:b" })
           "plan", (fun r -> { r with PlanId = "plan" })
           "cache", (fun r -> { r with Cache = "hot" })
           "groups", (fun r -> { r with Groups = [ "pass-on"; "pass-on"; "pass-off" ] })
