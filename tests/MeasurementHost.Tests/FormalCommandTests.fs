@@ -111,9 +111,25 @@ type private Fixture(root: string, setup: Setup) =
             member _.Trust() = qualification.Read(contains)
             member _.Observe() =
                 this.Reads <- this.Reads + 1
-                if this.Reads >= this.FailFrom then None else observe () }
+                // The observation made at construction: observing again on every check costs seconds per run, and live
+                // re-observation of the guard and path is covered by the unit 16 tests.
+                if this.Reads >= this.FailFrom then None else Some observed }
+    /// When set, the anchor reads a value this run did not write (another writer moved it).
+    member val AnchorMoved = false with get, set
+    member this.Anchor: IAnchorStore =
+        let inner = ServiceAnchorStore(decisions) :> IAnchorStore
+        { new IAnchorStore with
+            member _.Read() = if this.AnchorMoved then inner.Read() |> Option.map (fun s -> { s with Hash = String.replicate 64 "f" }) else inner.Read()
+            member _.Prepare(request) = inner.Prepare(request)
+            member _.Decide(request) = inner.Decide(request)
+            member _.Lookup(request) = inner.Lookup(request)
+            member _.DeliverDecision(request) = inner.DeliverDecision(request)
+            member _.SendReceipt(request) = inner.SendReceipt(request)
+            member _.Acknowledge(request, receipt, value) = inner.Acknowledge(request, receipt, value)
+            member _.Complete(request, evidence, value) = inner.Complete(request, evidence, value)
+            member _.ConfirmFinalResponse(request) = inner.ConfirmFinalResponse(request) }
     member this.Dependencies: FormalDependencies =
-        { Directory = management; Qualification = this.Source; Anchor = ServiceAnchorStore(decisions)
+        { Directory = management; Qualification = this.Source; Anchor = this.Anchor
           Prepare = preparedBy prepared keys; Completion = LocalCompletionPath(decisions, signer); Keys = keys }
     interface IDisposable with
         member _.Dispose() = for key in [ observer; service; runner; recovery; approver ] do key.Dispose()
@@ -141,11 +157,14 @@ let private configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operato
     { Lookup = enabledLookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
       Boundary = boundary; Operator = operator; After = MeasurementHost.FormalRunTests.AfterChecks()
       Target = MeasurementHost.FormalRunTests.target; Metrics = [ "frame-ms" ]; Home = "C:\\Users\\alice"; User = "alice"
-      Series = { Target = 1; Maximum = 2; Limit = 1 }
+      Series = { Target = 1; Maximum = 1; Limit = 1 }
       Request = { request with Attempt = 0 } }
 
 let private noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
-let private unexpected (value: obj) = Assert.True(false, sprintf "unexpected result: %A" value)
+// Only the start of the value: an attempt result carries raw child output, and a long dump buries the failure line.
+let private unexpected (value: obj) =
+    let text = sprintf "%A" value
+    Assert.True(false, "unexpected result: " + (if text.Length > 300 then text.Substring(0, 300) else text))
 let private lockFree (fixture: Fixture) =
     try (observedAcquire (Path.Combine(fixture.Management, LockName))).Dispose(); true with :? IOException -> false
 
@@ -162,7 +181,9 @@ let ``formal command refuses before start without the variable or under CI`` () 
           (fun key -> if key = "CI" then "true" else enabledLookup key)
           (fun key -> if key = "GITHUB_ACTIONS" then "true" else enabledLookup key) ]
     for lookup in lookups do
-        Assert.Equal(Disabled, execute { config with Lookup = lookup })
+        match execute { config with Lookup = lookup } with
+        | Disabled -> ()
+        | other -> unexpected other
     Assert.Equal(0, fixture.Reads)
     Assert.Empty(launches log)
     Assert.True(lockFree fixture)
@@ -176,7 +197,8 @@ let ``formal command refuses before start without the variable or under CI`` () 
 let ``formal command runs attempts through the real components`` () = withFixture normal (fun fixture ->
     let log = Log()
     let boundary = Boundary(log, WindowsJob, Map.empty)
-    match execute (configFor fixture boundary noAbort) with
+    // Two attempts: the series decision starts the second after the first invalid one, then defers.
+    match execute { configFor fixture boundary noAbort with Series = { Target = 1; Maximum = 2; Limit = 1 } } with
     | Ran results ->
         Assert.Equal(2, results.Length)
         for result in results do match result with Recorded _ -> () | other -> unexpected other
@@ -203,7 +225,7 @@ let ``formal command holds the formal lock while children run`` () = withFixture
     boundary.AfterLaunch <- fun _ -> held.Add(not (lockFree fixture))
     match execute (configFor fixture boundary noAbort) with
     | Ran _ ->
-        Assert.Equal(6, held.Count)
+        Assert.Equal(3, held.Count)
         Assert.All(held, fun value -> Assert.True(value))
         Assert.True(lockFree fixture)
     | other -> unexpected other)
@@ -295,3 +317,182 @@ let ``formal boundary under a session keeps the session lock`` () = withFixture 
         Assert.True(lockFree fixture)
         Assert.False(session.Check())
     | None -> Assert.True(false, "session did not open"))
+
+// Records the qualification reads made before the fixed input recheck; the next reads are the in-run checks of the
+// samples, evidence or stop publication.
+type private RecordingAfter(fixture: Fixture, fixedAfter: FormalEvidence.FixedAfter option) =
+    member val At = ResizeArray<int>()
+    interface IAfterChecks with
+        member _.IsolationAfter() = "unchanged"
+        member this.FixedAfter() = this.At.Add fixture.Reads; fixedAfter
+
+// The qualification read count at each launch and at each fixed recheck of a full run. The paths are deterministic, so a
+// second fixture can fail exactly one in-run check by its read number.
+let private probe (fixedAfter: FormalEvidence.FixedAfter option) =
+    let launched = ResizeArray<int>()
+    let mutable rechecked = []
+    withFixture normal (fun fixture ->
+        let boundary = Boundary(Log(), WindowsJob, Map.empty)
+        boundary.AfterLaunch <- fun _ -> launched.Add fixture.Reads
+        let after = RecordingAfter(fixture, fixedAfter)
+        execute { configFor fixture boundary noAbort with After = after } |> ignore
+        rechecked <- List.ofSeq after.At)
+    List.ofSeq launched, rechecked
+
+let private failingAt (read: int) (fixedAfter: FormalEvidence.FixedAfter option) (assertions: Fixture -> Log -> Outcome -> unit) = withFixture normal (fun fixture ->
+    let log = Log()
+    fixture.FailFrom <- read
+    let after = RecordingAfter(fixture, fixedAfter)
+    let outcome = execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with After = after }
+    assertions fixture log outcome
+    Assert.True(lockFree fixture))
+
+// An abort source that makes every later qualification read fail on its given call, and reports no abort.
+type private FlippingAbort(fixture: Fixture, at: int) =
+    member val Calls = 0 with get, set
+    interface IOperatorStops with
+        member this.Aborted _ =
+            this.Calls <- this.Calls + 1
+            if this.Calls = at then fixture.FailFrom <- fixture.Reads + 1
+            false
+
+// GH-164 unit 17: the host is judged again right before each group's active record. When it stops qualifying between
+// groups (here after the abort source is read for the second group), no active record is written for that group, so the
+// barrier keeps only anchored records, and no further child starts.
+[<Fact>]
+let ``formal command requalifies before each group's active record`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    // Call 1 is the check before the start marker, call 2 the first group, call 3 the second group.
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) (FlippingAbort(fixture, 3))) with
+    | QualificationLost [ Aborted _ ] ->
+        Assert.Equal(1, (launches log).Length)
+        // Genesis, the first group's active and resolved records; nothing for the second group.
+        Assert.Equal(3, Directory.GetFiles(Path.Combine(fixture.Management, BarrierDirectory), "*.record").Length)
+        Assert.True(lockFree fixture)
+    | other -> unexpected other)
+
+// GH-164 unit 17: the check right before the samples publication refuses it; the evidence is not published either.
+[<Fact>]
+let ``formal command requalifies before publishing samples and evidence`` () =
+    if OperatingSystem.IsWindows() then
+        let _, rechecked = probe None
+        failingAt (rechecked[0] + 1) None (fun fixture _ outcome ->
+            match outcome with
+            | QualificationLost [ ResultUnpublished _ ] ->
+                Assert.False(File.Exists(Path.Combine(fixture.Run, "cold", "0.samples.json")))
+                Assert.False(File.Exists(Path.Combine(fixture.Run, "cold", "0.evidence.json")))
+            | other -> unexpected other)
+        failingAt (rechecked[0] + 2) None (fun fixture _ outcome ->
+            match outcome with
+            | QualificationLost [ ResultUnpublished _ ] ->
+                Assert.True(File.Exists(Path.Combine(fixture.Run, "cold", "0.samples.json")))
+                Assert.False(File.Exists(Path.Combine(fixture.Run, "cold", "0.evidence.json")))
+            | other -> unexpected other)
+
+// GH-164 unit 17: the check right before a stop record publication refuses it.
+[<Fact>]
+let ``formal command requalifies before publishing a stop record`` () =
+    if OperatingSystem.IsWindows() then
+        let changed = Some ({ Source = "dirty"; Inputs = "unchanged"; External = "unchanged" }: FormalEvidence.FixedAfter)
+        let _, rechecked = probe changed
+        failingAt (rechecked[0] + 1) changed (fun fixture _ outcome ->
+            match outcome with
+            | QualificationLost [ StopUnpublished _ ] -> Assert.False(File.Exists(Path.Combine(fixture.Run, "run.stopped.json")))
+            | other -> unexpected other)
+        withFixture normal (fun fixture ->
+            match execute { configFor fixture (Boundary(Log(), WindowsJob, Map.empty)) noAbort with After = RecordingAfter(fixture, changed) } with
+            | Ran [ Stopped _ ] -> Assert.True(File.Exists(Path.Combine(fixture.Run, "run.stopped.json")))
+            | other -> unexpected other)
+
+// GH-164 unit 17: the configured operator abort source is still read; an abort starts no child.
+[<Fact>]
+let ``formal command reads the operator abort source`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let aborted = MeasurementHost.FormalRunTests.OperatorFlag(Aborted = true)
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) aborted) with
+    | Ran [ AttemptResult.Refused RunAborted ] -> Assert.Empty(launches log); Assert.True(lockFree fixture)
+    | other -> unexpected other)
+
+// GH-164 unit 17: when another writer moves the anchor during the run, the barrier refuses the next record before writing it.
+[<Fact>]
+let ``formal command stops when the anchor moves during the run`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    boundary.AfterLaunch <- fun _ -> fixture.AnchorMoved <- true
+    match execute (configFor fixture boundary noAbort) with
+    | QualificationLost [ Held _ ] ->
+        Assert.Equal(1, (launches log).Length)
+        // Genesis and the first active record; the resolved record was refused before it was written.
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(fixture.Management, BarrierDirectory), "*.record").Length)
+        Assert.True(lockFree fixture)
+    | other -> unexpected other)
+
+// GH-164 unit 17: a boundary borrows a session only for the same qualification source and management directory, and a
+// failure under the session fails the session's checks.
+[<Fact>]
+let ``formal boundary borrows a session only for its own source and directory`` () =
+    let attempt (change: FormalDependencies -> FormalDependencies) (stale: bool) (sessionFails: bool) = withFixture normal (fun fixture ->
+        let dependencies = fixture.Dependencies
+        match FormalSession.Open(dependencies.Directory, dependencies.Qualification) with
+        | Some session ->
+            use _ = session
+            let state = fixture.Initial
+            let expected = if stale then { state with Hash = String.replicate 64 "b" } else state
+            let next = { state with Sequence = state.Sequence + 1L; Hash = String.replicate 64 "d" }
+            Assert.Equal(None, FormalBoundary(change dependencies, Some session).Execute { OperationId = "op-1"; Expected = expected; Next = next })
+            Assert.Equal(Some state, fixture.Service.Read())
+            // A refusal before the guard is borrowed blocks only the directory the boundary named.
+            Assert.Equal(not sessionFails, session.Check())
+        | None -> Assert.True(false, "session did not open"))
+    attempt (fun d -> { d with Qualification = { new IQualificationSource with
+                                                    member _.Record() = d.Qualification.Record()
+                                                    member _.Trust() = d.Qualification.Trust()
+                                                    member _.Observe() = d.Qualification.Observe() } }) false true
+    attempt (fun d -> { d with Directory = Path.Combine(Path.GetDirectoryName(d.Directory), "other") }) false false
+    attempt id true true
+
+let private barrierOperation (generation: Guid) (head: ChainHead) (sequence: int64) (previous: string) : MeasurementHost.FileBarrierLedger.Operation =
+    let genesis = recordHash { Sequence = 0L; PreviousHash = ""; Event = Genesis(Barrier, "host", "install") }
+    { Generation = generation; Id = Guid.NewGuid()
+      Expected = { InitialSequence = 0L; InitialHash = genesis; Sequence = head.Sequence; Hash = head.Hash; Pending = false }
+      Record = { Sequence = sequence; PreviousHash = previous; Event = Active { Token = "t"; PlanId = plan; RunId = "formal-1"; Series = "cold"; Attempt = 0; Group = "pass-on"; Isolation = "windows-job" } } }
+
+// GH-164 unit 17: the anchored chains accept one prepared operation at a time, from the current head, by the generation that
+// owns the chain, and confirm only that operation. Any refusal blocks both chains.
+[<Fact>]
+let ``host chains advance only the prepared operation of the owning generation`` () =
+    let scenario (advanced: bool) (steps: HostChains -> ChainHead -> bool) = withFixture normal (fun fixture ->
+        let dependencies = fixture.Dependencies
+        match FormalSession.Open(dependencies.Directory, dependencies.Qualification) with
+        | Some session ->
+            use _ = session
+            let registry = registryHead (Path.Combine(fixture.Management, RegistryDirectory)) "host" "install" |> Option.get
+            let barrier = barrierHead (Path.Combine(fixture.Management, BarrierDirectory)) |> Option.get
+            let chains = HostChains(FormalBoundary(dependencies, Some session), dependencies.Anchor, "host", "install", fixture.Initial, registry, barrier)
+            Assert.True(chains.Bound())
+            let accepted = steps chains barrier
+            Assert.False(accepted)
+            Assert.Equal(None, chains.Barrier.Read())
+            Assert.Equal(not advanced, (fixture.Service.Read() = Some fixture.Initial))
+        | None -> Assert.True(false, "session did not open"))
+    let first = Guid.NewGuid()
+    // A second prepare while one is pending.
+    scenario false (fun chains head ->
+        let a = barrierOperation first head 1L head.Hash
+        Assert.True(chains.Barrier.Prepare a)
+        chains.Barrier.Prepare(barrierOperation first head 1L head.Hash))
+    // A confirm of an operation that was not prepared.
+    scenario false (fun chains head ->
+        Assert.True(chains.Barrier.Prepare(barrierOperation first head 1L head.Hash))
+        chains.Barrier.Confirm(barrierOperation first head 1L head.Hash))
+    // A prepare from a stale head or a record that does not follow it.
+    scenario false (fun chains head -> chains.Barrier.Prepare(barrierOperation first { head with Hash = String.replicate 64 "b" } 1L head.Hash))
+    scenario false (fun chains head -> chains.Barrier.Prepare(barrierOperation first head 2L head.Hash))
+    scenario false (fun chains head -> chains.Barrier.Prepare(barrierOperation first head 1L (String.replicate 64 "b")))
+    // Another generation after the chain has an owner.
+    scenario true (fun chains head ->
+        let a = barrierOperation first head 1L head.Hash
+        Assert.True(chains.Barrier.Prepare a)
+        Assert.True(chains.Barrier.Confirm a)
+        let after = { Sequence = 1L; Hash = recordHash a.Record }
+        chains.Barrier.Prepare(barrierOperation (Guid.NewGuid()) after 2L after.Hash))
