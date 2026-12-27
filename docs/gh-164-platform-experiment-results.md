@@ -322,6 +322,8 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~FormalTrial
 
 #313 검수 반영(등록 전 시작 시각 확인, run.json 4096바이트 상한) 뒤 2026-12-28 같은 호스트의 `ae419fc`에서 다시 실행했다. 사례별 결과는 같았다. 접두사 없는 실행 ID는 `Refused input`(등록부 기록 1개), 기본 운영자 중단 원천은 `Ran [Refused RunAborted]`(등록부 기록 2개, 앵커 순번 1에서 2, 실행 루트 항목 3개), 기본 설정은 `Refused input`, 시험 실행은 `Ran Recorded`(세 군 모두 정리 확인), 앵커 순번 1에서 8, 등록부 기록 2개, 두 번째 실행은 `Refused barrier`였다. 호스트 관측은 94회, 벽시계 시간은 16209 ms였다.
 
+남은 일 7(등록 전 운영자 중단 확인) 뒤 2026-12-28 같은 호스트의 `b914896b`에서 한 번 더 실행했다. 기본 운영자 중단 원천은 이제 실행 루트 등록 전에 `Refused aborted`로 거부했다. 등록부 기록은 1개 그대로, 앵커 순번은 1 그대로였고, 실행 루트는 비어 있었다. 나머지 사례는 같았다. 접두사 없는 실행 ID는 `Refused input`, 시험 실행은 `Ran Recorded`(세 군 모두 정리 확인), 앵커 순번 1에서 8, 등록부 기록 2개, 두 번째 실행은 `Refused barrier`였다. 호스트 관측은 93회, 벽시계 시간은 18823 ms였다. 작업 트리에 커밋하지 않은 문서 변경이 있던 첫 재실행은 시험 실행이 `Stopped [FixedInputChanged]`였다. 고정 원본 검사가 그대로 동작한 결과라 기록에서 뺐다. PR #313 병합 위로 다시 올린 `dad696be`에서도 사례별 결과는 같았다. 기본 운영자 중단 원천은 `Refused aborted`(등록부 기록 1개, 앵커 순번 1 그대로, 실행 루트 항목 0개), 시험 실행은 `Ran Recorded`, 앵커 순번 1에서 8, 등록부 기록 2개, 두 번째 실행은 `Refused barrier`였다. 호스트 관측은 94회, 벽시계 시간은 16132 ms였다.
+
 세 실행의 `frame-ms`(ms)는 `pass-on` 77.03, 78.22, 82.73, `manual-optimized` 37.23, 25.44, 26.14, `pass-off` 69.78, 71.45, 82.32였다. 이 값은 시도가 무효(`valid: false`)라 표본 상태가 `excluded`이며, 반복이 세 번뿐이고 cold 캐시 첫 표시 하나라 성능 비교의 근거가 아니다.
 
 작성 중 찾은 빈틈: 첫 시험은 실행 ID를 `trial-1`로 두었다(커밋하지 않은 작업 커밋에서 실행). 명령은 실행 루트를 등록하고 앵커를 한 번 전진시킨 뒤 시도에서 `StopRecorded`로 끝났다. 실행 디렉터리 저장소와 시도는 `formal-`로 시작하는 실행 ID만 받기 때문이다. 이 빈틈은 이 PR의 red·green 커밋으로 고쳤다(시도나 저장소가 거부할 요청은 등록 전에 `Refused input`). 두 번째 시험은 기본 운영자 중단 원천으로 위의 `RunAborted`를 냈다.

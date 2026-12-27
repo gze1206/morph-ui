@@ -179,9 +179,10 @@ type Outcome =
     /// GH164_FORMAL_RUN is not 1, or the host is CI. Nothing was read.
     | Disabled
     /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
-    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `registry` or `run` (the root was
-    /// registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not published
-    /// durably; the management directory is blocked for the life of the process).
+    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `aborted` (the operator abort source
+    /// reports an abort for the run or cannot rule one out, before the run root is registered), `registry` or `run` (the root
+    /// was registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not
+    /// published durably; the management directory is blocked for the life of the process).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
     | Ran of AttemptResult list
@@ -236,6 +237,9 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
         let ledger = MeasurementHost.FileBarrierLedger.create barrierDirectory chains.Barrier
         match (try ledger.Inspect() with _ -> None) with
         | Some StructurallyResolved ->
+            // Remaining list item 7: an abort for the run, or a source that cannot rule one out, refuses before the root is
+            // registered, so an aborted run leaves no registration, anchor advance or run root files.
+            if (try config.Operator.Aborted request.RunId with _ -> true) then Refused "aborted" else
             let roots = MeasurementHost.FileRootRegistry.createWithProtection config.RunRoot registryDirectory chains.Registry config.Protection
             if not (session.Check()) then Refused "qualification"
             elif not (try roots.Register(request.PlanId, request.RunId, config.RunRoot) with _ -> false) then Refused "registry"
