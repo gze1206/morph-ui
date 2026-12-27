@@ -438,9 +438,9 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 - 해시 순환: 완료 확인, 펜스 해제, 가드 제거 승인은 이미 `signature`를 포함한 기록 해시를 주제로 쓴다. 원장은 완료 확인의 주제가 계획의 주제와 같기를 요구한다(`predecessorReady`). `signature`가 비어 있으므로 네 승인의 주제가 모두 같은 기록 해시이고 순환이 없다.
 - 이력 검사: `validHistory`의 HMAC 비교는 빈 `signature` 비교로 바꿨다. 이력의 각 기록은 앵커의 복원 머리까지 해시로 이어진다. 재검증(`verify`)의 해제 확인은 기록마다 가드 제거 승인과 그것이 기대는 계획 승인을 신뢰 사슬에서 다시 확인한다. 그래서 이력 기록마다 계획 승인을 따로 찾는 검사는 더하지 않았다. 빈 `signature` 비교는 해시 사슬 때문에 시험으로 구별되지 않는다. 복원 변이 묶음에는 동등 표시가 없어 변이를 넣지 않았다.
 - 한계: 스냅샷 증명(`attestationSignature`)은 시험용 HMAC으로 남는다(15b). 복원을 적용할 때 계획 승인의 만료를 다시 보지 않는다. 승인 증거의 만료는 원장 시계의 값이고, 복원 대역의 `now`는 다른 시계다. 기록 자신의 `approvalExpiry`는 지금처럼 `now`로 검사한다. 열린 폐기 펜스가 있어도 계획 확인은 거부하지 않는다. 폐기 펜스는 그 펜스 이름의 복원에 대한 펜스 해제 승인으로 닫히므로, 적용 단계에서 열린 폐기 펜스를 거부하면 닫을 길이 없어지기 때문이다. 해제는 지금처럼 열린 폐기 펜스를 거부한다.
-- 시험 이중: `GuardRemovalTrust`는 복원 적용 전에 계획 승인을 만들고(`ApprovePlan`, `ApprovePlanWith`), 뒤 단계(`ApproveUntilRelease`, `ApproveChain`)는 그 계획을 다시 쓴다. 한 신뢰 사슬에서 복원 ID마다 계획은 하나다. 그래서 서로 다른 잘못된 기록을 차례로 보는 시험은 기록마다 사슬을 새로 만든다. 다른 기록을 주제로 한 완료 확인은 이제 원장이 접수 때 거부한다(기존 "chain names another record" 시험의 `completion` 경우).
+- 시험 이중: `GuardRemovalTrust`는 복원 적용 전에 계획 승인을 만들고(`ApprovePlan`, `ApprovePlanWith`), 뒤 단계(`ApproveUntilRelease`, `ApproveChain`)는 그 계획을 다시 쓴다. 한 신뢰 사슬에서 복원 ID마다 계획은 하나다. 그래서 서로 다른 잘못된 기록을 차례로 보는 시험은 기록마다 사슬을 새로 만든다. 다른 기록을 주제로 한 완료 확인은 이제 원장이 접수 때 거부한다(기존 "chain names another record" 시험의 `completion` 경우). 그래서 가드 제거 판정의 완료 확인 주제 검사는 따로 시험한다. 계획과 완료 확인이 다른 기록을 주제로 하고 가드 제거만 이 기록을 주제로 한 사슬을 만들어, 앵커 대역이 가드 제거를 승인하지 않는지 본다.
 - 새 시험: 계획 없음, 다른 기록·복원 ID·펜스·펜스 세대의 계획, 침해 범위의 승인자 키, 의심 구간의 계획 뒤에 믿을 수 있는 키가 한 완료 확인, 비어 있지 않은 `signature`를 거부한다. 이 기록의 계획이 있으면 복원한다. 신뢰 사슬이 없는 앵커는 복원을 거부한다.
-- 변이: `approval-signature`(빈 `signature` 확인을 지우도록 바꿈), `plan-approval`, `plan-approval-action`, `-recovery`, `-fence`, `-generation`, `-subject`, `-suspect`. 결과는 PR 본문에 적는다.
+- 변이: `approval-signature`(빈 `signature` 확인을 지우도록 바꿈), `plan-approval`, `plan-approval-action`, `-recovery`, `-fence`, `-generation`, `-subject`, `-suspect`. `anchor-validation-boundary`의 Old는 단위 14에서 `verify`에 `removalFor` 인자가 붙은 뒤로 맞지 않아 main에서도 "Mutation did not match"였다. 지금 코드에 맞췄다. 결과는 PR 본문에 적는다.
 ## 동적 호출과 입력 경계
 
 - `runtimes/threejs/benchmark-browser.mjs`는 페이지에서 `benchmark-browser.js`를 동적 import한다. `playwrightPath`는 CLI 입력이며 외부 `playwright-core`를 가리킨다.
