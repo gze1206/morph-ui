@@ -245,8 +245,9 @@ let private proofOf (keys: FormalKeys) (decision: DecisionEntry) (bytes: byte ar
 
 // Unit 16 (contract row 16): management directories whose boundary failed in this process. A failure blocks every
 // boundary of that directory for the life of the process, not only the failed instance. A directory is recorded under its
-// normalized path and, when it can be read, under its file identity (volume serial and file id), so any spelling that opens
-// the same directory (the `\\?\` prefix, a UNC share, a parent junction) maps to a recorded key.
+// normalized path, its resolved final path (remaining list item 18) and, when it can be read, its file identity (volume
+// serial and file id). A spelling that runs always has the resolved key, so a spelling that opens the same directory (the
+// `\\?\` prefix, a local administrative share, a parent junction) maps to a recorded key. The set is per process.
 let private failedDirectories = Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
 let private directoryKey (directory: string) =
     try
@@ -260,7 +261,8 @@ let private identityKey (identity: string) = "identity:" + identity
 // a `\\?\` or `\\.\` drive prefix resolved), with the missing components appended. None when no ancestor can be opened
 // or its final path is not a drive path (another share name such as `\\[::1]\C$`, a mapped network drive, a drive that
 // does not exist); a boundary or session under such a spelling is refused before any dependency is called (`resolved`),
-// so every spelling that runs has this key and a failure under one blocks the others that open the same place.
+// so every spelling that runs has this key and, within this process, a failure under one blocks the others that open
+// the same place. Other processes and restarts are not covered here (see the failed-directory set above).
 let private resolvedKey (directory: string) =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
