@@ -470,6 +470,12 @@ let ``host evidence signing tool checks every item against its TRX file`` () =
         for text in [ good.Replace(unit7, unit7.ToUpperInvariant()); good.Replace("<TestRun ", "<!DOCTYPE TestRun [<!ENTITY a \"a\">]><TestRun ")
                       good.Replace("TestRun", "Other"); good.Replace("TeamTest/2010", "TeamTest/2011"); good.Replace(" failed=\"0\"", ""); good.Replace("passed=\"1\"", "passed=\"-1\""); "<TestRun" ] do
             rewritten "unit-7-pass" text refusedBy
+        // The reader alone: a run id in another form, and a root outside the TRX namespace over children inside it.
+        let read (text: string) = MeasurementHost.HostQualificationTool.readTrx (Text.Encoding.UTF8.GetBytes text)
+        Assert.Equal(Some unit7, read good |> Option.map (fun t -> t.Run))
+        Assert.Equal(None, read (good.Replace(unit7, unit7.ToUpperInvariant())))
+        Assert.Equal(None, read (good.Replace("xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"", "xmlns=\"urn:other\"")
+                                     .Replace("<ResultSummary ", "<ResultSummary xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\" ")))
         let stray = Path.Combine(results, "stray.trx")
         File.WriteAllText(stray, "<TestRun")
         refusedBy testRecord
