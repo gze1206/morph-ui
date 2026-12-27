@@ -156,7 +156,8 @@ type Series = { Target: int; Maximum: int; Limit: int }
 /// What one formal run needs. `Dependencies` are the unit 16 components; `RunRoot` is the run's empty output directory;
 /// `Protection` must exclude other writers of the run root while `Register` runs (the default refuses registration); the
 /// lease ends with the registration, and the run root's contents are not protected while the children run;
-/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables.
+/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables; `Registration` is the
+/// verified public registration of the plan that run.json records, and `Clock` gives the run's start in UTC.
 type Config = {
     Lookup: string -> string
     Dependencies: FormalDependencies
@@ -170,13 +171,17 @@ type Config = {
     Home: string
     User: string
     Series: Series
-    Request: AttemptRequest }
+    Request: AttemptRequest
+    Registration: MeasurementHost.FormalRunRecord.Registration
+    Clock: unit -> DateTime }
 
 type Outcome =
     /// GH164_FORMAL_RUN is not 1, or the host is CI. Nothing was read.
     | Disabled
     /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
-    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier` or `registry`.
+    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `registry` or `run` (the root was
+    /// registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not published
+    /// durably; the management directory is blocked for the life of the process).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
     | Ran of AttemptResult list
@@ -192,14 +197,25 @@ let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim(
 /// Runs a new formal run: refuses unless enabled, then opens the session, checks that the anchor binds the local registry
 /// and barrier heads, inspects the barrier, registers the run root and runs attempts while the series decision is StartNext.
 /// Only a run whose root is not yet registered is supported; resuming a registered run is not wired.
-let execute (config: Config) : Outcome =
+let internal executeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
     if isNull (box config) || not (enabled config.Lookup) then Disabled else
     let d = config.Dependencies
     let request = config.Request
+    // The run.json bytes for a start read from the clock now, truncated to milliseconds; None when run.json cannot hold them.
+    let recordNow () =
+        try
+            let now = config.Clock()
+            MeasurementHost.FormalRunRecord.bytes
+                { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
+                  StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
+        with _ -> None
     if isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
        isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
        not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
        request.Attempt <> 0 ||
+       // The registration and a start read from the clock before registration must fit run.json, so a comment at or after
+       // the host clock is refused here and not after the run root is registered.
+       (recordNow ()).IsNone ||
        // A request the attempt or the run directory store would refuse is refused before the run root is registered.
        not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
        // The attempt's identity privacy check and the series decision for a new run are also judged before registration.
@@ -230,6 +246,16 @@ let execute (config: Config) : Outcome =
                 let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
                 if not ok then lost <- true
                 ok
+            // run.json is published once, after the registration and before anything else in the run root. The start is read
+            // from the clock again, so a clock that moved back since the check before registration still refuses here.
+            let published =
+                match recordNow () with
+                | Some bytes -> check () && (try publish config.RunRoot MeasurementHost.FormalRunRecord.FileName bytes = Durable with _ -> false)
+                | None -> false
+            if not published then
+                session.Fail()
+                Refused "run"
+            else
             let created =
                 try
                     for cache in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(config.RunRoot, cache)) |> ignore
@@ -291,4 +317,57 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
       Dependencies = refusingDependencies ()
       RunRoot = runRoot; Protection = (fun _ -> None); Boundary = defaultBoundary (); Operator = defaultOperatorStops (); After = defaultAfter ()
       Target = { Engine = "threejs"; Workload = request.Collection.Workload; Stage = "display"; Warmup = request.Collection.Warmup; Fixed = None }
-      Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request }
+      Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request
+      Registration = { BlobUrl = ""; BlobSha256 = ""; CommentUrl = ""; CommentCreatedUtc = DateTime.MinValue }; Clock = (fun () -> DateTime.UtcNow) }
+
+/// Runs a new formal run with run.json published without replacement.
+let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
+
+/// One series of a formal plan: its cache, warm-up count and decision inputs.
+type PlanSeries = { Cache: string; Warmup: int; ValidTarget: int; MaxAttempts: int }
+
+/// Remaining list item 9: what a validated formal plan file (gh164-fsharp-formal-v1) fixes for one of its registered runs.
+/// `PlanId` is the SHA-256 of the plan bytes; the hashes are the plan's provenance fields for the collector, Node, the JS
+/// Playwright entry point and the browser executable; `Inputs` is the plan's fixed input list of repository paths.
+type PlanRun = {
+    PlanId: string; RunId: string; Commit: string; BrowserVersion: string; Workload: string
+    Groups: string list; Metrics: string list; TimeoutMs: int; Series: PlanSeries list; Inputs: (string * string) list
+    CollectorSha256: string; NodeSha256: string; PlaywrightSha256: string; BrowserSha256: string }
+
+/// The host side of a run: the source checkout the inputs are relative to, the absolute paths of the collector and its
+/// runtimes, the run root, and the number of attempts this call may start.
+type LocalRun = { Source: string; Node: string; Collector: string; Browser: string; Playwright: string; RunRoot: string; Limit: int }
+
+/// The configuration of one series of a plan run. The plan gives the request, the series decision inputs, the collector
+/// target, the metric names and the fixed input checks (the plan's inputs, and its collector, Node, Playwright and browser
+/// hashes for the local files); `Registration` is the verified registration run.json records. Everything else (the
+/// environment, the dependencies, the contents protection, the isolation boundary, the abort source, the isolation after
+/// check, the privacy inputs and the clock) comes from `injected`. None for a cache the plan has no series for, or local
+/// paths the fixed input checks refuse.
+let planConfig (plan: PlanRun) (cache: string) (local: LocalRun) (registration: MeasurementHost.FormalRunRecord.Registration) (injected: Config) : Config option =
+    try
+        if isNull (box plan) || isNull (box local) || isNull (box injected) || isNull (box injected.After) then None else
+        match plan.Series |> List.filter (fun s -> s.Cache = cache) with
+        | [ series ] ->
+            let external =
+                [| local.Collector, plan.CollectorSha256; local.Node, plan.NodeSha256; local.Playwright, plan.PlaywrightSha256; local.Browser, plan.BrowserSha256 |]
+            let fixedChecks = MeasurementHost.FixedInputChecks.FixedInputChecks(local.Source, plan.Commit, Array.ofList plan.Inputs, external, [||]) :> IAfterChecks
+            let isolation = injected.After
+            let after =
+                { new IAfterChecks with
+                    member _.IsolationAfter() = isolation.IsolationAfter()
+                    member _.FixedAfter() = fixedChecks.FixedAfter() }
+            let collection: Request =
+                { Node = local.Node; Collector = local.Collector; Browser = local.Browser; Playwright = local.Playwright
+                  Workload = plan.Workload; Warmup = series.Warmup; WorkingDirectory = local.Source; TimeoutMs = plan.TimeoutMs }
+            Some
+                { injected with
+                    RunRoot = local.RunRoot
+                    After = after
+                    Target = { Engine = "threejs"; Workload = plan.Workload; Stage = "display"; Warmup = series.Warmup; Fixed = Some { SourceCommit = plan.Commit; Browser = plan.BrowserVersion } }
+                    Metrics = plan.Metrics
+                    Series = { Target = series.ValidTarget; Maximum = series.MaxAttempts; Limit = local.Limit }
+                    Request = { PlanId = plan.PlanId; RunId = plan.RunId; Cache = cache; Attempt = 0; Groups = plan.Groups; Collection = collection }
+                    Registration = registration }
+        | _ -> None
+    with _ -> None

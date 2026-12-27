@@ -318,6 +318,10 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~FormalTrial
 
 검수 뒤 시험이 기록된 시도 하나, 증거 `valid: false`, `isolationAfter: unverified`, 두 번째 실행의 `Refused barrier`를 단언하도록 고친 뒤 `9cc48ea`에서 한 번 더 실행했다. 사례별 결과와 호스트 관측 93회는 같았고 벽시계 시간은 20639 ms였다.
 
+남은 일 9(run.json 게시) 뒤 2026-12-28 같은 호스트의 `f072162`에서 한 번 더 실행했다. 시험은 등록 값으로 시험 등록(계획 해시가 같은 blob 해시, 2026-12-01 댓글 시각)과 현재 시각을 넣는다. 사례별 결과는 같았다. 접두사 없는 실행 ID는 `Refused input`, 기본 운영자 중단 원천은 `Ran [Refused RunAborted]`, 시험 실행은 `Ran Recorded`(세 군 모두 정리 확인), 앵커 순번 1에서 8, 등록부 기록 2개, 두 번째 실행은 `Refused barrier`였다. 기본 운영자 중단 원천의 실행 루트 항목은 `run.json`, `cold`, `warm` 세 개였다. run.json은 등록 뒤 첫 시도 전에 게시되기 때문이다. 호스트 관측은 94회, 벽시계 시간은 19539 ms였다.
+
+#313 검수 반영(등록 전 시작 시각 확인, run.json 4096바이트 상한) 뒤 2026-12-28 같은 호스트의 `ae419fc`에서 다시 실행했다. 사례별 결과는 같았다. 접두사 없는 실행 ID는 `Refused input`(등록부 기록 1개), 기본 운영자 중단 원천은 `Ran [Refused RunAborted]`(등록부 기록 2개, 앵커 순번 1에서 2, 실행 루트 항목 3개), 기본 설정은 `Refused input`, 시험 실행은 `Ran Recorded`(세 군 모두 정리 확인), 앵커 순번 1에서 8, 등록부 기록 2개, 두 번째 실행은 `Refused barrier`였다. 호스트 관측은 94회, 벽시계 시간은 16209 ms였다.
+
 세 실행의 `frame-ms`(ms)는 `pass-on` 77.03, 78.22, 82.73, `manual-optimized` 37.23, 25.44, 26.14, `pass-off` 69.78, 71.45, 82.32였다. 이 값은 시도가 무효(`valid: false`)라 표본 상태가 `excluded`이며, 반복이 세 번뿐이고 cold 캐시 첫 표시 하나라 성능 비교의 근거가 아니다.
 
 작성 중 찾은 빈틈: 첫 시험은 실행 ID를 `trial-1`로 두었다(커밋하지 않은 작업 커밋에서 실행). 명령은 실행 루트를 등록하고 앵커를 한 번 전진시킨 뒤 시도에서 `StopRecorded`로 끝났다. 실행 디렉터리 저장소와 시도는 `formal-`로 시작하는 실행 ID만 받기 때문이다. 이 빈틈은 이 PR의 red·green 커밋으로 고쳤다(시도나 저장소가 거부할 요청은 등록 전에 `Refused input`). 두 번째 시험은 기본 운영자 중단 원천으로 위의 `RunAborted`를 냈다.

@@ -153,14 +153,22 @@ let private enabledLookup (key: string) =
 // A permitting test protection of the run root's contents; the default refuses registration.
 let internal protection (_: string) = Some { new IDisposable with member _.Dispose() = () }
 
-let private configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operator: IOperatorStops) : Config =
+// Remaining list item 9: a test registration of the fixture plan, made before the test clock's start. The clock has a
+// sub-millisecond part, which run.json drops.
+let internal registration: MeasurementHost.FormalRunRecord.Registration =
+    { BlobUrl = "https://github.com/gze1206/morph-ui/blob/" + String('c', 40) + "/docs/benchmarks/gh-164/formal-plan.json"
+      BlobSha256 = plan; CommentUrl = "https://github.com/gze1206/morph-ui/pull/1#issuecomment-2"
+      CommentCreatedUtc = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc) }
+let internal clock () = DateTime(2026, 12, 27, 1, 2, 3, 456, DateTimeKind.Utc).AddTicks(7L)
+
+let internal configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operator: IOperatorStops) : Config =
     { Lookup = enabledLookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
       Boundary = boundary; Operator = operator; After = MeasurementHost.FormalRunTests.AfterChecks()
       Target = MeasurementHost.FormalRunTests.target; Metrics = [ "frame-ms" ]; Home = "C:\\Users\\alice"; User = "alice"
       Series = { Target = 1; Maximum = 1; Limit = 1 }
-      Request = { request with Attempt = 0 } }
+      Request = { request with Attempt = 0 }; Registration = registration; Clock = clock }
 
-let private noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
+let internal noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
 // Only the start of the value: an attempt result carries raw child output, and a long dump buries the failure line.
 let private unexpected (value: obj) =
     let text = sprintf "%A" value
@@ -613,6 +621,104 @@ let ``formal command refuses an in-process restart after a lost run`` () = withF
             Assert.Equal(1, (launches log).Length)
             Assert.Empty(Directory.GetFileSystemEntries(root))
         | other -> unexpected other
+    | other -> unexpected other)
+
+// GH-164 remaining item 9: run.json records the verified registration, so a registration of another plan or run, one
+// without the form run.json needs, or a host clock whose start run.json cannot hold after the comment, is refused before
+// the run root is registered.
+[<Fact>]
+let ``formal command refuses a registration run.json cannot record before registering the run root`` () =
+    let changes: (string * (Config -> Config)) list =
+        [ "default", (fun c -> { c with Registration = (defaultConfig c.RunRoot c.Request).Registration })
+          "blob hash", (fun c -> { c with Registration = { c.Registration with BlobSha256 = String('b', 64) } })
+          "blob url", (fun c -> { c with Registration = { c.Registration with BlobUrl = "https://example.com/plan.json" } })
+          "comment url", (fun c -> { c with Registration = { c.Registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1" } })
+          "comment time", (fun c -> { c with Registration = { c.Registration with CommentCreatedUtc = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Local) } })
+          "null", (fun c -> { c with Registration = Unchecked.defaultof<MeasurementHost.FormalRunRecord.Registration> })
+          "clock before comment", (fun c -> { c with Clock = fun () -> c.Registration.CommentCreatedUtc.AddMilliseconds -1.0 })
+          "clock at comment", (fun c -> { c with Clock = fun () -> c.Registration.CommentCreatedUtc })
+          "local clock", (fun c -> { c with Clock = fun () -> DateTime(2026, 12, 27, 1, 2, 3, DateTimeKind.Local) })
+          "clock throws", (fun c -> { c with Clock = fun () -> failwith "clock" }) ]
+    for name, change in changes do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let before = fixture.Service.Read()
+            match execute (change (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort)) with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
+// GH-164 remaining item 9 (platform proposal: a new run publishes run.json durably before its first start marker): the
+// run root holds run.json, with the start truncated to milliseconds, before the first child starts.
+[<Fact>]
+let ``formal command publishes run.json before the first attempt`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    let seen = ResizeArray<string list>()
+    boundary.AfterLaunch <- fun _ -> seen.Add(Directory.GetFileSystemEntries(fixture.Run) |> Array.map Path.GetFileName |> Array.sort |> List.ofArray)
+    match execute (configFor fixture boundary noAbort) with
+    | Ran _ ->
+        let path = Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName)
+        Assert.True(File.Exists path, "run.json was not published")
+        let expected: MeasurementHost.FormalRunRecord.RunRecord =
+            { PlanId = plan; RunId = "formal-1"; StartedUtc = DateTime(2026, 12, 27, 1, 2, 3, 456, DateTimeKind.Utc); Registration = registration }
+        Assert.True(MeasurementHost.FormalRunRecord.bytes expected = Some(File.ReadAllBytes path), "run.json does not hold the run record")
+        Assert.Equal(Some expected, MeasurementHost.FormalRunRecord.parse (File.ReadAllBytes path))
+        Assert.NotEmpty(seen)
+        Assert.All(seen, fun names -> Assert.Contains(MeasurementHost.FormalRunRecord.FileName, names))
+        Assert.Equal<string list>([ "cold"; "run.json"; "warm" ], seen[0])
+    | other -> unexpected other)
+
+// GH-164 remaining item 9: when run.json is not published durably after the registration (an uncertain or failed
+// publication, a failing publisher, or a clock that passed the check before registration and then gives a start run.json
+// cannot hold), no child starts, nothing else is written to the run root, and the management directory is blocked for the
+// process.
+[<Fact>]
+let ``formal command blocks the directory when run.json is not published`` () =
+    let durable = MeasurementHost.FilePublication.Publish
+    // The clock gives the test start at the check before registration and the later value afterwards.
+    let later (value: unit -> DateTime) =
+        let calls = ref 0
+        fun () ->
+            calls.Value <- calls.Value + 1
+            if calls.Value = 1 then clock () else value ()
+    let cases: (string * (string -> string -> byte array -> Publication) * (unit -> unit -> DateTime)) list =
+        [ "uncertain", (fun d n b -> durable d n b |> ignore; Uncertain), (fun () -> clock)
+          "failed", (fun _ _ _ -> Failed), (fun () -> clock)
+          "throws", (fun _ _ _ -> failwith "publication"), (fun () -> clock)
+          "clock back to comment", durable, (fun () -> later (fun () -> registration.CommentCreatedUtc))
+          "local clock later", durable, (fun () -> later (fun () -> DateTime(2026, 12, 27, 1, 2, 3, DateTimeKind.Local)))
+          "clock throws later", durable, (fun () -> later (fun () -> failwith "clock")) ]
+    for name, publish, time in cases do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let config = { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Clock = time () }
+            match (try executeWith publish config with e -> failwithf "unexpected exception: %s: %s" name e.Message) with
+            | Refused "run" ->
+                Assert.Empty(launches log)
+                let names = Directory.GetFileSystemEntries(fixture.Run) |> Array.map Path.GetFileName
+                Assert.True(names |> Array.forall (fun n -> n = MeasurementHost.FormalRunRecord.FileName), sprintf "%s: the run root holds %A" name names)
+                Assert.Equal(2, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.True(lockFree fixture)
+                match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with RunRoot = secondRoot fixture } with
+                | Refused "qualification" -> Assert.Empty(launches log)
+                | other -> Assert.True(false, "unexpected restart: " + name + ": " + (sprintf "%A" other))
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
+// GH-164 remaining item 9: run.json is a publication, so the in-run re-judgement comes first. A qualification lost when the
+// registration ends publishes no run.json.
+[<Fact>]
+let ``formal command publishes no run.json after the qualification is lost`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let lease (_: string) = Some { new IDisposable with member _.Dispose() = fixture.FailFrom <- fixture.Reads }
+    match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Protection = lease } with
+    | Refused "run" ->
+        Assert.Empty(launches log)
+        Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
     | other -> unexpected other)
 
 // GH-164 unit 17: the home directory and the user name are the host-specific inputs of the privacy scan, so a run without
