@@ -696,6 +696,18 @@ let ``formal command blocks the directory when run.json is not published`` () =
                 | other -> Assert.True(false, "unexpected restart: " + name + ": " + (sprintf "%A" other))
             | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
+// GH-164 remaining item 9: run.json is a publication, so the in-run re-judgement comes first. A qualification lost when the
+// registration ends publishes no run.json.
+[<Fact>]
+let ``formal command publishes no run.json after the qualification is lost`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let lease (_: string) = Some { new IDisposable with member _.Dispose() = fixture.FailFrom <- fixture.Reads }
+    match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Protection = lease } with
+    | Refused "run" ->
+        Assert.Empty(launches log)
+        Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+    | other -> unexpected other)
+
 // GH-164 unit 17: the home directory and the user name are the host-specific inputs of the privacy scan, so a run without
 // them does not start.
 [<Fact>]

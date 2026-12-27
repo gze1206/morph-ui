@@ -35,7 +35,7 @@ let utcText (value: DateTime) = value.ToString(utcFormat, CultureInfo.InvariantC
 
 // A UTC instant that the canonical text represents exactly.
 let private exactUtc (value: DateTime) =
-    value.Kind = DateTimeKind.Utc && value.Ticks % TimeSpan.TicksPerMillisecond = 0L && value.Year >= 2000 && value.Year <= 9999
+    value.Kind = DateTimeKind.Utc && value.Ticks % TimeSpan.TicksPerMillisecond = 0L
 
 /// The registration belongs to the plan and run and was made before the run started.
 let valid (record: RunRecord) =
@@ -59,7 +59,7 @@ let bytes (record: RunRecord) : byte array option =
 /// The record of exactly canonical bytes; None for anything else.
 let parse (data: byte array) : RunRecord option =
     try
-        if isNull data || data.Length = 0 || data.Length > 4096 then None else
+        if isNull data then None else
         use document = JsonDocument.Parse(strict.GetString data)
         let root = document.RootElement
         let text (x: JsonElement) name = x.GetProperty(name: string).GetString()

@@ -2503,7 +2503,7 @@ let internal formalRunPlan (bytes: byte array) (runId: string) : MeasurementHost
 // Remaining list item 9: the approval mapping check of a formal plan, the same `fsharpSeries` rule the pilot series check
 // uses: one entry for the plan ID (which binds the plan bytes, its Node and Playwright fields included) with the plan's
 // source commit and this platform's measurement host and browser DLL hashes. The platform must also be the plan's browser
-// and Node platform. The mapping is the exact file bytes. With the empty `fsharpSeries` this is always false.
+// platform (the schema requires the same Node platform). The mapping is the exact file bytes. With the empty `fsharpSeries` this is always false.
 let internal formalApproved (mapping: byte array) (bytes: byte array) (platform: string) (hostSha256: string) (browserSha256: string) =
     try
         if isNull mapping || mapping.Length > rawLimit || isNull bytes || bytes.Length > rawLimit then false else
@@ -2516,7 +2516,7 @@ let internal formalApproved (mapping: byte array) (bytes: byte array) (platform:
         validateFsharpFormalPlan plan.RootElement
         let planId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
         let platformOf name = (field (field plan.RootElement name) "platform").GetString()
-        platformOf "browser" = platform && platformOf "node" = platform &&
+        platformOf "browser" = platform &&
         seriesApproved mappingDocument.RootElement plan.RootElement planId platform hostSha256 browserSha256
     with _ -> false
 

@@ -72,11 +72,16 @@ let ``formal plan reader returns what one registered run needs`` () =
 [<Fact>]
 let ``formal plan reader refuses an unregistered run or other bytes`` () =
     let text = planText fillers "win32-x64"
+    // An invalid byte inside a string value: a lenient decoder would read a valid plan.
+    let invalidUtf8 =
+        let bytes = Encoding.UTF8.GetBytes(text.Replace("\"os\":\"os\"", "\"os\":\"o#\""))
+        bytes[Array.IndexOf(bytes, byte '#')] <- 0xFFuy
+        bytes
     let cases =
         [ "unregistered run", Encoding.UTF8.GetBytes text, "formal-c"
           "run id case", Encoding.UTF8.GetBytes text, "FORMAL-A"
           "BOM", Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (Encoding.UTF8.GetBytes text), "formal-a"
-          "invalid UTF-8", Array.append (Encoding.UTF8.GetBytes(text.TrimEnd('\n'))) [| 0xFFuy |], "formal-a"
+          "invalid UTF-8", invalidUtf8, "formal-a"
           "extra key", Encoding.UTF8.GetBytes(text.Replace("\"schema\":", "\"extra\":1,\"schema\":")), "formal-a"
           "pilot schema", Encoding.UTF8.GetBytes(text.Replace("gh164-fsharp-formal-v1", "gh164-fsharp-pilot-v2")), "formal-a"
           "empty", [||], "formal-a"
