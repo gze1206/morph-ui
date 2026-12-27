@@ -37,8 +37,46 @@ let utcText (value: DateTime) = value.ToString(utcFormat, CultureInfo.InvariantC
 let private exactUtc (value: DateTime) =
     value.Kind = DateTimeKind.Utc && value.Ticks % TimeSpan.TicksPerMillisecond = 0L && value.Year >= 2000 && value.Year <= 9999
 
-/// Red stub: not implemented.
-let valid (_: RunRecord) = false
-let bytes (_: RunRecord) : byte array option = None
-let parse (_: byte array) : RunRecord option = None
-let registered (_: string) (_: string) (_: Registration) = true
+/// The registration belongs to the plan and run and was made before the run started.
+let valid (record: RunRecord) =
+    not (isNull (box record)) && not (isNull (box record.Registration)) &&
+    (let r = record.Registration
+     not (isNull record.PlanId || isNull record.RunId || isNull r.BlobUrl || isNull r.BlobSha256 || isNull r.CommentUrl) &&
+     hash.IsMatch record.PlanId && run.IsMatch record.RunId && r.BlobSha256 = record.PlanId &&
+     blob.IsMatch r.BlobUrl && comment.IsMatch r.CommentUrl &&
+     exactUtc record.StartedUtc && exactUtc r.CommentCreatedUtc && r.CommentCreatedUtc < record.StartedUtc)
+
+/// The canonical bytes of a valid record; None otherwise.
+let bytes (record: RunRecord) : byte array option =
+    if not (valid record) then None else
+    let r = record.Registration
+    // Every value matches a pattern without characters JSON escapes, so the text is written as is.
+    let text =
+        sprintf "{\"schema\":\"%s\",\"planId\":\"%s\",\"runId\":\"%s\",\"startedUtc\":\"%s\",\"registration\":{\"blobUrl\":\"%s\",\"blobSha256\":\"%s\",\"commentUrl\":\"%s\",\"commentCreatedUtc\":\"%s\"}}\n"
+            Schema record.PlanId record.RunId (utcText record.StartedUtc) r.BlobUrl r.BlobSha256 r.CommentUrl (utcText r.CommentCreatedUtc)
+    Some(Encoding.ASCII.GetBytes text)
+
+/// The record of exactly canonical bytes; None for anything else.
+let parse (data: byte array) : RunRecord option =
+    try
+        if isNull data || data.Length = 0 || data.Length > 4096 then None else
+        use document = JsonDocument.Parse(strict.GetString data)
+        let root = document.RootElement
+        let text (x: JsonElement) name = x.GetProperty(name: string).GetString()
+        let time (x: JsonElement) name =
+            DateTime.ParseExact(text x name, utcFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal)
+        let registration = root.GetProperty "registration"
+        let record =
+            { PlanId = text root "planId"; RunId = text root "runId"; StartedUtc = time root "startedUtc"
+              Registration =
+                { BlobUrl = text registration "blobUrl"; BlobSha256 = text registration "blobSha256"
+                  CommentUrl = text registration "commentUrl"; CommentCreatedUtc = time registration "commentCreatedUtc" } }
+        // Rebuilding the bytes rejects other keys, duplicates, order, whitespace, escapes, the schema and the final LF.
+        match bytes record with
+        | Some canonical when canonical = data -> Some record
+        | _ -> None
+    with _ -> None
+
+/// The registration has the form a run record of this plan and run needs, for any start after the comment.
+let registered (planId: string) (runId: string) (registration: Registration) =
+    valid { PlanId = planId; RunId = runId; StartedUtc = DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc); Registration = registration }

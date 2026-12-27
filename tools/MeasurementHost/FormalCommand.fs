@@ -247,7 +247,7 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
                 match record with
                 | Some bytes -> check () && (try publish config.RunRoot MeasurementHost.FormalRunRecord.FileName bytes = Durable with _ -> false)
                 | None -> false
-            if false && not published then
+            if not published then
                 session.Fail()
                 Refused "run"
             else
