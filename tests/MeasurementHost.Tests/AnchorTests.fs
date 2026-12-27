@@ -2503,6 +2503,13 @@ let ``recovery release refuses a guard removal whose chain names another record`
         Assert.ThrowsAny<exn>(fun () -> trust.ApproveChain(approval, releaseEvidence, completion, removalSubject, []) |> ignore) |> ignore
         Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
         Assert.False(service.Snapshot().GuardRemoved)
+        // A chain whose plan and completion name another record, with a removal of this record citing that completion,
+        // approves no removal of this record.
+        use planned = new MeasurementHost.GuardRemovalTrust.Trust()
+        Assert.True((planned.ApprovePlanWith(approval, fun e -> { e with SubjectHash = otherSubject })).IsSome)
+        let foreign = planned.ApproveChain(approval, releaseEvidence, otherSubject, subject, [])["guard-removal"]
+        let probe = TestDouble.Restore(anchor.Snapshot(), trust = planned.Source)
+        Assert.Equal(None, probe.GuardRemovalApproved(approval, releaseEvidence, foreign))
     else
     let removal = trust.ApproveChain(approval, releaseEvidence, completion, removalSubject, [])["guard-removal"]
     let released = other = "none"
