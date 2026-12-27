@@ -472,6 +472,15 @@ let ``host evidence signing tool checks every item against its TRX file`` () =
         rewritten "unit-4-pass" (trxText (runOf "unit-4-pass") 0 0) refusedBy
         for counter in [ "error"; "timeout"; "aborted" ] do
             rewritten "unit-4-pass" ((trxText (runOf "unit-4-pass") 1 0).Replace(counter + "=\"0\"", counter + "=\"1\"")) refusedBy
+        // Review of #309: an experiment item must run every test of its TRX file, as the qualification command requires;
+        // a unit pass record may leave the opt-in experiments not executed.
+        let counted (run: string) (total: int) (passed: int) (notExecuted: int) (inconclusive: int) =
+            (trxText run passed 0).Replace(sprintf "total=\"%d\" executed=\"%d\"" passed passed, sprintf "total=\"%d\" executed=\"%d\"" total (total - notExecuted))
+                .Replace("notExecuted=\"0\"", sprintf "notExecuted=\"%d\"" notExecuted).Replace("inconclusive=\"0\"", sprintf "inconclusive=\"%d\"" inconclusive)
+        rewritten "lock-race-reacquire" (counted (runOf "lock-race-reacquire") 5 1 4 0) refusedBy
+        rewritten "lock-race-reacquire" (counted (runOf "lock-race-reacquire") 2 1 0 1) refusedBy
+        rewritten "lock-race-reacquire" (counted (runOf "lock-race-reacquire") 2 2 1 0) refusedBy
+        rewritten "unit-1-pass" (counted (runOf "unit-1-pass") 3 1 2 0) (fun r -> Assert.True((sign r).IsSome))
         // The same failed file reported as failed is signed; the flag it supports stays false.
         rewritten "unit-5-pass" (trxText (runOf "unit-5-pass") 1 1) (fun r ->
             match sign { r with Evidence = r.Evidence |> List.map (fun i -> if i.Name = "unit-5-pass" then { i with Passed = false } else i) } with
@@ -654,5 +663,17 @@ let ``trust chain replay refuses an entry of the earlier host evidence format`` 
         text.Replace("\"event\":\"host-qualification\"", "\"event\":\"host-evidence\"")
             .Replace(Convert.ToBase64String(encodeHostQualificationApproval approval), record)
             .Replace(Convert.ToBase64String approvalSignature, Convert.ToBase64String(earlier.Sign full))
+    let changed = older (Text.Encoding.UTF8.GetString(trustEntryBody "observer" (earlier.Ledger()).Head 0L 0L None (Qualified (approval, approvalSignature))))
+    Assert.Contains("\"event\":\"host-evidence\"", changed)
+    Assert.Contains(record, changed)
     Assert.True(earlier.WriteApproval(approval, approvalSignature, older))
     Assert.Equal(None, earlier.TryLedger())
+
+// Review of #309: only the constructor that trusts Administrators and SYSTEM is public; the one that adds trusted owners
+// stays internal to the measurement host and its tests.
+[<Fact>]
+let ``file qualification source exposes only the administrator constructor`` () =
+    let constructors = typeof<FileQualificationSource>.GetConstructors()
+    Assert.Equal(1, constructors.Length)
+    Assert.Equal<Type list>([ typeof<string>; typeof<unit -> Ledger option>; typeof<string>; typeof<string>; typeof<string> ],
+                            constructors[0].GetParameters() |> Array.map (fun p -> p.ParameterType) |> List.ofArray)
