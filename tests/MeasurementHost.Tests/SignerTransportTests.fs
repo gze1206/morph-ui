@@ -269,6 +269,13 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
                     do! stream.WriteAsync(ReadOnlyMemory<byte>(header), cancel.Token)
                     do! stream.WriteAsync(ReadOnlyMemory<byte>(raw), cancel.Token)
                     do! stream.FlushAsync(cancel.Token)
+                    // Except for the truncated frame, wait until the server closes so that closing first cannot reset the
+                    // connection and drop the request before the server reads it.
+                    if mode <> "truncated" then
+                        try
+                            let! _ = receive stream cancel.Token
+                            ()
+                        with _ -> ()
                     return None
             } else
                 submitReceipt IPAddress.Loopback port (if mode = "wrong-host" then "wrong.example" else "localhost") (if mode = "wrong-client-cert" then otherCert else clientCert)
