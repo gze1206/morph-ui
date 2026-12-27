@@ -287,7 +287,7 @@ let ``formal command refuses a request the attempt would refuse before registeri
                 Assert.Equal(before, fixture.Service.Read())
                 Assert.Equal(0, fixture.Reads)
                 Assert.True(lockFree fixture)
-            | other -> Assert.True(false, name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
 // GH-164 unit 17: a host evidence record without a prior unit's test record (here unit 3, required by the lock flag) is
 // honest but does not qualify the host, so no child starts.
