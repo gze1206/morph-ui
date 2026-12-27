@@ -180,7 +180,8 @@ type Outcome =
     | Disabled
     /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
     /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `registry` or `run` (the root was
-    /// registered but run.json was not published durably; the management directory is blocked for the life of the process).
+    /// registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not published
+    /// durably; the management directory is blocked for the life of the process).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
     | Ran of AttemptResult list
@@ -200,11 +201,21 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
     if isNull (box config) || not (enabled config.Lookup) then Disabled else
     let d = config.Dependencies
     let request = config.Request
+    // The run.json bytes for a start read from the clock now, truncated to milliseconds; None when run.json cannot hold them.
+    let recordNow () =
+        try
+            let now = config.Clock()
+            MeasurementHost.FormalRunRecord.bytes
+                { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
+                  StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
+        with _ -> None
     if isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
        isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
        not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
        request.Attempt <> 0 ||
-       not (try MeasurementHost.FormalRunRecord.registered request.PlanId request.RunId config.Registration with _ -> false) ||
+       // The registration and a start read from the clock before registration must fit run.json, so a comment at or after
+       // the host clock is refused here and not after the run root is registered.
+       (recordNow ()).IsNone ||
        // A request the attempt or the run directory store would refuse is refused before the run root is registered.
        not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
        // The attempt's identity privacy check and the series decision for a new run are also judged before registration.
@@ -235,16 +246,10 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
                 let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
                 if not ok then lost <- true
                 ok
-            // run.json is published once, after the registration and before anything else in the run root.
-            let record =
-                try
-                    let now = config.Clock()
-                    MeasurementHost.FormalRunRecord.bytes
-                        { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
-                          StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
-                with _ -> None
+            // run.json is published once, after the registration and before anything else in the run root. The start is read
+            // from the clock again, so a clock that moved back since the check before registration still refuses here.
             let published =
-                match record with
+                match recordNow () with
                 | Some bytes -> check () && (try publish config.RunRoot MeasurementHost.FormalRunRecord.FileName bytes = Durable with _ -> false)
                 | None -> false
             if not published then

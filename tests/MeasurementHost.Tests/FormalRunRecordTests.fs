@@ -95,10 +95,6 @@ let ``run record refuses a registration of another plan or time`` () =
     for name, changed in changes do
         Assert.True((try (bytes changed).IsNone with _ -> false), sprintf "%s was accepted" name)
         Assert.False((try valid changed with _ -> true), sprintf "%s was valid" name)
-    Assert.True(registered planId "formal-1" registration)
-    Assert.False(registered (String('b', 64)) "formal-1" registration)
-    Assert.False(registered planId "trial-1" registration)
-    Assert.False((try registered planId "formal-1" Unchecked.defaultof<Registration> with _ -> true), "a missing registration was registered")
 
 // GH-164 remaining item 9: run.json is at most 4096 bytes. The writer refuses a longer record and the reader refuses
 // longer bytes before decoding them.

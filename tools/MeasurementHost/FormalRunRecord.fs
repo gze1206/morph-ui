@@ -23,6 +23,10 @@ let FileName = "run.json"
 [<Literal>]
 let Schema = "gh164-formal-run-v1"
 
+/// The largest run.json in bytes. The writer refuses a longer record and the reader refuses longer bytes before decoding.
+[<Literal>]
+let MaxBytes = 4096
+
 let private hash = Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant)
 let private run = Regex(@"\Aformal-[A-Za-z0-9._-]{1,121}\z", RegexOptions.CultureInvariant)
 let private blob = Regex(@"\Ahttps://github\.com/gze1206/morph-ui/blob/[0-9a-f]{40}/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.json\z", RegexOptions.CultureInvariant)
@@ -54,12 +58,12 @@ let bytes (record: RunRecord) : byte array option =
     let text =
         sprintf "{\"schema\":\"%s\",\"planId\":\"%s\",\"runId\":\"%s\",\"startedUtc\":\"%s\",\"registration\":{\"blobUrl\":\"%s\",\"blobSha256\":\"%s\",\"commentUrl\":\"%s\",\"commentCreatedUtc\":\"%s\"}}\n"
             Schema record.PlanId record.RunId (utcText record.StartedUtc) r.BlobUrl r.BlobSha256 r.CommentUrl (utcText r.CommentCreatedUtc)
-    Some(Encoding.ASCII.GetBytes text)
+    if text.Length > MaxBytes then None else Some(Encoding.ASCII.GetBytes text)
 
 /// The record of exactly canonical bytes; None for anything else.
 let parse (data: byte array) : RunRecord option =
     try
-        if isNull data then None else
+        if isNull data || data.Length > MaxBytes then None else
         use document = JsonDocument.Parse(strict.GetString data)
         let root = document.RootElement
         let text (x: JsonElement) name = x.GetProperty(name: string).GetString()
@@ -76,7 +80,3 @@ let parse (data: byte array) : RunRecord option =
         | Some canonical when canonical = data -> Some record
         | _ -> None
     with _ -> None
-
-/// The registration has the form a run record of this plan and run needs, for any start after the comment.
-let registered (planId: string) (runId: string) (registration: Registration) =
-    valid { PlanId = planId; RunId = runId; StartedUtc = DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc); Registration = registration }
