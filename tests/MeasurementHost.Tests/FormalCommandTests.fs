@@ -179,7 +179,8 @@ let ``formal command refuses before start without the variable or under CI`` () 
         [ (fun (_: string) -> null)
           (fun key -> if key = "GH164_FORMAL_RUN" then "true" else null)
           (fun key -> if key = "CI" then "true" else enabledLookup key)
-          (fun key -> if key = "GITHUB_ACTIONS" then "true" else enabledLookup key) ]
+          (fun key -> if key = "GITHUB_ACTIONS" then "true" else enabledLookup key)
+          (fun key -> if key = "TF_BUILD" then "True" else enabledLookup key) ]
     for lookup in lookups do
         match execute { config with Lookup = lookup } with
         | Disabled -> ()
@@ -458,7 +459,7 @@ let private barrierOperation (generation: Guid) (head: ChainHead) (sequence: int
       Record = { Sequence = sequence; PreviousHash = previous; Event = Active { Token = "t"; PlanId = plan; RunId = "formal-1"; Series = "cold"; Attempt = 0; Group = "pass-on"; Isolation = "windows-job" } } }
 
 // GH-164 unit 17: the anchored chains accept one prepared operation at a time, from the current head, by the generation that
-// owns the chain, and confirm only that operation. Any refusal blocks both chains.
+// owns the chain, and confirm only that operation. Any refusal blocks both chains and the management directory.
 [<Fact>]
 let ``host chains advance only the prepared operation of the owning generation`` () =
     let scenario (advanced: bool) (steps: HostChains -> ChainHead -> bool) = withFixture normal (fun fixture ->
@@ -474,6 +475,10 @@ let ``host chains advance only the prepared operation of the owning generation``
             Assert.False(accepted)
             Assert.Equal(None, chains.Barrier.Read())
             Assert.Equal(not advanced, (fixture.Service.Read() = Some fixture.Initial))
+            // The refusal blocks the management directory for the process, as a boundary failure does.
+            Assert.False(session.Check())
+            (session :> IDisposable).Dispose()
+            Assert.True((FormalSession.Open(dependencies.Directory, dependencies.Qualification)).IsNone)
         | None -> Assert.True(false, "session did not open"))
     let first = Guid.NewGuid()
     // A second prepare while one is pending.
@@ -496,3 +501,90 @@ let ``host chains advance only the prepared operation of the owning generation``
         Assert.True(chains.Barrier.Confirm a)
         let after = { Sequence = 1L; Hash = recordHash a.Record }
         chains.Barrier.Prepare(barrierOperation (Guid.NewGuid()) after 2L after.Hash))
+
+// GH-164 unit 17: a second run on a management directory whose session is open in this process does not start: the formal
+// lock is held for the whole run.
+[<Fact>]
+let ``formal command refuses a concurrent start on the same management directory`` () = withFixture normal (fun fixture ->
+    let dependencies = fixture.Dependencies
+    match FormalSession.Open(dependencies.Directory, dependencies.Qualification) with
+    | Some session ->
+        use _ = session
+        let log = Log()
+        match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort) with
+        | Refused "qualification" ->
+            Assert.Empty(launches log)
+            Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+            Assert.Equal(Some fixture.Initial, fixture.Service.Read())
+        | other -> unexpected other
+    | None -> Assert.True(false, "session did not open"))
+
+let private secondRoot (fixture: Fixture) =
+    let root = Path.Combine(Path.GetDirectoryName(fixture.Run), "run-2")
+    Directory.CreateDirectory(root) |> ignore
+    root
+
+// GH-164 unit 17: after a completed run, a second run in the same process does not start. Today the refusal comes from the
+// generation marks the stores leave in the chain directories (see the unit 17 section of the measurement flow document);
+// the procedure for a second formal run is not defined.
+[<Fact>]
+let ``formal command refuses an in-process restart after a completed run`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort) with
+    | Ran _ ->
+        let launched = (launches log).Length
+        let root = secondRoot fixture
+        match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with RunRoot = root } with
+        | Refused _ ->
+            Assert.Equal(launched, (launches log).Length)
+            Assert.Empty(Directory.GetFileSystemEntries(root))
+            Assert.True(lockFree fixture)
+        | other -> unexpected other
+    | other -> unexpected other)
+
+// GH-164 unit 17: a run that lost its qualification blocks the management directory for the process, so a retry does not
+// start even after the host qualifies again. This does not depend on the stores' generation marks.
+[<Fact>]
+let ``formal command refuses an in-process restart after a lost run`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    boundary.AfterLaunch <- fun _ -> if fixture.FailFrom = Int32.MaxValue then fixture.FailFrom <- fixture.Reads + 1
+    match execute (configFor fixture boundary noAbort) with
+    | QualificationLost _ ->
+        fixture.FailFrom <- Int32.MaxValue
+        let root = secondRoot fixture
+        match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with RunRoot = root } with
+        | Refused "qualification" ->
+            Assert.Equal(1, (launches log).Length)
+            Assert.Empty(Directory.GetFileSystemEntries(root))
+        | other -> unexpected other
+    | other -> unexpected other)
+
+// GH-164 unit 17: the home directory and the user name are the host-specific inputs of the privacy scan, so a run without
+// them does not start.
+[<Fact>]
+let ``formal command refuses a run without the home directory or the user name`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort
+    for home, user in [ "", "alice"; " C:\\Users\\alice", "alice"; "C:\\Users\\alice", ""; "C:\\Users\\alice", null ] do
+        match execute { config with Home = home; User = user } with
+        | Refused "input" -> ()
+        | other -> unexpected other
+    Assert.Equal(0, fixture.Reads)
+    Assert.Empty(launches log)
+    Assert.True(lockFree fixture))
+
+// GH-164 unit 17: an exception inside an attempt ends the run as a lost qualification and blocks the management directory,
+// instead of escaping the command.
+[<Fact>]
+let ``formal command fails closed on an exception inside an attempt`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    // No publication target: building the evidence after the children ran throws.
+    let config = { configFor fixture boundary noAbort with Target = Unchecked.defaultof<MeasurementHost.FormalPublication.Target> }
+    match (try Ok(execute config) with e -> Error e.Message) with
+    | Ok(QualificationLost _) ->
+        Assert.True(lockFree fixture)
+        let dependencies = fixture.Dependencies
+        Assert.True((FormalSession.Open(dependencies.Directory, dependencies.Qualification)).IsNone)
+    | other -> unexpected other)
