@@ -98,8 +98,9 @@ let private outcomeText (outcome: Outcome) =
 let private noAbortPublished () : MeasurementHost.OperatorAbort.Snapshot = { Published = Map.empty; Stopped = Set.empty }
 
 type FormalTrialExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
-    // GH-164 unit 18: one new formal run through every real local component, then the refusals the same host gives:
-    // without the opt-in, with the default configuration, and for a second run in the same process.
+    // GH-164 unit 18: one new formal run through every real local component, and the refusals the same host gives: a run
+    // ID the store refuses, the default operator abort source, no opt-in, the default configuration and a second run in
+    // the same process.
     [<FormalTrialFact>]
     member _.``first formal run trial on a Windows PC`` () =
         let root = repositoryRoot ()
@@ -110,19 +111,37 @@ type FormalTrialExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
         let after = MeasurementHost.FixedInputChecks.FixedInputChecks(root, commit, inputs, external)
         let lookup (name: string) = Environment.GetEnvironmentVariable name
         output.WriteLine(sprintf "source commit=%s os=%s runtime=%s" commit Environment.OSVersion.VersionString (string Environment.Version))
+        let collection: Request =
+            { Node = node; Collector = Path.Combine(root, "runtimes", "threejs", "gh51-browser-runner.mjs"); Browser = browser; Playwright = playwright
+              Workload = "wrappers"; Warmup = 0; WorkingDirectory = root; TimeoutMs = 120000 }
+        let request: AttemptRequest =
+            { PlanId = MeasurementHost.FormalAttemptTests.plan; RunId = "formal-trial-1"; Cache = "cold"; Attempt = 0
+              Groups = MeasurementHost.FormalAttemptTests.groups; Collection = collection }
+        let configOf (fixture: Fixture) : Config =
+            { Lookup = lookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
+              Boundary = MeasurementHost.WindowsJobBoundary.Boundary(); Operator = operatorStops noAbortPublished; After = after
+              Target = { Engine = "threejs"; Workload = "wrappers"; Stage = "display"; Warmup = 0; Fixed = None }
+              Metrics = [ "frame-ms" ]; Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); User = Environment.UserName
+              Series = { Target = 1; Maximum = 1; Limit = 1 }; Request = request }
+        let registryRecords (fixture: Fixture) = Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length
+        // Each refusal below runs in its own management directory: a registration consumes the directory's process generation.
+        // A run ID without the `formal-` prefix (the trial's first finding) is refused as input before registration.
         withFixture { normal with Live = true } (fun fixture ->
-            let collection: Request =
-                { Node = node; Collector = Path.Combine(root, "runtimes", "threejs", "gh51-browser-runner.mjs"); Browser = browser; Playwright = playwright
-                  Workload = "wrappers"; Warmup = 0; WorkingDirectory = root; TimeoutMs = 120000 }
-            let request: AttemptRequest =
-                { PlanId = MeasurementHost.FormalAttemptTests.plan; RunId = "formal-trial-1"; Cache = "cold"; Attempt = 0
-                  Groups = MeasurementHost.FormalAttemptTests.groups; Collection = collection }
-            let config: Config =
-                { Lookup = lookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
-                  Boundary = MeasurementHost.WindowsJobBoundary.Boundary(); Operator = operatorStops noAbortPublished; After = after
-                  Target = { Engine = "threejs"; Workload = "wrappers"; Stage = "display"; Warmup = 0; Fixed = None }
-                  Metrics = [ "frame-ms" ]; Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); User = Environment.UserName
-                  Series = { Target = 1; Maximum = 1; Limit = 1 }; Request = request }
+            let refused = execute { configOf fixture with Request = { request with RunId = "trial-1" } }
+            output.WriteLine(sprintf "run id without prefix: %s registry records=%d" (outcomeText refused) (registryRecords fixture))
+            Assert.True((match refused with Refused "input" -> true | _ -> false), "a run ID the store refuses was not refused as input")
+            Assert.Equal(1, registryRecords fixture))
+        // The default operator abort source counts every run as aborted: the attempt is refused before any child starts.
+        withFixture { normal with Live = true } (fun fixture ->
+            let before = fixture.Service.Read() |> Option.get
+            let aborted = execute { configOf fixture with Operator = defaultOperatorStops () }
+            let state = fixture.Service.Read() |> Option.get
+            output.WriteLine(sprintf "default operator abort source: %s registry records=%d anchor sequence before=%d after=%d run root entries=%d"
+                                 (outcomeText aborted) (registryRecords fixture) before.Sequence state.Sequence (Directory.GetFileSystemEntries fixture.Run).Length)
+            Assert.True((match aborted with Ran [ AttemptResult.Refused RunAborted ] -> true | _ -> false), "the default abort source did not refuse the attempt")
+            Assert.True(lockFree fixture))
+        withFixture { normal with Live = true } (fun fixture ->
+            let config = configOf fixture
             // Refusals before the run: without the opt-in, and with the default configuration.
             let hidden = execute { config with Lookup = fun name -> if name = EnableVariable then null else lookup name }
             output.WriteLine("without opt-in: " + outcomeText hidden)
