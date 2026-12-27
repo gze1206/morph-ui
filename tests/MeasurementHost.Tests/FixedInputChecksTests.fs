@@ -340,8 +340,10 @@ let ``input trace reports every path outside the fixed lists`` () =
 // browser install directory, node.exe itself or Playwright's temporary profile. It runs only with GH164_INPUT_TRACE=1 and
 // GH164_NODE, GH164_BROWSER and GH164_PLAYWRIGHT (the Node executable, the browser executable and Playwright Core's
 // index.mjs), never on a CI host. The trace comes from a preload written to a new temporary directory; it records CommonJS
-// loads, ESM load URLs and the paths given to `fs`, so reads made inside Node's native code without `fs` and every read of
-// the browser process are not observed. Raw collector output is not printed.
+// loads, ESM load URLs and the paths given to the `fs` functions it wraps between start and end lines with a nonce per run,
+// and every run must also show its runner, its fixtures and reads in the Playwright tree. Reads of the browser process, of
+// `git` child processes, of Node's internal resolver and native code and of unwrapped `fs` functions are not observed.
+// Raw collector output is not printed.
 [<AttributeUsage(AttributeTargets.Method)>]
 type InputTraceFactAttribute() as this =
     inherit FactAttribute()
