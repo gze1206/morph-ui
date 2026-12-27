@@ -44,7 +44,7 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
 /// registry build number and update revision; the file system, volume serial and file identity come from an open handle
 /// of the directory; the device is the SHA-256 of the storage device descriptor of its volume; the ACL is the SHA-256 of the
 /// DACL read from the same handle. Service and observer versions are the deployment's configured versions. None on any
-/// failure, a reparse point or another platform. An observation, not a policy decision.
+/// failure, a reparse point at or above the directory or another platform. An observation, not a policy decision.
 [<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern SafeFileHandle private createFile(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
 [<DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", CharSet = CharSet.Unicode, SetLastError = true)>]
@@ -95,6 +95,12 @@ let observeWindows (directory: string) (serviceVersion: string) (observerVersion
         let full = Path.GetFullPath directory
         let root = Path.GetPathRoot full
         if isNull root || root.Length <> 3 || not (Char.IsAsciiLetter root[0]) || root[1] <> ':' then None else
+        // Remaining list item 14: no directory from the drive root to the management directory is a reparse point, and
+        // they are held so that none is renamed while the directory is observed.
+        match WindowsPathObservation.holdAncestors full with
+        | None -> None
+        | Some ancestors ->
+        use _ancestors = ancestors
         // FILE_READ_ATTRIBUTES and READ_CONTROL, backup semantics and the reparse point itself, never its target.
         use handle = createFile(full, 0x00020080u, 7u, 0n, 3u, 0x02200000u, 0n)
         if handle.IsInvalid then None else

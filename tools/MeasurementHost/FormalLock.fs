@@ -18,15 +18,54 @@ type RefusingQualificationSource() =
         member _.Trust() = raise (NotSupportedException("host evidence is unavailable"))
         member _.Observe() = raise (NotSupportedException("host evidence is unavailable"))
 
+[<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
+extern Microsoft.Win32.SafeHandles.SafeFileHandle private createFile(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
+
+/// Remaining list item 14, decision 12: the bytes of an administrator-owned local setting file. The directories from the
+/// drive root to the file are held without delete sharing and none is a reparse point; the file is opened without
+/// following a reparse point and without write or delete sharing; the file and its directory are owned by a `trusted`
+/// SID and only `trusted` SIDs are allowed to change them (`WindowsAclVerification.administratorOwned`); the content is
+/// read from the handle that was checked. None on any refusal, a file over `limit` bytes or another platform.
+let internal readAdministratorFile (trusted: Set<string>) (limit: int) (path: string) : byte array option =
+    try
+        if not (OperatingSystem.IsWindows()) || isNull (box trusted) then None else
+        match MeasurementHost.WindowsPathObservation.holdAncestors path with
+        | None -> None
+        | Some held ->
+            use held = held
+            let owned (handle: Microsoft.Win32.SafeHandles.SafeFileHandle) =
+                match MeasurementHost.WindowsAclVerification.readOwned handle with
+                | Some (owner, snapshot) -> MeasurementHost.WindowsAclVerification.administratorOwned trusted owner snapshot
+                | None -> false
+            // GENERIC_READ and READ_CONTROL, read sharing only, the reparse point itself.
+            use handle = createFile(path, 0x80020000u, 1u, 0n, 3u, 0x00200000u, 0n)
+            if handle.IsInvalid then None else
+            match MeasurementHost.RootObservation.attributes handle with
+            | Some flags when flags &&& 0x10u = 0u && flags &&& 0x400u = 0u && owned held.Parent && owned handle ->
+                use stream = new FileStream(handle, FileAccess.Read, 1, false)
+                if stream.Length > int64 limit then None else
+                let bytes = Array.zeroCreate<byte> (int stream.Length)
+                stream.ReadExactly(bytes, 0, bytes.Length)
+                // Nothing past the length read before; the file cannot grow while it is held without write sharing.
+                if stream.ReadByte() <> -1 then None else Some bytes
+            | _ -> None
+    with _ -> None
+
 /// Unit 15: a source over a signed record file (the `host-evidence-sign` output), a trust chain read and the Windows host
-/// observation of the management directory. Every call reads the file, the chain and the host again.
-type FileQualificationSource(recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string) =
+/// observation of the management directory. Every call reads the file, the chain and the host again. Remaining list item
+/// 14: the record file must be an administrator-owned local setting (`readAdministratorFile`). The public constructor
+/// trusts only BUILTIN\Administrators and SYSTEM; the internal one, which adds trusted owners, is for tests only.
+type FileQualificationSource internal (recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string, trusted: Set<string>) =
+    new(recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string) =
+        FileQualificationSource(recordPath, trust, directory, serviceVersion, observerVersion, MeasurementHost.WindowsAclVerification.administratorSids)
     interface IQualificationSource with
         member _.Record() =
-            if FileInfo(recordPath).Length > 262144L then raise (IOException("host evidence file is too large"))
-            use doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes recordPath |> ReadOnlyMemory<byte>)
-            let field (name: string) = doc.RootElement.GetProperty(name).GetString() |> Convert.FromBase64String
-            field "record", field "signature"
+            match readAdministratorFile trusted 262144 recordPath with
+            | Some bytes ->
+                use doc = System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte> bytes)
+                let field (name: string) = doc.RootElement.GetProperty(name).GetString() |> Convert.FromBase64String
+                field "record", field "signature"
+            | None -> raise (IOException("host evidence file is not an administrator-owned setting"))
         member _.Trust() = trust ()
         member _.Observe() = MeasurementHost.HostQualification.observeWindows directory serviceVersion observerVersion
 

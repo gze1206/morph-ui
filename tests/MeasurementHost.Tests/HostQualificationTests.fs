@@ -571,6 +571,13 @@ let ``file qualification source opens the lock for the observed directory`` () =
                 let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
                                     ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
                 Assert.True(chain.Qualify r)
+                // The settings directory gets its own protected DACL: SYSTEM, Administrators and the current user, inherited
+                // by the file. A temporary directory may inherit write grants for other accounts.
+                let protectedFolder = Security.AccessControl.DirectorySecurity()
+                protectedFolder.SetAccessRuleProtection(true, false)
+                for sid in [ Security.Principal.SecurityIdentifier("S-1-5-18"); Security.Principal.SecurityIdentifier("S-1-5-32-544"); user ] do
+                    protectedFolder.AddAccessRule(Security.AccessControl.FileSystemAccessRule(sid, Security.AccessControl.FileSystemRights.FullControl, Security.AccessControl.InheritanceFlags.ContainerInherit ||| Security.AccessControl.InheritanceFlags.ObjectInherit, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow))
+                DirectoryInfo(settings).SetAccessControl(protectedFolder)
                 let signed = Path.Combine(settings, "host-evidence.json")
                 let content = sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r))
                 File.WriteAllText(signed, content)
@@ -584,21 +591,23 @@ let ``file qualification source opens the lock for the observed directory`` () =
                 refused (FileQualificationSource(signed, trust, directory, "service-1", "observer-1") :> IQualificationSource)
                 // A write right for another account on the file or on its directory refuses the record.
                 let everyone = Security.Principal.SecurityIdentifier(Security.Principal.WellKnownSidType.WorldSid, null)
+                let fileRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.WriteData, Security.AccessControl.AccessControlType.Allow)
                 let info = FileInfo(signed)
-                let original = info.GetAccessControl()
-                let open' = info.GetAccessControl()
-                open'.AddAccessRule(Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.WriteData, Security.AccessControl.AccessControlType.Allow))
-                info.SetAccessControl(open')
+                let fileSecurity = info.GetAccessControl()
+                fileSecurity.AddAccessRule(fileRule)
+                info.SetAccessControl(fileSecurity)
                 refused (source directory "service-1")
-                info.SetAccessControl(original)
+                fileSecurity.RemoveAccessRuleSpecific(fileRule)
+                info.SetAccessControl(fileSecurity)
                 acquires (source directory "service-1")
+                let folderRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.CreateFiles, Security.AccessControl.InheritanceFlags.None, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow)
                 let folder = DirectoryInfo(settings)
-                let folderOriginal = folder.GetAccessControl()
-                let openFolder = folder.GetAccessControl()
-                openFolder.AddAccessRule(Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.CreateFiles, Security.AccessControl.InheritanceFlags.None, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow))
-                folder.SetAccessControl(openFolder)
+                let folderSecurity = folder.GetAccessControl()
+                folderSecurity.AddAccessRule(folderRule)
+                folder.SetAccessControl(folderSecurity)
                 refused (source directory "service-1")
-                folder.SetAccessControl(folderOriginal)
+                folderSecurity.RemoveAccessRuleSpecific(folderRule)
+                folder.SetAccessControl(folderSecurity)
                 acquires (source directory "service-1")
                 // The same file reached through a junction in its path is refused.
                 withDirectory (fun parent ->
