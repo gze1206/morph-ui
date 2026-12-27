@@ -181,7 +181,7 @@ mise exec -- dotnet test tests/MeasurementHost.Tests --no-build --disable-build-
 | `inventory-24` | 12, 12, 12 | 15, 15, 14 | 파일 요청은 명시 목록 안이다. |
 | `inventory-100` | 12, 12, 12 | 16, 16, 15 | `/runtimes/uil-fixture-missing.png`가 목록 밖이며 404다. |
 
-요청 수는 루트 `/`를 포함하고 중복 요청을 센다. 24회 모두 종료 코드 0과 JSON stdout을 받았으며, warmup 출력은 입력과 같고 warmup 1의 trace 길이는 1이었다. 이 관측은 HTTP 서버에 도달한 요청과 응답만 포함한다. 요청 수만으로 브라우저 캐시의 정확한 상태나 캐시 적중을 판정할 수 없다. Node와 Playwright의 전이 파일, 다른 warmup 횟수와 실행 경로, 일시 교체, 다른 호스트와 파일 시스템은 측정하지 않았다. 입력 목록의 완전성과 실행 기간 불변성을 입증하지 못했으므로 수집기 연결과 정식 실행은 계속 거부한다.
+요청 수는 루트 `/`를 포함하고 중복 요청을 센다. 24회 모두 종료 코드 0과 JSON stdout을 받았으며, warmup 출력은 입력과 같고 warmup 1의 trace 길이는 1이었다. 이 관측은 HTTP 서버에 도달한 요청과 응답만 포함한다. 요청 수만으로 브라우저 캐시의 정확한 상태나 캐시 적중을 판정할 수 없다. Node와 Playwright의 전이 파일, 다른 warmup 횟수와 실행 경로, 일시 교체, 다른 호스트와 파일 시스템은 측정하지 않았다(수집기 Node 프로세스의 읽기 중 사전 적재 스크립트가 관측하는 범위는 뒤에 측정했다, [수집기 Node 프로세스의 읽기](#수집기-node-프로세스의-읽기-남은-일-12)). 입력 목록의 완전성과 실행 기간 불변성을 입증하지 못했으므로 수집기 연결과 정식 실행은 계속 거부한다.
 
 실험 임시 디렉터리는 실행 환경의 자동 승인 검토가 삭제를 거부한 뒤 운영자가 정리했다. 앞선 테스트의 임시 Git 디렉터리와 경로 기록 파일은 2026-12-25에 더 이상 존재하지 않음을 확인했다. 이 관측은 정식 실행 증거나 호스트 자격이 아니다.
 
@@ -339,3 +339,21 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~HostQualifi
 - 조상의 이름 변경: 조상 디렉터리를 속성 읽기와 `READ_CONTROL`만으로 삭제 공유 없이 연 핸들을 쥔 동안, 열린 자식이 없는 부모 디렉터리의 `Directory.Move`가 성공했다. 목록 권한을 더해 연 핸들을 쥔 동안에는 같은 이름 변경이 거부됐고, 핸들을 놓은 뒤에는 성공했다. 열린 자식 핸들이 있는 상위 디렉터리의 이름 변경은 두 경우 모두 거부됐다.
 
 측정하지 않은 것: Administrators 소유 파일로 실제로 여는 경우(소유자 변경에 권한 상승이 필요해 하지 않았다), 심볼릭 링크(만들려면 권한이나 개발자 모드가 필요하다), 별도 비관리자 계정의 상위 경로 교체 시도, 다른 파일 시스템과 원격 볼륨.
+
+## 수집기 Node 프로세스의 읽기 (남은 일 12)
+
+2026-12-27 Windows 11 Pro 빌드 26300, 사용자 임시 디렉터리와 작업 트리(NTFS), .NET SDK 11.0.100, Node 22.14.0, 저장소의 tgz에서 푼 playwright-core 1.56.1, chromium_headless_shell-1194(`chrome-win`), 비관리자 권한(권한 상승 없음)에서 관측했다. 배치는 [측정 흐름의 남은 일 12 기록 배치](gh-164-measurement-flow.md#남은-일-12-기록-배치)에 있다.
+
+```powershell
+$env:GH164_INPUT_TRACE = '1'; $env:GH164_NODE = '<node.exe>'; $env:GH164_BROWSER = '<chrome-headless-shell.exe>'; $env:GH164_PLAYWRIGHT = '<playwright-core>/index.mjs'
+dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~InputTraceExperiment'
+```
+
+- 24회(`wrappers`, `hud`, `inventory-24`, `inventory-100` × `pass-off`, `pass-on`, `manual-optimized` × warmup 0, 1) 모두 종료 코드 0, start·end 표지가 맞는 완전한 추적이었고 고정 목록 밖의 경로는 0개였다. 실행마다 러너 스크립트와 workload 고정 파일의 내용 읽기, Playwright 트리 안의 내용 읽기가 있었다(양성 대조).
+- 관측한 서로 다른 경로 수는 `wrappers` 339, `hud` 345, `inventory` 341이었다. Playwright Core 트리의 파일 340개 중 269개를 내용 읽기나 모듈 적재로 열었다(첫 판의 269는 상태 확인과 디렉터리를 포함한 서로 다른 경로 수였다. 다시 센 값도 269였다). 브라우저 트리에는 파일 15개가 있었다.
+- 음성 대조: `wrappers pass-off warmup 0` 추적에서 Playwright 트리를 빼면 그 트리 아래의 서로 다른 경로 269개, `wrappers.json`을 빼면 그 경로 하나가 보고됐다.
+- 실행 뒤 재검사: 저장소 입력, `node.exe`, 두 트리가 모두 `unchanged`였다.
+- 실패 시 닫힘(수동 확인): 출력 디렉터리가 없거나 nonce가 없으면 종료 코드 1, 실행 중 추적 파일을 읽기 전용으로 바꾼 뒤의 쓰기 실패는 종료 코드 97이었고 end 줄이 없었다.
+- 첫 재실험(#311 검수 뒤)에서는 Node가 모듈 훅 스레드에서도 사전 적재를 실행해 start 줄이 두 번 쓰였고, 24회 모두 불완전한 추적으로 실패했다. 표지를 주 스레드만 쓰게 고친 뒤 위 결과를 얻었다.
+
+측정하지 않은 것: 브라우저 프로세스의 파일 읽기, 러너가 시작하는 `git` 자식 프로세스의 읽기(`.git`, 전역·시스템 gitconfig), Node 내부 해석기의 `package.json` 읽기, 감싸지 않은 `fs` 함수와 파일 기술자로만 하는 읽기, Node 내부의 네이티브 읽기(실행 파일, 시스템 DLL), 실행 중 일시 교체, 다른 Node·Playwright 판, 다른 호스트·파일 시스템·운영체제. 이 결과는 호스트 자격 증거가 아니며 `collector-workloads` 증거를 채우지 않는다.
