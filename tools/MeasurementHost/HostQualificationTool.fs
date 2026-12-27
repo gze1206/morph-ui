@@ -42,7 +42,7 @@ let TestKeyPrefix = "test-"
 
 /// Signs the canonical record and its trust chain approval with the approver key when the record names `keyId` and `keyId`
 /// is a test key id. Returns the record, its signature, the approval and its signature. None refuses.
-let signRecord (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array * byte array * byte array) option =
+let signRecord (key: ECDsa) (keyId: string) (json: string) (results: string) : (byte array * byte array * byte array * byte array) option =
     try
         if isNull key || String.IsNullOrWhiteSpace keyId || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal)) || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
         match canonicalRecord json with
@@ -84,7 +84,7 @@ let command (name: string) (args: string array) : int =
         | "host-evidence-sign", [| keyPath; keyId; recordPath |] when Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING") = "1" ->
             use key = ECDsa.Create()
             key.ImportFromPem(File.ReadAllText keyPath)
-            match signRecord key keyId (File.ReadAllText recordPath) with
+            match signRecord key keyId (File.ReadAllText recordPath) (Path.GetDirectoryName(Path.GetFullPath recordPath)) with
             | Some (bytes, signature, approval, approvalSignature) ->
                 Console.Write(sprintf "{\"record\":\"%s\",\"signature\":\"%s\",\"approval\":\"%s\",\"approvalSignature\":\"%s\"}\n"
                                   (Convert.ToBase64String bytes) (Convert.ToBase64String signature) (Convert.ToBase64String approval) (Convert.ToBase64String approvalSignature))
