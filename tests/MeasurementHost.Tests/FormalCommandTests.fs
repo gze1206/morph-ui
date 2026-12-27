@@ -654,8 +654,7 @@ let ``formal command closes both store generations after a completed run`` () = 
             let head =
                 if kind = "registry" then (registryHead directory "host" "install").Value
                 else (barrierHead directory).Value
-            Assert.Equal(sprintf "gh164-generation-closed-v1 %s %d %s
-" kind head.Sequence head.Hash, File.ReadAllText(Path.Combine(directory, closed[0])))
+            Assert.Equal(sprintf "gh164-generation-closed-v1 %s %d %s\n" kind head.Sequence head.Hash, File.ReadAllText(Path.Combine(directory, closed[0])))
     | other -> unexpected other)
 
 // Remaining list item 11: after a closed run, a later process starts a new run on the same chains, but not the same run

@@ -185,6 +185,7 @@ type Outcome =
     /// published durably; the management directory is blocked for the life of the process).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
+    /// Both stores closed their process generation (remaining list item 11).
     | Ran of AttemptResult list
     /// The in-run re-judgement failed: the host stopped qualifying, the guard or the observed management path changed,
     /// the anchor no longer holds the value binding both heads, or a failed CAS blocked the management directory. It is
@@ -237,7 +238,8 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
     | Some state, Some registry, Some barrier ->
         if not (bindsHostChainHeads state hostId installId registry.Sequence registry.Hash barrier.Sequence barrier.Hash) then Refused "anchor" else
         let chains = HostChains(FormalBoundary(d, Some session), d.Anchor, hostId, installId, state, registry, barrier)
-        let ledger = MeasurementHost.FileBarrierLedger.create barrierDirectory chains.Barrier
+        let barrierStore = MeasurementHost.FileBarrierLedger.Store(barrierDirectory, chains.Barrier, MeasurementHost.FilePublication.Publish)
+        let ledger = barrierStore :> IBarrierLedger
         match (try ledger.Inspect() with _ -> None) with
         | Some StructurallyResolved ->
             // Remaining list item 7: an abort for the run, or a source that cannot rule one out, refuses before the root is
@@ -285,8 +287,15 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
                 { new IOperatorStops with
                     member _.Aborted runId = config.Operator.Aborted runId || not (check ()) }
             let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
-            // A boundary failure inside a chain advance blocks the directory, which the session check sees here.
-            let ended (results: AttemptResult list) = if lost || not (check ()) then QualificationLost(List.rev results) else Ran(List.rev results)
+            // A boundary failure inside a chain advance blocks the directory, which the session check sees here. A run that
+            // ends normally closes the process generation of both stores (remaining list item 11), so a later process can use
+            // the chains; a generation that does not close stays open and fences later processes, and blocks this process.
+            let ended (results: AttemptResult list) =
+                if lost || not (check ()) then QualificationLost(List.rev results)
+                elif (try roots.Close() with _ -> false) && (try barrierStore.Close() with _ -> false) then Ran(List.rev results)
+                else
+                    session.Fail()
+                    Unclosed(List.rev results)
             // The attempts so far, for the outcome of an exception.
             let mutable sofar: AttemptResult list = []
             let rec loop (attempts: (int * Attempt) list) (results: AttemptResult list) =

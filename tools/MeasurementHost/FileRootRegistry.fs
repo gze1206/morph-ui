@@ -83,7 +83,11 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     // A test stands in for a later process with another generation; production uses the process generation.
     let generation = defaultArg generation processGeneration
     let generationName = ".registry-generation-" + generation.ToString("N")
+    let closedName = generationName + ".closed"
     let mutable blocked = false
+    let mutable marked = false
+    // The head this generation last confirmed; closing requires the anchor to hold it still.
+    let mutable confirmed: Head option = None
     let directoryKey = Path.GetFullPath(directory)
     let block () = blocked <- true; failedDirectories.TryAdd(directoryKey, 0uy) |> ignore
     let name sequence = sprintf "%020d.record" sequence
@@ -137,7 +141,22 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
                 if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
                 if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then failwith "invalid marker"
-                if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then failwith "unexpected files"
+                // A closed generation is not used again.
+                if entries |> Array.exists (fun path -> Path.GetFileName(path) = closedName) then failwith "closed generation"
+                // Remaining list item 11: markers of earlier generations, each with the closing file of a closed generation.
+                let isMarker (fileName: string) = fileName <> generationName && MeasurementHost.FileBarrierLedger.generationMarker ".registry-generation-" fileName
+                let earlier = entries |> Array.filter (fun path -> isMarker (Path.GetFileName path))
+                let closings =
+                    entries |> Array.filter (fun path ->
+                        let fileName = Path.GetFileName path
+                        fileName.EndsWith(".closed", StringComparison.Ordinal) && isMarker (fileName.Substring(0, fileName.Length - ".closed".Length)))
+                if closings.Length <> earlier.Length then failwith "closing file without marker"
+                for marker in earlier do
+                    if FileInfo(marker).Length <> 1L || File.ReadAllBytes(marker) <> [| 1uy |] then failwith "invalid marker"
+                    if not (File.Exists(marker + ".closed")) || FileInfo(marker + ".closed").Length > 256L then failwith "open generation"
+                let closingTexts = closings |> Array.map File.ReadAllBytes
+                if int64 (entries.Length - markers.Length - earlier.Length - closings.Length) <> head.Sequence + 1L then failwith "unexpected files"
+                let heads = ResizeArray<int64 * string>([ 0L, head.InitialHash ])
                 for sequence in 1L .. head.Sequence do
                     let recordPath = Path.Combine(directory, name sequence)
                     if FileInfo(recordPath).Length > 16384L then failwith "record too large"
@@ -145,7 +164,11 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     let record = JsonSerializer.Deserialize<Stored>(bytes)
                     if record.Sequence <> sequence || record.PreviousHash <> previous || JsonSerializer.SerializeToUtf8Bytes(record) <> bytes || not (rootValid record.Root) || (roots |> Seq.exists (overlaps record.Root)) then failwith "invalid record"
                     previous <- hash bytes
+                    heads.Add((sequence, previous))
                     roots.Add(record.Root)
+                // Each earlier generation closed at a head that is in the chain.
+                for text in closingTexts do
+                    if not (heads |> Seq.exists (fun (sequence, value) -> MeasurementHost.FileBarrierLedger.closingBytes "registry" sequence value = text)) then failwith "damaged closing file"
                 let identitiesMatch = roots |> Seq.forall (fun root ->
                     match observe root.Path with
                     | Some observation -> leases.Add observation.Lease; observation.Identity = root.Identity && observation.Ancestors = root.Ancestors
@@ -194,7 +217,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                         if not (rootValid root) || bytes.Length > 16384 || head.Sequence = Int64.MaxValue || (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
                         else
                             let operationName = ".registry-operation-" + operation.Id.ToString("N")
-                            if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then block(); false
+                            if not view.HasOperations && (marked <- true; publish directory generationName [| 1uy |] <> Durable) then block(); false
                             elif publish directory operationName [| 1uy |] <> Durable then block(); false
                             elif not (anchor.Prepare(operation)) then block(); false
                             elif publish directory (name next.Sequence) bytes <> Durable then block(); false
@@ -204,14 +227,38 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                                 | Some (_, verified) ->
                                     use heldVerified = verified
                                     File.Delete(Path.Combine(directory, operationName))
+                                    confirmed <- Some next
+                                    marked <- true
                                     true
                                 | None -> block(); false
                     | Some _ -> false
                 | _ -> false
             | _ -> false
         with _ -> block(); false)
-    /// Remaining list item 11: closes this process generation. Not implemented yet.
-    member _.Close() : bool = false
+    /// Remaining list item 11: closes this process generation at the end of a run. It closes only when nothing it wrote is
+    /// uncertain and the anchor still holds the head it last confirmed: it then publishes, without replacing anything, the
+    /// closing file `<marker>.closed` naming that head, and true means the file is durable. A store that wrote nothing has
+    /// no marker and closes without writing. Either way the store reads and writes nothing afterwards, and the process
+    /// generation is not used again; a generation that is not closed fences every later process until an approved offline
+    /// recovery.
+    member _.Close() : bool = lock gate (fun () ->
+        try
+            if blocked || failedDirectories.ContainsKey directoryKey then false
+            elif not marked then
+                blocked <- true
+                true
+            else
+                let current = read None
+                let view = anchor.Read()
+                match current, confirmed, view with
+                | Some (_, lease), Some head, Some view when view.Head = head && view.Owner = Some generation ->
+                    use held = lease
+                    blocked <- true
+                    if publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" head.Sequence head.Hash) = Durable then true
+                    else block(); false
+                | Some (_, lease), _, _ -> lease.Dispose(); block(); false
+                | _ -> block(); false
+        with _ -> block(); false)
 
 // A contents protection provider must exclude all other writers until its lease is disposed.
 // No verified provider is implemented; the default factory refuses registration.
