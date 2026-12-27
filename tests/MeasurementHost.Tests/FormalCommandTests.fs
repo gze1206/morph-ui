@@ -161,14 +161,14 @@ let internal registration: MeasurementHost.FormalRunRecord.Registration =
       CommentCreatedUtc = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc) }
 let internal clock () = DateTime(2026, 12, 27, 1, 2, 3, 456, DateTimeKind.Utc).AddTicks(7L)
 
-let private configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operator: IOperatorStops) : Config =
+let internal configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operator: IOperatorStops) : Config =
     { Lookup = enabledLookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
       Boundary = boundary; Operator = operator; After = MeasurementHost.FormalRunTests.AfterChecks()
       Target = MeasurementHost.FormalRunTests.target; Metrics = [ "frame-ms" ]; Home = "C:\\Users\\alice"; User = "alice"
       Series = { Target = 1; Maximum = 1; Limit = 1 }
       Request = { request with Attempt = 0 }; Registration = registration; Clock = clock }
 
-let private noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
+let internal noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
 // Only the start of the value: an attempt result carries raw child output, and a long dump buries the failure line.
 let private unexpected (value: obj) =
     let text = sprintf "%A" value

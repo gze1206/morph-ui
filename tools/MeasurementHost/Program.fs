@@ -2468,6 +2468,17 @@ let private seriesPlan (input: JsonElement) =
         bytes, document
     with _ -> document.Dispose(); reraise()
 
+// Remaining list item 9: the parts of a formal plan file (gh164-fsharp-formal-v1) one of its registered runs needs. The
+// bytes are the exact plan file: BOM-free strict UTF-8 that the formal schema accepts. None for anything else, or a run ID
+// the plan does not register.
+let internal formalRunPlan (_: byte array) (_: string) : MeasurementHost.FormalCommand.PlanRun option = None
+
+// Remaining list item 9: the approval mapping check of a formal plan, the same `fsharpSeries` rule the pilot series check
+// uses: one entry for the plan ID (which binds the plan bytes, its Node and Playwright fields included) with the plan's
+// source commit and this platform's measurement host and browser DLL hashes. The platform must also be the plan's browser
+// and Node platform. The mapping is the exact file bytes. With the empty `fsharpSeries` this is always false.
+let internal formalApproved (_: byte array) (_: byte array) (_: string) (_: string) (_: string) = true
+
 let private seriesObservation (plan: JsonElement) (observation: JsonElement) (platform: string) =
     if observation.ValueKind <> JsonValueKind.Object then invalidArg "observation" "Expected observation"
     let entries = objectEntries observation

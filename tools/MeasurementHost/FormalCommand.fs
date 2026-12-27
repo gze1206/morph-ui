@@ -317,3 +317,26 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
 
 /// Runs a new formal run with run.json published without replacement.
 let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
+
+/// One series of a formal plan: its cache, warm-up count and decision inputs.
+type PlanSeries = { Cache: string; Warmup: int; ValidTarget: int; MaxAttempts: int }
+
+/// Remaining list item 9: what a validated formal plan file (gh164-fsharp-formal-v1) fixes for one of its registered runs.
+/// `PlanId` is the SHA-256 of the plan bytes; the hashes are the plan's provenance fields for the collector, Node, the JS
+/// Playwright entry point and the browser executable; `Inputs` is the plan's fixed input list of repository paths.
+type PlanRun = {
+    PlanId: string; RunId: string; Commit: string; BrowserVersion: string; Workload: string
+    Groups: string list; Metrics: string list; TimeoutMs: int; Series: PlanSeries list; Inputs: (string * string) list
+    CollectorSha256: string; NodeSha256: string; PlaywrightSha256: string; BrowserSha256: string }
+
+/// The host side of a run: the source checkout the inputs are relative to, the absolute paths of the collector and its
+/// runtimes, the run root, and the number of attempts this call may start.
+type LocalRun = { Source: string; Node: string; Collector: string; Browser: string; Playwright: string; RunRoot: string; Limit: int }
+
+/// The configuration of one series of a plan run. The plan gives the request, the series decision inputs, the collector
+/// target, the metric names and the fixed input checks (the plan's inputs, and its collector, Node, Playwright and browser
+/// hashes for the local files); `Registration` is the verified registration run.json records. Everything else (the
+/// environment, the dependencies, the contents protection, the isolation boundary, the abort source, the isolation after
+/// check, the privacy inputs and the clock) comes from `injected`. None for a cache the plan has no series for, or local
+/// paths the fixed input checks refuse.
+let planConfig (_: PlanRun) (_: string) (_: LocalRun) (_: MeasurementHost.FormalRunRecord.Registration) (_: Config) : Config option = None
