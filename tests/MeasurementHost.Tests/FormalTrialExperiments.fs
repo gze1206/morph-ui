@@ -33,6 +33,9 @@ type FormalTrialFactAttribute() as this =
     do
         if not (OperatingSystem.IsWindows()) then this.Skip <- "the formal trial requires Windows"
         elif Environment.GetEnvironmentVariable(TrialVariable) <> "1" then this.Skip <- "the formal trial runs only when GH164_FORMAL_TRIAL=1"
+        // The same CI variables the command refuses: the trial never runs on a CI host.
+        elif [ "CI"; "GITHUB_ACTIONS"; "TF_BUILD" ] |> List.exists (fun name -> not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable name))) then
+            this.Skip <- "the formal trial does not run on a CI host"
         elif trialPaths |> List.exists (fun name -> String.IsNullOrEmpty(Environment.GetEnvironmentVariable name)) then
             this.Skip <- "the formal trial needs GH164_NODE, GH164_BROWSER and GH164_PLAYWRIGHT"
 
@@ -165,16 +168,22 @@ type FormalTrialExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
             for file in Directory.GetFiles(Path.Combine(fixture.Run, "cold"), "*.evidence.json") do
                 output.WriteLine("evidence: " + File.ReadAllText file)
             Assert.True(lockFree fixture)
+            // One recorded attempt whose evidence is invalid: no post-run isolation check exists, so a trial with test keys
+            // must never produce valid evidence. A valid result here means the isolation check changed and the trial needs review.
             match ran with
-            | Ran [ _ ] -> ()
-            | other -> Assert.Fail("the trial did not run one attempt: " + outcomeText other)
+            | Ran [ Recorded(_, evidence) ] when evidence.Validity <> FormalRunner.Valid -> ()
+            | other -> Assert.Fail("the trial did not record one invalid attempt: " + outcomeText other)
+            let published = File.ReadAllText(Path.Combine(fixture.Run, "cold", "0.evidence.json"))
+            use document = Text.Json.JsonDocument.Parse(published)
+            Assert.False(document.RootElement.GetProperty("valid").GetBoolean(), "the trial published valid evidence")
+            Assert.Equal("unverified", document.RootElement.GetProperty("isolationAfter").GetString())
             // A second new run of the same process on the same management directory.
             let second = Path.Combine(Path.GetDirectoryName fixture.Run, "run-2")
             Directory.CreateDirectory second |> ignore
             let again = execute { config with RunRoot = second; Request = { request with RunId = "formal-trial-2" } }
             output.WriteLine("second run in the same process: " + outcomeText again)
             match again with
-            | Refused _ | Disabled -> ()
-            | other -> Assert.Fail("the second run was not refused before a child: " + outcomeText other)
+            | Refused "barrier" -> ()
+            | other -> Assert.Fail("the second run was not refused at the barrier: " + outcomeText other)
             Assert.Empty(Directory.GetFileSystemEntries second)
             Assert.True(lockFree fixture))
