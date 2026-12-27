@@ -2005,6 +2005,18 @@ let ``recovery requires the restore plan approval of the record in the trust cha
     Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.Equal(1, anchor.Current)
 
+// Remaining list item 15: only a restore plan approval counts. The later actions of the same record carry its hash and a zero
+// expiry, which would equal a record approval expiry at the Unix epoch.
+[<Fact>]
+let ``recovery plan check counts only restore plan approvals`` () =
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    Assert.True((trust.ApprovePlan approval).IsSome)
+    let subject = MeasurementHost.Recovery.recordHash approval
+    trust.ApproveChain(approval, releaseEvidence, subject, subject, []) |> ignore
+    let check (expiry: DateTimeOffset) = MeasurementHost.KeyTrust.restorePlanApproved (trust.Ledger()) approval.RecoveryId approval.FenceId approval.FenceGeneration subject expiry
+    Assert.True(check approval.ApprovalExpiry)
+    Assert.False(check DateTimeOffset.UnixEpoch)
+
 // GH-164 AC-9: malformed fixture inputs fail closed without publishing or releasing a fence.
 [<Fact>]
 let ``recovery rejects missing evidence and record fields`` () =
