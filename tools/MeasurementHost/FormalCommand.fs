@@ -156,7 +156,8 @@ type Series = { Target: int; Maximum: int; Limit: int }
 /// What one formal run needs. `Dependencies` are the unit 16 components; `RunRoot` is the run's empty output directory;
 /// `Protection` must exclude other writers of the run root while `Register` runs (the default refuses registration); the
 /// lease ends with the registration, and the run root's contents are not protected while the children run;
-/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables.
+/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables; `Registration` is the
+/// verified public registration of the plan that run.json records, and `Clock` gives the run's start in UTC.
 type Config = {
     Lookup: string -> string
     Dependencies: FormalDependencies
@@ -170,13 +171,16 @@ type Config = {
     Home: string
     User: string
     Series: Series
-    Request: AttemptRequest }
+    Request: AttemptRequest
+    Registration: MeasurementHost.FormalRunRecord.Registration
+    Clock: unit -> DateTime }
 
 type Outcome =
     /// GH164_FORMAL_RUN is not 1, or the host is CI. Nothing was read.
     | Disabled
     /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
-    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier` or `registry`.
+    /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `registry` or `run` (the root was
+    /// registered but run.json was not published durably; the management directory is blocked for the life of the process).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
     | Ran of AttemptResult list
@@ -192,7 +196,7 @@ let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim(
 /// Runs a new formal run: refuses unless enabled, then opens the session, checks that the anchor binds the local registry
 /// and barrier heads, inspects the barrier, registers the run root and runs attempts while the series decision is StartNext.
 /// Only a run whose root is not yet registered is supported; resuming a registered run is not wired.
-let execute (config: Config) : Outcome =
+let internal executeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
     if isNull (box config) || not (enabled config.Lookup) then Disabled else
     let d = config.Dependencies
     let request = config.Request
@@ -200,6 +204,7 @@ let execute (config: Config) : Outcome =
        isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
        not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
        request.Attempt <> 0 ||
+       not (try MeasurementHost.FormalRunRecord.registered request.PlanId request.RunId config.Registration with _ -> false) ||
        // A request the attempt or the run directory store would refuse is refused before the run root is registered.
        not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
        // The attempt's identity privacy check and the series decision for a new run are also judged before registration.
@@ -230,6 +235,22 @@ let execute (config: Config) : Outcome =
                 let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
                 if not ok then lost <- true
                 ok
+            // run.json is published once, after the registration and before anything else in the run root.
+            let record =
+                try
+                    let now = config.Clock()
+                    MeasurementHost.FormalRunRecord.bytes
+                        { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
+                          StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
+                with _ -> None
+            let published =
+                match record with
+                | Some bytes -> check () && (try publish config.RunRoot MeasurementHost.FormalRunRecord.FileName bytes = Durable with _ -> false)
+                | None -> false
+            if false && not published then
+                session.Fail()
+                Refused "run"
+            else
             let created =
                 try
                     for cache in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(config.RunRoot, cache)) |> ignore
@@ -291,4 +312,8 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
       Dependencies = refusingDependencies ()
       RunRoot = runRoot; Protection = (fun _ -> None); Boundary = defaultBoundary (); Operator = defaultOperatorStops (); After = defaultAfter ()
       Target = { Engine = "threejs"; Workload = request.Collection.Workload; Stage = "display"; Warmup = request.Collection.Warmup; Fixed = None }
-      Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request }
+      Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request
+      Registration = { BlobUrl = ""; BlobSha256 = ""; CommentUrl = ""; CommentCreatedUtc = DateTime.MinValue }; Clock = (fun () -> DateTime.UtcNow) }
+
+/// Runs a new formal run with run.json published without replacement.
+let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
