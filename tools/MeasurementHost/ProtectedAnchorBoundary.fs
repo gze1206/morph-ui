@@ -254,12 +254,45 @@ let private directoryKey (directory: string) =
         else Path.TrimEndingDirectorySeparator(Path.GetFullPath directory)
     with _ -> directory
 let private identityKey (identity: string) = "identity:" + identity
+// Remaining list item 18: a key of the path that does not need the directory itself. The `\\?\`, `\\.\` and `\\?\UNC\`
+// prefixes are removed, a local administrative share (`\\localhost\C$`, `\\127.0.0.1\C$`, `\\<this computer>\C$`) becomes
+// its drive, and the deepest existing ancestor is replaced by the final path it opens to (junctions, short names and
+// case resolved), with the missing components appended. So a failure seen while the directory is away blocks every
+// spelling of the same place once it is back. None when no ancestor can be opened or resolved to a drive path.
+let private resolvedKey (directory: string) =
+    try
+        if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
+        let mutable path = directory.Replace('/', '\\')
+        if path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || path.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) then path <- @"\\" + path.Substring 8
+        elif path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal) then path <- path.Substring 4
+        if path.StartsWith(@"\\", StringComparison.Ordinal) then
+            let parts = path.Substring(2).Split('\\')
+            let local = [ "localhost"; "127.0.0.1"; Environment.MachineName ]
+            if parts.Length >= 2 && local |> List.exists (fun name -> String.Equals(parts[0], name, StringComparison.OrdinalIgnoreCase)) &&
+               parts[1].Length = 2 && Char.IsAsciiLetter parts[1].[0] && parts[1].[1] = '$' then
+                path <- string parts[1].[0] + @":\" + String.Join(@"\", parts |> Array.skip 2)
+        let full = Path.TrimEndingDirectorySeparator(Path.GetFullPath path)
+        let mutable existing = full
+        let mutable missing: string list = []
+        while not (isNull existing) && not (Directory.Exists existing) do
+            missing <- Path.GetFileName existing :: missing
+            existing <- Path.GetDirectoryName existing
+        if isNull existing then None else
+        // Backup semantics, following reparse points, attributes only.
+        use handle = createFile(existing, ReadAttributes, ShareAll, 0n, OpenExisting, 0x02000000u, 0n)
+        if handle.IsInvalid then None else
+        MeasurementHost.WindowsPathObservation.finalPath handle
+        |> Option.map (fun resolved -> "resolved:" + Path.TrimEndingDirectorySeparator(List.fold (fun p part -> Path.Combine(p, part)) resolved missing))
+    with _ -> None
 // The file identity of the plain directory a path opens now; None when it cannot be read (then only the path key applies).
 let private pathIdentityKey (directory: string) =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None
         else directoryIdentity directory |> Option.map (fun i -> identityKey (guardIdentityText i.Volume i.IdHigh i.IdLow))
     with _ -> None
+// The keys of a path before a guard is held: the normalized path, the resolved path and the identity it opens now.
+let private pathKeys (directory: string) =
+    directoryKey directory :: Option.toList (resolvedKey directory) @ Option.toList (pathIdentityKey directory)
 let private directoryFailed (keys: string list) = lock failedDirectories (fun () -> keys |> List.exists (fun key -> not (isNull key) && failedDirectories.Contains key))
 let private failDirectory (keys: string list) = lock failedDirectories (fun () -> for key in keys do if not (isNull key) then failedDirectories.Add key |> ignore)
 
@@ -281,7 +314,7 @@ type FormalSession private (directory: string, qualification: IQualificationSour
     member internal _.Fail() = failDirectory keys
     static member Open(directory: string, qualification: IQualificationSource) : FormalSession option =
         if not (OperatingSystem.IsWindows()) || isNull (box qualification) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
-        let start = directoryKey directory :: Option.toList (pathIdentityKey directory)
+        let start = pathKeys directory
         if directoryFailed start || not (qualifiedAt qualification None) then None else
         match ManagementGuard.Open directory with
         | None -> None
@@ -324,10 +357,10 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
         blocked <- true
         match session with
         | Some s -> s.Fail()
-        | None -> failDirectory (key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))))
+        | None -> failDirectory (if isNull (box dependencies) then [ key ] else pathKeys dependencies.Directory))
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
-        // The path key, the identity the path opens now and, once held, the identity of the guard.
-        let mutable blockKeys = key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))
+        // The path key, the resolved path, the identity the path opens now and, once held, the identity of the guard.
+        let mutable blockKeys = if isNull (box dependencies) then [ key ] else pathKeys dependencies.Directory
         if blocked || directoryFailed blockKeys then
             blocked <- true
             None
