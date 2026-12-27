@@ -426,8 +426,9 @@ type private FlippingAbort(fixture: Fixture, at: int) =
 [<Fact>]
 let ``formal command requalifies before each group's active record`` () = withFixture normal (fun fixture ->
     let log = Log()
-    // Call 1 is the check before the start marker, call 2 the first group, call 3 the second group.
-    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) (FlippingAbort(fixture, 3))) with
+    // Call 1 is the check before registration, call 2 the check before the start marker, call 3 the first group, call 4 the
+    // second group.
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) (FlippingAbort(fixture, 4))) with
     | QualificationLost [ Aborted _ ] ->
         Assert.Equal(1, (launches log).Length)
         // Genesis, the first group's active and resolved records; nothing for the second group.
@@ -468,14 +469,42 @@ let ``formal command requalifies before publishing a stop record`` () =
             | Ran [ Stopped _ ] -> Assert.True(File.Exists(Path.Combine(fixture.Run, "run.stopped.json")))
             | other -> unexpected other)
 
-// GH-164 unit 17: the configured operator abort source is still read; an abort starts no child.
+// An abort source that reports an abort from its given call on.
+type private LateAbort(from: int) =
+    member val Calls = 0 with get, set
+    interface IOperatorStops with
+        member this.Aborted _ =
+            this.Calls <- this.Calls + 1
+            this.Calls >= from
+
+// GH-164 unit 17: the configured operator abort source is still read in the attempt; an abort there starts no child.
 [<Fact>]
 let ``formal command reads the operator abort source`` () = withFixture normal (fun fixture ->
     let log = Log()
-    let aborted = MeasurementHost.FormalRunTests.OperatorFlag(Aborted = true)
-    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) aborted) with
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) (LateAbort 2)) with
     | Ran [ AttemptResult.Refused RunAborted ] -> Assert.Empty(launches log); Assert.True(lockFree fixture)
     | other -> unexpected other)
+
+// GH-164 remaining item 7 (pre-registration abort check): an abort for the run, a source that cannot rule one out (the
+// default) or a failing source is seen before the run root is registered, so nothing is registered, the anchor does not
+// move and the run root stays empty.
+[<Fact>]
+let ``formal command checks the operator abort source before registering the run root`` () =
+    let failing = { new IOperatorStops with member _.Aborted _ = failwith "abort source" }
+    let sources: (string * IOperatorStops) list =
+        [ "aborted", MeasurementHost.FormalRunTests.OperatorFlag(Aborted = true); "default", defaultOperatorStops (); "failing", failing ]
+    for name, source in sources do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let before = fixture.Service.Read()
+            match (try Ok(execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) source)) with e -> Error e.Message) with
+            | Ok(Refused "aborted") ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
 // GH-164 unit 17: when another writer moves the anchor during the run, the barrier refuses the next record before writing it.
 [<Fact>]

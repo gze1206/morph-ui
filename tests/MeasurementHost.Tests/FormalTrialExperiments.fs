@@ -135,14 +135,18 @@ type FormalTrialExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
             output.WriteLine(sprintf "run id without prefix: %s registry records=%d" (outcomeText refused) (registryRecords fixture))
             Assert.True((match refused with Refused "input" -> true | _ -> false), "a run ID the store refuses was not refused as input")
             Assert.Equal(1, registryRecords fixture))
-        // The default operator abort source counts every run as aborted: the attempt is refused before any child starts.
+        // The default operator abort source counts every run as aborted: the run is refused before its root is registered
+        // (remaining list item 7), so the registry and the anchor do not move and the run root stays empty.
         withFixture { normal with Live = true } (fun fixture ->
             let before = fixture.Service.Read() |> Option.get
             let aborted = execute { configOf fixture with Operator = defaultOperatorStops () }
             let state = fixture.Service.Read() |> Option.get
             output.WriteLine(sprintf "default operator abort source: %s registry records=%d anchor sequence before=%d after=%d run root entries=%d"
                                  (outcomeText aborted) (registryRecords fixture) before.Sequence state.Sequence (Directory.GetFileSystemEntries fixture.Run).Length)
-            Assert.True((match aborted with Ran [ AttemptResult.Refused RunAborted ] -> true | _ -> false), "the default abort source did not refuse the attempt")
+            Assert.True((match aborted with Refused "aborted" -> true | _ -> false), "the default abort source did not refuse the run")
+            Assert.Equal(1, registryRecords fixture)
+            Assert.Equal(before.Sequence, state.Sequence)
+            Assert.Empty(Directory.GetFileSystemEntries fixture.Run)
             Assert.True(lockFree fixture))
         withFixture { normal with Live = true } (fun fixture ->
             let config = configOf fixture
