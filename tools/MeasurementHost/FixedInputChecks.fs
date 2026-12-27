@@ -64,7 +64,15 @@ let private sourceClean root commit =
         head = commit && not hidden && status.Length = 0
     with _ -> false
 
-type FixedInputChecks(root: string, commit: string, inputs: (string * string) array, external: (string * string) array) =
+/// Remaining list item 12: the manifest hash of a directory tree (stub).
+let treeManifest (directory: string) : string option = None
+
+/// Remaining list item 12: the comparison of a trace of the collector's Node process with the fixed lists (stub).
+module InputTrace =
+    let paths (workingDirectory: string) (lines: string seq) : string list option = None
+    let uncovered (files: string seq) (trees: string seq) (absent: string seq) (temporary: string) (observed: string seq) : string list = List.ofSeq observed
+
+type FixedInputChecks(root: string, commit: string, inputs: (string * string) array, external: (string * string) array, trees: (string * string) array) =
     let checkedRoot = if String.IsNullOrWhiteSpace root || not (Path.IsPathFullyQualified root) then invalidArg "root" "Expected absolute root" else Path.GetFullPath root
     let isCommit = not (isNull commit) && commit.Length = 40 && (commit |> Seq.forall (fun c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
     let inputPaths =
@@ -83,6 +91,7 @@ type FixedInputChecks(root: string, commit: string, inputs: (string * string) ar
         let unique = Collections.Generic.HashSet<string>(comparer)
         for path, _ in Array.append inputPaths externalPaths do
             if not (unique.Add path) then invalidArg "inputs" "Duplicate fixed path"
+    new(root, commit, inputs, external) = FixedInputChecks(root, commit, inputs, external, [||])
     interface IAfterChecks with
         member _.IsolationAfter() = "unverified"
         member _.FixedAfter() =
