@@ -293,8 +293,12 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
         Assert.Equal(None, ledger.Inspect())
         Assert.Equal(Failed, ledger.Publish(Active sample))
         Assert.False(store.Close(), "a closed generation closed again")
-        // Damaged closing files and markers refuse.
+        // It stays closed without its closing file.
         let original = File.ReadAllBytes closed
+        File.Delete closed
+        Assert.Equal(None, ledger.Inspect())
+        File.WriteAllBytes(closed, original)
+        // Damaged closing files and markers refuse.
         for damage, text in [ "sequence", closingText 1L anchor.State.Hash; "hash", closingText 2L (String.replicate 64 "e"); "unknown record", closingText 3L anchor.State.Hash
                               "format", (closingText 2L anchor.State.Hash).TrimEnd('\n'); "kind", (closingText 2L anchor.State.Hash).Replace("barrier", "registry")
                               "version", (closingText 2L anchor.State.Hash).Replace("-v1", "-v2") ] do
@@ -366,10 +370,12 @@ let ``a barrier generation closes only after confirmed writes`` () =
         Assert.Empty(Directory.GetFiles(dir, "*.closed")))
     for result in [ Uncertain; Failed ] do
         fixture (fun dir anchor _ ->
+            // A failed publication writes nothing; an uncertain one may have written the file.
             let publish directory (name: string) (data: byte array) =
-                File.WriteAllBytes(Path.Combine(directory, name), data)
+                if not (name.EndsWith ".closed" && result = Failed) then File.WriteAllBytes(Path.Combine(directory, name), data)
                 if name.EndsWith ".closed" then result else Durable
             let store = Store(dir, anchor, publish)
             Assert.Equal(Durable, (store :> IBarrierLedger).Publish(Active sample))
             Assert.False(store.Close(), sprintf "a %A closing publication closed the generation" result)
-            Assert.Equal(None, (store :> IBarrierLedger).Inspect()))
+            Assert.Equal(None, (store :> IBarrierLedger).Inspect())
+            Assert.Equal(Failed, (store :> IBarrierLedger).Publish(Resolved(sample.Token, IsolationEnded))))

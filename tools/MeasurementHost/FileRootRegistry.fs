@@ -248,9 +248,9 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 match read None with
                 | Some (_, lease, head) ->
                     use held = lease
+                    let closed = publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" head.Sequence head.Hash) = Durable
                     blocked <- true
-                    if publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" head.Sequence head.Hash) = Durable then true
-                    else block(); false
+                    if closed then true else block(); false
                 | _ -> block(); false
         with _ -> block(); false)
 

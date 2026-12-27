@@ -870,6 +870,11 @@ let ``a closed registry generation lets a later generation register`` () = withR
     Assert.True(registry.Read().IsNone, "a closed generation read the chain")
     Assert.False(registry.Register("plan", "other", outputRoot dir "closed-output"), "a closed generation registered a root")
     Assert.False(registry.Close(), "a closed generation closed again")
+    // It stays closed without its closing file.
+    let saved = File.ReadAllBytes closed
+    File.Delete closed
+    Assert.True(registry.Read().IsNone, "a closed generation read the chain without its closing file")
+    File.WriteAllBytes(closed, saved)
     Assert.True((later first anchor.State).Read().IsNone, "a closed generation was used again")
     // Damaged closing files and markers refuse.
     let original = File.ReadAllBytes closed
