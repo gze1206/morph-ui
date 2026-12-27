@@ -782,7 +782,7 @@ try {
         @{ Name = 'fixed-source-status'; File = 'FixedInputChecks.fs'; Old = 'head = commit && not hidden && status.Length = 0'; New = 'head = commit && not hidden && true' }
         @{ Name = 'fixed-source-check'; File = 'FixedInputChecks.fs'; Old = 'if sourceClean checkedRoot commit then "clean" else "dirty"'; New = '"clean"' }
         @{ Name = 'fixed-input-check'; File = 'FixedInputChecks.fs'; Old = 'if checkFiles inputPaths then "unchanged" else "changed"'; New = '"unchanged"' }
-        @{ Name = 'fixed-external-check'; File = 'FixedInputChecks.fs'; Old = 'if checkFiles externalPaths then "unchanged" else "changed"'; New = '"unchanged"' }
+        @{ Name = 'fixed-external-check'; File = 'FixedInputChecks.fs'; Old = 'if checkFiles externalPaths && (treePaths |> Array.forall (fun (path, hash) -> treeManifest path = Some hash)) then "unchanged" else "changed"'; New = '"unchanged"' }
         @{ Name = 'fixed-hash-comparison'; File = 'FixedInputChecks.fs'; Old = 'actual = expected'; New = 'true' }
         @{ Name = 'fixed-read-error'; File = 'FixedInputChecks.fs'; Old = 'with _ -> false)'; New = 'with _ -> true)' }
         @{ Name = 'fixed-root'; File = 'FixedInputChecks.fs'; Old = 'not (Path.IsPathFullyQualified root)'; New = 'false' }
