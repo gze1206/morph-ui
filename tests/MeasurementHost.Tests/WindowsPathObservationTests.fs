@@ -196,8 +196,14 @@ let ``ancestors of a path are held and contain no reparse point`` () =
             match holdAncestors file with
             | Some held ->
                 Assert.False(held.Parent.IsInvalid)
-                Assert.NotNull(Record.Exception(fun () -> Directory.Move(Path.Combine(root, "a"), Path.Combine(root, "c"))))
+                // The parent has no open child, so only its own handle's sharing refuses the rename.
+                Assert.Null(Record.Exception(fun () -> File.Move(file, file + ".moved")))
+                File.Move(file + ".moved", file)
+                Assert.True(Record.Exception(fun () -> Directory.Move(inner, Path.Combine(root, "a", "c"))) <> null, "the held parent was renamed")
+                Assert.True(Record.Exception(fun () -> Directory.Move(Path.Combine(root, "a"), Path.Combine(root, "c"))) <> null, "a held ancestor was renamed")
                 (held :> IDisposable).Dispose()
+                Directory.Move(inner, Path.Combine(root, "a", "c"))
+                Directory.Move(Path.Combine(root, "a", "c"), inner)
                 Directory.Move(Path.Combine(root, "a"), Path.Combine(root, "c"))
                 Directory.Move(Path.Combine(root, "c"), Path.Combine(root, "a"))
             | None -> failwith "ancestors were not held"
