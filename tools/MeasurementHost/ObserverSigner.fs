@@ -598,6 +598,11 @@ type Signer(store: DirectoryLog, initial: AnchorState, observerKey: ECDsa, obser
         if isNull (box head) then false else
         read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash))
     member _.Head() : LogHead option = lock gate (fun () -> read () |> Option.map (fun s -> s.Head))
+    /// The head and whether the same read of the log contains every given head (remaining list item 17: one snapshot, so
+    /// no entry can be lost between the head and the containment checks). A read records every entry head up to its head,
+    /// so the head itself is always contained and no contained head is past it.
+    member internal _.HeadContaining(heads: LogHead list) : (LogHead * bool) option = lock gate (fun () ->
+        read () |> Option.map (fun s -> s.Head, heads |> List.forall (fun head -> not (isNull (box head)) && s.Heads.TryFind head.Sequence = Some head.Hash)))
     member _.StartGeneration(basedOn: LogHead, generation: int64) : GenerationEntry option = exclusive None (fun () ->
         try
             match read () with
@@ -906,14 +911,16 @@ type CheckpointBinding(signer: Signer, checkpoints: ICheckpointStore, observerKe
         blocked <- true
     let check () =
         if blocked || isNull (box signer) || isNull (box checkpoints) || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId then None else
-        match checkpoints.Read(), observe (), signer.Head() with
-        | Some saved, Some current, Some actual when verify saved && verify current ->
+        match checkpoints.Read(), observe () with
+        | Some saved, Some current when verify saved && verify current ->
             let prior: LogHead = { Sequence = saved.Record.Sequence; Hash = saved.Record.Hash }
             let observed: LogHead = { Sequence = current.Record.Sequence; Hash = current.Record.Hash }
-            if observed <> actual || current.Record.Sequence < prior.Sequence || not (signer.ContainsHead(prior)) || not (signer.ContainsHead(observed)) then
-                rememberAndFence saved None
-                None
-            else Some saved
+            // One read of the log gives the head and whether it contains the saved checkpoint. The observed checkpoint must
+            // be that head, so it is contained as well, and a contained checkpoint is never past the head.
+            match signer.HeadContaining [ prior ] with
+            | Some (actual, true) when observed = actual -> Some saved
+            | Some _ -> rememberAndFence saved None; None
+            | None -> blocked <- true; None
         | _ -> blocked <- true; None
     let advance saved (required: LogHead) =
         try

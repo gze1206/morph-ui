@@ -683,12 +683,11 @@ try {
         @{ Name = 'observer-signer-fence-checkpoint'; File = 'ObserverSigner.fs'; Old = 'checkpoints.Advance(previous, fenced) |> ignore'; New = '()' }
         @{ Name = 'observer-signer-observation-exception'; File = 'ObserverSigner.fs'; Old = 'with _ -> rememberAndFence saved (Some required); false'; New = 'with _ -> blocked <- true; false' }
         @{ Name = 'observer-signer-review-preserve'; File = 'ObserverSigner.fs'; Old = 'checkpoints.Advance(saved, latest) |> ignore'; New = '()' }
-        @{ Name = 'observer-signer-review-current-before'; File = 'ObserverSigner.fs'; Old = 'if observed <> actual || current.Record.Sequence < prior.Sequence'; New = 'if current.Record.Sequence < prior.Sequence' }
+        @{ Name = 'observer-signer-review-current-before'; File = 'ObserverSigner.fs'; Old = '| Some (actual, true) when observed = actual -> Some saved'; New = '| Some (actual, true) -> Some saved' }
+        @{ Name = 'observer-signer-checkpoint-prior'; File = 'ObserverSigner.fs'; Old = 'signer.HeadContaining [ prior ]'; New = 'signer.HeadContaining []' }
         @{ Name = 'observer-signer-review-current-after'; File = 'ObserverSigner.fs'; Old = 'if observed <> actual || current.Record.Sequence < required.Sequence || not (signer.ContainsHead(required)) ||'; New = 'if not (signer.ContainsHead(required)) ||' }
-        @{ Name = 'observer-signer-checkpoint-observed'; File = 'ObserverSigner.fs'; Old = ' || not (signer.ContainsHead(observed))'; New = ''; Equivalent = $true }
-        @{ Name = 'observer-signer-checkpoint-stale'; File = 'ObserverSigner.fs'; Old = 'current.Record.Sequence < prior.Sequence || '; New = ''; Equivalent = $true }
         @{ Name = 'observer-signer-checkpoint-ancestor'; File = 'ObserverSigner.fs'; Old = 'read () |> Option.exists (fun state -> state.Heads.TryFind(head.Sequence) = Some head.Hash)'; New = 'true' }
-        @{ Name = 'observer-signer-checkpoint-signature'; File = 'ObserverSigner.fs'; Old = 'Some saved, Some current, Some actual when verify saved && verify current ->'; New = 'Some saved, Some current, Some actual when verify current ->' }
+        @{ Name = 'observer-signer-checkpoint-signature'; File = 'ObserverSigner.fs'; Old = 'Some saved, Some current when verify saved && verify current ->'; New = 'Some saved, Some current when verify current ->' }
         @{ Name = 'observer-signer-checkpoint-write'; File = 'ObserverSigner.fs'; Old = 'elif checkpoints.Advance(saved, current) then'; New = 'elif false then' }
         @{ Name = 'observer-signer-conflict-own'; File = 'AnchorService.fs'; Old = 'other.Record.OperationId <> request.OperationId &&'; New = 'true &&' }
         @{ Name = 'observer-signer-conflict-limit'; File = 'AnchorService.fs'; Old = 'try attempt 3 with _ -> active <- false; None)'; New = 'try attempt 4 with _ -> active <- false; None)' }
