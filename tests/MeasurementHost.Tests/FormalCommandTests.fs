@@ -26,11 +26,11 @@ open MeasurementHost.FormalAttemptTests
 // cleanup barrier), an anchor whose value binds those two heads, the real observer signer and anchor service, a host
 // evidence record approved in a trust chain, and P-256 test keys generated per run. Children are test doubles; no real
 // key, account, browser or deployed service is used.
-type private Setup =
-    { QualifyOther: bool; Evidence: string list option; BarrierActive: bool; AnchorSkew: bool }
-let private normal = { QualifyOther = false; Evidence = None; BarrierActive = false; AnchorSkew = false }
+type internal Setup =
+    { QualifyOther: bool; Evidence: string list option; BarrierActive: bool; AnchorSkew: bool; Live: bool }
+let internal normal = { QualifyOther = false; Evidence = None; BarrierActive = false; AnchorSkew = false; Live = false }
 
-type private Fixture(root: string, setup: Setup) =
+type internal Fixture(root: string, setup: Setup) =
     let observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     let runner = ECDsa.Create(ECCurve.NamedCurves.nistP256)
@@ -112,8 +112,8 @@ type private Fixture(root: string, setup: Setup) =
             member _.Observe() =
                 this.Reads <- this.Reads + 1
                 // The observation made at construction: observing again on every check costs seconds per run, and live
-                // re-observation of the guard and path is covered by the unit 16 tests.
-                if this.Reads >= this.FailFrom then None else Some observed }
+                // re-observation of the guard and path is covered by the unit 16 tests. The unit 18 trial observes live.
+                if this.Reads >= this.FailFrom then None elif setup.Live then observe () else Some observed }
     /// When set, the anchor reads a value this run did not write (another writer moved it).
     member val AnchorMoved = false with get, set
     member this.Anchor: IAnchorStore =
@@ -134,7 +134,7 @@ type private Fixture(root: string, setup: Setup) =
     interface IDisposable with
         member _.Dispose() = for key in [ observer; service; runner; recovery; approver ] do key.Dispose()
 
-let private withFixture (setup: Setup) (action: Fixture -> unit) =
+let internal withFixture (setup: Setup) (action: Fixture -> unit) =
     if OperatingSystem.IsWindows() then
         let root = Path.Combine(Path.GetTempPath(), "morph-command-" + Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(root) |> ignore
@@ -151,7 +151,7 @@ let private enabledLookup (key: string) =
     | _ -> null
 
 // A permitting test protection of the run root's contents; the default refuses registration.
-let private protection (_: string) = Some { new IDisposable with member _.Dispose() = () }
+let internal protection (_: string) = Some { new IDisposable with member _.Dispose() = () }
 
 let private configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operator: IOperatorStops) : Config =
     { Lookup = enabledLookup; Dependencies = fixture.Dependencies; RunRoot = fixture.Run; Protection = protection
@@ -165,7 +165,7 @@ let private noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
 let private unexpected (value: obj) =
     let text = sprintf "%A" value
     Assert.True(false, "unexpected result: " + (if text.Length > 300 then text.Substring(0, 300) else text))
-let private lockFree (fixture: Fixture) =
+let internal lockFree (fixture: Fixture) =
     try (observedAcquire (Path.Combine(fixture.Management, LockName))).Dispose(); true with :? IOException -> false
 
 // GH-164 unit 17 (contract row 17): without the explicit environment variable, or under CI, the command refuses before it
@@ -258,6 +258,61 @@ let ``formal command starts no child when the anchor does not bind the local cha
 [<Fact>]
 let ``formal command starts no child when the host record does not match`` () =
     refusesWithoutChild { normal with QualifyOther = true } "qualification"
+
+// GH-164 unit 18 (first formal run trial): a request the attempt or the run directory store would refuse is refused as
+// input before the run root is registered. The trial found a run ID without the `formal-` prefix registered and the anchor
+// advanced before the store refused it.
+[<Fact>]
+let ``formal command refuses a request the attempt would refuse before registering the run root`` () =
+    let requests: (string * (AttemptRequest -> AttemptRequest)) list =
+        [ "run", (fun r -> { r with RunId = "trial-1" })
+          "run-store", (fun r -> { r with RunId = "formal-a:b" })
+          "plan", (fun r -> { r with PlanId = "plan" })
+          "cache", (fun r -> { r with Cache = "hot" })
+          "groups", (fun r -> { r with Groups = [ "pass-on"; "pass-on"; "pass-off" ] })
+          "group-text", (fun r -> { r with Groups = [ "pass-on"; "manual-optimized"; String('g', 257) ] })
+          "collection", (fun r -> { r with Collection = { r.Collection with Node = "node" } })
+          "workload", (fun r -> { r with Collection = { r.Collection with Workload = "other" } }) ]
+    for name, change in requests do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let boundary = Boundary(log, WindowsJob, Map.empty)
+            let config = configFor fixture boundary noAbort
+            let before = fixture.Service.Read()
+            match execute { config with Request = change config.Request } with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
+// GH-164 unit 18 review: the identity privacy check and the series decision inputs are also checked before registration. A
+// run ID naming the user, or a series the decision refuses or defers, registered the root and advanced the anchor first.
+[<Fact>]
+let ``formal command refuses a private identity or an unstartable series before registering the run root`` () =
+    let changes: (string * (Config -> Config)) list =
+        [ "identity-run", (fun c -> { c with Request = { c.Request with RunId = "formal-alice" } })
+          "identity-metric", (fun c -> { c with Metrics = [ "alice" ] })
+          "series-target", (fun c -> { c with Series = { c.Series with Target = 0 } })
+          "series-maximum", (fun c -> { c with Series = { Target = 2; Maximum = 1; Limit = 1 } })
+          "series-limit", (fun c -> { c with Series = { c.Series with Limit = 0 } }) ]
+    for name, change in changes do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let boundary = Boundary(log, WindowsJob, Map.empty)
+            let before = fixture.Service.Read()
+            match execute (change (configFor fixture boundary noAbort)) with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
 // GH-164 unit 17: a host evidence record without a prior unit's test record (here unit 3, required by the lock flag) is
 // honest but does not qualify the host, so no child starts.

@@ -84,6 +84,15 @@ let markerBytes (r: AttemptRequest) (started: DateTimeOffset) =
     buffer.WriteByte 10uy
     buffer.ToArray()
 
+// The attempt's group order when the request itself is valid: identity, a permutation of three groups, the collection
+// request and group names that meet the barrier field rules (they are written into active records). None refuses the
+// request before anything is read or published; FormalCommand uses it to refuse before it registers a run root.
+let internal requestOrder (lookup: string -> string) (request: AttemptRequest) =
+    if not (validIdentity request) then None else
+    match permutation request.Groups request.Attempt with
+    | Ok order when validRequest request.Collection order lookup && List.forall isText order -> Some order
+    | _ -> None
+
 // An exception from a publisher leaves the result unknown.
 let private publish (action: unit -> Publication) = try action () with _ -> Uncertain
 
@@ -94,7 +103,7 @@ let private publish (action: unit -> Publication) = try action () with _ -> Unce
 let internal runChecked (drainMs: int) (ledger: IBarrierLedger) (store: IAttemptStore) (boundary: IIsolationBoundary) (lookup: string -> string)
                         (clock: unit -> DateTimeOffset) (newToken: unit -> string) (aborted: unit -> bool) (groupPublic: Outcome -> bool)
                         (request: AttemptRequest) : Result<AttemptRun, Refusal> =
-    let order = if validIdentity request then (match permutation request.Groups request.Attempt with Ok o -> Some o | Error _ -> None) else None
+    let order = requestOrder lookup request
     // The isolation method and the environment are read before anything is published, so a failure is a refusal.
     // The isolation method is read once and that value is used for the handle check, the adapter and the cleanup rule.
     let method = try Some boundary.Method with _ -> None
@@ -109,9 +118,6 @@ let internal runChecked (drainMs: int) (ledger: IBarrierLedger) (store: IAttempt
     let isAborted () = try aborted () with _ -> true
     match order with
     | None -> Error InvalidRequest
-    | Some order when not (validRequest request.Collection order lookup) -> Error InvalidRequest
-    // Group names are written into active records, so they must meet the barrier field rules.
-    | Some order when not (List.forall isText order) -> Error InvalidRequest
     | Some _ when isolation.IsNone || not environmentReadable -> Error InvalidRequest
     | Some _ when not handleContract -> Error JobHandleUnsupported
     | Some _ when isAborted () -> Error RunAborted

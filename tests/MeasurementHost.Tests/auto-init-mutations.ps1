@@ -249,7 +249,7 @@ try {
         @{ Name = 'attempt-permutation'; File = 'FormalAttempt.fs'; Old = 'permutation request.Groups request.Attempt'; New = 'permutation request.Groups 0' },
         @{ Name = 'attempt-identity'; File = 'FormalAttempt.fs'; Old = 'isHash r.PlanId && isRun r.RunId'; New = 'isRun r.RunId' },
         @{ Name = 'attempt-run-id-limit'; File = 'FormalAttempt.fs'; Old = 'strict.GetByteCount s <= 128'; New = 'strict.GetByteCount s <= 129' },
-        @{ Name = 'attempt-collection-first'; File = 'FormalAttempt.fs'; Old = '| Some order when not (validRequest request.Collection order lookup) -> Error InvalidRequest'; New = '| Some order when false -> Error InvalidRequest' },
+        @{ Name = 'attempt-collection-first'; File = 'FormalAttempt.fs'; Old = 'Ok order when validRequest request.Collection order lookup && List.forall isText order'; New = 'Ok order when List.forall isText order' },
         @{ Name = 'attempt-token-text'; File = 'FormalAttempt.fs'; Old = ' || not (List.forall isText tokens)'; New = '' },
         @{ Name = 'attempt-token-distinct'; File = 'FormalAttempt.fs'; Old = ' || (Set.ofList tokens).Count <> tokens.Length'; New = '' },
         @{ Name = 'attempt-cleanup-stop'; File = 'FormalAttempt.fs'; Old = '| None -> outcomes |> List.tryFind'; New = '| None -> [] |> List.tryFind' },
@@ -257,7 +257,7 @@ try {
         @{ Name = 'adapter-after-group-gate'; File = 'CollectionAdapter.fs'; Old = ' || not (afterGroup result) then halted <- true'; New = ' || (afterGroup result |> ignore; false) then halted <- true' },
         @{ Name = 'attempt-run-id-backslash'; File = 'FormalAttempt.fs'; Old = 'not (s.Contains ''/'' || s.Contains ''\\'')'; New = 'not (s.Contains ''/'')' },
         @{ Name = 'attempt-run-id-text'; File = 'FormalAttempt.fs'; Old = 'isText s && s.StartsWith("formal-"'; New = 's.StartsWith("formal-"' },
-        @{ Name = 'attempt-group-fields'; File = 'FormalAttempt.fs'; Old = '| Some order when not (List.forall isText order) -> Error InvalidRequest'; New = '| Some order when false -> Error InvalidRequest' },
+        @{ Name = 'attempt-group-fields'; File = 'FormalAttempt.fs'; Old = 'validRequest request.Collection order lookup && List.forall isText order -> Some order'; New = 'validRequest request.Collection order lookup -> Some order' },
         @{ Name = 'attempt-environment-precheck'; File = 'FormalAttempt.fs'; Old = ' || not environmentReadable'; New = '' },
         # Without the guard an unreadable isolation method reaches the Job handle check and is refused with the wrong reason.
         @{ Name = 'attempt-isolation-precheck'; File = 'FormalAttempt.fs'; Old = 'isolation.IsNone || '; New = '' },
@@ -1074,6 +1074,11 @@ try {
         @{ Name = 'formal-command-boundary-fail'; File = 'ProtectedAnchorBoundary.fs'; Old = '| Some s -> s.Fail()'; New = '| Some _ -> ()'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
         @{ Name = 'formal-command-exception-fail'; File = 'FormalCommand.fs'; Old = 'session.Fail()'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
         @{ Name = 'formal-command-exception-outcome'; File = 'FormalCommand.fs'; Old = 'QualificationLost(List.rev sofar)'; New = 'Ran(List.rev sofar)'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        # Unit 18: a request the attempt or the run directory store would refuse is refused before the run root is registered.
+        @{ Name = 'formal-command-request-order'; File = 'FormalCommand.fs'; Old = '(requestOrder config.Lookup request).IsSome && '; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-request-store'; File = 'FormalCommand.fs'; Old = ' && MeasurementHost.FileAttemptStore.validRun request.RunId'; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-request-identity'; File = 'FormalCommand.fs'; Old = 'not (try MeasurementHost.FormalPublication.identityPublic config.Home config.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ config.Metrics) with _ -> false) ||'; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-request-series'; File = 'FormalCommand.fs'; Old = 'not (try decide config.Series.Target config.Series.Maximum config.Series.Limit [] None = Ok StartNext with _ -> false) then'; New = 'false then'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
