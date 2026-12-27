@@ -449,6 +449,8 @@ try {
         @{ Name = 'anchor-protocol-evidence-verify'; File = 'AnchorProtocol.fs'; Old = 'let private evidenceSigned (e: Evidence) = signedBy observerKey evidenceBytes e e.Signature'; New = 'let private evidenceSigned (e: Evidence) = not (isNull e.Signature)' }
         @{ Name = 'anchor-protocol-authorization-verify'; File = 'AnchorProtocol.fs'; Old = 'let private authorizationSigned (a: RecoveryAuthorization) = signedBy approverKey authorizationBytes a a.Signature'; New = 'let private authorizationSigned (a: RecoveryAuthorization) = not (isNull a.Signature)' }
         @{ Name = 'anchor-protocol-evidence-binding'; File = 'AnchorProtocol.fs'; Old = 'evidence.ReceiptHash = digest &&'; New = 'true &&' }
+        @{ Name = 'anchor-protocol-consumption-guard'; File = 'AnchorProtocol.fs'; Old = '|> Option.filter (fun ledger -> ledger.Consumption |> Option.forall (fun c -> String.Equals(c.Proof.GuardIdentity, evidence.GuardIdentity, StringComparison.Ordinal)))'; New = ''; Evidence = 'Assert\.\w+\(\) Failure|release was|restored history' }
+        @{ Name = 'anchor-protocol-consumption-absent'; File = 'AnchorProtocol.fs'; Old = 'ledger.Consumption |> Option.forall'; New = 'ledger.Consumption |> Option.exists'; Evidence = 'Assert\.\w+\(\) Failure|release was|restored history' }
         @{ Name = 'anchor-checkpoint-kind'; File = 'AnchorRecord.fs'; Old = 'writer.WriteString("kind", "checkpoint")'; New = 'writer.WriteString("kind", "decision")' }
         @{ Name = 'anchor-checkpoint-version'; File = 'AnchorRecord.fs'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
         @{ Name = 'anchor-checkpoint-empty'; File = 'AnchorRecord.fs'; Old = 'String.IsNullOrWhiteSpace checkpoint.KeyId'; New = 'false' }

@@ -81,7 +81,12 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     let removalApproved (recoveryId: string) (fenceId: string) (generation: int64) (recordHash: string) (evidence: ReleaseEvidence) (sequence: int64) =
         try
             if obj.ReferenceEquals(evidence, null) || not (AnchorRecord.isGuardIdentity evidence.GuardIdentity) then None
-            else trust () |> Option.bind (fun ledger -> KeyTrust.guardRemovalApproval ledger sequence recoveryId fenceId generation recordHash (KeyTrust.guardRemovalDetails evidence))
+            else
+                trust ()
+                // Remaining list item 16: once the chain records the first-state consumption, only the guard that
+                // consumption proved can be released. Without a consumption the approval alone decides, as before.
+                |> Option.filter (fun ledger -> ledger.Consumption |> Option.forall (fun c -> String.Equals(c.Proof.GuardIdentity, evidence.GuardIdentity, StringComparison.Ordinal)))
+                |> Option.bind (fun ledger -> KeyTrust.guardRemovalApproval ledger sequence recoveryId fenceId generation recordHash (KeyTrust.guardRemovalDetails evidence))
         with _ -> None
     let removalFor (record: RecoveryValidation.Record) evidence sequence =
         if obj.ReferenceEquals(record, null) then None
