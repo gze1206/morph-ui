@@ -47,6 +47,8 @@ type Trust() =
         chain.Approve(contains, approval, sign key (encodePlanApproval approval), log)
     let sequenceOf (action: string) (recoveryId: string) =
         ledger().Approvals |> Map.toSeq |> Seq.find (fun (_, a) -> a.Approval.Action = action && a.Approval.RecoveryId = recoveryId) |> fst
+    let approvedPlan (recoveryId: string) =
+        ledger().Approvals |> Map.toSeq |> Seq.tryFind (fun (_, a) -> a.Approval.Action = "restore-plan" && a.Approval.RecoveryId = recoveryId) |> Option.map fst
     let evidence (action: string) (record: MeasurementHost.Recovery.Record) (cites: int64) (subject: string) (details: string list) =
         let ids = if action = "restore-plan" || action = "restore-completion" then [ record.OperationId ] else []
         encodeApprovalEvidence { Action = action; RecoveryId = record.RecoveryId; FenceId = record.FenceId; FenceGeneration = record.FenceGeneration; Cites = cites
@@ -57,14 +59,33 @@ type Trust() =
         if wait then now <- now + RequiredGap
         Assert.True(approve receipt)
         sequenceOf action record.RecoveryId
+    // Remaining list item 15: a recovery is applied only after its waited restore plan approval, so the plan comes first and
+    // later steps reuse it. A recovery has one plan in a chain; a record the ledger refuses gets none.
+    let plan (record: MeasurementHost.Recovery.Record) (change: ApprovalEvidence -> ApprovalEvidence) =
+        match approvedPlan record.RecoveryId with
+        | Some sequence -> Some sequence
+        | None ->
+            try
+                let e = change (decodeApprovalEvidence (evidence "restore-plan" record 0L (MeasurementHost.Recovery.recordHash record) []) |> Option.get)
+                match chain.Receive(contains, encodeApprovalEvidence e) with
+                | Some receipt ->
+                    now <- now + RequiredGap
+                    if approve receipt then approvedPlan record.RecoveryId else None
+                | None -> None
+            with _ -> None
     /// The trust chain read the anchor double is given.
     member _.Source : unit -> Ledger option = fun () -> chain.Read(contains)
     member _.Ledger() = ledger ()
+    /// The waited restore plan approval of one recovery record, made before the recovery is applied, or the existing plan of
+    /// the same recovery. None when the ledger refuses it.
+    member _.ApprovePlan(record: MeasurementHost.Recovery.Record) = plan record id
+    /// A plan whose evidence `change` alters, to show which plans the recovery refuses.
+    member _.ApprovePlanWith(record: MeasurementHost.Recovery.Record, change: ApprovalEvidence -> ApprovalEvidence) = plan record change
     /// Plan approval (waited), completion confirmation and fence release approval (waited) for one recovery record.
     /// Returns the completion confirmation sequence the guard removal cites.
     member _.ApproveUntilRelease(record: MeasurementHost.Recovery.Record) =
         let subject = MeasurementHost.Recovery.recordHash record
-        let plan = step "restore-plan" record 0L subject [] true
+        let plan = plan record id |> Option.get
         let completion = step "restore-completion" record plan subject [] false
         step "fence-release" record completion subject [] true |> ignore
         completion
@@ -85,18 +106,18 @@ type Trust() =
                 let sequence = this.ApproveRemoval(record, this.ApproveUntilRelease record, release)
                 approved[key] <- sequence
                 sequence)
-    /// All four approver actions for one recovery record with a chosen signer per action: actions in `compromised` are signed
-    /// by the approver `RevokeApprover` revokes and the rest by a second approver. The plan and the completion carry
-    /// `completionSubject` (the ledger requires them to match), the fence release the record hash and the guard removal
-    /// `removalSubject`. Returns the trust chain sequence of each action.
+    /// The approver actions after the plan for one recovery record with a chosen signer per action: actions in `compromised`
+    /// are signed by the approver `RevokeApprover` revokes and the rest by a second approver. The plan is the one approved
+    /// before the recovery was applied. The completion carries `completionSubject` (the ledger requires it to match the
+    /// plan), the fence release the record hash and the guard removal `removalSubject`. Returns the trust chain sequence of
+    /// each action.
     member _.ApproveChain(record: MeasurementHost.Recovery.Record, release: MeasurementHost.Recovery.ReleaseEvidence, completionSubject: string, removalSubject: string, compromised: string list) =
         if not secondRegistered then
             if not (register recovery "root" "second" "approver" second) then failwith "second approver registration refused"
             secondRegistered <- true
         let signedBy action = signer <- (if List.contains action compromised then approver, "approver" else second, "second")
         let subject = MeasurementHost.Recovery.recordHash record
-        signedBy "restore-plan"
-        let plan = step "restore-plan" record 0L completionSubject [] true
+        let plan = approvedPlan record.RecoveryId |> Option.get
         signedBy "restore-completion"
         let completion = step "restore-completion" record plan completionSubject [] false
         signedBy "fence-release"

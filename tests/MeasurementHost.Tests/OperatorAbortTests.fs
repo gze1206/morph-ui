@@ -225,6 +225,7 @@ let ``operator abort keeps the restore fence and survives recovery`` () =
     Assert.Equal(fenced, anchor.Snapshot())
     Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
     Assert.False(service.CanStartChild "formal-other")
+    trust.ApprovePlan approval |> ignore
     Assert.True(recovery.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.False(service.CanStartChild "formal-other")
     Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
@@ -257,6 +258,7 @@ let ``operator abort after barrier resolution keeps the chain and blocks only th
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, recovery, service = fixtureWith trust.Source
     Assert.True(recovery.Fence("recovery"))
+    trust.ApprovePlan approval |> ignore
     Assert.True(recovery.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(recovery.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     Assert.True(service.CanStartChild "formal-run")
