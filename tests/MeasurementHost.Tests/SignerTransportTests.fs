@@ -162,6 +162,7 @@ let ``service sends signed decision over mutual TLS`` (mode: string) : Task = ta
 [<InlineData("revoked-client")>]
 [<InlineData("revoked-server")>]
 [<InlineData("noncanonical")>]
+[<InlineData("not-receipt")>]
 [<InlineData("oversize")>]
 [<InlineData("truncated")>]
 [<InlineData("lost-response")>]
@@ -209,6 +210,7 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
             | "proof-sequence" -> { proof with Sequence = 6L }
             | "proof-previous" -> { proof with PreviousHash = String.replicate 64 "f" }
             | "proof-key-id" -> { proof with KeyId = "other" }
+            | "head-gap" -> { proof with Sequence = 6L }
             | _ -> proof
         let entry: MeasurementHost.AnchorService.ReceiptEntry =
             { Previous = previous; Head = head
@@ -246,7 +248,7 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
             else return! serveReceiptOnce accepted serverCert clientPolicy completions cancel.Token
         }
         let! result =
-            if mode = "noncanonical" || mode = "oversize" || mode = "truncated" then task {
+            if mode = "noncanonical" || mode = "not-receipt" || mode = "oversize" || mode = "truncated" then task {
                 use socket = new TcpClient()
                 do! socket.ConnectAsync(IPAddress.Loopback, port, cancel.Token)
                 let! connected = authenticateClient (socket.GetStream()) "localhost" clientCert serverPolicy cancel.Token
@@ -258,6 +260,8 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
                         if mode = "noncanonical" then
                             sprintf "{\"kind\":\"signer-receipt-request\",\"version\":1,\"receipt\":\"%s\",\"receiptSignature\":\"%s\",\"serviceSignature\":\"%s\"}"
                                 (Convert.ToBase64String receipt) (Convert.ToBase64String signature) (Convert.ToBase64String submission) |> System.Text.Encoding.UTF8.GetBytes
+                        elif mode = "not-receipt" then
+                            canonical "signer-receipt-request" [ "receipt", Text (Convert.ToBase64String [| 1uy |]); "receiptSignature", Text (Convert.ToBase64String signature); "serviceSignature", Text (Convert.ToBase64String submission) ]
                         else [| 0uy |]
                     let header = Array.zeroCreate<byte> 4
                     let length = if mode = "oversize" then 131073 elif mode = "truncated" then 10 else raw.Length
@@ -276,7 +280,7 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
             Assert.Equal(1, calls)
         else
             Assert.Equal(None, result)
-            if mode = "noncanonical" || mode = "oversize" || mode = "truncated" then
+            if mode = "noncanonical" || mode = "not-receipt" || mode = "oversize" || mode = "truncated" then
                 Assert.False(served)
                 Assert.Equal(0, calls)
             if mode = "lost-response" || mode = "refused" then Assert.Equal(1, calls)
