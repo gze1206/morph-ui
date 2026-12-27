@@ -476,6 +476,47 @@ let ``a failure before the identity is read still blocks the normalized path`` (
         Assert.True((calls = faults.Calls), "a blocked path called a dependency")
         Assert.Equal(Some fixture.State, fixture.Service.Read()))
 
+// Remaining list item 18: a failure seen before the identity can be read (the directory is away) records the path under a
+// spelling-independent key: the extended prefix and the local administrative share are removed and the deepest existing
+// ancestor is resolved to its final path, so the other spellings, the parent junction included, are refused once the
+// directory is back.
+[<Fact>]
+let ``a failure before the identity is read blocks every spelling of the path`` () =
+    let aliases: (string * (string -> string)) list =
+        [ "extended", (fun m -> @"\\?\" + m)
+          "unc", (fun m -> sprintf @"\\localhost\%c$%s" m[0] (m.Substring 2))
+          "unc-extended", (fun m -> sprintf @"\\?\UNC\localhost\%c$%s" m[0] (m.Substring 2))
+          "parent-junction", (fun m -> Path.Combine(Path.GetDirectoryName(m) + "-link", Path.GetFileName m)) ]
+    let junction (management: string) =
+        let parent = Path.GetDirectoryName management
+        let link = parent + "-link"
+        let started = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", sprintf "/c mklink /J \"%s\" \"%s\"" link parent, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true))
+        started.WaitForExit()
+        Assert.Equal(0, started.ExitCode)
+        link
+    for name, alias in aliases do
+        for aliasFirst in [ false; true ] do
+            withFixture false (fun fixture ->
+                let link = if name = "parent-junction" then Some (junction fixture.Management) else None
+                try
+                    let spelled = alias fixture.Management
+                    let aside = fixture.Management + "-aside"
+                    Directory.Move(fixture.Management, aside)
+                    let faults = Faults()
+                    try
+                        let failing = faulty fixture faults
+                        let first = if aliasFirst then { failing with Directory = spelled } else failing
+                        Assert.True((FormalBoundary(first).Execute(fixture.Next "op-1")).IsNone, sprintf "%s %b: a missing directory was not refused" name aliasFirst)
+                    finally Directory.Move(aside, fixture.Management)
+                    Assert.True(Directory.Exists spelled, sprintf "%s: %s is not reachable" name spelled)
+                    let calls = faults.Calls
+                    let clean = faulty fixture faults
+                    let second = if aliasFirst then clean else { clean with Directory = spelled }
+                    Assert.True((FormalBoundary(second).Execute(fixture.Next "op-2")).IsNone, sprintf "%s %b: another spelling of the path was not refused" name aliasFirst)
+                    Assert.True((calls = faults.Calls), sprintf "%s %b: a blocked path called a dependency" name aliasFirst)
+                    Assert.Equal(Some fixture.State, fixture.Service.Read())
+                finally link |> Option.iter Directory.Delete)
+
 [<Fact>]
 let ``a failure blocks the identity of the held guard`` () =
     withFixture false (fun fixture ->
