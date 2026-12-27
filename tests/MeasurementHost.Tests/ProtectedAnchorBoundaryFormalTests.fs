@@ -592,13 +592,14 @@ let ``a spelling without a resolved key is refused before any dependency`` () =
                     member _.Record() = reads <- reads + 1; source.Record()
                     member _.Trust() = reads <- reads + 1; source.Trust()
                     member _.Observe() = reads <- reads + 1; source.Observe() }
-            let deps = { faulty fixture faults with Directory = spelled; Qualification = counted }
-            Assert.True((FormalBoundary(deps).Execute(fixture.Next "op-1")).IsNone, sprintf "%s: the boundary was not refused" name)
-            Assert.True((faults.Calls = 0 && reads = 0), sprintf "%s: an unresolved spelling called a dependency" name)
+            // The session first: the boundary's refusal below blocks the keys it has, which would hide the session's check.
             match FormalSession.Open(spelled, counted) with
             | Some session -> (session :> IDisposable).Dispose(); Assert.Fail(sprintf "%s: the session was opened" name)
             | None -> ()
-            Assert.True((reads = 0), sprintf "%s: the session read the qualification" name))
+            Assert.True((reads = 0), sprintf "%s: the session read the qualification" name)
+            let deps = { faulty fixture faults with Directory = spelled; Qualification = counted }
+            Assert.True((FormalBoundary(deps).Execute(fixture.Next "op-1")).IsNone, sprintf "%s: the boundary was not refused" name)
+            Assert.True((faults.Calls = 0 && reads = 0), sprintf "%s: an unresolved spelling called a dependency" name))
     Assert.True(checkedCases > 0, "no spelling without a resolved key was reachable")
 
 // Remaining list item 18: the normalized path key blocks a spelling even after it opens another directory (its parent
