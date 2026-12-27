@@ -1426,6 +1426,73 @@ let private started (fixture: CompletionFixture) (signer: Signer) generation =
     Assert.True((signer.StartGeneration(signer.Head() |> Option.get, generation)).IsSome)
     Assert.True(signer.RegisterServiceKey())
 
+// Remaining list item 4: the service submits a receipt to the real observer signer over mutual TLS on loopback, receives
+// the entry with a storage proof the observer key signed, and reads the same entry back; a second submission is refused.
+[<Fact>]
+let ``observer signer serves receipt submissions over mutual TLS`` () = withCompletion (fun fixture ->
+    let signer = fixture.NewSigner()
+    let prepared = fixture.NewPrepared()
+    started fixture signer 1L
+    let record, signature = fixture.Prepare(prepared, "op-1")
+    prepared.Prepare(record, signature) |> ignore
+    let decision = fixture.Decide(signer, "op-1", 1L)
+    let bytes, runnerSignature = fixture.Receipt decision
+    let submission = sign fixture.Service (encodeReceiptSubmission "host" "op-1" (receiptEnvelopeHash bytes runnerSignature) 1L "service")
+    let issue (root: System.Security.Cryptography.X509Certificates.X509Certificate2) (key: ECDsa) (name: string) (usage: string) =
+        let request = System.Security.Cryptography.X509Certificates.CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256)
+        request.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(false, false, 0, true))
+        let uses = OidCollection()
+        uses.Add(Oid(usage)) |> ignore
+        request.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension(uses, true))
+        let names = System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder()
+        names.AddDnsName(name)
+        request.CertificateExtensions.Add(names.Build())
+        use cert = request.Create(root, DateTimeOffset.UtcNow.AddMinutes(-10), DateTimeOffset.UtcNow.AddMinutes(10), RandomNumberGenerator.GetBytes(16))
+        use keyed = System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions.CopyWithPrivateKey(cert, key)
+        System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(keyed.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.UserKeySet)
+    use caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let caRequest = System.Security.Cryptography.X509Certificates.CertificateRequest("CN=test root", caKey, HashAlgorithmName.SHA256)
+    caRequest.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true))
+    caRequest.CertificateExtensions.Add(System.Security.Cryptography.X509Certificates.X509KeyUsageExtension(System.Security.Cryptography.X509Certificates.X509KeyUsageFlags.KeyCertSign, true))
+    use ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
+    use serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use serverCert = issue ca serverKey "localhost" "1.3.6.1.5.5.7.3.1"
+    use clientCert = issue ca clientKey "client" "1.3.6.1.5.5.7.3.2"
+    let digest (value: byte array) = SHA256.HashData(value) |> Convert.ToHexString |> fun text -> text.ToLowerInvariant()
+    let serverPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (serverKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.1"; RevocationClear = fun _ -> true }
+    let clientPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (clientKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.2"; RevocationClear = fun _ -> true }
+    let completions = Binding(signer) :> ICompletionLog
+    let submitOnce () =
+        let listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+        try
+            listener.Start()
+            let port = (listener.LocalEndpoint :?> System.Net.IPEndPoint).Port
+            use cancel = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15.))
+            let serving = task {
+                use! accepted = listener.AcceptTcpClientAsync(cancel.Token)
+                return! MeasurementHost.SignerTransport.serveReceiptOnce accepted serverCert clientPolicy completions cancel.Token
+            }
+            let result =
+                MeasurementHost.SignerTransport.submitReceipt System.Net.IPAddress.Loopback port "localhost" clientCert serverPolicy fixture.Observer "observer"
+                    bytes runnerSignature submission cancel.Token
+            result.Result, serving.Result
+        finally listener.Stop()
+    let before = signer.Head() |> Option.get
+    let entry, served = submitOnce ()
+    Assert.True(served)
+    Assert.True(entry.IsSome)
+    let entry = entry.Value
+    Assert.Equal(before, entry.Previous)
+    Assert.Equal(before.Sequence + 1L, entry.Head.Sequence)
+    Assert.Equal(receiptEnvelopeHash bytes runnerSignature, entry.Proof.ReceiptHash)
+    Assert.True(verifyStorageProofForKey "observer" fixture.Observer (encodeStorageProof entry.Proof) entry.ProofSignature)
+    Assert.Equal(Some entry, signer.ReadReceipt(entry.Head.Sequence))
+    let again, servedAgain = submitOnce ()
+    Assert.Equal(None, again)
+    Assert.False(servedAgain)
+    Assert.Equal(Some entry.Head, signer.Head()))
+
 // GH-164 AC-9: the prepared chain is durable, executor-signed and refuses a different request hash for the same operation.
 [<Fact>]
 let ``prepared chain records one request hash per operation`` () = withCompletion (fun fixture ->

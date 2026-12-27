@@ -127,3 +127,9 @@ let internal append (address: IPAddress) (port: int) (host: string) (certificate
             | _ -> return None
     with _ -> return None
 }
+
+// Remaining list item 4: receipt submission from the service to the observer signer. Refuses until implemented.
+let internal serveReceiptOnce (client: TcpClient) (certificate: X509Certificate2) (policy: PeerPolicy) (completions: ICompletionLog) (token: CancellationToken) : Task<bool> =
+    Task.FromResult false
+let internal submitReceipt (address: IPAddress) (port: int) (host: string) (certificate: X509Certificate2) (policy: PeerPolicy) (observerKey: ECDsa) (observerKeyId: string) (receipt: byte array) (signature: byte array) (submission: byte array) (token: CancellationToken) : Task<ReceiptEntry option> =
+    Task.FromResult None
