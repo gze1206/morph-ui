@@ -257,9 +257,10 @@ let private identityKey (identity: string) = "identity:" + identity
 // Remaining list item 18: a key of the path that does not need the directory itself. The `\\?\UNC\` and `\\.\UNC\`
 // prefixes become `\\`, a local administrative share (`\\localhost\C$`, `\\127.0.0.1\C$`, `\\<this computer>\C$`) becomes
 // its drive, and the deepest existing ancestor is replaced by the final path it opens to (junctions, short names, case and
-// a `\\?\` or `\\.\` drive prefix resolved), with the missing components appended. So a failure seen while the directory
-// is away blocks every spelling of the same place once it is back. None when no ancestor can be opened or resolved to a
-// drive path.
+// a `\\?\` or `\\.\` drive prefix resolved), with the missing components appended. None when no ancestor can be opened
+// or its final path is not a drive path (another share name such as `\\[::1]\C$`, a mapped network drive, a drive that
+// does not exist); a boundary or session under such a spelling is refused before any dependency is called (`resolved`),
+// so every spelling that runs has this key and a failure under one blocks the others that open the same place.
 let private resolvedKey (directory: string) =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
@@ -293,6 +294,8 @@ let private pathIdentityKey (directory: string) =
 // The keys of a path before a guard is held: the normalized path, the resolved path and the identity it opens now.
 let private pathKeys (directory: string) =
     directoryKey directory :: Option.toList (resolvedKey directory) @ Option.toList (pathIdentityKey directory)
+// Whether the keys hold a resolved key; a spelling without one is refused (review of #310).
+let private resolved (keys: string list) = keys |> List.exists (fun key -> not (isNull key) && key.StartsWith("resolved:", StringComparison.Ordinal))
 let private directoryFailed (keys: string list) = lock failedDirectories (fun () -> keys |> List.exists (fun key -> not (isNull key) && failedDirectories.Contains key))
 let private failDirectory (keys: string list) = lock failedDirectories (fun () -> for key in keys do if not (isNull key) then failedDirectories.Add key |> ignore)
 
@@ -315,7 +318,7 @@ type FormalSession private (directory: string, qualification: IQualificationSour
     static member Open(directory: string, qualification: IQualificationSource) : FormalSession option =
         if not (OperatingSystem.IsWindows()) || isNull (box qualification) || String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
         let start = pathKeys directory
-        if directoryFailed start || not (qualifiedAt qualification None) then None else
+        if directoryFailed start || not (resolved start) || not (qualifiedAt qualification None) then None else
         match ManagementGuard.Open directory with
         | None -> None
         | Some guard ->
@@ -389,6 +392,7 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
                          request.Expected.HostId = keys.HostId && request.Expected.InstallId = keys.InstallId &&
                          request.Next.HostId = keys.HostId && request.Next.InstallId = keys.InstallId)
                 require (not (String.IsNullOrWhiteSpace d.Directory) && Path.IsPathFullyQualified d.Directory)
+                require (resolved blockKeys)
                 let verify () = require (qualifiedAt d.Qualification guard)
                 verify ()
                 match session with

@@ -571,8 +571,8 @@ let ``a failure blocks the moved directory by its identity`` () =
             Directory.Move(moved, fixture.Management))
 
 // Remaining list item 18 (review of #310): a spelling with no resolved key (an IPv6 loopback share, a drive that does not
-// exist) is refused before any dependency is called, by the boundary and by the session. The refusal records only that
-// spelling, so the plain spelling still runs.
+// exist) is refused before any dependency is called, by the boundary and by the session. Like any refusal it blocks the
+// keys it has, so when the identity of the directory can be read under that spelling the directory itself is blocked too.
 [<Fact>]
 let ``a spelling without a resolved key is refused before any dependency`` () =
     let used = DriveInfo.GetDrives() |> Array.map (fun d -> Char.ToUpperInvariant d.Name[0]) |> Set.ofArray
@@ -598,8 +598,7 @@ let ``a spelling without a resolved key is refused before any dependency`` () =
             match FormalSession.Open(spelled, counted) with
             | Some session -> (session :> IDisposable).Dispose(); Assert.Fail(sprintf "%s: the session was opened" name)
             | None -> ()
-            Assert.True((reads = 0), sprintf "%s: the session read the qualification" name)
-            Assert.Equal(Some MeasurementHost.AnchorContract.Applied, FormalBoundary(fixture.Dependencies).Execute(fixture.Next "op-1")))
+            Assert.True((reads = 0), sprintf "%s: the session read the qualification" name))
     Assert.True(checkedCases > 0, "no spelling without a resolved key was reachable")
 
 // Remaining list item 18: the normalized path key blocks a spelling even after it opens another directory (its parent
