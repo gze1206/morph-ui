@@ -1,4 +1,4 @@
-﻿module MeasurementHost.FixedInputChecks
+module MeasurementHost.FixedInputChecks
 
 open System
 open System.Diagnostics
@@ -128,7 +128,8 @@ module InputTrace =
     /// The observations of a trace, as (kind, path): `file:` URLs decoded to local paths, relative values resolved against
     /// the working directory; `argv` and `exec` lines and the `node:` and `data:` URLs of module loads (`cjs`, `esm`) are
     /// not inputs. None unless the first line is `start<TAB><nonce>` and the last is `end<TAB><nonce>` with the given
-    /// non-empty nonce and no other start or end line, so an empty, truncated or foreign trace is not evidence; None too
+    /// non-empty nonce and no other start or end line, so an empty, truncated or stale trace is not evidence (the frame does not
+    /// resist forgery: the measured process sees the nonce and the trace path in its environment); None too
     /// when a line has no kind or no value or names another URL scheme or a drive-relative path.
     let paths (workingDirectory: string) (nonce: string) (lines: string seq) : (string * string) list option =
         try

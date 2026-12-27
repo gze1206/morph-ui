@@ -445,7 +445,7 @@ let private contentKinds =
 let private failureProbes =
     [ "main", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { fs.readFileSync(process.argv[1] + '.probe'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n"
       "worker", "import { Worker } from 'node:worker_threads';\nimport fs from 'node:fs';\nconst w = new Worker(\"const fs = require('node:fs'); fs.chmodSync(process.env.GH164_TRACE_OUT, 0o444); try { fs.readFileSync(__filename + '.probe'); } catch {}\", { eval: true });\nawait new Promise(resolve => w.on('exit', resolve));\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n"
-      "hook", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { await import('./hook-probe.mjs'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n" ]
+      "hook", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { await import('./hook-target.mjs'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n" ]
 
 let private sourceRoot () =
     let rec up (directory: DirectoryInfo) =
@@ -482,7 +482,7 @@ type InputTraceExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
         try
             let preload = Path.Combine(scripts, "trace.cjs")
             File.WriteAllText(preload, tracePreload)
-            File.WriteAllText(Path.Combine(scripts, "hook-probe.mjs"), "export default 1;\n")
+            File.WriteAllText(Path.Combine(scripts, "hook-target.mjs"), "export default 1;\n")
             for name, probe in failureProbes do
                 let script = Path.Combine(scripts, name + "-probe.mjs")
                 File.WriteAllText(script, probe)
