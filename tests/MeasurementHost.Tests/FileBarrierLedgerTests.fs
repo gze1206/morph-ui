@@ -307,6 +307,16 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
         File.Move(marker, marker + ".moved")
         Assert.True((later anchor.State).Inspect().IsNone, "a closing file without its marker was accepted")
         File.Move(marker + ".moved", marker)
+        File.WriteAllBytes(marker, [| 2uy |])
+        Assert.True((later anchor.State).Inspect().IsNone, "a changed marker of a closed generation was accepted")
+        File.WriteAllBytes(marker, [| 1uy |])
+        // A marker name that is not the canonical lowercase form is not a generation marker, even with a closing file.
+        let upper = Path.Combine(dir, ".barrier-generation-" + Path.GetFileName(marker).Substring(".barrier-generation-".Length).ToUpperInvariant())
+        File.Move(marker, upper)
+        File.Move(closed, upper + ".closed")
+        Assert.True((later anchor.State).Inspect().IsNone, "a marker with a noncanonical name was accepted")
+        File.Move(upper, marker)
+        File.Move(upper + ".closed", closed)
         Assert.Equal(Some StructurallyResolved, (later anchor.State).Inspect())
         // The later generation continues the chain and closes in turn; both closed generations are accepted after it.
         let second = InMemoryBarrierAnchorDouble(anchor.State)
@@ -328,6 +338,15 @@ let ``a barrier generation closes only after confirmed writes`` () =
         Assert.True(store.Close(), "a store that wrote nothing did not close")
         Assert.Empty(Directory.GetFiles(dir, ".barrier-generation-*"))
         Assert.Equal(Failed, ledger.Publish(Active sample)))
+    // An uncertain marker may exist although the store marked nothing.
+    fixture (fun dir anchor _ ->
+        let publish directory (name: string) (data: byte array) =
+            File.WriteAllBytes(Path.Combine(directory, name), data)
+            if name.StartsWith ".barrier-generation-" then Uncertain else Durable
+        let uncertain = Store(dir, anchor, publish)
+        Assert.Equal(Uncertain, (uncertain :> IBarrierLedger).Publish(Active sample))
+        Assert.False(uncertain.Close(), "a generation with an uncertain marker closed")
+        Assert.Empty(Directory.GetFiles(dir, "*.closed")))
     fixture (fun dir anchor _ ->
         let publish directory (name: string) (data: byte array) =
             File.WriteAllBytes(Path.Combine(directory, name), data)

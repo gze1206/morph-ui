@@ -74,8 +74,6 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
     let generationName = ".barrier-generation-" + generation.ToString("N")
     let closedName = generationName + ".closed"
     let mutable marked = false
-    // The head this generation last confirmed; closing requires the anchor to hold it still.
-    let mutable confirmed: Anchor option = None
     let mutable blocked = false
     let read () =
         try
@@ -97,15 +95,12 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                                 if File.ReadAllBytes(path) <> [| 1uy |] then failwith "invalid generation marker"
                                 markerSeen <- true
                                 None
-                            // A closed generation is not used again.
-                            elif fileName = closedName then failwith "closed generation"
                             // Remaining list item 11: a marker of an earlier generation, and the closing file of a closed one.
                             elif generationMarker ".barrier-generation-" fileName then
                                 if File.ReadAllBytes(path) <> [| 1uy |] then failwith "invalid generation marker"
                                 previous.Add fileName
                                 None
                             elif fileName.EndsWith(".closed", StringComparison.Ordinal) && generationMarker ".barrier-generation-" (fileName.Substring(0, fileName.Length - ".closed".Length)) then
-                                if FileInfo(path).Length > 256L then failwith "invalid closing file"
                                 closings[fileName.Substring(0, fileName.Length - ".closed".Length)] <- File.ReadAllBytes(path)
                                 None
                             else
@@ -113,8 +108,10 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                                 if Path.GetFileName(path) <> name record.Sequence then failwith "invalid name"
                                 Some record) |> Array.sortBy (fun r -> r.Sequence) |> Array.toList
                     if markerSeen <> marked then failwith "generation marker mismatch"
-                    // An earlier generation must have closed at a head that is in the chain; an open or damaged one refuses.
-                    if closings.Count <> previous.Count then failwith "closing file without marker"
+                    // An earlier generation must have closed at a head that is in the chain; an open or damaged one refuses,
+                    // and so does a closing file without its marker.
+                    for marker in closings.Keys do
+                        if not (previous.Contains marker) then failwith "closing file without marker"
                     for marker in previous do
                         match closings.TryGetValue marker with
                         | true, text when records |> List.exists (fun r -> closingBytes "barrier" r.Sequence (recordHash r) = text) -> ()
@@ -143,16 +140,17 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                             match publish directory (name record.Sequence) (bytes record) with
                             | Durable when anchor.Confirm(operation) ->
                                 match read() with
-                                | Some(after, _, _) when after = target -> confirmed <- Some after; Durable
+                                | Some(after, _, _) when after = target -> Durable
                                 | _ -> blocked <- true; Uncertain
                             | _ -> blocked <- true; Uncertain
                 | _ -> Failed
             with _ -> blocked <- true; Uncertain)
-    /// Remaining list item 11: closes this store's process generation at the end of a run. It closes only when nothing it
-    /// wrote is uncertain and the anchor still holds the head it last confirmed: it then publishes, without replacing
-    /// anything, the closing file `<marker>.closed` naming that head, and true means the file is durable. A store that
-    /// wrote nothing has no marker and closes without writing. Either way the store reads and writes nothing afterwards; a
-    /// generation that is not closed fences every later generation until an approved offline recovery.
+    /// Remaining list item 11: closes this store's process generation at the end of a run. It closes only when the store
+    /// is not blocked (every write that was not durable and confirmed blocks it) and a fresh read finds the chain and the
+    /// anchor head in agreement: it then publishes, without replacing anything, the closing file `<marker>.closed` naming
+    /// that head, and true means the file is durable. A store that wrote nothing has no marker and closes without writing.
+    /// Either way the store reads and writes nothing afterwards; a generation that is not closed fences every later
+    /// generation until an approved offline recovery.
     member _.Close() : bool = lock gate (fun () ->
         try
             if blocked then false
@@ -162,9 +160,8 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
             else
                 let current = read ()
                 blocked <- true
-                match current, confirmed with
-                | Some(state, _, _), Some head when state = head ->
-                    publish directory closedName (closingBytes "barrier" state.Sequence state.Hash) = Durable
+                match current with
+                | Some(state, _, _) -> publish directory closedName (closingBytes "barrier" state.Sequence state.Hash) = Durable
                 | _ -> false
         with _ -> blocked <- true; false)
 

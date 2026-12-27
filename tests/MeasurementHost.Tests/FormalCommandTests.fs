@@ -689,6 +689,30 @@ let ``a later process starts a new run after a closed run but not the same run``
         | other -> unexpected other
     | other -> unexpected other)
 
+// Remaining list item 11: a store that cannot close its generation ends the run as Unclosed and blocks the management
+// directory for the process. Here a stray file appears in the registry directory while the children run, so the registry's
+// closing read refuses; its generation stays open and fences later processes.
+[<Fact>]
+let ``formal command reports an unclosed generation and blocks the directory`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    let registryDirectory = Path.Combine(fixture.Management, RegistryDirectory)
+    boundary.AfterLaunch <- fun _ ->
+        let markers, _ = generationFiles registryDirectory ".registry-generation-"
+        for marker in markers do
+            let stray = Path.Combine(registryDirectory, marker + ".closed")
+            if not (File.Exists stray) then File.WriteAllText(stray, "stray")
+    match execute (configFor fixture boundary noAbort) with
+    | Unclosed results ->
+        Assert.NotEmpty(results)
+        Assert.Empty(snd (generationFiles (Path.Combine(fixture.Management, BarrierDirectory)) ".barrier-generation-"))
+        let root = secondRoot fixture
+        let config = configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort
+        match execute { config with RunRoot = root; Request = { config.Request with RunId = "formal-2" } } with
+        | Refused "qualification" -> Assert.Empty(Directory.GetFileSystemEntries(root))
+        | other -> unexpected other
+    | other -> unexpected other)
+
 // GH-164 unit 17: a run that lost its qualification blocks the management directory for the process, so a retry does not
 // start even after the host qualifies again. This does not depend on the stores' generation marks.
 [<Fact>]

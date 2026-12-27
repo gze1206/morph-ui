@@ -86,8 +86,6 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
     let closedName = generationName + ".closed"
     let mutable blocked = false
     let mutable marked = false
-    // The head this generation last confirmed; closing requires the anchor to hold it still.
-    let mutable confirmed: Head option = None
     let directoryKey = Path.GetFullPath(directory)
     let block () = blocked <- true; failedDirectories.TryAdd(directoryKey, 0uy) |> ignore
     let name sequence = sprintf "%020d.record" sequence
@@ -141,19 +139,20 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
                 if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
                 if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then failwith "invalid marker"
-                // A closed generation is not used again.
-                if entries |> Array.exists (fun path -> Path.GetFileName(path) = closedName) then failwith "closed generation"
                 // Remaining list item 11: markers of earlier generations, each with the closing file of a closed generation.
+                // A closed generation of this process is not used again: its marker is present while a new anchor view holds no
+                // operation for it (the generation check above), and its closing file is not an earlier generation's.
                 let isMarker (fileName: string) = fileName <> generationName && MeasurementHost.FileBarrierLedger.generationMarker ".registry-generation-" fileName
                 let earlier = entries |> Array.filter (fun path -> isMarker (Path.GetFileName path))
                 let closings =
                     entries |> Array.filter (fun path ->
                         let fileName = Path.GetFileName path
                         fileName.EndsWith(".closed", StringComparison.Ordinal) && isMarker (fileName.Substring(0, fileName.Length - ".closed".Length)))
-                if closings.Length <> earlier.Length then failwith "closing file without marker"
+                for closing in closings do
+                    if not (File.Exists(closing.Substring(0, closing.Length - ".closed".Length))) then failwith "closing file without marker"
                 for marker in earlier do
                     if FileInfo(marker).Length <> 1L || File.ReadAllBytes(marker) <> [| 1uy |] then failwith "invalid marker"
-                    if not (File.Exists(marker + ".closed")) || FileInfo(marker + ".closed").Length > 256L then failwith "open generation"
+                    if not (File.Exists(marker + ".closed")) then failwith "open generation"
                 let closingTexts = closings |> Array.map File.ReadAllBytes
                 if int64 (entries.Length - markers.Length - earlier.Length - closings.Length) <> head.Sequence + 1L then failwith "unexpected files"
                 let heads = ResizeArray<int64 * string>([ 0L, head.InitialHash ])
@@ -173,13 +172,13 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     match observe root.Path with
                     | Some observation -> leases.Add observation.Lease; observation.Identity = root.Identity && observation.Ancestors = root.Ancestors
                     | None -> false)
-                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots, { new IDisposable with member _.Dispose() = dispose() })
+                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots, { new IDisposable with member _.Dispose() = dispose() }, head)
                 else dispose(); None
             | _ -> dispose(); None
         with _ -> dispose(); None
     member _.Read() : Root list option = lock gate (fun () ->
         match read None with
-        | Some (roots, lease) -> use held = lease in Some roots
+        | Some (roots, lease, _) -> use held = lease in Some roots
         | None -> None)
     member _.WithRoot(plan: string, run: string, path: string, action: unit -> bool) = lock gate (fun () ->
         try
@@ -188,7 +187,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
             else
                 let full = resolvePath path
                 match read None with
-                | Some (roots, lease) ->
+                | Some (roots, lease, _) ->
                     use held = lease
                     if roots |> List.exists (fun root -> root.Plan = plan && root.Run = run && String.Equals(root.Path, full, StringComparison.OrdinalIgnoreCase)) then action()
                     else false
@@ -198,7 +197,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         try
             let validPath = pathTextValid path
             match read None with
-            | Some (roots, lease) ->
+            | Some (roots, lease, _) ->
                 use held = lease
                 let full = resolvePath path
                 match anchor.Read(), (if validPath then observe full else None) with
@@ -224,23 +223,21 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                             elif not (anchor.Confirm(operation)) then block(); false
                             else
                                 match read (Some operationName) with
-                                | Some (_, verified) ->
+                                | Some (_, verified, _) ->
                                     use heldVerified = verified
                                     File.Delete(Path.Combine(directory, operationName))
-                                    confirmed <- Some next
-                                    marked <- true
                                     true
                                 | None -> block(); false
                     | Some _ -> false
                 | _ -> false
             | _ -> false
         with _ -> block(); false)
-    /// Remaining list item 11: closes this process generation at the end of a run. It closes only when nothing it wrote is
-    /// uncertain and the anchor still holds the head it last confirmed: it then publishes, without replacing anything, the
-    /// closing file `<marker>.closed` naming that head, and true means the file is durable. A store that wrote nothing has
-    /// no marker and closes without writing. Either way the store reads and writes nothing afterwards, and the process
-    /// generation is not used again; a generation that is not closed fences every later process until an approved offline
-    /// recovery.
+    /// Remaining list item 11: closes this process generation at the end of a run. It closes only when the store is not
+    /// blocked (every write that was not durable and confirmed blocks it) and a fresh read finds the chain and the anchor
+    /// head in agreement: it then publishes, without replacing anything, the closing file `<marker>.closed` naming that
+    /// head, and true means the file is durable. A store that wrote no marker closes without writing. Either way the store
+    /// reads and writes nothing afterwards, and the process generation is not used again; a generation that is not closed
+    /// fences every later process until an approved offline recovery. Closing is per store object: a run uses one.
     member _.Close() : bool = lock gate (fun () ->
         try
             if blocked || failedDirectories.ContainsKey directoryKey then false
@@ -248,15 +245,12 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 blocked <- true
                 true
             else
-                let current = read None
-                let view = anchor.Read()
-                match current, confirmed, view with
-                | Some (_, lease), Some head, Some view when view.Head = head && view.Owner = Some generation ->
+                match read None with
+                | Some (_, lease, head) ->
                     use held = lease
                     blocked <- true
                     if publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" head.Sequence head.Hash) = Durable then true
                     else block(); false
-                | Some (_, lease), _, _ -> lease.Dispose(); block(); false
                 | _ -> block(); false
         with _ -> block(); false)
 

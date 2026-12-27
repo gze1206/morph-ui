@@ -885,6 +885,9 @@ let ``a closed registry generation lets a later generation register`` () = withR
     File.Move(marker, marker + ".moved")
     Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "a closing file without its marker was accepted")
     File.Move(marker + ".moved", marker)
+    File.WriteAllBytes(marker, [| 2uy |])
+    Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "a changed marker of a closed generation was accepted")
+    File.WriteAllBytes(marker, [| 1uy |])
     // A later generation registers another root, but not the same run or path again, and closes in turn.
     let second = Guid.NewGuid()
     let secondAnchor = Anchor(anchor.State)
@@ -906,6 +909,12 @@ let ``a registry generation closes only after confirmed writes`` () =
         Assert.True(registry.Close(), "a store that wrote nothing did not close")
         Assert.Empty(Directory.GetFiles(storage, ".registry-generation-*"))
         Assert.False(registry.Register("plan", "run", outputRoot dir "output"), "a closed store registered a root"))
+    // A failure before any write blocks the store without a marker.
+    withRegistry (fun dir storage publish ->
+        let registry = Store(storage, Anchor(), observe, (fun _ name bytes -> publish name bytes), protectContents = fakeContentsProtection, generation = Guid.NewGuid())
+        Assert.False(registry.Register("plan", "run", "relative-without-root"))
+        Assert.False(registry.Close(), "a blocked store closed")
+        Assert.Empty(Directory.GetFiles(storage, ".registry-generation-*")))
     withRegistry (fun dir storage publish ->
         let uncertain _ (name: string) bytes = publish name bytes |> ignore; (if name.EndsWith ".record" then Uncertain else Durable)
         let registry = Store(storage, Anchor(), observe, uncertain, protectContents = fakeContentsProtection, generation = Guid.NewGuid())
