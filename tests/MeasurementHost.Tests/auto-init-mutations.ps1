@@ -1021,16 +1021,17 @@ try {
         @{ Name = 'host-acl-inherit-only'; File = 'WindowsAclVerification.fs'; Old = ' || (a.Flags &&& 0x08uy) <> 0uy'; New = '' }
         @{ Name = 'host-acl-write-mask'; File = 'WindowsAclVerification.fs'; Old = ' || (a.Mask &&& writeRights) = 0u'; New = '' }
         @{ Name = 'host-acl-trusted-writer'; File = 'WindowsAclVerification.fs'; Old = ' || trusted.Contains a.Sid))'; New = '))' }
-        @{ Name = 'host-acl-right-delete-child'; File = 'WindowsAclVerification.fs'; Old = '0x10u ||| 0x40u ||| 0x100u'; New = '0x10u ||| 0x100u' }
-        @{ Name = 'host-acl-right-write-dac'; File = 'WindowsAclVerification.fs'; Old = '0x10000u ||| 0x40000u ||| 0x80000u'; New = '0x10000u ||| 0x80000u' }
+        @{ Name = 'host-acl-right-delete-child'; File = 'WindowsAclVerification.fs'; Old = '0x10u ||| 0x40u ||| 0x100u'; New = '0x10u ||| 0x100u'; Evidence = 'was accepted|owner was not read|Assert\.\w+\(\) Failure' }
+        @{ Name = 'host-acl-right-write-dac'; File = 'WindowsAclVerification.fs'; Old = '0x10000u ||| 0x40000u ||| 0x80000u'; New = '0x10000u ||| 0x80000u'; Evidence = 'was accepted|owner was not read|Assert\.\w+\(\) Failure' }
         @{ Name = 'host-acl-sids'; File = 'WindowsAclVerification.fs'; Old = 'set [ "S-1-5-32-544"; "S-1-5-18" ]'; New = 'set [ "S-1-5-32-544"; "S-1-5-18"; "S-1-1-0" ]' }
-        @{ Name = 'host-acl-read-owner'; File = 'WindowsAclVerification.fs'; Old = 'readDescriptor handle 5u'; New = 'readDescriptor handle 4u' }
+        @{ Name = 'host-acl-read-owner'; File = 'WindowsAclVerification.fs'; Old = 'readDescriptor handle 5u'; New = 'readDescriptor handle 4u'; Evidence = 'was accepted|owner was not read|Assert\.\w+\(\) Failure' }
         # The public constructor must not trust the current user; the trusted-owner override is internal and for tests.
         @{ Name = 'host-acl-public-trusted'; File = 'FormalLock.fs'; Old = 'observerVersion, MeasurementHost.WindowsAclVerification.administratorSids)'; New = 'observerVersion, MeasurementHost.WindowsAclVerification.administratorSids |> Set.add (System.Security.Principal.WindowsIdentity.GetCurrent().User.Value))' }
         @{ Name = 'host-acl-file-parent'; File = 'FormalLock.fs'; Old = ' && owned held.Parent && owned handle ->'; New = ' && owned handle ->' }
         @{ Name = 'host-acl-file-self'; File = 'FormalLock.fs'; Old = ' && owned held.Parent && owned handle ->'; New = ' && owned held.Parent ->' }
         @{ Name = 'host-acl-hold-reparse'; File = 'WindowsPathObservation.fs'; Old = '| Some flags when flags &&& 0x10u <> 0u && flags &&& 0x400u = 0u -> ()'; New = '| Some _ -> ()' }
-        @{ Name = 'host-acl-hold-share'; File = 'WindowsPathObservation.fs'; Old = 'createFile(p, 0x00020080u, 3u,'; New = 'createFile(p, 0x00020080u, 7u,' }
+        @{ Name = 'host-acl-hold-share'; File = 'WindowsPathObservation.fs'; Old = 'createFile(p, 0x00020081u, 3u,'; New = 'createFile(p, 0x00020081u, 7u,'; Evidence = 'was renamed|Assert\.\w+\(\) Failure' }
+        @{ Name = 'host-acl-hold-list'; File = 'WindowsPathObservation.fs'; Old = 'createFile(p, 0x00020081u, 3u,'; New = 'createFile(p, 0x00020080u, 3u,'; Evidence = 'was renamed|Assert\.\w+\(\) Failure' }
         @{ Name = 'host-acl-observe-ancestors'; File = 'HostQualification.fs'; Old = 'match WindowsPathObservation.holdAncestors full with'; New = 'match Some (new WindowsPathObservation.HeldAncestors([])) with' }
         @{ Name = 'protected-boundary-guard-path'; File = 'ProtectedAnchorBoundary.fs'; Old = '             | Some held -> held.Matches() && observed.ManagementPath = held.IdentityText'; New = '             | Some held -> held.Matches()'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }
         @{ Name = 'protected-boundary-guard-pending'; File = 'ProtectedAnchorBoundary.fs'; Old = 'not (File.Exists pending) && not (Directory.Exists pending)'; New = 'true'; Evidence = 'Assert\.\w+\(\) Failure|was not refused|called a dependency|left the lock held' }

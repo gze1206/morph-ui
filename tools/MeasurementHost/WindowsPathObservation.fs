@@ -123,9 +123,10 @@ let internal holdAncestors (path: string) : HeldAncestors option =
         let mutable ok = true
         for p in ancestors do
             if ok then
-                // FILE_READ_ATTRIBUTES and READ_CONTROL, read and write sharing without delete, backup semantics and the
-                // reparse point itself.
-                let h = createFile(p, 0x00020080u, 3u, 0n, 3u, 0x02200000u, 0n)
+                // FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES and READ_CONTROL, read and write sharing without delete, backup
+                // semantics and the reparse point itself. An open with only attribute and READ_CONTROL access takes no part in
+                // sharing checks, so without the list right a rename of the directory would still succeed.
+                let h = createFile(p, 0x00020081u, 3u, 0n, 3u, 0x02200000u, 0n)
                 if h.IsInvalid then (h.Dispose(); ok <- false)
                 else
                     handles.Add h
