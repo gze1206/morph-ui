@@ -308,9 +308,9 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
         File.Delete closed
         Assert.True((later anchor.State).Inspect().IsNone, "a marker without its closing file was accepted")
         File.WriteAllBytes(closed, original)
-        File.Move(marker, marker + ".moved")
+        File.Delete marker
         Assert.True((later anchor.State).Inspect().IsNone, "a closing file without its marker was accepted")
-        File.Move(marker + ".moved", marker)
+        File.WriteAllBytes(marker, [| 1uy |])
         File.WriteAllBytes(marker, [| 2uy |])
         Assert.True((later anchor.State).Inspect().IsNone, "a changed marker of a closed generation was accepted")
         File.WriteAllBytes(marker, [| 1uy |])
