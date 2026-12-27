@@ -64,13 +64,99 @@ let private sourceClean root commit =
         head = commit && not hidden && status.Length = 0
     with _ -> false
 
-/// Remaining list item 12: the manifest hash of a directory tree (stub).
-let treeManifest (directory: string) : string option = None
+let private hex (bytes: byte array) = Convert.ToHexString(bytes).ToLowerInvariant()
+let private isLink (path: string) = (File.GetAttributes(path) &&& FileAttributes.ReparsePoint) <> enum<FileAttributes> 0
 
-/// Remaining list item 12: the comparison of a trace of the collector's Node process with the fixed lists (stub).
+/// Remaining list item 12: the hash that pins a directory tree (the Playwright package, the browser install directory).
+/// The manifest is the line `gh164-fixed-tree-v1`, then one line per directory (`- - <path>`) and file
+/// (`<sha256> <size> <path>`) under the root, in ordinal order of the path relative to the root with `/` separators, each
+/// line ending in LF; the hash is the SHA-256 of its UTF-8 bytes. So a changed, missing, extra, renamed or moved entry, an
+/// empty directory included, changes the hash. None when the path is not absolute, is not a directory, the tree is empty,
+/// a name holds a line break, or the root, an ancestor or any entry under it is a reparse point (link or junction). Like the
+/// file recheck this detects a change when it runs; it does not prevent a replacement in between.
+let treeManifest (directory: string) : string option =
+    try
+        if String.IsNullOrWhiteSpace directory || not (Path.IsPathFullyQualified directory) then None else
+        let full = Path.TrimEndingDirectorySeparator(Path.GetFullPath directory)
+        let root = Path.GetPathRoot full
+        let mutable current = root
+        for part in full.Substring(root.Length).Split([| Path.DirectorySeparatorChar; Path.AltDirectorySeparatorChar |], StringSplitOptions.RemoveEmptyEntries) do
+            current <- Path.Combine(current, part)
+            if isLink current then raise (IOException "Linked path")
+        if (File.GetAttributes(full) &&& FileAttributes.Directory) = enum<FileAttributes> 0 then raise (IOException "Expected directory")
+        let lines = Collections.Generic.List<string * string>()
+        let rec walk (directory: string) (prefix: string) =
+            for entry in DirectoryInfo(directory).EnumerateFileSystemInfos() do
+                if entry.Name.Contains('\n') || entry.Name.Contains('\r') then raise (IOException "Line break in a name")
+                let relative = if prefix = "" then entry.Name else prefix + "/" + entry.Name
+                if (entry.Attributes &&& FileAttributes.ReparsePoint) <> enum<FileAttributes> 0 then raise (IOException "Linked entry")
+                elif (entry.Attributes &&& FileAttributes.Directory) <> enum<FileAttributes> 0 then
+                    lines.Add(relative, "- - " + relative)
+                    walk entry.FullName relative
+                else
+                    use stream = new FileStream(entry.FullName, FileMode.Open, FileAccess.Read, FileShare.Read)
+                    let digest = SHA256.HashData stream
+                    lines.Add(relative, sprintf "%s %d %s" (hex digest) stream.Length relative)
+        walk full ""
+        if lines.Count = 0 then None else
+        let text = Text.StringBuilder("gh164-fixed-tree-v1\n")
+        for _, line in lines |> Seq.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b)) do text.Append(line).Append('\n') |> ignore
+        Some (hex (SHA256.HashData(Text.Encoding.UTF8.GetBytes(text.ToString()))))
+    with _ -> None
+
+/// Remaining list item 12: the comparison of a trace of the collector's Node process with the fixed lists. The trace is one
+/// line per observation, `<kind><TAB><value>`, written by a preload that records CommonJS loads, ESM load URLs and the paths
+/// given to `fs` (the opt-in experiment in `FixedInputChecksTests.fs`). Reads of the browser process are not in the trace.
 module InputTrace =
-    let paths (workingDirectory: string) (lines: string seq) : string list option = None
-    let uncovered (files: string seq) (trees: string seq) (absent: string seq) (temporary: string) (observed: string seq) : string list = List.ofSeq observed
+    let private comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+    let private normal (path: string) =
+        try
+            if String.IsNullOrWhiteSpace path || not (Path.IsPathFullyQualified path) then None
+            else Some (Path.TrimEndingDirectorySeparator(Path.GetFullPath path))
+        with _ -> None
+    // Whether `child` is strictly below `parent`.
+    let private under (parent: string) (child: string) =
+        child.Length > parent.Length && child.StartsWith(parent, comparison) &&
+        (Path.EndsInDirectorySeparator parent || child[parent.Length] = Path.DirectorySeparatorChar || child[parent.Length] = Path.AltDirectorySeparatorChar)
+    /// The paths of trace lines: `file:` URLs decoded to local paths, relative values resolved against the working
+    /// directory; `argv` and `exec` lines and `node:` and `data:` URLs are not inputs. None when a line has no kind or no
+    /// value or names another URL scheme.
+    let paths (workingDirectory: string) (lines: string seq) : string list option =
+        try
+            let read (line: string) =
+                let tab = if isNull line then -1 else line.IndexOf('\t')
+                if tab <= 0 || tab = line.Length - 1 then failwith "malformed trace line"
+                let kind, value = line.Substring(0, tab), line.Substring(tab + 1)
+                if kind = "argv" || kind = "exec" || value.StartsWith("node:", StringComparison.Ordinal) || value.StartsWith("data:", StringComparison.Ordinal) then None
+                elif value.StartsWith("file:", StringComparison.OrdinalIgnoreCase) then Some (Path.GetFullPath(Uri(value).LocalPath))
+                elif Path.IsPathFullyQualified value then Some (Path.GetFullPath value)
+                elif Text.RegularExpressions.Regex.IsMatch(value, "^[A-Za-z][A-Za-z0-9+.-]+:") then failwith "other URL scheme"
+                else Some (Path.GetFullPath(Path.Combine(workingDirectory, value)))
+            Some [ for line in lines do match read line with Some path -> yield path | None -> () ]
+        with _ -> None
+    /// The observed paths the fixed lists do not cover, in order. A path is covered when it is a pinned file or a pinned
+    /// absent path (a file the collector asks for that must not exist; inside the checkout the clean-source check pins
+    /// its absence), a pinned tree or a path inside one, a directory above a pinned file or tree (metadata of the
+    /// directories on the way), or a path inside Playwright's own temporary browser profile or artifacts directory (a
+    /// `playwright_chromiumdev_profile-` or `playwright-artifacts-` directory directly under `temporary`, which Playwright
+    /// creates, writes and deletes in the run). Any other path, and any path that is not absolute, is reported.
+    let uncovered (files: string seq) (trees: string seq) (absent: string seq) (temporary: string) (observed: string seq) : string list =
+        let pinned = Seq.append files absent |> Seq.choose normal |> Seq.toList
+        let roots = trees |> Seq.choose normal |> Seq.toList
+        let temporary = normal temporary
+        let covered (path: string) =
+            match normal path with
+            | None -> false
+            | Some p ->
+                pinned |> List.exists (fun file -> String.Equals(file, p, comparison)) ||
+                roots |> List.exists (fun root -> String.Equals(root, p, comparison) || under root p) ||
+                (pinned @ roots) |> List.exists (fun declared -> under p declared) ||
+                (match temporary with
+                 | Some t when under t p ->
+                     let first = p.Substring(t.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0]
+                     first.StartsWith("playwright_chromiumdev_profile-", StringComparison.Ordinal) || first.StartsWith("playwright-artifacts-", StringComparison.Ordinal)
+                 | _ -> false)
+        [ for path in observed do if not (covered path) then yield path ]
 
 type FixedInputChecks(root: string, commit: string, inputs: (string * string) array, external: (string * string) array, trees: (string * string) array) =
     let checkedRoot = if String.IsNullOrWhiteSpace root || not (Path.IsPathFullyQualified root) then invalidArg "root" "Expected absolute root" else Path.GetFullPath root
@@ -86,6 +172,19 @@ type FixedInputChecks(root: string, commit: string, inputs: (string * string) ar
         external |> Array.map (fun (path, hash) ->
             if String.IsNullOrEmpty path || not (Path.IsPathFullyQualified path) || not (hashText hash) then invalidArg "external" "Invalid external entry"
             Path.GetFullPath path, hash)
+    // Remaining list item 12: pinned directory trees, absolute and neither the same as nor inside another tree.
+    let treePaths =
+        if isNull trees then invalidArg "trees" "Invalid fixed trees"
+        trees |> Array.map (fun (path, hash) ->
+            if String.IsNullOrEmpty path || not (Path.IsPathFullyQualified path) || not (hashText hash) then invalidArg "trees" "Invalid tree entry"
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath path), hash)
+    do
+        let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+        let inside (parent: string) (child: string) = child.StartsWith(parent.TrimEnd(Path.DirectorySeparatorChar) + string Path.DirectorySeparatorChar, comparison)
+        for i in 0 .. treePaths.Length - 1 do
+            for j in 0 .. treePaths.Length - 1 do
+                let a, b = fst treePaths[i], fst treePaths[j]
+                if i <> j && (String.Equals(a, b, comparison) || inside a b) then invalidArg "trees" "Duplicate or nested fixed tree"
     do
         let comparer = if OperatingSystem.IsWindows() then StringComparer.OrdinalIgnoreCase else StringComparer.Ordinal
         let unique = Collections.Generic.HashSet<string>(comparer)
@@ -97,4 +196,4 @@ type FixedInputChecks(root: string, commit: string, inputs: (string * string) ar
         member _.FixedAfter() =
             Some { Source = if sourceClean checkedRoot commit then "clean" else "dirty"
                    Inputs = if checkFiles inputPaths then "unchanged" else "changed"
-                   External = if checkFiles externalPaths then "unchanged" else "changed" }
+                   External = if checkFiles externalPaths && (treePaths |> Array.forall (fun (path, hash) -> treeManifest path = Some hash)) then "unchanged" else "changed" }
