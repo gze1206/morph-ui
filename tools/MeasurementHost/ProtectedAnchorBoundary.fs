@@ -263,6 +263,19 @@ let private pathIdentityKey (directory: string) =
 let private directoryFailed (keys: string list) = lock failedDirectories (fun () -> keys |> List.exists (fun key -> not (isNull key) && failedDirectories.Contains key))
 let private failDirectory (keys: string list) = lock failedDirectories (fun () -> for key in keys do if not (isNull key) then failedDirectories.Add key |> ignore)
 
+/// Unit 17: the management directory guard and the formal lock held for a whole formal run, from the registry lookup to
+/// the last publication. Boundaries built over the session borrow both and do not release them.
+[<Sealed>]
+type FormalSession private (directory: string, qualification: IQualificationSource, guard: ManagementGuard, held: IDisposable, keys: string list) =
+    member _.Directory = directory
+    member internal _.Qualification = qualification
+    member internal _.Guard = guard
+    member internal _.Lock = held
+    member _.Check() = false
+    static member Open(directory: string, qualification: IQualificationSource) : FormalSession option = None
+    interface IDisposable with
+        member _.Dispose() = ()
+
 /// One process-local boundary over the real components. Under the held management directory and the formal lock it reads
 /// the anchor, writes the prepared record, sends the CAS, signs the receipt for the confirmed decision, submits it and
 /// checks the completion and its storage proof, and reads the anchor again; the host qualification and the guard are checked
@@ -270,12 +283,13 @@ let private failDirectory (keys: string list) = lock failedDirectories (fun () -
 /// directory for the life of the process, and a decision
 /// that may have been written stays pending for offline resolution. Only `Applied` is a success: under the lock the anchor
 /// read equalled the expected value, so a `NotApplied` decision means another writer and also blocks.
-type FormalBoundary(dependencies: FormalDependencies) =
+type FormalBoundary(dependencies: FormalDependencies, session: FormalSession option) =
     let gate = obj ()
     let mutable blocked = false
     let mutable active = false
     let valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
     let key = if isNull (box dependencies) then null else directoryKey dependencies.Directory
+    new(dependencies: FormalDependencies) = FormalBoundary(dependencies, None)
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
         // The path key, the identity the path opens now and, once held, the identity of the guard.
         let mutable blockKeys = key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))
@@ -306,6 +320,7 @@ type FormalBoundary(dependencies: FormalDependencies) =
                          request.Expected.HostId = keys.HostId && request.Expected.InstallId = keys.InstallId &&
                          request.Next.HostId = keys.HostId && request.Next.InstallId = keys.InstallId)
                 require (not (String.IsNullOrWhiteSpace d.Directory) && Path.IsPathFullyQualified d.Directory)
+                require session.IsNone
                 let verify () = require (qualifiedAt d.Qualification guard)
                 verify ()
                 guard <- ManagementGuard.Open d.Directory
