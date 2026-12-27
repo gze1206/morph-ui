@@ -322,8 +322,9 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
     /// a refusal of the anchored chains the boundary advances).
     member internal _.Fail() = lock gate (fun () ->
         blocked <- true
-        failDirectory (key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory)))
-        session |> Option.iter (fun s -> s.Fail()))
+        match session with
+        | Some s -> s.Fail()
+        | None -> failDirectory (key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))))
     member _.Execute(request: CasRequest) : Decision option = lock gate (fun () ->
         // The path key, the identity the path opens now and, once held, the identity of the guard.
         let mutable blockKeys = key :: (if isNull (box dependencies) then [] else Option.toList (pathIdentityKey dependencies.Directory))

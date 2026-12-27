@@ -1067,6 +1067,13 @@ try {
         @{ Name = 'formal-command-session-release'; File = 'ProtectedAnchorBoundary.fs'; Old = '                held <- null'; New = '                ()'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
         @{ Name = 'formal-command-session-failed'; File = 'ProtectedAnchorBoundary.fs'; Old = 'not closed && not (directoryFailed keys) && qualifiedAt qualification (Some guard)'; New = 'not closed && qualifiedAt qualification (Some guard)'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
         @{ Name = 'formal-command-session-closed'; Equivalent = $true; File = 'ProtectedAnchorBoundary.fs'; Old = 'not closed && not (directoryFailed keys) && qualifiedAt qualification (Some guard)'; New = 'not (directoryFailed keys) && qualifiedAt qualification (Some guard)'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-ci-tf'; File = 'FormalCommand.fs'; Old = '[ "CI"; "GITHUB_ACTIONS"; "TF_BUILD" ]'; New = '[ "CI"; "GITHUB_ACTIONS" ]'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-home'; File = 'FormalCommand.fs'; Old = 'not (valid config.Home && valid config.User) ||'; New = 'not (valid config.User) ||'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-user'; File = 'FormalCommand.fs'; Old = 'not (valid config.Home && valid config.User) ||'; New = 'not (valid config.Home) ||'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-chains-fail'; File = 'FormalCommand.fs'; Old = 'boundary.Fail()'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-boundary-fail'; File = 'ProtectedAnchorBoundary.fs'; Old = '| Some s -> s.Fail()'; New = '| Some _ -> ()'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-exception-fail'; File = 'FormalCommand.fs'; Old = 'session.Fail()'; New = '()'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-exception-outcome'; File = 'FormalCommand.fs'; Old = 'QualificationLost(List.rev sofar)'; New = 'Ran(List.rev sofar)'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
