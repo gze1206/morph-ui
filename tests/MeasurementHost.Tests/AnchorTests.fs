@@ -1986,7 +1986,7 @@ let ``recovery requires the restore plan approval of the record in the trust cha
         let anchor, service = recoveryFixtureWith trust observed
         Assert.True(service.Fence("recovery"))
         prepare trust
-        Assert.False(service.Recover("fixture-operator", record, observed, recoveryNow, "none"), name + " was recovered")
+        Assert.Equal((name, false), (name, service.Recover("fixture-operator", record, observed, recoveryNow, "none")))
         Assert.Equal(0, anchor.Current)
         Assert.Empty(service.Snapshot().Records)
         Assert.Equal(None, service.Snapshot().Intent)
@@ -1994,7 +1994,7 @@ let ``recovery requires the restore plan approval of the record in the trust cha
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
     Assert.True((trust.ApprovePlan approval).IsSome)
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"), "the record with its plan was refused")
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.Equal(1, anchor.Current)
 
 // GH-164 AC-9: malformed fixture inputs fail closed without publishing or releasing a fence.
