@@ -72,9 +72,9 @@ let ``formal plan reader returns what one registered run needs`` () =
 [<Fact>]
 let ``formal plan reader refuses an unregistered run or other bytes`` () =
     let text = planText fillers "win32-x64"
-    // An invalid byte inside a string value: a lenient decoder would read a valid plan.
+    // An invalid byte inside a free text value: a lenient decoder would read a valid plan.
     let invalidUtf8 =
-        let bytes = Encoding.UTF8.GetBytes(text.Replace("\"os\":\"os\"", "\"os\":\"o#\""))
+        let bytes = Encoding.UTF8.GetBytes(text.Replace("\"warmup\":\"policy\"", "\"warmup\":\"p#licy\""))
         bytes[Array.IndexOf(bytes, byte '#')] <- 0xFFuy
         bytes
     let cases =
@@ -225,7 +225,8 @@ let ``plan config runs through the formal command`` () =
             let injected = MeasurementHost.FormalCommandTests.configFor fixture boundary MeasurementHost.FormalCommandTests.noAbort
             let local = { Source = source; Node = node; Collector = collector; Browser = browser; Playwright = playwright; RunRoot = fixture.Run; Limit = 1 }
             let registration = { MeasurementHost.FormalCommandTests.registration with BlobSha256 = plan.PlanId }
-            match planConfig plan "cold" local registration injected |> Option.map execute with
+            // One attempt: the plan's series (30 valid of at most 48) would keep a run of invalid attempts going.
+            match planConfig plan "cold" local registration injected |> Option.map (fun c -> execute { c with Series = { Target = 1; Maximum = 1; Limit = 1 } }) with
             | Some(Ran [ MeasurementHost.FormalRun.Stopped _ ]) ->
                 match MeasurementHost.FormalRunRecord.parse (File.ReadAllBytes(Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName))) with
                 | Some record ->
@@ -242,3 +243,4 @@ let ``plan config runs through the formal command`` () =
                     | Some(Ran results) -> sprintf "Ran %A" (results |> List.map (fun r -> match r with MeasurementHost.FormalRun.Recorded _ -> "Recorded" | r -> (sprintf "%A" r).Split('\n')[0]))
                     | other -> (sprintf "%A" other).Replace("\n", " ")
                 Assert.True(false, "unexpected result: " + (if text.Length > 300 then text.Substring(0, 300) else text))))
+
