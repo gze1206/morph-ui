@@ -201,7 +201,10 @@ let execute (config: Config) : Outcome =
        not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
        request.Attempt <> 0 ||
        // A request the attempt or the run directory store would refuse is refused before the run root is registered.
-       not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) then Refused "input"
+       not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
+       // The attempt's identity privacy check and the series decision for a new run are also judged before registration.
+       not (try MeasurementHost.FormalPublication.identityPublic config.Home config.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ config.Metrics) with _ -> false) ||
+       not (try decide config.Series.Target config.Series.Maximum config.Series.Limit [] None = Ok StartNext with _ -> false) then Refused "input"
     else
     match FormalSession.Open(d.Directory, d.Qualification) with
     | None -> Refused "qualification"
