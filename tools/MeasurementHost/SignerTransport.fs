@@ -128,8 +128,101 @@ let internal append (address: IPAddress) (port: int) (host: string) (certificate
     with _ -> return None
 }
 
-// Remaining list item 4: receipt submission from the service to the observer signer. Refuses until implemented.
-let internal serveReceiptOnce (client: TcpClient) (certificate: X509Certificate2) (policy: PeerPolicy) (completions: ICompletionLog) (token: CancellationToken) : Task<bool> =
-    Task.FromResult false
-let internal submitReceipt (address: IPAddress) (port: int) (host: string) (certificate: X509Certificate2) (policy: PeerPolicy) (observerKey: ECDsa) (observerKeyId: string) (receipt: byte array) (signature: byte array) (submission: byte array) (token: CancellationToken) : Task<ReceiptEntry option> =
-    Task.FromResult None
+// Remaining list item 4: the service submits an executor receipt with its service signature to the observer signer over
+// the same authenticated private socket and frame as decisions. The signer appends the receipt and signs its storage proof;
+// the service checks that the returned entry carries the submitted bytes and a proof the observer key signed for them.
+// Provisional wire format, used only by injected test endpoints; the service still confirms the entry by reading it back.
+let private base64 (bytes: byte array) = Convert.ToBase64String bytes
+let private encodeReceiptRequest (receipt: byte array) (signature: byte array) (submission: byte array) =
+    canonical "signer-receipt-request" [ "receipt", Text (base64 receipt); "receiptSignature", Text (base64 signature); "serviceSignature", Text (base64 submission) ]
+let private decodeReceiptRequest (bytes: byte array) =
+    try
+        if isNull bytes || bytes.Length > limit then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let field (name: string) = Convert.FromBase64String(doc.RootElement.GetProperty(name).GetString())
+        let receipt, signature, submission = field "receipt", field "receiptSignature", field "serviceSignature"
+        if (decodeCasReceipt receipt).IsSome && signature.Length = 64 && submission.Length = 64 && encodeReceiptRequest receipt signature submission = bytes then
+            Some (receipt, signature, submission)
+        else None
+    with _ -> None
+let private encodeReceiptResponse (entry: ReceiptEntry) =
+    canonical "signer-receipt-response" [ "previousSequence", Number entry.Previous.Sequence; "previousHash", Text entry.Previous.Hash
+                                          "sequence", Number entry.Head.Sequence; "headHash", Text entry.Head.Hash
+                                          "receipt", Text (base64 entry.Receipt); "receiptSignature", Text (base64 entry.ReceiptSignature)
+                                          "proof", Text (base64 (encodeStorageProof entry.Proof)); "proofSignature", Text (base64 entry.ProofSignature)
+                                          "serviceSignature", Text (base64 entry.ServiceSignature) ]
+let private decodeReceiptResponse (bytes: byte array) =
+    try
+        if isNull bytes || bytes.Length > limit then None else
+        use doc = JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+        let root = doc.RootElement
+        let field (name: string) = Convert.FromBase64String(root.GetProperty(name).GetString())
+        match decodeStorageProof (field "proof") with
+        | Some proof ->
+            let entry: ReceiptEntry =
+                { Previous = { Sequence = root.GetProperty("previousSequence").GetInt64(); Hash = root.GetProperty("previousHash").GetString() }
+                  Head = { Sequence = root.GetProperty("sequence").GetInt64(); Hash = root.GetProperty("headHash").GetString() }
+                  Receipt = field "receipt"; ReceiptSignature = field "receiptSignature"; Proof = proof; ProofSignature = field "proofSignature"
+                  ServiceSignature = field "serviceSignature" }
+            if encodeReceiptResponse entry = bytes then Some entry else None
+        | None -> None
+    with _ -> None
+
+/// The returned entry carries exactly the submitted receipt, executor signature and service signature, follows its previous
+/// head by one, and holds a storage proof for this receipt at that head that the observer key signed.
+let internal receiptEntryMatches (observerKey: ECDsa) (observerKeyId: string) (receipt: byte array) (signature: byte array) (submission: byte array) (entry: ReceiptEntry) =
+    not (isNull (box entry)) && not (isNull (box entry.Proof)) &&
+    entry.Receipt = receipt && entry.ReceiptSignature = signature && entry.ServiceSignature = submission &&
+    entry.Previous.Sequence < Int64.MaxValue && entry.Head.Sequence = entry.Previous.Sequence + 1L &&
+    entry.Proof.Sequence = entry.Head.Sequence && entry.Proof.PreviousHash = entry.Previous.Hash &&
+    entry.Proof.ReceiptHash = receiptEnvelopeHash receipt signature && entry.Proof.KeyId = observerKeyId &&
+    verifyStorageProofForKey observerKeyId observerKey (encodeStorageProof entry.Proof) entry.ProofSignature
+
+/// Serves one receipt submission: mutual TLS on a private socket, one canonical request, the signer's append, one response.
+let internal serveReceiptOnce (client: TcpClient) (certificate: X509Certificate2) (policy: PeerPolicy) (completions: ICompletionLog) (token: CancellationToken) : Task<bool> = task {
+    try
+        if isNull client || isNull (box completions) || not (privateSocket client) then return false else
+        use timeout = CancellationTokenSource.CreateLinkedTokenSource(token)
+        timeout.CancelAfter(TimeSpan.FromSeconds(10.))
+        let! authenticated = authenticateServer (client.GetStream()) certificate policy timeout.Token
+        match authenticated with
+        | None -> return false
+        | Some authenticated ->
+            use stream = authenticated
+            let! input = receive stream timeout.Token
+            match input |> Option.bind decodeReceiptRequest with
+            | Some (receipt, signature, submission) ->
+                match completions.AppendReceipt(receipt, signature, submission) with
+                | Some entry -> return! send stream (encodeReceiptResponse entry) timeout.Token
+                | None -> return false
+            | None -> return false
+    with _ -> return false
+}
+
+/// Submits one executor receipt and its service signature to the observer signer at a private address and returns the
+/// entry when it matches the submission and carries a storage proof signed by the observer key; None otherwise.
+let internal submitReceipt (address: IPAddress) (port: int) (host: string) (certificate: X509Certificate2) (policy: PeerPolicy) (observerKey: ECDsa) (observerKeyId: string) (receipt: byte array) (signature: byte array) (submission: byte array) (token: CancellationToken) : Task<ReceiptEntry option> = task {
+    try
+        if not (isPrivate address) || port <= 0 || port > 65535 || String.IsNullOrWhiteSpace host || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId ||
+           isNull receipt || isNull signature || isNull submission then return None else
+        let receipt, signature, submission = Array.copy receipt, Array.copy signature, Array.copy submission
+        let bytes = encodeReceiptRequest receipt signature submission
+        if (decodeReceiptRequest bytes).IsNone then return None else
+        use timeout = CancellationTokenSource.CreateLinkedTokenSource(token)
+        timeout.CancelAfter(TimeSpan.FromSeconds(10.))
+        use client = new TcpClient(address.AddressFamily)
+        do! client.ConnectAsync(address, port, timeout.Token)
+        if not (privateSocket client) then return None else
+        let! authenticated = authenticateClient (client.GetStream()) host certificate policy timeout.Token
+        match authenticated with
+        | None -> return None
+        | Some authenticated ->
+            use stream = authenticated
+            let! sent = send stream bytes timeout.Token
+            if not sent then return None else
+            let! response = receive stream timeout.Token
+            match response |> Option.bind decodeReceiptResponse with
+            | Some entry when receiptEntryMatches observerKey observerKeyId receipt signature submission entry -> return Some entry
+            | _ -> return None
+    with _ -> return None
+}
