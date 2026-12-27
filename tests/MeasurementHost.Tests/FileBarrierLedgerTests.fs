@@ -268,3 +268,89 @@ let ``file publication and refusing anchor remain fail closed`` () =
         let refused = create dir (RefusingAnchor())
         Assert.Equal(None, refused.Inspect())
         Assert.Equal(Failed, refused.Publish(Active sample)))
+
+// Remaining list item 11: the closing file of a barrier generation names the head it closed at.
+let private closingText (sequence: int64) (hash: string) = sprintf "gh164-generation-closed-v1 barrier %d %s\n" sequence hash
+
+// Remaining list item 11: a generation that closed normally does not fence a later generation, which reads the chain and
+// continues it. The later process is a new store over an anchor that keeps no owner across processes, as HostChains does.
+// An open generation, a damaged closing file or a closing file without its marker still refuses.
+[<Fact>]
+let ``a closed barrier generation lets a later generation continue the chain`` () =
+    fixture (fun dir anchor ledger ->
+        let store = ledger :?> Store
+        let publish directory name (data: byte array) = File.WriteAllBytes(Path.Combine(directory, name), data); Durable
+        Assert.Equal(Durable, ledger.Publish(Active sample))
+        Assert.Equal(Durable, ledger.Publish(Resolved(sample.Token, IsolationEnded)))
+        let later (state: Anchor) = Store(dir, InMemoryBarrierAnchorDouble(state), publish) :> IBarrierLedger
+        Assert.True((later anchor.State).Inspect().IsNone, "an open generation was accepted")
+        Assert.True(store.Close(), "the generation did not close")
+        let marker = Directory.GetFiles(dir, ".barrier-generation-*") |> Array.filter (fun path -> not (path.EndsWith ".closed")) |> Array.exactlyOne
+        let closed = marker + ".closed"
+        Assert.Equal(closingText 2L anchor.State.Hash, File.ReadAllText closed)
+        Assert.Equal(Some StructurallyResolved, (later anchor.State).Inspect())
+        // A closed generation reads and writes nothing more, and closes once.
+        Assert.Equal(None, ledger.Inspect())
+        Assert.Equal(Failed, ledger.Publish(Active sample))
+        Assert.False(store.Close(), "a closed generation closed again")
+        // Damaged closing files and markers refuse.
+        let original = File.ReadAllBytes closed
+        for damage, text in [ "sequence", closingText 1L anchor.State.Hash; "hash", closingText 2L (String.replicate 64 "e"); "unknown record", closingText 3L anchor.State.Hash
+                              "format", (closingText 2L anchor.State.Hash).TrimEnd('\n'); "kind", (closingText 2L anchor.State.Hash).Replace("barrier", "registry")
+                              "version", (closingText 2L anchor.State.Hash).Replace("-v1", "-v2") ] do
+            File.WriteAllText(closed, text)
+            Assert.True((later anchor.State).Inspect().IsNone, sprintf "a closing file with a changed %s was accepted" damage)
+        File.WriteAllBytes(closed, original)
+        File.Delete closed
+        Assert.True((later anchor.State).Inspect().IsNone, "a marker without its closing file was accepted")
+        File.WriteAllBytes(closed, original)
+        File.Move(marker, marker + ".moved")
+        Assert.True((later anchor.State).Inspect().IsNone, "a closing file without its marker was accepted")
+        File.Move(marker + ".moved", marker)
+        Assert.Equal(Some StructurallyResolved, (later anchor.State).Inspect())
+        // The later generation continues the chain and closes in turn; both closed generations are accepted after it.
+        let second = InMemoryBarrierAnchorDouble(anchor.State)
+        let next = Store(dir, second, publish)
+        Assert.Equal(Durable, (next :> IBarrierLedger).Publish(Active { sample with Token = "second" }))
+        Assert.Equal(Durable, (next :> IBarrierLedger).Publish(Resolved("second", NotStarted)))
+        Assert.True((later second.State).Inspect().IsNone, "the open second generation was accepted")
+        Assert.True(next.Close(), "the second generation did not close")
+        Assert.Equal(2, Directory.GetFiles(dir, ".barrier-generation-*.closed").Length)
+        Assert.Equal(Some StructurallyResolved, (later second.State).Inspect()))
+
+// Remaining list item 11: a generation closes only when nothing it did is uncertain and the anchor still holds the head it
+// last confirmed; otherwise the generation stays open and later generations stay fenced. A store that wrote nothing has no
+// marker, so closing it writes nothing.
+[<Fact>]
+let ``a barrier generation closes only after confirmed writes`` () =
+    fixture (fun dir anchor ledger ->
+        let store = ledger :?> Store
+        Assert.True(store.Close(), "a store that wrote nothing did not close")
+        Assert.Empty(Directory.GetFiles(dir, ".barrier-generation-*"))
+        Assert.Equal(Failed, ledger.Publish(Active sample)))
+    fixture (fun dir anchor _ ->
+        let publish directory (name: string) (data: byte array) =
+            File.WriteAllBytes(Path.Combine(directory, name), data)
+            if name.EndsWith ".record" && name <> "00000000000000000000.record" then Uncertain else Durable
+        let uncertain = Store(dir, anchor, publish)
+        Assert.Equal(Uncertain, (uncertain :> IBarrierLedger).Publish(Active sample))
+        Assert.False(uncertain.Close(), "a generation with an uncertain write closed")
+        Assert.Empty(Directory.GetFiles(dir, "*.closed")))
+    fixture (fun dir anchor ledger ->
+        let store = ledger :?> Store
+        Assert.Equal(Durable, ledger.Publish(Active sample))
+        let head = anchor.State
+        anchor.ForceState({ head with Hash = String.replicate 64 "b" })
+        Assert.False(store.Close(), "a generation closed while the anchor held another head")
+        anchor.ForceState(head)
+        Assert.False(store.Close(), "a generation closed after a refused close")
+        Assert.Empty(Directory.GetFiles(dir, "*.closed")))
+    for result in [ Uncertain; Failed ] do
+        fixture (fun dir anchor _ ->
+            let publish directory (name: string) (data: byte array) =
+                File.WriteAllBytes(Path.Combine(directory, name), data)
+                if name.EndsWith ".closed" then result else Durable
+            let store = Store(dir, anchor, publish)
+            Assert.Equal(Durable, (store :> IBarrierLedger).Publish(Active sample))
+            Assert.False(store.Close(), sprintf "a %A closing publication closed the generation" result)
+            Assert.Equal(None, (store :> IBarrierLedger).Inspect()))

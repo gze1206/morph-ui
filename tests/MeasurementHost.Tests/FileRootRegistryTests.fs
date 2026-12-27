@@ -25,8 +25,8 @@ let private observed identity ancestors =
 let private fakeContentsProtection (_: string) =
     Some { new IDisposable with member _.Dispose() = () }
 
-type private Anchor() =
-    let mutable state = { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
+type private Anchor(?initial: Head) =
+    let mutable state = defaultArg initial { Host = "host"; Install = "install"; InitialHash = initialHash; Sequence = 0L; Hash = initialHash; Pending = false }
     let mutable owner = None
     let mutable prepared = None
     let mutable readFailurePending = false
@@ -35,6 +35,8 @@ type private Anchor() =
     member val ConfirmWithoutApply = false with get, set
     member val FailReadAfterConfirm = false with get, set
     member val ForcedOwner: Guid option option = None with get, set
+    member _.State = state
+    member _.ForceState(value: Head) = state <- value
     interface IRegistryAnchor with
         member this.Read() =
             if readFailurePending then readFailurePending <- false; None
@@ -827,3 +829,103 @@ let ``file root registry revalidates identity after restart`` () =
         identity <- "changed"
         Assert.True(restarted.Read().IsNone)
     finally Directory.Delete(dir, true)
+
+// Remaining list item 11: the closing file of a registry generation names the head it closed at.
+let private closingText (sequence: int64) (hash: string) = sprintf "gh164-generation-closed-v1 registry %d %s\n" sequence hash
+
+let private withRegistry (action: string -> string -> (string -> byte array -> Publication) -> unit) =
+    let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-close-" + Guid.NewGuid().ToString("N"))
+    let storage = Path.Combine(dir, "registry")
+    Directory.CreateDirectory(storage) |> ignore
+    seed storage
+    let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+    try action dir storage (publish storage)
+    finally Directory.Delete(dir, true)
+
+let private outputRoot (dir: string) (name: string) =
+    let root = Path.Combine(dir, name)
+    Directory.CreateDirectory(root) |> ignore
+    root
+
+// Remaining list item 11: a registry generation that closed normally does not fence a later process, which reads the
+// chain and registers another root. The later process is a store with another generation over an anchor that keeps no
+// owner across processes, as HostChains does. An open generation, a damaged closing file, a closing file without its
+// marker and a closed generation used again still refuse.
+[<Fact>]
+let ``a closed registry generation lets a later generation register`` () = withRegistry (fun dir storage _ ->
+    let publish directory name (bytes: byte array) = File.WriteAllBytes(Path.Combine(directory, name), bytes); Durable
+    let observe path = observed path []
+    let first = Guid.NewGuid()
+    let anchor = Anchor()
+    let registry = Store(storage, anchor, observe, publish, protectContents = fakeContentsProtection, generation = first)
+    Assert.True(registry.Register("plan", "run", outputRoot dir "output"))
+    let later (generation: Guid) (state: Head) = Store(storage, Anchor(state), observe, publish, protectContents = fakeContentsProtection, generation = generation)
+    Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "an open generation was accepted")
+    Assert.True(registry.Close(), "the generation did not close")
+    let marker = Path.Combine(storage, ".registry-generation-" + first.ToString("N"))
+    let closed = marker + ".closed"
+    Assert.Equal(closingText 1L anchor.State.Hash, File.ReadAllText closed)
+    Assert.Equal(1, (later (Guid.NewGuid()) anchor.State).Read().Value.Length)
+    // A closed generation reads and writes nothing more, closes once and is not used again by its process.
+    Assert.True(registry.Read().IsNone, "a closed generation read the chain")
+    Assert.False(registry.Register("plan", "other", outputRoot dir "closed-output"), "a closed generation registered a root")
+    Assert.False(registry.Close(), "a closed generation closed again")
+    Assert.True((later first anchor.State).Read().IsNone, "a closed generation was used again")
+    // Damaged closing files and markers refuse.
+    let original = File.ReadAllBytes closed
+    for damage, text in [ "sequence", closingText 0L anchor.State.Hash; "hash", closingText 1L (String.replicate 64 "e"); "unknown record", closingText 2L anchor.State.Hash
+                          "genesis", closingText 0L initialHash + "x"; "format", (closingText 1L anchor.State.Hash).TrimEnd('\n')
+                          "kind", (closingText 1L anchor.State.Hash).Replace("registry", "barrier") ] do
+        File.WriteAllText(closed, text)
+        Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, sprintf "a closing file with a changed %s was accepted" damage)
+    File.WriteAllBytes(closed, original)
+    File.Delete closed
+    Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "a marker without its closing file was accepted")
+    File.WriteAllBytes(closed, original)
+    File.Move(marker, marker + ".moved")
+    Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "a closing file without its marker was accepted")
+    File.Move(marker + ".moved", marker)
+    // A later generation registers another root, but not the same run or path again, and closes in turn.
+    let second = Guid.NewGuid()
+    let secondAnchor = Anchor(anchor.State)
+    let next = Store(storage, secondAnchor, observe, publish, protectContents = fakeContentsProtection, generation = second)
+    Assert.False(next.Register("plan", "run", outputRoot dir "again"), "the same run was registered again")
+    Assert.True(next.Register("plan", "run-2", outputRoot dir "output-2"), "a later generation did not register")
+    Assert.True((later (Guid.NewGuid()) secondAnchor.State).Read().IsNone, "the open second generation was accepted")
+    Assert.True(next.Close(), "the second generation did not close")
+    Assert.Equal(2, Directory.GetFiles(storage, ".registry-generation-*.closed").Length)
+    Assert.Equal(2, (later (Guid.NewGuid()) secondAnchor.State).Read().Value.Length))
+
+// Remaining list item 11: a registry generation closes only when nothing it did is uncertain and the anchor still holds
+// the head it last confirmed; a store that wrote nothing has no marker, so closing it writes nothing.
+[<Fact>]
+let ``a registry generation closes only after confirmed writes`` () =
+    let observe path = observed path []
+    withRegistry (fun dir storage publish ->
+        let registry = Store(storage, Anchor(), observe, (fun _ name bytes -> publish name bytes), protectContents = fakeContentsProtection, generation = Guid.NewGuid())
+        Assert.True(registry.Close(), "a store that wrote nothing did not close")
+        Assert.Empty(Directory.GetFiles(storage, ".registry-generation-*"))
+        Assert.False(registry.Register("plan", "run", outputRoot dir "output"), "a closed store registered a root"))
+    withRegistry (fun dir storage publish ->
+        let uncertain _ (name: string) bytes = publish name bytes |> ignore; (if name.EndsWith ".record" then Uncertain else Durable)
+        let registry = Store(storage, Anchor(), observe, uncertain, protectContents = fakeContentsProtection, generation = Guid.NewGuid())
+        Assert.False(registry.Register("plan", "run", outputRoot dir "output"))
+        Assert.False(registry.Close(), "a generation with an uncertain write closed")
+        Assert.Empty(Directory.GetFiles(storage, "*.closed")))
+    withRegistry (fun dir storage publish ->
+        let anchor = Anchor()
+        let registry = Store(storage, anchor, observe, (fun _ name bytes -> publish name bytes), protectContents = fakeContentsProtection, generation = Guid.NewGuid())
+        Assert.True(registry.Register("plan", "run", outputRoot dir "output"))
+        let head = anchor.State
+        anchor.ForceState({ head with Hash = String.replicate 64 "b" })
+        Assert.False(registry.Close(), "a generation closed while the anchor held another head")
+        anchor.ForceState(head)
+        Assert.False(registry.Close(), "a generation closed after a refused close")
+        Assert.Empty(Directory.GetFiles(storage, "*.closed")))
+    for result in [ Uncertain; Failed ] do
+        withRegistry (fun dir storage publish ->
+            let closing _ (name: string) bytes = publish name bytes |> ignore; (if name.EndsWith ".closed" then result else Durable)
+            let registry = Store(storage, Anchor(), observe, closing, protectContents = fakeContentsProtection, generation = Guid.NewGuid())
+            Assert.True(registry.Register("plan", "run", outputRoot dir "output"))
+            Assert.False(registry.Close(), sprintf "a %A closing publication closed the generation" result)
+            Assert.True(registry.Read().IsNone, "a generation read after a failed close"))

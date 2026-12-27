@@ -113,5 +113,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                             | _ -> blocked <- true; Uncertain
                 | _ -> Failed
             with _ -> blocked <- true; Uncertain)
+    /// Remaining list item 11: closes this store's process generation. Not implemented yet.
+    member _.Close() : bool = false
 
 let create directory anchor = Store(directory, anchor, MeasurementHost.FilePublication.Publish) :> IBarrierLedger

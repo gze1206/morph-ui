@@ -192,6 +192,9 @@ type Outcome =
     /// child started and nothing was published after it. An exception inside an attempt also ends the run here and blocks
     /// the management directory for the life of the process.
     | QualificationLost of AttemptResult list
+    /// Remaining list item 11: the attempts ran, but a store could not close its process generation, so a later process
+    /// refuses the chains until an approved offline recovery. The management directory is blocked for this process.
+    | Unclosed of AttemptResult list
 
 let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
 

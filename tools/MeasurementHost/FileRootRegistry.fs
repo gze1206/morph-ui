@@ -75,11 +75,13 @@ let internal observeWindows (path: string) : Observation option =
                 Some { Identity = ids[ids.Count - 1]; Ancestors = ids |> Seq.take (ids.Count - 1) |> Seq.toList; Lease = { new IDisposable with member _.Dispose() = dispose() } }
     with _ -> dispose(); None
 
-type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string, ?protectContents: string -> IDisposable option) =
-    static let generation = Guid.NewGuid()
+type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string, ?protectContents: string -> IDisposable option, ?generation: Guid) =
+    static let processGeneration = Guid.NewGuid()
     static let failedDirectories = ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase)
     let gate = obj()
     let protectContents = defaultArg protectContents (fun _ -> None)
+    // A test stands in for a later process with another generation; production uses the process generation.
+    let generation = defaultArg generation processGeneration
     let generationName = ".registry-generation-" + generation.ToString("N")
     let mutable blocked = false
     let directoryKey = Path.GetFullPath(directory)
@@ -208,6 +210,8 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 | _ -> false
             | _ -> false
         with _ -> block(); false)
+    /// Remaining list item 11: closes this process generation. Not implemented yet.
+    member _.Close() : bool = false
 
 // A contents protection provider must exclude all other writers until its lease is disposed.
 // No verified provider is implemented; the default factory refuses registration.
