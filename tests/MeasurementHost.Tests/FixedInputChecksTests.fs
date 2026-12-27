@@ -435,6 +435,13 @@ let private contentKinds =
     set [ "cjs"; "esm"; "fs.readFileSync"; "fs.readFile"; "fsp.readFile"; "fs.openSync"; "fs.open"; "fsp.open"; "fs.createReadStream"
           "fs.copyFileSync"; "fs.copyFile"; "fsp.copyFile"; "fs.cpSync"; "fs.cp"; "fsp.cp" ]
 
+// Fail-closed probes for the preload: each makes the trace read-only, then makes a traced call from the main thread, a worker
+// thread or a dynamic import and catches the error. None of them may leave a complete trace.
+let private failureProbes =
+    [ "main", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { fs.readFileSync(process.argv[1] + '.probe'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n"
+      "worker", "import { Worker } from 'node:worker_threads';\nimport fs from 'node:fs';\nconst w = new Worker(\"const fs = require('node:fs'); fs.chmodSync(process.env.GH164_TRACE_OUT, 0o444); try { fs.readFileSync(__filename + '.probe'); } catch {}\", { eval: true });\nawait new Promise(resolve => w.on('exit', resolve));\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n"
+      "hook", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { await import('./hook-probe.mjs'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n" ]
+
 let private sourceRoot () =
     let rec up (directory: DirectoryInfo) =
         if isNull directory then failwith "source checkout not found"
@@ -470,6 +477,33 @@ type InputTraceExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
         try
             let preload = Path.Combine(scripts, "trace.cjs")
             File.WriteAllText(preload, tracePreload)
+            File.WriteAllText(Path.Combine(scripts, "hook-probe.mjs"), "export default 1;\n")
+            for name, probe in failureProbes do
+                let script = Path.Combine(scripts, name + "-probe.mjs")
+                File.WriteAllText(script, probe)
+                let trace = Path.Combine(scripts, name + "-probe.tsv")
+                let nonce = Guid.NewGuid().ToString("N")
+                use child = new Process()
+                child.StartInfo.FileName <- node
+                child.StartInfo.WorkingDirectory <- scripts
+                child.StartInfo.UseShellExecute <- false
+                child.StartInfo.RedirectStandardOutput <- true
+                child.StartInfo.RedirectStandardError <- true
+                for arg in [ "--require"; preload; script ] do child.StartInfo.ArgumentList.Add arg
+                child.StartInfo.Environment["GH164_TRACE_OUT"] <- trace
+                child.StartInfo.Environment["GH164_TRACE_NONCE"] <- nonce
+                Assert.True(child.Start())
+                let stdout = child.StandardOutput.ReadToEndAsync()
+                let stderr = child.StandardError.ReadToEndAsync()
+                if not (child.WaitForExit 60000) then
+                    (try child.Kill(true) with _ -> ())
+                    failwithf "the %s probe timed out" name
+                stdout.Wait()
+                stderr.Wait()
+                if File.Exists trace then File.SetAttributes(trace, FileAttributes.Normal)
+                let complete = File.Exists trace && (MeasurementHost.FixedInputChecks.InputTrace.paths scripts nonce (File.ReadAllLines trace)).IsSome
+                output.WriteLine(sprintf "failure probe %s exit=%d complete=%b" name child.ExitCode complete)
+                Assert.True(child.ExitCode <> 0 && not complete, sprintf "the %s write failure left a complete trace (exit %d)" name child.ExitCode)
             output.WriteLine(sprintf "node=%s playwright tree files=%d browser tree files=%d" node
                                  (Directory.EnumerateFiles(trees[0], "*", SearchOption.AllDirectories) |> Seq.length)
                                  (Directory.EnumerateFiles(trees[1], "*", SearchOption.AllDirectories) |> Seq.length))
