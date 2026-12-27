@@ -112,3 +112,46 @@ let ``Windows rejects actual deny and unlisted ACEs`` () =
             Assert.False(inspect denied)
         finally System.IO.Directory.Delete(path, true)
 
+// Remaining list item 14, decision 12: an administrator-owned local setting is owned by Administrators or SYSTEM and only
+// they are allowed any right that changes, replaces or removes it. Deny and inherit-only entries grant nothing on it.
+[<Fact>]
+let ``administrator owned setting allows writes only by administrators and system`` () =
+    Assert.Equal<Set<string>>(set [ "S-1-5-32-544"; "S-1-5-18" ], administratorSids)
+    let ace sid mask = { Ace.Sid = sid; Mask = mask; Flags = 0uy; Kind = 0uy }
+    let good = { Present = true; Protected = false; Aces = [ ace "S-1-5-32-544" 0x1F01FFu; ace "S-1-5-18" 0x1F01FFu; ace "S-1-5-32-545" 0x1200A9u ] }
+    let owned owner snapshot = administratorOwned administratorSids owner snapshot
+    Assert.True(owned "S-1-5-32-544" good)
+    Assert.True(owned "S-1-5-18" good)
+    Assert.False(owned "S-1-5-21-1-2-3-1001" good)
+    Assert.False(owned "" good)
+    Assert.False(owned "S-1-5-32-544" { good with Present = false })
+    for right in [ 0x2u; 0x4u; 0x10u; 0x40u; 0x100u; 0x10000u; 0x40000u; 0x80000u; 0x02000000u; 0x10000000u; 0x40000000u ] do
+        Assert.False(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ ace "S-1-1-0" right ] }, sprintf "right %x was accepted" right)
+    // Reading, executing and synchronizing are not writes.
+    Assert.True(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ ace "S-1-1-0" 0x801200A9u ] })
+    Assert.True(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ { ace "S-1-1-0" 0x1F01FFu with Kind = 1uy } ] })
+    Assert.True(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ { ace "S-1-3-0" 0x1F01FFu with Flags = 0x0Buy } ] })
+    Assert.False(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ { ace "S-1-3-0" 0x1F01FFu with Flags = 0x03uy } ] })
+    Assert.False(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ { ace "S-1-1-0" 0x1u with Kind = 5uy } ] })
+    Assert.False(owned "S-1-5-32-544" { good with Aces = good.Aces @ [ ace "invalid" 0x1u ] })
+    Assert.False(owned "S-1-5-32-544" { good with Aces = Unchecked.defaultof<Ace list> })
+    Assert.False(owned "S-1-5-32-544" (Unchecked.defaultof<Snapshot>))
+    Assert.False(administratorOwned (Unchecked.defaultof<Set<string>>) "S-1-5-32-544" good)
+
+// Remaining list item 14: the owner and DACL are read from the handle; a file the current user created is owned by them.
+[<Fact>]
+let ``Windows reads the owner of a file through its handle`` () =
+    if OperatingSystem.IsWindows() then
+        let path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        System.IO.File.WriteAllText(path, "")
+        try
+            use handle = CreateFileW(path, 0x00020080u, 7u, 0n, 3u, 0x00200000u, 0n)
+            Assert.False(handle.IsInvalid)
+            match readOwned handle with
+            | Some (owner, snapshot) ->
+                Assert.Equal(System.Security.Principal.WindowsIdentity.GetCurrent().User.Value, owner)
+                Assert.True(snapshot.Present)
+                Assert.False(administratorOwned administratorSids owner snapshot)
+            | None -> failwith "owner was not read"
+        finally System.IO.File.Delete(path)
+    Assert.Equal(None, readOwned null)

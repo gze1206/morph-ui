@@ -175,3 +175,42 @@ let ``recheck rejects changed identity and final path`` () =
                             if paths > 1 && changePath then Some (root + "-moved") else Some root }
         Assert.True((check ops root rootId []).IsNone)
         Assert.True(released.ToArray() = [| root |])
+
+let private junction (link: string) (target: string) =
+    use mklink = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", [| "/c"; "mklink"; "/J"; link; target |], UseShellExecute = false, RedirectStandardOutput = true))
+    mklink.StandardOutput.ReadToEnd() |> ignore
+    mklink.WaitForExit()
+    Assert.True(Directory.Exists link, "junction was not created")
+
+// Remaining list item 14: every directory from the drive root to the parent of a path is opened without following reparse
+// points and held without delete sharing, so none of them can be renamed while held; a junction on the way is refused.
+[<Fact>]
+let ``ancestors of a path are held and contain no reparse point`` () =
+    if OperatingSystem.IsWindows() then
+        let root = Path.Combine(Path.GetTempPath(), "morph-ancestors-" + Guid.NewGuid().ToString("N"))
+        let inner = Path.Combine(root, "a", "b")
+        Directory.CreateDirectory(inner) |> ignore
+        let file = Path.Combine(inner, "setting.json")
+        File.WriteAllText(file, "{}")
+        try
+            match holdAncestors file with
+            | Some held ->
+                Assert.False(held.Parent.IsInvalid)
+                Assert.NotNull(Record.Exception(fun () -> Directory.Move(Path.Combine(root, "a"), Path.Combine(root, "c"))))
+                (held :> IDisposable).Dispose()
+                Directory.Move(Path.Combine(root, "a"), Path.Combine(root, "c"))
+                Directory.Move(Path.Combine(root, "c"), Path.Combine(root, "a"))
+            | None -> failwith "ancestors were not held"
+            // The parent of a directory path is held the same way.
+            match holdAncestors inner with
+            | Some held -> (held :> IDisposable).Dispose()
+            | None -> failwith "ancestors were not held"
+            let link = Path.Combine(root, "link")
+            junction link (Path.Combine(root, "a"))
+            Assert.True((holdAncestors (Path.Combine(link, "b", "setting.json"))).IsNone)
+            Assert.True((holdAncestors (Path.Combine(link, "b"))).IsNone)
+            Directory.Delete(link)
+            for path in [ null; ""; "relative\\setting.json"; @"\\localhost\C$\setting.json"; @"C:\"; Path.Combine(root, "missing", "setting.json") ] do
+                Assert.True((holdAncestors path).IsNone, sprintf "%A was held" path)
+        finally Directory.Delete(root, true)
+    else Assert.True((holdAncestors "/tmp/setting.json").IsNone)

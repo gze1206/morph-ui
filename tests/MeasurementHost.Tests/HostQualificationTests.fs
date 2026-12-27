@@ -330,6 +330,12 @@ let ``formal lock refuses without host evidence`` () =
     Assert.Throws<NotSupportedException>(fun () -> acquireFormal Unchecked.defaultof<IQualificationSource> path |> ignore) |> ignore
     Assert.False(File.Exists(path))
 
+let private junction (link: string) (target: string) =
+    use mklink = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", [| "/c"; "mklink"; "/J"; link; target |], UseShellExecute = false, RedirectStandardOutput = true))
+    mklink.StandardOutput.ReadToEnd() |> ignore
+    mklink.WaitForExit()
+    Assert.True(Directory.Exists link, "junction was not created")
+
 let private withDirectory (action: string -> unit) =
     let directory = Path.Combine(Path.GetTempPath(), "morph-host-observe-" + Guid.NewGuid().ToString("N"))
     Directory.CreateDirectory(directory) |> ignore
@@ -364,7 +370,15 @@ let ``windows host observation reads every host field`` () =
                 Assert.Equal(None, observeWindows directory service observer)
             Assert.Equal(None, observeWindows (Path.Combine(directory, "missing")) "service-1" "observer-1")
             File.WriteAllText(Path.Combine(directory, "file"), "")
-            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1"))
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1")
+            // Remaining list item 14: a management directory reached through a junction in its parent path is not observed.
+            let inner = Path.Combine(directory, "parent", "management")
+            Directory.CreateDirectory(inner) |> ignore
+            Assert.True((observeWindows inner "service-1" "observer-1").IsSome)
+            let link = Path.Combine(directory, "link")
+            junction link (Path.Combine(directory, "parent"))
+            Assert.Equal(None, observeWindows (Path.Combine(link, "management")) "service-1" "observer-1")
+            Directory.Delete(link))
     else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1")
 
 let private recordJson (r: HostEvidence) =
@@ -485,10 +499,7 @@ let ``host evidence signing tool checks every item against its TRX file`` () =
         if OperatingSystem.IsWindows() then
             withDirectory (fun parent ->
                 let link = Path.Combine(parent, "link")
-                use mklink = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", [| "/c"; "mklink"; "/J"; link; results |], UseShellExecute = false, RedirectStandardOutput = true))
-                mklink.StandardOutput.ReadToEnd() |> ignore
-                mklink.WaitForExit()
-                Assert.True(Directory.Exists link, "junction was not created")
+                junction link results
                 Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) link).IsNone)
                 Directory.Delete(link)))
 
@@ -544,25 +555,64 @@ let ``host observe command prints the observation`` () =
             Assert.Equal(1, fst (runCommand "host-observe" [| directory |])))
 
 // GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
+// Remaining list item 14, decision 12: the record file and its directory must be owned and writable only by Administrators
+// or SYSTEM, and no directory from the drive root to the file may be a reparse point. A file this test creates is owned
+// by the current user, so the positive case trusts the current user through the internal constructor; the public
+// constructor trusts only Administrators and SYSTEM and refuses the same file.
 [<Fact>]
 let ``file qualification source opens the lock for the observed directory`` () =
     if OperatingSystem.IsWindows() then
         use chain = new Chain()
+        let user = Security.Principal.WindowsIdentity.GetCurrent().User
+        let trusted = MeasurementHost.WindowsAclVerification.administratorSids |> Set.add user.Value
         withDirectory (fun directory ->
-            let o = (observeWindows directory "service-1" "observer-1").Value
-            let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
-                                ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
-            Assert.True(chain.Qualify r)
-            let signed = Path.Combine(directory, "host-evidence.json")
-            File.WriteAllText(signed, sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r)))
-            let source (dir: string) (service: string) = FileQualificationSource(signed, (fun () -> Some (chain.Ledger())), dir, service, "observer-1") :> IQualificationSource
-            acquires (source directory "service-1")
-            refused (source directory "service-2")
-            withDirectory (fun other -> refused (source other "service-1"))
-            File.WriteAllText(signed, "{}")
-            refused (source directory "service-1")
-            File.Delete(signed)
-            refused (source directory "service-1"))
+            withDirectory (fun settings ->
+                let o = (observeWindows directory "service-1" "observer-1").Value
+                let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
+                                    ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
+                Assert.True(chain.Qualify r)
+                let signed = Path.Combine(settings, "host-evidence.json")
+                let content = sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r))
+                File.WriteAllText(signed, content)
+                let trust () = Some (chain.Ledger())
+                let sourceAt (path: string) (dir: string) (service: string) = FileQualificationSource(path, trust, dir, service, "observer-1", trusted) :> IQualificationSource
+                let source = sourceAt signed
+                acquires (source directory "service-1")
+                refused (source directory "service-2")
+                withDirectory (fun other -> refused (source other "service-1"))
+                // The public constructor trusts only Administrators and SYSTEM.
+                refused (FileQualificationSource(signed, trust, directory, "service-1", "observer-1") :> IQualificationSource)
+                // A write right for another account on the file or on its directory refuses the record.
+                let everyone = Security.Principal.SecurityIdentifier(Security.Principal.WellKnownSidType.WorldSid, null)
+                let info = FileInfo(signed)
+                let original = info.GetAccessControl()
+                let open' = info.GetAccessControl()
+                open'.AddAccessRule(Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.WriteData, Security.AccessControl.AccessControlType.Allow))
+                info.SetAccessControl(open')
+                refused (source directory "service-1")
+                info.SetAccessControl(original)
+                acquires (source directory "service-1")
+                let folder = DirectoryInfo(settings)
+                let folderOriginal = folder.GetAccessControl()
+                let openFolder = folder.GetAccessControl()
+                openFolder.AddAccessRule(Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.CreateFiles, Security.AccessControl.InheritanceFlags.None, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow))
+                folder.SetAccessControl(openFolder)
+                refused (source directory "service-1")
+                folder.SetAccessControl(folderOriginal)
+                acquires (source directory "service-1")
+                // The same file reached through a junction in its path is refused.
+                withDirectory (fun parent ->
+                    let link = Path.Combine(parent, "link")
+                    junction link settings
+                    refused (sourceAt (Path.Combine(link, "host-evidence.json")) directory "service-1")
+                    Directory.Delete(link))
+                // A relative path and a share path are refused.
+                refused (sourceAt "host-evidence.json" directory "service-1")
+                refused (sourceAt (@"\\localhost\" + signed.Substring(0, 1) + "$" + signed.Substring(2)) directory "service-1")
+                File.WriteAllText(signed, "{}")
+                refused (source directory "service-1")
+                File.Delete(signed)
+                refused (source directory "service-1")))
 
 // GH-164 unit 15, decisions 9 and 12: the off-site trust chain keeps only the hash of the host evidence record and
 // non-identifying fields; the record with its host fields stays in the local file.
