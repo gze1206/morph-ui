@@ -248,9 +248,38 @@ let ``fixed input trees report changed trees and reject malformed pins`` () = wi
     if OperatingSystem.IsWindows() then reject [| tree, pinned; tree.ToUpperInvariant(), pinned |]
     reject (null: (string * string) array))
 
+// Remaining list item 12 (#311 review): the manifest names every entry exactly. A name that UTF-8 cannot encode (a lone
+// surrogate, which NTFS allows) gives no hash instead of colliding with another name; hidden and system files are hashed;
+// a file another process holds open for writing gives no hash.
+[<Fact>]
+let ``tree manifest refuses ambiguous names and covers hidden files`` () = withTree (fun root ->
+    let tree = Path.Combine(root, "tree")
+    let manifest () = MeasurementHost.FixedInputChecks.treeManifest tree
+    let expected = manifest ()
+    Assert.True(expected.IsSome, "the tree has no manifest")
+    if OperatingSystem.IsWindows() then
+        let lone = Path.Combine(tree, "x" + string (char 0xD800))
+        File.WriteAllText(lone, "x")
+        Assert.True((manifest ()).IsNone, "a name with a lone surrogate was accepted")
+        File.Delete lone
+        Assert.Equal(expected, manifest ())
+    let hidden = Path.Combine(tree, "lib", "hidden.js")
+    File.WriteAllText(hidden, "hidden")
+    File.SetAttributes(hidden, FileAttributes.Hidden ||| FileAttributes.System)
+    let withHidden = manifest ()
+    Assert.True(withHidden.IsSome && withHidden <> expected, sprintf "a hidden system file did not change the manifest (%A)" withHidden)
+    File.SetAttributes(hidden, FileAttributes.Normal)
+    File.Delete hidden
+    Assert.Equal(expected, manifest ())
+    if OperatingSystem.IsWindows() then
+        let held = new FileStream(Path.Combine(tree, "lib", "a.js"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)
+        try Assert.True((manifest ()).IsNone, "a file held open for writing was accepted")
+        finally held.Dispose()
+        Assert.Equal(expected, manifest ()))
+
 // Remaining list item 12: the trace comparison. A path the collector's Node process read is covered when it is a pinned
-// file, inside a pinned tree, a directory above a pinned path, a pinned absent path or Playwright's own temporary profile;
-// every other path is reported.
+// file, inside a pinned tree, a directory above a pinned path, a pinned absent path or, for metadata and removal only,
+// Playwright's own temporary profile; every other path, and any named stream, is reported.
 [<Fact>]
 let ``input trace reports every path outside the fixed lists`` () =
     let root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "morph-trace-root"))
@@ -261,27 +290,50 @@ let ``input trace reports every path outside the fixed lists`` () =
     let files = [ repo "collector.mjs"; repo "input.json"; at [ root; "node.exe" ] ]
     let absent = [ repo "missing.png" ]
     let uncovered observed = MeasurementHost.FixedInputChecks.InputTrace.uncovered files [ tree ] absent temporary observed
+    let read path = "fs.readFileSync", path
     let covered =
-        [ repo "collector.mjs"; repo "input.json"; at [ root; "node.exe" ]; tree; at [ tree; "lib"; "server.js" ]; at [ root; "repository" ]; root
-          Path.GetPathRoot root; repo "missing.png"; at [ temporary; "playwright_chromiumdev_profile-abc"; "Default"; "LOG" ]
-          at [ temporary; "playwright-artifacts-xyz" ]; repo "collector.mjs" + string Path.DirectorySeparatorChar ]
+        [ read (repo "collector.mjs"); "cjs", repo "input.json"; read (at [ root; "node.exe" ]); "fs.statSync", tree; "esm", at [ tree; "lib"; "server.js" ]
+          "fs.statSync", at [ root; "repository" ]; "fs.lstat", root; "fs.lstat", Path.GetPathRoot root; "fs.existsSync", repo "missing.png"
+          "fs.lstat", at [ temporary; "playwright_chromiumdev_profile-abc"; "Default"; "LOG" ]; "fs.readdir", at [ temporary; "playwright-artifacts-xyz" ]
+          "fsp.lstat", at [ temporary; "playwright-artifacts-xyz"; "a" ]; "fs.readdirSync", at [ temporary; "playwright-artifacts-xyz" ]
+          read (repo "collector.mjs" + string Path.DirectorySeparatorChar) ]
     Assert.Equal<string list>([], uncovered covered)
     let outside =
-        [ repo "other.js"; at [ root; "playwright-other"; "index.js" ]; at [ root; "repository"; "input.json.bak" ]; at [ tree + "x"; "a.js" ]
-          at [ temporary; "other"; "file" ]; at [ temporary; "x-playwright_chromiumdev_profile-abc" ]; temporary; at [ root; "repository"; "sub"; "input.json" ]
-          "relative.js"; ""; null ]
-    for path in outside do
-        Assert.True((uncovered [ path ] = [ path ]), sprintf "%A was covered" path)
+        [ read (repo "other.js"); read (at [ root; "playwright-other"; "index.js" ]); read (at [ root; "repository"; "input.json.bak" ]); read (at [ tree + "x"; "a.js" ])
+          read (at [ temporary; "other"; "file" ]); "fs.lstat", at [ temporary; "x-playwright_chromiumdev_profile-abc" ]; "fs.lstat", temporary
+          read (at [ root; "repository"; "sub"; "input.json" ]); read "relative.js"; read ""; read null
+          // A named stream of a pinned file or of a file in a tree is not what the pins hash.
+          read (repo "collector.mjs:evil"); "cjs", at [ tree; "lib"; "server.js:evil" ]; "fs.statSync", at [ root; "repository:x" ]
+          // Content reads and module loads under Playwright's temporary directories are not Playwright's removal.
+          read (at [ temporary; "playwright-artifacts-xyz"; "payload.js" ]); "cjs", at [ temporary; "playwright-artifacts-xyz"; "payload.js" ]
+          "esm", at [ temporary; "playwright_chromiumdev_profile-abc"; "payload.mjs" ]; "fs.openSync", at [ temporary; "playwright-artifacts-xyz"; "a" ]
+          "fs.statSync", at [ temporary; "playwright-artifacts-xyz"; "a" ] ]
+    for kind, path in outside do
+        Assert.True((uncovered [ kind, path ] = [ path ]), sprintf "%s %A was covered" kind path)
     if OperatingSystem.IsWindows() then
-        Assert.Equal<string list>([], uncovered [ (repo "COLLECTOR.mjs"); (at [ tree; "LIB"; "x.js" ]) ])
-    // Trace lines: "kind<TAB>value". file: URLs are decoded, node: and data: URLs and the argv/exec lines are not inputs,
-    // relative values resolve against the working directory and a line without a kind is malformed.
+        Assert.Equal<string list>([], uncovered [ read (repo "COLLECTOR.mjs"); read (at [ tree; "LIB"; "x.js" ]) ])
+    // Trace lines: "kind<TAB>value" between a start and an end line with the run's nonce. file: URLs are decoded, node:
+    // and data: URLs of module loads and the argv/exec lines are not inputs, relative values resolve against the working
+    // directory, and a line without a kind is malformed.
     let working = at [ root; "repository" ]
+    let nonce = "0123456789abcdef"
+    let paths lines = MeasurementHost.FixedInputChecks.InputTrace.paths working nonce lines
+    let framed lines = [ "start\t" + nonce ] @ lines @ [ "end\t" + nonce ]
     let url = Uri(repo "a b.js").AbsoluteUri
-    let lines = [ "cjs\t" + repo "collector.mjs"; "esm\t" + url; "esm\tnode:fs"; "esm\tdata:text/javascript,1"; "argv\tnode.exe x"; "exec\tnode.exe"; "fs.readFileSync\tinput.json" ]
-    Assert.Equal(Some [ repo "collector.mjs"; repo "a b.js"; repo "input.json" ], MeasurementHost.FixedInputChecks.InputTrace.paths working lines)
-    for bad in [ "no-kind"; "\tvalue"; "cjs\t"; "esm\thttp://example.invalid/a.js" ] do
-        Assert.True((MeasurementHost.FixedInputChecks.InputTrace.paths working [ bad ]).IsNone, sprintf "%A was read" bad)
+    let lines = [ "cjs\t" + repo "collector.mjs"; "esm\t" + url; "esm\tnode:fs"; "esm\tdata:text/javascript,1"; "cjs\tnode:path"; "argv\tnode.exe x"; "exec\tnode.exe"; "fs.readFileSync\tinput.json" ]
+    Assert.Equal(Some [ "cjs", repo "collector.mjs"; "esm", repo "a b.js"; "fs.readFileSync", repo "input.json" ], paths (framed lines))
+    Assert.Equal(Some [], paths (framed []))
+    for bad in [ "no-kind"; "\tvalue"; "cjs\t"; "esm\thttp://example.invalid/a.js"; "fs.readFileSync\tnode:x"; "fs.readFileSync\tdata:x"; "fs.readFileSync\tC:x"
+                 "start\t" + nonce; "end\t" + nonce ] do
+        Assert.True((paths (framed [ bad ])).IsNone, sprintf "%A was read" bad)
+    // An empty, unstarted, truncated or foreign trace is not evidence.
+    let body = [ "cjs\t" + repo "collector.mjs" ]
+    for name, trace in [ "empty", []; "no start", body @ [ "end\t" + nonce ]; "no end", [ "start\t" + nonce ] @ body; "start only", [ "start\t" + nonce ]
+                         "other nonce", [ "start\tother" ] @ body @ [ "end\tother" ]; "end before the last line", [ "start\t" + nonce; "end\t" + nonce ] @ body
+                         "two starts", [ "start\t" + nonce ] @ framed body ] do
+        Assert.True((paths trace).IsNone, sprintf "the %s trace was read" name)
+    for empty in [ ""; null ] do
+        Assert.True((MeasurementHost.FixedInputChecks.InputTrace.paths working empty [ "start\t"; "end\t" ]).IsNone, sprintf "the nonce %A was read" empty)
 
 // Remaining list item 12, opt-in experiment: every file the collector's Node process reads in the four workloads, three
 // groups and warmup 0 and 1 is a pinned repository input, the pinned absent path, inside the pinned Playwright package or
@@ -301,29 +353,46 @@ type InputTraceFactAttribute() as this =
             this.Skip <- "the input trace needs GH164_NODE, GH164_BROWSER and GH164_PLAYWRIGHT"
 
 let private tracePreload = """'use strict';
+// A failed write must not shorten the trace silently: the start line is written before anything else, a later write failure
+// sets a non-zero exit code and suppresses the end line, and the ESM hook lets its write error fail the load.
 const fs = require('node:fs');
+const path = require('node:path');
 const Module = require('node:module');
 const out = process.env.GH164_TRACE_OUT;
+const nonce = process.env.GH164_TRACE_NONCE;
+if (!out || !nonce) throw new Error('GH164_TRACE_OUT and GH164_TRACE_NONCE are required');
+const append = fs.appendFileSync;
+append(out, 'start\t' + nonce + '\n');
+let failed = false;
 const seen = new Set();
 const record = (kind, value) => {
   try {
-    if (value === undefined || value === null) return;
-    let text = typeof value === 'string' ? value : (value instanceof URL ? value.href : (Buffer.isBuffer(value) ? value.toString() : (typeof value === 'number' ? null : String(value))));
-    if (text === null) return;
+    if (value === undefined || value === null || typeof value === 'number') return;
+    let text = typeof value === 'string' ? value : (value instanceof URL ? value.href : (Buffer.isBuffer(value) ? value.toString() : String(value)));
+    // Resolve at call time, so a later change of the working directory does not move the recorded path.
+    if (kind !== 'argv' && kind !== 'exec' && !text.startsWith('file:')) text = path.resolve(text);
     const line = kind + '\t' + text;
     if (seen.has(line)) return;
     seen.add(line);
-    fs.appendFileSync(out, line + '\n');
-  } catch {}
+    append(out, line + '\n');
+  } catch (error) {
+    failed = true;
+    process.exitCode = 97;
+  }
 };
+process.on('exit', () => {
+  if (failed) { process.exitCode = 97; return; }
+  try { append(out, 'end\t' + nonce + '\n'); } catch { process.exitCode = 97; }
+});
 const load = Module.prototype.load;
 Module.prototype.load = function (filename) { record('cjs', filename); return load.apply(this, arguments); };
-for (const name of ['openSync', 'readFileSync', 'existsSync', 'statSync', 'lstatSync', 'accessSync', 'readdirSync', 'realpathSync', 'createReadStream', 'readFile', 'open', 'stat', 'lstat', 'access', 'readdir', 'realpath', 'opendirSync', 'opendir']) {
+for (const name of ['openSync', 'readFileSync', 'existsSync', 'statSync', 'lstatSync', 'accessSync', 'readdirSync', 'realpathSync', 'createReadStream', 'readFile', 'open', 'stat', 'lstat', 'access', 'readdir', 'realpath', 'opendirSync', 'opendir',
+                    'copyFileSync', 'copyFile', 'cpSync', 'cp', 'readlinkSync', 'readlink', 'watch', 'watchFile', 'statfsSync', 'statfs']) {
   const original = fs[name];
   if (typeof original !== 'function') continue;
   fs[name] = function (p) { record('fs.' + name, p); return original.apply(this, arguments); };
 }
-for (const name of ['readFile', 'open', 'stat', 'lstat', 'access', 'readdir', 'realpath', 'opendir']) {
+for (const name of ['readFile', 'open', 'stat', 'lstat', 'access', 'readdir', 'realpath', 'opendir', 'copyFile', 'cp', 'readlink', 'statfs', 'watch']) {
   const original = fs.promises[name];
   if (typeof original !== 'function') continue;
   fs.promises[name] = function (p) { record('fsp.' + name, p); return original.apply(this, arguments); };
@@ -332,7 +401,7 @@ Module.syncBuiltinESMExports();
 Module.register('data:text/javascript,' + encodeURIComponent(`
 import { appendFileSync } from 'node:fs';
 const out = ${JSON.stringify(out)};
-export async function load(url, context, next) { try { appendFileSync(out, 'esm\\t' + url + '\\n'); } catch {} return next(url, context); }
+export async function load(url, context, next) { appendFileSync(out, 'esm\\t' + url + '\\n'); return next(url, context); }
 `));
 record('argv', process.argv.join(' '));
 record('exec', process.execPath);
@@ -353,6 +422,11 @@ let private workloadInputs =
                "games/assets/ui/gold.png"; "games/assets/ui/button.png"; "games/assets/ui/corner.png" ], []
       "inventory-24", [ "tests/fixtures/inventory/24-6.json"; "games/assets/ui/panel-frame-small.png"; "games/assets/items/sword.png" ], []
       "inventory-100", [ "tests/fixtures/inventory/100-10.json"; "games/assets/ui/panel-frame-small.png" ], [ "runtimes/uil-fixture-missing.png" ] ]
+
+// The trace kinds that read file content or load a module, for the positive control and the count of files read.
+let private contentKinds =
+    set [ "cjs"; "esm"; "fs.readFileSync"; "fs.readFile"; "fsp.readFile"; "fs.openSync"; "fs.open"; "fsp.open"; "fs.createReadStream"
+          "fs.copyFileSync"; "fs.copyFile"; "fsp.copyFile"; "fs.cpSync"; "fs.cp"; "fsp.cp" ]
 
 let private sourceRoot () =
     let rec up (directory: DirectoryInfo) =
@@ -406,7 +480,9 @@ type InputTraceExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
                         child.StartInfo.RedirectStandardError <- true
                         for arg in [ "--require"; preload; repo "runtimes/threejs/gh51-browser-runner.mjs"; browser; playwright; "-"; group; workload; string warmup ] do
                             child.StartInfo.ArgumentList.Add arg
+                        let nonce = Guid.NewGuid().ToString("N")
                         child.StartInfo.Environment["GH164_TRACE_OUT"] <- trace
+                        child.StartInfo.Environment["GH164_TRACE_NONCE"] <- nonce
                         Assert.True(child.Start())
                         let stdout = child.StandardOutput.ReadToEndAsync()
                         let stderr = child.StandardError.ReadToEndAsync()
@@ -415,17 +491,28 @@ type InputTraceExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
                             failwithf "%s %s %d timed out" workload group warmup
                         stdout.Wait()
                         stderr.Wait()
-                        let observed = MeasurementHost.FixedInputChecks.InputTrace.paths root (File.ReadAllLines trace)
-                        Assert.True(observed.IsSome, sprintf "%s %s %d: the trace could not be read" workload group warmup)
-                        let missing = MeasurementHost.FixedInputChecks.InputTrace.uncovered files trees [ for path in absent -> repo path ] (Path.GetTempPath()) observed.Value |> List.distinct
-                        let inTrees = observed.Value |> List.filter (fun path -> path.StartsWith(trees[0], StringComparison.OrdinalIgnoreCase)) |> List.distinct |> List.length
-                        output.WriteLine(sprintf "%s %s warmup=%d exit=%d observed=%d playwright-files=%d uncovered=%d" workload group warmup child.ExitCode (List.length (List.distinct observed.Value)) inTrees missing.Length)
-                        if child.ExitCode <> 0 || not missing.IsEmpty then
-                            failures <- failures @ [ sprintf "%s %s %d exit=%d uncovered=%A" workload group warmup child.ExitCode (List.truncate 5 missing) ]
+                        // A trace without its start and end lines, or with a failed write, is not evidence.
+                        let observed = if File.Exists trace then MeasurementHost.FixedInputChecks.InputTrace.paths root nonce (File.ReadAllLines trace) else None
+                        match observed with
+                        | None -> failures <- failures @ [ sprintf "%s %s %d exit=%d: the trace is incomplete" workload group warmup child.ExitCode ]
+                        | Some observed ->
+                            let missing = MeasurementHost.FixedInputChecks.InputTrace.uncovered files trees [ for path in absent -> repo path ] (Path.GetTempPath()) observed |> List.distinct
+                            // Positive control of every run: the trace holds the runner, the workload fixtures and content reads in
+                            // the Playwright tree.
+                            let readsOf (path: string) = observed |> List.exists (fun (kind, p) -> contentKinds.Contains kind && String.Equals(p, path, StringComparison.OrdinalIgnoreCase))
+                            let treeReads =
+                                observed |> List.filter (fun (kind, p) -> contentKinds.Contains kind && p.StartsWith(trees[0] + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                                |> List.map snd |> List.distinct |> List.length
+                            let unseen = [ for path in repo "runtimes/threejs/gh51-browser-runner.mjs" :: [ for fixture in fixtures -> repo fixture ] do if not (readsOf path) then yield path ]
+                            output.WriteLine(sprintf "%s %s warmup=%d exit=%d observed=%d playwright-files-read=%d uncovered=%d" workload group warmup child.ExitCode (observed |> List.map snd |> List.distinct |> List.length) treeReads missing.Length)
+                            if child.ExitCode <> 0 || not missing.IsEmpty || not unseen.IsEmpty || treeReads = 0 then
+                                failures <- failures @ [ sprintf "%s %s %d exit=%d uncovered=%A unseen=%A playwright-files-read=%d" workload group warmup child.ExitCode (List.truncate 5 missing) unseen treeReads ]
             Assert.True(failures.IsEmpty, String.concat "; " failures)
             // Negative control on the first trace: without the Playwright tree or without a workload fixture the same trace
             // reports those files, so the trace does see them.
-            let first = MeasurementHost.FixedInputChecks.InputTrace.paths root (File.ReadAllLines(Path.Combine(scripts, "wrappers-pass-off-0.tsv"))) |> Option.get
+            let firstTrace = Path.Combine(scripts, "wrappers-pass-off-0.tsv")
+            let firstLines = File.ReadAllLines firstTrace
+            let first = MeasurementHost.FixedInputChecks.InputTrace.paths root (firstLines[0].Substring(firstLines[0].IndexOf('\t') + 1)) firstLines |> Option.get
             let wrappersFiles = node :: [ for path in commonInputs @ [ "tests/fixtures/phase2/wrappers.json" ] -> repo path ]
             let noTree = MeasurementHost.FixedInputChecks.InputTrace.uncovered wrappersFiles [ trees[1] ] [] (Path.GetTempPath()) first |> List.distinct
             Assert.True(not noTree.IsEmpty && noTree |> List.forall (fun path -> path.StartsWith(trees[0] + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)), sprintf "without the Playwright tree: %d paths" noTree.Length)

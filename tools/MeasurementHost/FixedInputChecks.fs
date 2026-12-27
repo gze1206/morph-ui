@@ -1,4 +1,4 @@
-module MeasurementHost.FixedInputChecks
+﻿module MeasurementHost.FixedInputChecks
 
 open System
 open System.Diagnostics
@@ -121,17 +121,17 @@ module InputTrace =
     /// The paths of trace lines: `file:` URLs decoded to local paths, relative values resolved against the working
     /// directory; `argv` and `exec` lines and `node:` and `data:` URLs are not inputs. None when a line has no kind or no
     /// value or names another URL scheme.
-    let paths (workingDirectory: string) (lines: string seq) : string list option =
+    let paths (workingDirectory: string) (nonce: string) (lines: string seq) : (string * string) list option =
         try
             let read (line: string) =
                 let tab = if isNull line then -1 else line.IndexOf('\t')
                 if tab <= 0 || tab = line.Length - 1 then failwith "malformed trace line"
                 let kind, value = line.Substring(0, tab), line.Substring(tab + 1)
                 if kind = "argv" || kind = "exec" || value.StartsWith("node:", StringComparison.Ordinal) || value.StartsWith("data:", StringComparison.Ordinal) then None
-                elif value.StartsWith("file:", StringComparison.OrdinalIgnoreCase) then Some (Path.GetFullPath(Uri(value).LocalPath))
-                elif Path.IsPathFullyQualified value then Some (Path.GetFullPath value)
+                elif value.StartsWith("file:", StringComparison.OrdinalIgnoreCase) then Some (kind, Path.GetFullPath(Uri(value).LocalPath))
+                elif Path.IsPathFullyQualified value then Some (kind, Path.GetFullPath value)
                 elif Text.RegularExpressions.Regex.IsMatch(value, "^[A-Za-z][A-Za-z0-9+.-]+:") then failwith "other URL scheme"
-                else Some (Path.GetFullPath(Path.Combine(workingDirectory, value)))
+                else Some (kind, Path.GetFullPath(Path.Combine(workingDirectory, value)))
             Some [ for line in lines do match read line with Some path -> yield path | None -> () ]
         with _ -> None
     /// The observed paths the fixed lists do not cover, in order. A path is covered when it is a pinned file or a pinned
@@ -140,7 +140,7 @@ module InputTrace =
     /// directories on the way), or a path inside Playwright's own temporary browser profile or artifacts directory (a
     /// `playwright_chromiumdev_profile-` or `playwright-artifacts-` directory directly under `temporary`, which Playwright
     /// creates, writes and deletes in the run). Any other path, and any path that is not absolute, is reported.
-    let uncovered (files: string seq) (trees: string seq) (absent: string seq) (temporary: string) (observed: string seq) : string list =
+    let uncovered (files: string seq) (trees: string seq) (absent: string seq) (temporary: string) (observed: (string * string) seq) : string list =
         let pinned = Seq.append files absent |> Seq.choose normal |> Seq.toList
         let roots = trees |> Seq.choose normal |> Seq.toList
         let temporary = normal temporary
@@ -156,7 +156,7 @@ module InputTrace =
                      let first = p.Substring(t.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0]
                      first.StartsWith("playwright_chromiumdev_profile-", StringComparison.Ordinal) || first.StartsWith("playwright-artifacts-", StringComparison.Ordinal)
                  | _ -> false)
-        [ for path in observed do if not (covered path) then yield path ]
+        [ for _, path in observed do if not (covered path) then yield path ]
 
 type FixedInputChecks(root: string, commit: string, inputs: (string * string) array, external: (string * string) array, trees: (string * string) array) =
     let checkedRoot = if String.IsNullOrWhiteSpace root || not (Path.IsPathFullyQualified root) then invalidArg "root" "Expected absolute root" else Path.GetFullPath root
