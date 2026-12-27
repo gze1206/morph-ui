@@ -2471,13 +2471,54 @@ let private seriesPlan (input: JsonElement) =
 // Remaining list item 9: the parts of a formal plan file (gh164-fsharp-formal-v1) one of its registered runs needs. The
 // bytes are the exact plan file: BOM-free strict UTF-8 that the formal schema accepts. None for anything else, or a run ID
 // the plan does not register.
-let internal formalRunPlan (_: byte array) (_: string) : MeasurementHost.FormalCommand.PlanRun option = None
+let internal formalRunPlan (bytes: byte array) (runId: string) : MeasurementHost.FormalCommand.PlanRun option =
+    try
+        if isNull bytes || bytes.Length = 0 || bytes.Length > rawLimit || isNull runId then None else
+        let text = UTF8Encoding(false, true).GetString(bytes)
+        if text.Length > 0 && text[0] = '﻿' then None else
+        use plan = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+        let root = plan.RootElement
+        checkDepth root
+        validateFsharpFormalPlan root
+        let text (x: JsonElement) name = (field x name).GetString()
+        let items (x: JsonElement) name = (field x name).EnumerateArray() |> List.ofSeq
+        let formal = field root "formal"
+        if not (items (field formal "runs") "ids" |> List.exists (fun id -> id.GetString() = runId)) then None else
+        Some
+            { PlanId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant(); RunId = runId
+              Commit = text (field root "source") "commit"; BrowserVersion = text (field root "browser") "version"
+              Workload = text (field formal "target") "workload"
+              Groups = items formal "groups" |> List.map (fun g -> g.GetString())
+              Metrics = items formal "metrics" |> List.map (fun m -> text m "name")
+              TimeoutMs = (field formal "timeoutMs").GetInt32()
+              Series =
+                items formal "series" |> List.map (fun s ->
+                    { MeasurementHost.FormalCommand.PlanSeries.Cache = text s "cache"; Warmup = (field s "warmup").GetInt32()
+                      ValidTarget = (field s "validTarget").GetInt32(); MaxAttempts = (field s "maxAttempts").GetInt32() })
+              Inputs = items root "inputs" |> List.map (fun i -> text i "path", text i "sha256")
+              CollectorSha256 = text (field root "collector") "sha256"; NodeSha256 = text (field root "node") "sha256"
+              PlaywrightSha256 = text (field root "jsPlaywright") "sha256"; BrowserSha256 = text (field root "browser") "sha256" }
+    with _ -> None
 
 // Remaining list item 9: the approval mapping check of a formal plan, the same `fsharpSeries` rule the pilot series check
 // uses: one entry for the plan ID (which binds the plan bytes, its Node and Playwright fields included) with the plan's
 // source commit and this platform's measurement host and browser DLL hashes. The platform must also be the plan's browser
 // and Node platform. The mapping is the exact file bytes. With the empty `fsharpSeries` this is always false.
-let internal formalApproved (_: byte array) (_: byte array) (_: string) (_: string) (_: string) = true
+let internal formalApproved (mapping: byte array) (bytes: byte array) (platform: string) (hostSha256: string) (browserSha256: string) =
+    try
+        if isNull mapping || mapping.Length > rawLimit || isNull bytes || bytes.Length > rawLimit then false else
+        let mappingText, planText = UTF8Encoding(false, true).GetString(mapping), UTF8Encoding(false, true).GetString(bytes)
+        if (mappingText.Length > 0 && mappingText[0] = '﻿') || (planText.Length > 0 && planText[0] = '﻿') then false else
+        use mappingDocument = JsonDocument.Parse(mappingText, JsonDocumentOptions(MaxDepth = 8192))
+        use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth mappingDocument.RootElement
+        checkDepth plan.RootElement
+        validateFsharpFormalPlan plan.RootElement
+        let planId = Convert.ToHexString(SHA256.HashData bytes).ToLowerInvariant()
+        let platformOf name = (field (field plan.RootElement name) "platform").GetString()
+        platformOf "browser" = platform && platformOf "node" = platform &&
+        seriesApproved mappingDocument.RootElement plan.RootElement planId platform hostSha256 browserSha256
+    with _ -> false
 
 let private seriesObservation (plan: JsonElement) (observation: JsonElement) (platform: string) =
     if observation.ValueKind <> JsonValueKind.Object then invalidArg "observation" "Expected observation"

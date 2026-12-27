@@ -339,4 +339,30 @@ type LocalRun = { Source: string; Node: string; Collector: string; Browser: stri
 /// environment, the dependencies, the contents protection, the isolation boundary, the abort source, the isolation after
 /// check, the privacy inputs and the clock) comes from `injected`. None for a cache the plan has no series for, or local
 /// paths the fixed input checks refuse.
-let planConfig (_: PlanRun) (_: string) (_: LocalRun) (_: MeasurementHost.FormalRunRecord.Registration) (_: Config) : Config option = None
+let planConfig (plan: PlanRun) (cache: string) (local: LocalRun) (registration: MeasurementHost.FormalRunRecord.Registration) (injected: Config) : Config option =
+    try
+        if isNull (box plan) || isNull (box local) || isNull (box injected) || isNull (box injected.After) then None else
+        match plan.Series |> List.filter (fun s -> s.Cache = cache) with
+        | [ series ] ->
+            let external =
+                [| local.Collector, plan.CollectorSha256; local.Node, plan.NodeSha256; local.Playwright, plan.PlaywrightSha256; local.Browser, plan.BrowserSha256 |]
+            let fixedChecks = MeasurementHost.FixedInputChecks.FixedInputChecks(local.Source, plan.Commit, Array.ofList plan.Inputs, external, [||]) :> IAfterChecks
+            let isolation = injected.After
+            let after =
+                { new IAfterChecks with
+                    member _.IsolationAfter() = isolation.IsolationAfter()
+                    member _.FixedAfter() = fixedChecks.FixedAfter() }
+            let collection: Request =
+                { Node = local.Node; Collector = local.Collector; Browser = local.Browser; Playwright = local.Playwright
+                  Workload = plan.Workload; Warmup = series.Warmup; WorkingDirectory = local.Source; TimeoutMs = plan.TimeoutMs }
+            Some
+                { injected with
+                    RunRoot = local.RunRoot
+                    After = after
+                    Target = { Engine = "threejs"; Workload = plan.Workload; Stage = "display"; Warmup = series.Warmup; Fixed = Some { SourceCommit = plan.Commit; Browser = plan.BrowserVersion } }
+                    Metrics = plan.Metrics
+                    Series = { Target = series.ValidTarget; Maximum = series.MaxAttempts; Limit = local.Limit }
+                    Request = { PlanId = plan.PlanId; RunId = plan.RunId; Cache = cache; Attempt = 0; Groups = plan.Groups; Collection = collection }
+                    Registration = registration }
+        | _ -> None
+    with _ -> None
