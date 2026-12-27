@@ -2306,6 +2306,40 @@ let ``recovery release refuses a guard removal approval of other evidence or ano
         Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
         Assert.False(service.CanRun())
 
+// GH-164 remaining list item 16: when the trust chain records the first-state consumption, a release is admitted only for
+// the guard identity that consumption proved; with no consumption the existing rule stays.
+[<Fact>]
+let ``recovery release requires the guard identity of the recorded consumption`` () =
+    let consumption (guard: string) : MeasurementHost.KeyTrust.Consumption =
+        let proof: MeasurementHost.AnchorRecord.FirstStateProof =
+            { ProofId = "proof"; HostId = "host"; InstallId = "install"; ReservationToken = "token"; Scopes = []; InspectionHash = String.replicate 64 "a"
+              GuardIdentity = guard; HistoryVersion = 0L; IssuedAt = 0L; ExpiresAt = 0L; Nonce = "nonce"; KeyId = "installer" }
+        { Proof = proof; RunnerToken = "token"; Sequence = 1L; ObservedAt = 0L }
+    let same = releaseEvidence.GuardIdentity
+    let other = MeasurementHost.AnchorRecord.guardIdentityText 1UL 0UL 3UL
+    for name, recorded, expected in [ "absent", None, true; "same", Some same, true; "other", Some other, false ] do
+        use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+        let source () = trust.Source () |> Option.map (fun ledger -> { ledger with Consumption = recorded |> Option.map consumption })
+        let initial = TestDouble(0).Snapshot()
+        let anchor = TestDouble.Restore({ initial with Baselines = Some recoveryBaseline }, trust = source)
+        let service = MeasurementHost.Recovery.Fixture(anchor, [genesis; active], evidence)
+        Assert.True(service.Fence("recovery"))
+        Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+        let removal = trust.Approve(approval, releaseEvidence)
+        let released = service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none")
+        Assert.True((released = expected), $"{name}: release was {released}")
+        Assert.Equal((if expected then None else Some "recovery"), anchor.Snapshot().RecoveryFence)
+        Assert.Equal(expected, service.CanRun())
+        if expected then
+            let restored = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot(), trust = source), service.Snapshot(), evidence)
+            Assert.True(restored.CanRun(), $"{name}: restored history was refused")
+            // History released before the consumption was recorded is re-checked against it on restore.
+            let otherSource () = trust.Source () |> Option.map (fun ledger -> { ledger with Consumption = Some (consumption other) })
+            let refused = MeasurementHost.Recovery.Fixture.Restore(TestDouble.Restore(anchor.Snapshot(), trust = otherSource), service.Snapshot(), evidence)
+            Assert.False(refused.CanRun(), $"{name}: restored history of another guard was admitted")
+        else
+            Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, removal))
+
 // GH-164 unit 14: a restored anchor re-checks every release against the trust chain before it admits a CAS.
 [<Fact>]
 let ``recovery release history is verified against the trust chain`` () =

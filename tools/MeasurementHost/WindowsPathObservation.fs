@@ -68,7 +68,9 @@ extern SafeFileHandle private createFile(string path, uint32 access, uint32 shar
 [<DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern uint32 private getFinalPath(SafeFileHandle handle, StringBuilder path, uint32 length, uint32 flags)
 
-let private finalPath (handle: SafeFileHandle) =
+// The DOS path the handle names after every reparse point is resolved, without the `\\?\` prefix; None for a path
+// that is not on a drive letter.
+let internal finalPath (handle: SafeFileHandle) =
     let buffer = StringBuilder(32768)
     let length = getFinalPath(handle, buffer, uint32 buffer.Capacity, 0u)
     if length = 0u || length >= uint32 buffer.Capacity then None

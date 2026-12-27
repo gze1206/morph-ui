@@ -476,6 +476,169 @@ let ``a failure before the identity is read still blocks the normalized path`` (
         Assert.True((calls = faults.Calls), "a blocked path called a dependency")
         Assert.Equal(Some fixture.State, fixture.Service.Read()))
 
+// Spellings of the local drive through IPv6 loopback administrative shares. They name no drive the resolved key can map
+// to, so a boundary under them has no resolved key. Each is used only where this host reaches it.
+let private loopbackAliases: (string * (string -> string)) list =
+    let share (host: string) (m: string) = sprintf @"\\%s\%c$%s" host m[0] (m.Substring 2)
+    [ "ipv6", share "[::1]"
+      "ipv6-bare", share "::1"
+      "ipv6-full", share "0:0:0:0:0:0:0:1"
+      "ipv6-full-bracket", share "[0:0:0:0:0:0:0:1]"
+      "ipv6-literal", share "0--1.ipv6-literal.net"
+      "ipv6-unc-extended", (fun m -> @"\\?\UNC" + (share "[::1]" m).Substring 1) ]
+
+// Remaining list item 18: a failure seen before the identity can be read (the directory is away) records the path under a
+// spelling-independent key: the extended prefix and the local administrative share are removed and the deepest existing
+// ancestor is resolved to its final path, so the other spellings, the parent junction included, are refused once the
+// directory is back.
+[<Fact>]
+let ``a failure before the identity is read blocks every spelling of the path`` () =
+    let aliases: (string * (string -> string)) list =
+        [ "extended", (fun m -> @"\\?\" + m)
+          "unc", (fun m -> sprintf @"\\localhost\%c$%s" m[0] (m.Substring 2))
+          "unc-extended", (fun m -> sprintf @"\\?\UNC\localhost\%c$%s" m[0] (m.Substring 2))
+          "parent-junction", (fun m -> Path.Combine(Path.GetDirectoryName(m) + "-link", Path.GetFileName m)) ]
+    let junction (management: string) =
+        let parent = Path.GetDirectoryName management
+        let link = parent + "-link"
+        let started = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", sprintf "/c mklink /J \"%s\" \"%s\"" link parent, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true))
+        started.WaitForExit()
+        Assert.Equal(0, started.ExitCode)
+        link
+    // A loopback spelling is refused on its own (it has no resolved key), so it is used only after the failure.
+    let cases =
+        [ for name, alias in aliases do for aliasFirst in [ false; true ] -> name, alias, aliasFirst, false ] @
+        [ for name, alias in loopbackAliases -> name, alias, false, true ]
+    for name, alias, aliasFirst, optional in cases do
+            withFixture false (fun fixture ->
+                let link = if name = "parent-junction" then Some (junction fixture.Management) else None
+                try
+                    let spelled = alias fixture.Management
+                    if optional && not (Directory.Exists spelled) then () else
+                    let aside = fixture.Management + "-aside"
+                    Directory.Move(fixture.Management, aside)
+                    let faults = Faults()
+                    try
+                        let failing = faulty fixture faults
+                        let first = if aliasFirst then { failing with Directory = spelled } else failing
+                        Assert.True((FormalBoundary(first).Execute(fixture.Next "op-1")).IsNone, sprintf "%s %b: a missing directory was not refused" name aliasFirst)
+                    finally Directory.Move(aside, fixture.Management)
+                    Assert.True(Directory.Exists spelled, sprintf "%s: %s is not reachable" name spelled)
+                    let calls = faults.Calls
+                    let clean = faulty fixture faults
+                    let second = if aliasFirst then clean else { clean with Directory = spelled }
+                    Assert.True((FormalBoundary(second).Execute(fixture.Next "op-2")).IsNone, sprintf "%s %b: another spelling of the path was not refused" name aliasFirst)
+                    Assert.True((calls = faults.Calls), sprintf "%s %b: a blocked path called a dependency" name aliasFirst)
+                    Assert.Equal(Some fixture.State, fixture.Service.Read())
+                finally link |> Option.iter Directory.Delete)
+
+// Remaining list item 18: the identity keys still block a directory that was moved after the failure, which no path key
+// reaches: the identity the path opened when the failure came before the guard was held ("path"), and the identity of the
+// held guard when the directory was away at the start ("guard").
+[<Fact>]
+let ``a failure blocks the moved directory by its identity`` () =
+    for case in [ "path"; "guard" ] do
+        withFixture false (fun fixture ->
+            let faults = Faults(Fault = (if case = "guard" then "prepare" else ""))
+            let failing = faulty fixture faults
+            let source = failing.Qualification
+            let aside = fixture.Management + "-aside"
+            if case = "guard" then Directory.Move(fixture.Management, aside)
+            let qualification =
+                { new IQualificationSource with
+                    member _.Record() =
+                        if case = "path" then raise (IOException "record")
+                        if Directory.Exists aside then Directory.Move(aside, fixture.Management)
+                        source.Record()
+                    member _.Trust() = source.Trust()
+                    member _.Observe() = source.Observe() }
+            try
+                Assert.True((FormalBoundary({ failing with Qualification = qualification }).Execute(fixture.Next "op-1")).IsNone, sprintf "%s: the failure was not refused" case)
+            finally if Directory.Exists aside then Directory.Move(aside, fixture.Management)
+            if case = "guard" then Assert.True(faults.Stage = "prepare", sprintf "the boundary stopped before prepare (%s)" faults.Stage)
+            let moved = fixture.Management + "-moved"
+            Directory.Move(fixture.Management, moved)
+            faults.Fault <- ""
+            let calls = faults.Calls
+            let mutable reads = 0
+            let counted =
+                { new IQualificationSource with
+                    member _.Record() = reads <- reads + 1; source.Record()
+                    member _.Trust() = reads <- reads + 1; source.Trust()
+                    member _.Observe() = reads <- reads + 1; source.Observe() }
+            Assert.True((FormalBoundary({ faulty fixture faults with Directory = moved; Qualification = counted }).Execute(fixture.Next "op-2")).IsNone, sprintf "%s: the moved directory was not refused" case)
+            Assert.True((calls = faults.Calls && reads = 0), sprintf "%s: a blocked directory called a dependency" case)
+            Directory.Move(moved, fixture.Management))
+
+// Remaining list item 18 (review of #310): a spelling with no resolved key (an IPv6 loopback share, a drive that does not
+// exist) is refused before any dependency is called, by the boundary and by the session. Like any refusal it blocks the
+// keys it has, so when the identity of the directory can be read under that spelling the directory itself is blocked too.
+[<Fact>]
+let ``a spelling without a resolved key is refused before any dependency`` () =
+    let used = DriveInfo.GetDrives() |> Array.map (fun d -> Char.ToUpperInvariant d.Name[0]) |> Set.ofArray
+    let missing = [ 'Q' .. 'Z' ] |> List.tryFind (fun letter -> not (used.Contains letter)) |> Option.map (fun letter -> sprintf @"%c:\morph-missing-%s\management" letter (Guid.NewGuid().ToString("N")))
+    let cases = [ for name, alias in loopbackAliases -> name, Some alias ] @ (missing |> Option.map (fun path -> "missing-drive", Some (fun (_: string) -> path)) |> Option.toList)
+    let mutable checkedCases = 0
+    for name, alias in cases do
+        withFixture false (fun fixture ->
+            let spelled = alias.Value fixture.Management
+            if name <> "missing-drive" && not (Directory.Exists spelled) then () else
+            checkedCases <- checkedCases + 1
+            let faults = Faults()
+            let mutable reads = 0
+            let source = fixture.Source
+            let counted =
+                { new IQualificationSource with
+                    member _.Record() = reads <- reads + 1; source.Record()
+                    member _.Trust() = reads <- reads + 1; source.Trust()
+                    member _.Observe() = reads <- reads + 1; source.Observe() }
+            // The session first: the boundary's refusal below blocks the keys it has, which would hide the session's check.
+            match FormalSession.Open(spelled, counted) with
+            | Some session -> (session :> IDisposable).Dispose(); Assert.Fail(sprintf "%s: the session was opened" name)
+            | None -> ()
+            Assert.True((reads = 0), sprintf "%s: the session read the qualification" name)
+            let deps = { faulty fixture faults with Directory = spelled; Qualification = counted }
+            Assert.True((FormalBoundary(deps).Execute(fixture.Next "op-1")).IsNone, sprintf "%s: the boundary was not refused" name)
+            Assert.True((faults.Calls = 0 && reads = 0), sprintf "%s: an unresolved spelling called a dependency" name))
+    // The fixture runs only on Windows; elsewhere no case runs and nothing is checked.
+    if OperatingSystem.IsWindows() then Assert.True(checkedCases > 0, "no spelling without a resolved key was reachable")
+
+// Remaining list item 18: the normalized path key blocks a spelling even after it opens another directory (its parent
+// junction is retargeted), where neither the resolved key nor the identity keys reach.
+[<Fact>]
+let ``a failure blocks its spelling after the spelling opens another directory`` () =
+    withFixture false (fun fixture ->
+        let parent = Path.GetDirectoryName fixture.Management
+        let link = parent + "-retarget"
+        let elsewhere = parent + "-elsewhere"
+        Directory.CreateDirectory(Path.Combine(elsewhere, Path.GetFileName fixture.Management)) |> ignore
+        let mklink (target: string) =
+            let started = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", sprintf "/c mklink /J \"%s\" \"%s\"" link target, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true))
+            started.WaitForExit()
+            Assert.Equal(0, started.ExitCode)
+        mklink parent
+        try
+            let spelled = Path.Combine(link, Path.GetFileName fixture.Management)
+            let faults = Faults(Fault = "prepare")
+            Assert.True((FormalBoundary({ faulty fixture faults with Directory = spelled }).Execute(fixture.Next "op-1")).IsNone, "prepare was not refused")
+            Directory.Delete link
+            mklink elsewhere
+            faults.Fault <- ""
+            let calls = faults.Calls
+            let mutable reads = 0
+            let source = fixture.Source
+            let counted =
+                { new IQualificationSource with
+                    member _.Record() = reads <- reads + 1; source.Record()
+                    member _.Trust() = reads <- reads + 1; source.Trust()
+                    member _.Observe() = reads <- reads + 1; source.Observe() }
+            let respelled = Path.Combine(link, ".", Path.GetFileName fixture.Management) + string Path.DirectorySeparatorChar
+            Assert.True((FormalBoundary({ faulty fixture faults with Directory = respelled; Qualification = counted }).Execute(fixture.Next "op-2")).IsNone, "the retargeted spelling was not refused")
+            Assert.True((calls = faults.Calls && reads = 0), "a blocked spelling called a dependency")
+        finally
+            if Directory.Exists link then Directory.Delete link
+            try Directory.Delete(elsewhere, true) with _ -> ())
+
 [<Fact>]
 let ``a failure blocks the identity of the held guard`` () =
     withFixture false (fun fixture ->

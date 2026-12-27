@@ -437,6 +437,29 @@ let ``checkpoint guard fences same sequence different hash`` () =
         Assert.True((signer.StartGeneration(signer.Head().Value, 2L)).IsNone)
     finally Directory.Delete(root, true)
 
+// Remaining list item 17: the containment the checkpoint binding and the trust chain use answers from the log itself: every
+// logged head is contained, and a forked hash, a head past the log and a missing head are not.
+[<Fact>]
+let ``signer contains exactly the heads of its log`` () =
+    let root = Path.Combine(Path.GetTempPath(), "morph-signer-heads-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(root) |> ignore
+    try
+        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let initial: AnchorState = { HostId = "host"; InstallId = "install"; Generation = 1L; Sequence = 0L; Hash = String.replicate 64 "a"; KeyId = "service" }
+        let signer = Signer(DirectoryLog(root), initial, observer, "observer", serviceKey, "service")
+        let genesis = signer.Head() |> Option.get
+        signer.StartGeneration(genesis, 1L) |> Option.get |> ignore
+        let head = signer.Head() |> Option.get
+        Assert.True(head.Sequence > genesis.Sequence)
+        for logged in [ genesis; head ] do Assert.True(signer.ContainsHead(logged), sprintf "head %d was not contained" logged.Sequence)
+        let others: LogHead list = [ { head with Hash = String.replicate 64 "b" }; { head with Sequence = head.Sequence + 1L } ]
+        for other in others do Assert.False(signer.ContainsHead(other), sprintf "head %d %s was contained" other.Sequence other.Hash)
+        Assert.False(signer.ContainsHead(Unchecked.defaultof<LogHead>))
+        Assert.Equal(Some (head, true), signer.HeadContaining [ genesis; head ])
+        Assert.Equal(Some (head, false), signer.HeadContaining [ genesis; others.Head ])
+    finally Directory.Delete(root, true)
+
 // GH-164 unit 12 carry-forward: a saved checkpoint that forks below the head is not an ancestor, even when the store would advance.
 [<Fact>]
 let ``checkpoint guard refuses a forked saved checkpoint with an advancing store`` () =
