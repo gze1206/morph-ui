@@ -51,6 +51,13 @@ type private Chain() =
         chain.Register(contains, r, sign key (encodeKeyRegistration r))
     do if not (register recovery "root" "approver" "approver" approver) then failwith "approver registration refused"
     member _.Approver = approver
+    /// Writes the next trust chain entry for `approval` as the observer would, after `change` rewrites the entry text.
+    member _.WriteApproval(approval: HostQualificationApproval, signature: byte array, change: string -> string) =
+        let current = ledger ()
+        let body = trustEntryBody "observer" current.Head now now None (Qualified (approval, signature))
+        let entry = Text.Encoding.UTF8.GetBytes(change (Text.Encoding.UTF8.GetString body))
+        DirectoryLog(root).TryCreate(current.Head.Sequence + 1L, Array.append entry (sign observer entry))
+    member _.TryLedger() = chain.Read(contains)
     /// The record bytes of every trust chain entry, as the off-site observer log keeps them.
     member _.EntryRecords() =
         let store = DirectoryLog(root)
@@ -323,6 +330,12 @@ let ``formal lock refuses without host evidence`` () =
     Assert.Throws<NotSupportedException>(fun () -> acquireFormal Unchecked.defaultof<IQualificationSource> path |> ignore) |> ignore
     Assert.False(File.Exists(path))
 
+let private junction (link: string) (target: string) =
+    use mklink = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", [| "/c"; "mklink"; "/J"; link; target |], UseShellExecute = false, RedirectStandardOutput = true))
+    mklink.StandardOutput.ReadToEnd() |> ignore
+    mklink.WaitForExit()
+    Assert.True(Directory.Exists link, "junction was not created")
+
 let private withDirectory (action: string -> unit) =
     let directory = Path.Combine(Path.GetTempPath(), "morph-host-observe-" + Guid.NewGuid().ToString("N"))
     Directory.CreateDirectory(directory) |> ignore
@@ -357,7 +370,15 @@ let ``windows host observation reads every host field`` () =
                 Assert.Equal(None, observeWindows directory service observer)
             Assert.Equal(None, observeWindows (Path.Combine(directory, "missing")) "service-1" "observer-1")
             File.WriteAllText(Path.Combine(directory, "file"), "")
-            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1"))
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1")
+            // Remaining list item 14: a management directory reached through a junction in its parent path is not observed.
+            let inner = Path.Combine(directory, "parent", "management")
+            Directory.CreateDirectory(inner) |> ignore
+            Assert.True((observeWindows inner "service-1" "observer-1").IsSome)
+            let link = Path.Combine(directory, "link")
+            junction link (Path.Combine(directory, "parent"))
+            Assert.Equal(None, observeWindows (Path.Combine(link, "management")) "service-1" "observer-1")
+            Directory.Delete(link))
     else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1")
 
 let private recordJson (r: HostEvidence) =
@@ -372,32 +393,137 @@ let private runCommand (name: string) (args: string array) =
     try MeasurementHost.HostQualificationTool.command name args, output.ToString()
     finally Console.SetOut(previous)
 
+// A TRX file as `dotnet test --logger trx` writes it: the test run id and the result counters.
+let private trxText (run: string) (passed: int) (failed: int) =
+    sprintf "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<TestRun id=\"%s\" name=\"evidence\" xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"><ResultSummary outcome=\"%s\"><Counters total=\"%d\" executed=\"%d\" passed=\"%d\" failed=\"%d\" error=\"0\" timeout=\"0\" aborted=\"0\" inconclusive=\"0\" notExecuted=\"0\" /></ResultSummary></TestRun>"
+        run (if failed = 0 then "Completed" else "Failed") (passed + failed) (passed + failed) passed failed
+
+let private fileHash (path: string) = File.ReadAllBytes path |> SHA256.HashData |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
+
+// Writes one TRX file per evidence item into `directory` and returns the items with the hash and run id of their file.
+let private withTrx (directory: string) (items: HostEvidenceItem list) =
+    items |> List.map (fun item ->
+        let run = Guid.NewGuid().ToString("D")
+        let path = Path.Combine(directory, item.Name + ".trx")
+        File.WriteAllText(path, trxText run (if item.Passed then 2 else 1) (if item.Passed then 0 else 1))
+        { item with Hash = fileHash path; Run = run })
+
 // GH-164 unit 15: the signing tool fills the verified flags from the evidence, signs only a test key id and only with its flag.
+// Remaining list item 13: it also signs only when every item names a TRX file beside the record by its SHA-256 and test run id.
 [<Fact>]
 let ``host evidence signing tool signs only test keys and fills the flags`` () =
     use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-    let testRecord = { full with KeyId = "test-approver" }
-    match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) with
-    | Some (bytes, signature, approval, approvalSignature) ->
-        Assert.Equal(Some testRecord, decodeHostEvidence bytes)
-        Assert.True(verifyHostEvidenceForKey "test-approver" key bytes signature)
-        Assert.Equal(Some (hostQualificationApproval testRecord), decodeHostQualificationApproval approval)
-        Assert.True(verifySignature key approval approvalSignature)
-    | None -> failwith "signing refused"
-    let partial = { testRecord with Evidence = passedAll |> List.filter (fun i -> i.Name <> "collector-workloads") }
-    match MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson partial) with
-    | Some (bytes, _, _, _) -> Assert.Equal<string list>(allFlags |> List.filter ((<>) "collector"), (decodeHostEvidence bytes).Value.Verified)
-    | None -> failwith "signing refused"
-    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "approver" (recordJson { testRecord with KeyId = "approver" })).IsNone)
-    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-other" (recordJson testRecord)).IsNone)
-    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson { testRecord with ScopeVersion = "gh164-host-scope-v2" })).IsNone)
-    Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" "{}").IsNone)
-    use rsa = ECDsa.Create(ECCurve.NamedCurves.nistP384)
-    Assert.True((MeasurementHost.HostQualificationTool.signRecord rsa "test-approver" (recordJson testRecord)).IsNone)
+    withDirectory (fun results ->
+        let testRecord = { full with KeyId = "test-approver"; Evidence = withTrx results passedAll }
+        let sign (r: HostEvidence) = MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson r) results
+        match sign testRecord with
+        | Some (bytes, signature, approval, approvalSignature) ->
+            Assert.Equal(Some testRecord, decodeHostEvidence bytes)
+            Assert.True(verifyHostEvidenceForKey "test-approver" key bytes signature)
+            Assert.Equal(Some (hostQualificationApproval testRecord), decodeHostQualificationApproval approval)
+            Assert.True(verifySignature key approval approvalSignature)
+        | None -> failwith "signing refused"
+        let partial = { testRecord with Evidence = testRecord.Evidence |> List.filter (fun i -> i.Name <> "collector-workloads") }
+        match sign partial with
+        | Some (bytes, _, _, _) -> Assert.Equal<string list>(allFlags |> List.filter ((<>) "collector"), (decodeHostEvidence bytes).Value.Verified)
+        | None -> failwith "signing refused"
+        Assert.True((MeasurementHost.HostQualificationTool.signRecord key "approver" (recordJson { testRecord with KeyId = "approver" }) results).IsNone)
+        Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-other" (recordJson testRecord) results).IsNone)
+        Assert.True((sign { testRecord with ScopeVersion = "gh164-host-scope-v2" }).IsNone)
+        Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" "{}" results).IsNone)
+        use rsa = ECDsa.Create(ECCurve.NamedCurves.nistP384)
+        Assert.True((MeasurementHost.HostQualificationTool.signRecord rsa "test-approver" (recordJson testRecord) results).IsNone)
+        Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) (Path.Combine(results, "missing"))).IsNone)
+        Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) null).IsNone))
+
+// Remaining list item 13: an item whose hash or test run id does not name a TRX file beside the record, or a passed item
+// whose TRX file shows a failure or no passed test, is refused; so is a TRX file the reader does not accept.
+[<Fact>]
+let ``host evidence signing tool checks every item against its TRX file`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    withDirectory (fun results ->
+        let items = withTrx results passedAll
+        let testRecord = { full with KeyId = "test-approver"; Evidence = items }
+        let sign (r: HostEvidence) = MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson r) results
+        Assert.True((sign testRecord).IsSome)
+        let replace (name: string) (change: HostEvidenceItem -> HostEvidenceItem) =
+            { testRecord with Evidence = items |> List.map (fun i -> if i.Name = name then change i else i) }
+        // A TRX file of another run that is not beside the record.
+        withDirectory (fun other ->
+            let foreign = (withTrx other [ { Name = "unit-1-pass"; Passed = true; Hash = ""; Run = "" } ]).Head
+            Assert.True((sign (replace "unit-1-pass" (fun _ -> foreign))).IsNone))
+        // The hash of a file beside the record with the run id of another file.
+        let lockRun = (items |> List.find (fun i -> i.Name = "lock-race-reacquire")).Run
+        Assert.True((sign (replace "unit-1-pass" (fun i -> { i with Run = lockRun }))).IsNone)
+        Assert.True((sign (replace "unit-1-pass" (fun i -> { i with Run = Guid.NewGuid().ToString("D") }))).IsNone)
+        Assert.True((sign (replace "unit-1-pass" (fun i -> { i with Hash = hashOf "other" }))).IsNone)
+        // A passed item whose TRX file has a failed test or no passed test. Each case restores the file afterwards.
+        let rewritten (name: string) (text: string) (check: HostEvidence -> unit) =
+            let path = Path.Combine(results, name + ".trx")
+            let original = File.ReadAllBytes path
+            try
+                File.WriteAllText(path, text)
+                check (replace name (fun i -> { i with Hash = fileHash path }))
+            finally File.WriteAllBytes(path, original)
+            Assert.True((sign testRecord).IsSome)
+        let runOf (name: string) = (items |> List.find (fun i -> i.Name = name)).Run
+        let refusedBy (r: HostEvidence) = Assert.True((sign r).IsNone)
+        rewritten "unit-3-pass" (trxText (runOf "unit-3-pass") 2 1) refusedBy
+        rewritten "unit-4-pass" (trxText (runOf "unit-4-pass") 0 0) refusedBy
+        for counter in [ "error"; "timeout"; "aborted" ] do
+            rewritten "unit-4-pass" ((trxText (runOf "unit-4-pass") 1 0).Replace(counter + "=\"0\"", counter + "=\"1\"")) refusedBy
+        // Review of #309: an experiment item must run every test of its TRX file, as the qualification command requires;
+        // a unit pass record may leave the opt-in experiments not executed.
+        let counted (run: string) (total: int) (passed: int) (notExecuted: int) (inconclusive: int) =
+            (trxText run passed 0).Replace(sprintf "total=\"%d\" executed=\"%d\"" passed passed, sprintf "total=\"%d\" executed=\"%d\"" total (total - notExecuted))
+                .Replace("notExecuted=\"0\"", sprintf "notExecuted=\"%d\"" notExecuted).Replace("inconclusive=\"0\"", sprintf "inconclusive=\"%d\"" inconclusive)
+        rewritten "lock-race-reacquire" (counted (runOf "lock-race-reacquire") 5 1 4 0) refusedBy
+        rewritten "lock-race-reacquire" (counted (runOf "lock-race-reacquire") 2 1 0 1) refusedBy
+        rewritten "lock-race-reacquire" (counted (runOf "lock-race-reacquire") 2 2 1 0) refusedBy
+        rewritten "unit-1-pass" (counted (runOf "unit-1-pass") 3 1 2 0) (fun r -> Assert.True((sign r).IsSome))
+        // The same failed file reported as failed is signed; the flag it supports stays false.
+        rewritten "unit-5-pass" (trxText (runOf "unit-5-pass") 1 1) (fun r ->
+            match sign { r with Evidence = r.Evidence |> List.map (fun i -> if i.Name = "unit-5-pass" then { i with Passed = false } else i) } with
+            | Some (bytes, _, _, _) -> Assert.DoesNotContain("collector", (decodeHostEvidence bytes).Value.Verified)
+            | None -> failwith "signing refused")
+        // A run id in another form, a document type definition, another root element or namespace, a missing counter and
+        // malformed XML are refused, also for a file no item names.
+        let unit7 = runOf "unit-7-pass"
+        let good = trxText unit7 1 0
+        for text in [ good.Replace(unit7, unit7.ToUpperInvariant()); good.Replace("<TestRun ", "<!DOCTYPE TestRun [<!ENTITY a \"a\">]><TestRun ")
+                      good.Replace("TestRun", "Other"); good.Replace("TeamTest/2010", "TeamTest/2011"); good.Replace(" failed=\"0\"", ""); good.Replace("passed=\"1\"", "passed=\"-1\""); "<TestRun" ] do
+            rewritten "unit-7-pass" text refusedBy
+        // The reader alone: a run id in another form, and a root outside the TRX namespace over children inside it.
+        let read (text: string) = MeasurementHost.HostQualificationTool.readTrx (Text.Encoding.UTF8.GetBytes text)
+        Assert.Equal(Some unit7, read good |> Option.map (fun t -> t.Run))
+        Assert.Equal(None, read (good.Replace(unit7, unit7.ToUpperInvariant())))
+        Assert.Equal(None, read (good.Replace("xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"", "xmlns=\"urn:other\"")
+                                     .Replace("<ResultSummary ", "<ResultSummary xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\" ")))
+        let stray = Path.Combine(results, "stray.trx")
+        File.WriteAllText(stray, "<TestRun")
+        refusedBy testRecord
+        File.Delete(stray)
+        Assert.True((sign testRecord).IsSome)
+        // The same files reached through a directory junction are refused. Creating a junction needs no privilege.
+        if OperatingSystem.IsWindows() then
+            withDirectory (fun parent ->
+                let link = Path.Combine(parent, "link")
+                junction link results
+                Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" (recordJson testRecord) link).IsNone)
+                Directory.Delete(link)))
+
+// GH-164 unit 15: the signing command signs only with its flag. Remaining list item 13: it checks the record against the
+// TRX files in the record's directory.
+[<Fact>]
+let ``host evidence signing command checks the TRX files beside the record`` () =
+    use key = ECDsa.Create(ECCurve.NamedCurves.nistP256)
     withDirectory (fun root ->
         let keyPath = Path.Combine(root, "key.pem")
         File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem())
-        let recordPath = Path.Combine(root, "record.json")
+        let results = Path.Combine(root, "results")
+        Directory.CreateDirectory(results) |> ignore
+        let testRecord = { full with KeyId = "test-approver"; Evidence = withTrx results passedAll }
+        let recordPath = Path.Combine(results, "host-evidence.json")
         File.WriteAllText(recordPath, recordJson testRecord)
         let previousFlag = Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING")
         try
@@ -414,6 +540,12 @@ let ``host evidence signing tool signs only test keys and fills the flags`` () =
             Assert.True(verifySignature key approval (doc.RootElement.GetProperty("approvalSignature").GetString() |> Convert.FromBase64String))
             Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "other"; recordPath |]))
             Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver" |]))
+            // The record moved away from its TRX files is refused.
+            let moved = Path.Combine(root, "host-evidence.json")
+            File.Copy(recordPath, moved)
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver"; moved |]))
+            File.Delete(Path.Combine(results, "unit-1-pass.trx"))
+            Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver"; recordPath |]))
         finally Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", previousFlag))
 
 // GH-164 unit 15: the observe command prints the observation; a missing directory is refused.
@@ -432,25 +564,74 @@ let ``host observe command prints the observation`` () =
             Assert.Equal(1, fst (runCommand "host-observe" [| directory |])))
 
 // GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
+// Remaining list item 14, decision 12: the record file and its directory must be owned and writable only by Administrators
+// or SYSTEM, and no directory from the drive root to the file may be a reparse point. A file this test creates is owned
+// by the current user (by Administrators for an elevated administrator) and the current user may write it, so the positive
+// case trusts the current user through the internal constructor; the public constructor trusts only Administrators and
+// SYSTEM and refuses the same file.
 [<Fact>]
 let ``file qualification source opens the lock for the observed directory`` () =
     if OperatingSystem.IsWindows() then
         use chain = new Chain()
+        let user = Security.Principal.WindowsIdentity.GetCurrent().User
+        let trusted = MeasurementHost.WindowsAclVerification.administratorSids |> Set.add user.Value
         withDirectory (fun directory ->
-            let o = (observeWindows directory "service-1" "observer-1").Value
-            let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
-                                ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
-            Assert.True(chain.Qualify r)
-            let signed = Path.Combine(directory, "host-evidence.json")
-            File.WriteAllText(signed, sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r)))
-            let source (dir: string) (service: string) = FileQualificationSource(signed, (fun () -> Some (chain.Ledger())), dir, service, "observer-1") :> IQualificationSource
-            acquires (source directory "service-1")
-            refused (source directory "service-2")
-            withDirectory (fun other -> refused (source other "service-1"))
-            File.WriteAllText(signed, "{}")
-            refused (source directory "service-1")
-            File.Delete(signed)
-            refused (source directory "service-1"))
+            withDirectory (fun settings ->
+                let o = (observeWindows directory "service-1" "observer-1").Value
+                let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
+                                    ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
+                Assert.True(chain.Qualify r)
+                // The settings directory gets its own protected DACL: SYSTEM, Administrators and the current user, inherited
+                // by the file. A temporary directory may inherit write grants for other accounts.
+                let protectedFolder = Security.AccessControl.DirectorySecurity()
+                protectedFolder.SetAccessRuleProtection(true, false)
+                for sid in [ Security.Principal.SecurityIdentifier("S-1-5-18"); Security.Principal.SecurityIdentifier("S-1-5-32-544"); user ] do
+                    protectedFolder.AddAccessRule(Security.AccessControl.FileSystemAccessRule(sid, Security.AccessControl.FileSystemRights.FullControl, Security.AccessControl.InheritanceFlags.ContainerInherit ||| Security.AccessControl.InheritanceFlags.ObjectInherit, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow))
+                DirectoryInfo(settings).SetAccessControl(protectedFolder)
+                let signed = Path.Combine(settings, "host-evidence.json")
+                let content = sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r))
+                File.WriteAllText(signed, content)
+                let trust () = Some (chain.Ledger())
+                let sourceAt (path: string) (dir: string) (service: string) = FileQualificationSource(path, trust, dir, service, "observer-1", trusted) :> IQualificationSource
+                let source = sourceAt signed
+                acquires (source directory "service-1")
+                refused (source directory "service-2")
+                withDirectory (fun other -> refused (source other "service-1"))
+                // The public constructor trusts only Administrators and SYSTEM.
+                refused (FileQualificationSource(signed, trust, directory, "service-1", "observer-1") :> IQualificationSource)
+                // A write right for another account on the file or on its directory refuses the record.
+                let everyone = Security.Principal.SecurityIdentifier(Security.Principal.WellKnownSidType.WorldSid, null)
+                let fileRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.WriteData, Security.AccessControl.AccessControlType.Allow)
+                let info = FileInfo(signed)
+                let fileSecurity = info.GetAccessControl()
+                fileSecurity.AddAccessRule(fileRule)
+                info.SetAccessControl(fileSecurity)
+                refused (source directory "service-1")
+                fileSecurity.RemoveAccessRuleSpecific(fileRule)
+                info.SetAccessControl(fileSecurity)
+                acquires (source directory "service-1")
+                let folderRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.CreateFiles, Security.AccessControl.InheritanceFlags.None, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow)
+                let folder = DirectoryInfo(settings)
+                let folderSecurity = folder.GetAccessControl()
+                folderSecurity.AddAccessRule(folderRule)
+                folder.SetAccessControl(folderSecurity)
+                refused (source directory "service-1")
+                folderSecurity.RemoveAccessRuleSpecific(folderRule)
+                folder.SetAccessControl(folderSecurity)
+                acquires (source directory "service-1")
+                // The same file reached through a junction in its path is refused.
+                withDirectory (fun parent ->
+                    let link = Path.Combine(parent, "link")
+                    junction link settings
+                    refused (sourceAt (Path.Combine(link, "host-evidence.json")) directory "service-1")
+                    Directory.Delete(link))
+                // A relative path and a share path are refused.
+                refused (sourceAt "host-evidence.json" directory "service-1")
+                refused (sourceAt (@"\\localhost\" + signed.Substring(0, 1) + "$" + signed.Substring(2)) directory "service-1")
+                File.WriteAllText(signed, "{}")
+                refused (source directory "service-1")
+                File.Delete(signed)
+                refused (source directory "service-1")))
 
 // GH-164 unit 15, decisions 9 and 12: the off-site trust chain keeps only the hash of the host evidence record and
 // non-identifying fields; the record with its host fields stays in the local file.
@@ -466,3 +647,34 @@ let ``trust chain keeps only the host evidence hash`` () =
     Assert.Contains(hostEvidenceHash full, text)
     for value in [ full.OsBuild; full.FileSystem; full.Volume; full.Device; full.Runtime; full.ManagementPath; full.Acl ] do
         Assert.DoesNotContain(value, text)
+
+// Remaining list item 13: a trust chain with a `host-evidence` entry of the unit 15 draft (the whole record and its
+// signature in the off-site log) is refused as a whole on replay; it is never read past or taken as an approval.
+[<Fact>]
+let ``trust chain replay refuses an entry of the earlier host evidence format`` () =
+    // The same entry in the current format, written the same way, is read.
+    use current = new Chain()
+    let approval = hostQualificationApproval full
+    Assert.True(current.WriteApproval(approval, current.SignApproval full, id))
+    Assert.True((current.TryLedger()).Value.Qualifications.ContainsKey(hostEvidenceHash full))
+    use earlier = new Chain()
+    let record = Convert.ToBase64String(encodeHostEvidence full)
+    let approvalSignature = earlier.SignApproval full
+    let older (text: string) =
+        text.Replace("\"event\":\"host-qualification\"", "\"event\":\"host-evidence\"")
+            .Replace(Convert.ToBase64String(encodeHostQualificationApproval approval), record)
+            .Replace(Convert.ToBase64String approvalSignature, Convert.ToBase64String(earlier.Sign full))
+    let changed = older (Text.Encoding.UTF8.GetString(trustEntryBody "observer" (earlier.Ledger()).Head 0L 0L None (Qualified (approval, approvalSignature))))
+    Assert.Contains("\"event\":\"host-evidence\"", changed)
+    Assert.Contains(record, changed)
+    Assert.True(earlier.WriteApproval(approval, approvalSignature, older))
+    Assert.Equal(None, earlier.TryLedger())
+
+// Review of #309: only the constructor that trusts Administrators and SYSTEM is public; the one that adds trusted owners
+// stays internal to the measurement host and its tests.
+[<Fact>]
+let ``file qualification source exposes only the administrator constructor`` () =
+    let constructors = typeof<FileQualificationSource>.GetConstructors()
+    Assert.Equal(1, constructors.Length)
+    Assert.Equal<Type list>([ typeof<string>; typeof<unit -> Ledger option>; typeof<string>; typeof<string>; typeof<string> ],
+                            constructors[0].GetParameters() |> Array.map (fun p -> p.ParameterType) |> List.ofArray)

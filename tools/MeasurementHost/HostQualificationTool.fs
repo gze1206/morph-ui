@@ -36,20 +36,93 @@ let canonicalRecord (json: string) : byte array option =
         decodeHostEvidence bytes |> Option.map (fun _ -> bytes)
     with _ -> None
 
+/// Remaining list item 13: what the signing tool reads from a TRX file: the test run id and the result counters.
+type TrxResult = { Run: string; Total: int; Passed: int; NotExecuted: int; Failed: int; Error: int; Timeout: int; Aborted: int }
+
+[<Literal>]
+let private TrxNamespace = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
+
+/// Reads a TRX file without a document type definition or external resolution. The root must be `TestRun` in the TRX
+/// namespace with a lowercase GUID id and one `ResultSummary/Counters` element. None refuses.
+let readTrx (bytes: byte array) : TrxResult option =
+    try
+        if isNull bytes || bytes.Length = 0 || bytes.Length > 67108864 then None else
+        let settings = Xml.XmlReaderSettings(DtdProcessing = Xml.DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true)
+        use stream = new MemoryStream(bytes, false)
+        use reader = Xml.XmlReader.Create(stream, settings)
+        let doc = Xml.XmlDocument(XmlResolver = null)
+        doc.Load(reader)
+        let root = doc.DocumentElement
+        if isNull root || root.LocalName <> "TestRun" || root.NamespaceURI <> TrxNamespace then None else
+        let names = Xml.XmlNamespaceManager(doc.NameTable)
+        names.AddNamespace("t", TrxNamespace)
+        let counters = root.SelectNodes("t:ResultSummary/t:Counters", names)
+        let run = root.GetAttribute("id")
+        let mutable parsed = Guid.Empty
+        if counters.Count <> 1 || not (Guid.TryParseExact(run, "D", &parsed)) || parsed.ToString("D") <> run then None else
+        let element = counters[0] :?> Xml.XmlElement
+        // A required counter is a non-negative decimal integer; an absent optional counter is zero.
+        let count (name: string) (required: bool) =
+            let value = element.GetAttribute(name)
+            if value = "" && not required then Some 0
+            else match Int32.TryParse(value, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture) with
+                 | true, n -> Some n
+                 | _ -> None
+        match count "total" true, count "passed" true, count "failed" true, count "error" false, count "timeout" false, count "aborted" false, count "notExecuted" false with
+        | Some total, Some passed, Some failed, Some error, Some timeout, Some aborted, Some notExecuted ->
+            Some { Run = run; Total = total; Passed = passed; NotExecuted = notExecuted; Failed = failed; Error = error; Timeout = timeout; Aborted = aborted }
+        | _ -> None
+    with _ -> None
+
+// A prerequisite unit pass record, `unit-N-pass`, may leave the opt-in experiments of its test suite not executed.
+let private unitRecord (name: string) = name.StartsWith("unit-", StringComparison.Ordinal) && name.EndsWith("-pass", StringComparison.Ordinal)
+
+/// Remaining list item 13: whether every evidence item names a TRX file directly in `results` (the qualification command's
+/// output directory, beside the record) by its SHA-256 and its test run id, and every passed item's file ran at least one
+/// passed test with no failed, errored, timed out or aborted test. A passed experiment item (any name but a `unit-N-pass`
+/// record) also ran every test of its file: nothing not executed and as many passed as in total, as the qualification
+/// command requires. A reparse point, a TRX file over 64 MiB, an unreadable TRX file or an item with no file refuses. The
+/// experiments' expected test counts and the build that ran the tests are not in the TRX file and stay with the approver.
+let resultsMatch (results: string) (r: HostEvidence) : bool =
+    try
+        if isNull (box r) || String.IsNullOrWhiteSpace results || not (Directory.Exists results) then false else
+        let directory = DirectoryInfo(results)
+        if directory.Attributes.HasFlag(FileAttributes.ReparsePoint) then false else
+        let files = directory.GetFiles("*.trx", SearchOption.TopDirectoryOnly) |> Array.filter (fun f -> String.Equals(f.Extension, ".trx", StringComparison.OrdinalIgnoreCase))
+        if files |> Array.exists (fun f -> f.Attributes.HasFlag(FileAttributes.ReparsePoint)) then false else
+        let read =
+            files |> Array.map (fun f ->
+                // One handle, its length checked before reading.
+                use stream = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.Read)
+                if stream.Length > 67108864L then failwith "TRX file is too large"
+                let bytes = Array.zeroCreate<byte> (int stream.Length)
+                stream.ReadExactly(bytes, 0, bytes.Length)
+                (SHA256.HashData bytes |> Convert.ToHexString).ToLowerInvariant(), readTrx bytes)
+        let byHash = read |> Array.choose (fun (hash, result) -> result |> Option.map (fun t -> hash, t)) |> Map.ofArray
+        read |> Array.forall (fun (_, result) -> result.IsSome) &&
+        r.Evidence |> List.forall (fun item ->
+            match byHash.TryFind item.Hash with
+            | Some t ->
+                t.Run = item.Run &&
+                (not item.Passed || (t.Passed > 0 && t.Failed = 0 && t.Error = 0 && t.Timeout = 0 && t.Aborted = 0 &&
+                                     (unitRecord item.Name || (t.NotExecuted = 0 && t.Passed = t.Total))))
+            | None -> false)
+    with _ -> false
+
 /// The key id prefix the tool requires; it marks the key as a test key in every record the tool signs.
 [<Literal>]
 let TestKeyPrefix = "test-"
 
-/// Signs the canonical record and its trust chain approval with the approver key when the record names `keyId` and `keyId`
-/// is a test key id. Returns the record, its signature, the approval and its signature. None refuses.
-let signRecord (key: ECDsa) (keyId: string) (json: string) : (byte array * byte array * byte array * byte array) option =
+/// Signs the canonical record and its trust chain approval with the approver key when the record names `keyId`, `keyId`
+/// is a test key id and every item matches a TRX file in `results` (`resultsMatch`). Returns the record, its signature, the approval and its signature. None refuses.
+let signRecord (key: ECDsa) (keyId: string) (json: string) (results: string) : (byte array * byte array * byte array * byte array) option =
     try
         if isNull key || String.IsNullOrWhiteSpace keyId || not (keyId.StartsWith(TestKeyPrefix, StringComparison.Ordinal)) || key.ExportParameters(false).Curve.Oid.Value <> "1.2.840.10045.3.1.7" then None else
         match canonicalRecord json with
         | Some bytes ->
             let signature = sign key bytes
             match decodeHostEvidence bytes with
-            | Some r when verifyHostEvidenceForKey keyId key bytes signature ->
+            | Some r when resultsMatch results r && verifyHostEvidenceForKey keyId key bytes signature ->
                 let approval = encodeHostQualificationApproval (hostQualificationApproval r)
                 Some (bytes, signature, approval, sign key approval)
             | _ -> None
@@ -70,7 +143,8 @@ let observationJson (o: HostObservation) : string =
     Text.Encoding.UTF8.GetString(stream.ToArray())
 
 /// `host-observe <directory> <service version> <observer version>` and
-/// `host-evidence-sign <key.pem> <key id> <record.json>`. The signing command prints the record and its signature for the
+/// `host-evidence-sign <key.pem> <key id> <record.json>`. The signing command checks the record against the TRX files in
+/// the record's directory. The signing command prints the record and its signature for the
 /// local file and the approval and its signature for the trust chain, in base64. Exit code 1 and `host-qualification-refused` on any refusal,
 /// including a signing run without GH164_HOST_EVIDENCE_TEST_SIGNING=1.
 let command (name: string) (args: string array) : int =
@@ -84,7 +158,7 @@ let command (name: string) (args: string array) : int =
         | "host-evidence-sign", [| keyPath; keyId; recordPath |] when Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING") = "1" ->
             use key = ECDsa.Create()
             key.ImportFromPem(File.ReadAllText keyPath)
-            match signRecord key keyId (File.ReadAllText recordPath) with
+            match signRecord key keyId (File.ReadAllText recordPath) (Path.GetDirectoryName(Path.GetFullPath recordPath)) with
             | Some (bytes, signature, approval, approvalSignature) ->
                 Console.Write(sprintf "{\"record\":\"%s\",\"signature\":\"%s\",\"approval\":\"%s\",\"approvalSignature\":\"%s\"}\n"
                                   (Convert.ToBase64String bytes) (Convert.ToBase64String signature) (Convert.ToBase64String approval) (Convert.ToBase64String approvalSignature))

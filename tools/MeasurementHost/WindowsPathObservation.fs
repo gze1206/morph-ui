@@ -95,3 +95,43 @@ let internal observe root rootId parts =
                         member _.Identity h = RootObservation.observe (h :?> SafeFileHandle)
                         member _.FinalPath h = finalPath (h :?> SafeFileHandle) }
         check ops root rootId parts
+
+/// Remaining list item 14: the held directories from the drive root to the parent of a path. Parent is the handle of the
+/// parent directory, opened with READ_CONTROL. Disposing releases every handle.
+type internal HeldAncestors(handles: SafeFileHandle list) =
+    member _.Parent : SafeFileHandle = List.last handles
+    interface IDisposable with
+        member _.Dispose() = for h in List.rev handles do (try h.Dispose() with _ -> ())
+
+/// Remaining list item 14: opens every directory from the drive root down to the parent of `path`, a full local drive
+/// path, without following reparse points and without delete sharing, and returns them held when none is a reparse point.
+/// While they are held none of them can be renamed or deleted, so the path cannot be redirected above the object it names.
+/// None for a relative, share or device path, a drive root, a missing or non-directory component, a reparse point, any
+/// failure or another platform. This does not say who may change the directories; that is the ACL check of the caller and,
+/// above the parent, the section 8 evidence `lock-nonadmin-path-replacement`.
+let internal holdAncestors (path: string) : HeldAncestors option =
+    if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace path then None else
+    let handles = ResizeArray<SafeFileHandle>()
+    let release () = for i in handles.Count - 1 .. -1 .. 0 do (try handles[i].Dispose() with _ -> ())
+    try
+        let full = Path.GetFullPath path
+        let root = Path.GetPathRoot full
+        if not (String.Equals(full, path, StringComparison.Ordinal)) || isNull root || root.Length <> 3 || not (Char.IsAsciiLetter root[0]) || root[1] <> ':' || root[2] <> '\\' then None else
+        let parts = full.Substring(3).TrimEnd('\\').Split('\\') |> List.ofArray
+        if parts.Length < 1 || not (List.forall validComponent parts) then None else
+        let ancestors = parts |> List.take (parts.Length - 1) |> List.scan (fun p part -> Path.Combine(p, part)) root
+        let mutable ok = true
+        for p in ancestors do
+            if ok then
+                // FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES and READ_CONTROL, read and write sharing without delete, backup
+                // semantics and the reparse point itself. An open with only attribute and READ_CONTROL access takes no part in
+                // sharing checks, so without the list right a rename of the directory would still succeed.
+                let h = createFile(p, 0x00020081u, 3u, 0n, 3u, 0x02200000u, 0n)
+                if h.IsInvalid then (h.Dispose(); ok <- false)
+                else
+                    handles.Add h
+                    match RootObservation.attributes h with
+                    | Some flags when flags &&& 0x10u <> 0u && flags &&& 0x400u = 0u -> ()
+                    | _ -> ok <- false
+        if ok then Some (new HeldAncestors(List.ofSeq handles)) else (release (); None)
+    with _ -> release (); None

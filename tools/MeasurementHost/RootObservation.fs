@@ -57,3 +57,12 @@ let internal fileIdentity (handle: SafeFileHandle) : RootIdentity option =
                 Some { Volume = info.Volume; IdLow = info.IdLow; IdHigh = info.IdHigh }
             else None
         with _ -> None
+
+/// Remaining list item 14: the file attributes of any open handle, file or directory. A diagnostic observation.
+let internal attributes (handle: SafeFileHandle) : uint32 option =
+    if not (OperatingSystem.IsWindows()) || isNull handle || handle.IsInvalid || handle.IsClosed then None
+    else
+        try
+            let mutable info = AttributeTagInfo()
+            if getAttributes(handle, 9, &info, uint32 (Marshal.SizeOf<AttributeTagInfo>())) then Some info.Attributes else None
+        with _ -> None
