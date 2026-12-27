@@ -289,6 +289,31 @@ let ``formal command refuses a request the attempt would refuse before registeri
                 Assert.True(lockFree fixture)
             | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
+// GH-164 unit 18 review: the identity privacy check and the series decision inputs are also checked before registration. A
+// run ID naming the user, or a series the decision refuses or defers, registered the root and advanced the anchor first.
+[<Fact>]
+let ``formal command refuses a private identity or an unstartable series before registering the run root`` () =
+    let changes: (string * (Config -> Config)) list =
+        [ "identity-run", (fun c -> { c with Request = { c.Request with RunId = "formal-alice" } })
+          "identity-metric", (fun c -> { c with Metrics = [ "alice" ] })
+          "series-target", (fun c -> { c with Series = { c.Series with Target = 0 } })
+          "series-maximum", (fun c -> { c with Series = { Target = 2; Maximum = 1; Limit = 1 } })
+          "series-limit", (fun c -> { c with Series = { c.Series with Limit = 0 } }) ]
+    for name, change in changes do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let boundary = Boundary(log, WindowsJob, Map.empty)
+            let before = fixture.Service.Read()
+            match execute (change (configFor fixture boundary noAbort)) with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
 // GH-164 unit 17: a host evidence record without a prior unit's test record (here unit 3, required by the lock flag) is
 // honest but does not qualify the host, so no child starts.
 [<Fact>]
