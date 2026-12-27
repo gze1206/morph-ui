@@ -290,9 +290,9 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~ProtectedAn
 
 각 관측은 한 번 실행이다. 상위 디렉터리의 이름 변경, 다른 계정·관리자 권한의 이름 변경, 다른 파일 시스템과 네트워크 드라이브, 다른 운영체제는 측정하지 않았다. 이 결과는 호스트 자격 증거가 아니다.
 
-## 첫 정식 실행 시험 (단위 18)
+## 첫 정식 실행 시험 (단위 18, 시험 키, 정식 측정 아님)
 
-계약 순서 계획 18행의 시험이다. 2026-12-27 Windows 11 Pro 빌드 26300(`Microsoft Windows NT 10.0.26300.0`), 사용자 임시 디렉터리(NTFS), .NET SDK 11.0.100(런타임 11.0.0), Node 22.14.0, Playwright Core 1.56.1(`tests/fixtures/measurement-host/js-reference/playwright-core-1.56.1.tgz`를 임시 디렉터리에 푼 것), Chromium headless shell 141.0.7390.37(Playwright 브라우저 캐시의 `chromium_headless_shell-1194`)에서 실행했다. 소스는 `ab34e0b`이며 작업 트리는 깨끗했다. 한 PC에서 다른 측정 작업 없이 순차로 돌렸고, 호스트의 다른 프로세스는 확인하지 않았다.
+계약 순서 계획 18행의 시험이다. 신뢰 뿌리가 시험 키이므로 정식 측정이 아니다. 2026-12-27 Windows 11 Pro 빌드 26300(`Microsoft Windows NT 10.0.26300.0`), 사용자 임시 디렉터리(NTFS), .NET SDK 11.0.100(런타임 11.0.0), Node 22.14.0, Playwright Core 1.56.1(`tests/fixtures/measurement-host/js-reference/playwright-core-1.56.1.tgz`를 임시 디렉터리에 푼 것), Chromium headless shell 141.0.7390.37(Playwright 브라우저 캐시의 `chromium_headless_shell-1194`)에서 실행했다. 소스는 `ab34e0b`이며 작업 트리는 깨끗했다. 한 PC에서 다른 측정 작업 없이 순차로 돌렸고, 호스트의 다른 프로세스는 확인하지 않았다.
 
 ```powershell
 $env:GH164_FORMAL_TRIAL = '1'; $env:GH164_FORMAL_RUN = '1'
@@ -302,14 +302,14 @@ dotnet test tests/MeasurementHost.Tests --filter 'FullyQualifiedName~FormalTrial
 
 구성: 단위 17의 `FormalCommand.execute`에 실제 Windows Job 경계(`WindowsJobBoundary.Boundary`), 실제 수집기 자식(`runtimes/threejs/gh51-browser-runner.mjs`, `wrappers` workload, warmup 0, 시간 제한 120000 ms), 고정 입력 재검사(`FixedInputChecks`, 수집기의 출처 입력 20개와 Node·브라우저·Playwright `index.mjs` 해시), 확인할 때마다 새로 하는 호스트 관측, 실제 루트 등록부·정리 장벽·실행 디렉터리 저장소·정식 잠금·관리 디렉터리 가드·앵커 서비스·관찰자 서명자를 넣었다. 신뢰 뿌리는 실행 중 만든 P-256 시험 키이고, 서비스와 관찰자는 같은 프로세스에서 돌며 로그는 임시 디렉터리다. 운영자 중단 원천은 연결된 것이 없어 빈 스냅샷을 실제 `operatorStops` 판정으로 읽었다. 계열 결정은 목표 1, 최대 1, 세션 한도 1이다. 실제 키, 인증서, 계정, 홈 서버와 객체 저장소는 쓰지 않았으므로 이 실행은 정식 측정이 아니며 `fsharpSeries`에 등록하지 않는다.
 
-같은 명령을 별도 프로세스로 세 번 실행했다. 아래 사례별 결과는 세 번 모두 같았다(시간과 `frame-ms` 값만 다르다).
+같은 명령을 별도 프로세스로 세 번 실행했다. 아래 사례별 결과와 호스트 관측 횟수(93회)는 세 번 모두 같았다(시간과 `frame-ms` 값만 다르다).
 
 | 사례 | 관측 |
 | --- | --- |
 | 실행 | `Ran [Recorded]`. 세 군(`pass-on`, `manual-optimized`, `pass-off`) 모두 `status: ok`, `treeCleanup: confirmed`, 격리 방법 `windows-job`. 수집기 출력은 세 군 모두 `targetMatch`, `warmupMatch`, `replayPass`, `hasPixels`가 참이고 `frameSha256`이 같았다. `fixedAfter`는 `source: clean`, `inputs: unchanged`, `external: unchanged`다. 증거의 `valid`는 거짓이다. 사후 격리 확인 구현이 없어 `isolationAfter`가 `unverified`이기 때문이다. |
 | 게시 | `cold/0.start.json` 211바이트, `cold/0.samples.json` 446바이트, `cold/0.evidence.json` 1459바이트. 증거 파일에는 사용자 경로나 이름이 없었다(명령의 공개 검사도 통과). |
 | 사슬과 앵커 | 등록부 기록 2개(시작과 등록), 장벽 기록 7개(시작과 군마다 `active`·`resolved`), 앵커 순번 1에서 8. 실행 뒤 정식 잠금은 풀려 있었다. |
-| 시간 | 실행 하나의 벽시계 시간 15720, 15617, 15986 ms. 그동안 호스트 관측 93회. |
+| 시간 | 실행 하나의 벽시계 시간 15720, 15617, 15986 ms. 그동안 호스트 관측은 세 번 모두 93회. |
 | 접두사 없는 실행 ID(`trial-1`) | `Refused input`. 등록부는 시작 기록 하나로 남았다. 아래 빈틈을 고친 뒤의 결과다. |
 | 기본 운영자 중단 원천 | `Ran [Refused RunAborted]`. 자식은 시작하지 않았지만 그 전에 실행 루트 등록(등록부 기록 2개)과 앵커 전진(순번 1에서 2)이 일어났고, 실행 루트에 `cold`·`warm` 디렉터리가 남았다. |
 | 변수 없음(`GH164_FORMAL_RUN`을 숨긴 조회) | `Disabled` |
