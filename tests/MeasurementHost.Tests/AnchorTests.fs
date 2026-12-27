@@ -1966,6 +1966,7 @@ let ``recovery rejects forged stale and mismatched approval`` () =
 [<Fact>]
 let ``recovery requires the restore plan approval of the record in the trust chain`` () =
     let forged = { approval with Signature = "forged" }
+    let fineExpiry = { approval with ApprovalExpiry = approval.ApprovalExpiry.AddTicks 1L }
     let cases: (string * (MeasurementHost.GuardRemovalTrust.Trust -> unit) * MeasurementHost.Recovery.Record) list =
         [ "no plan", ignore, approval
           "other record", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with SubjectHash = MeasurementHost.Recovery.recordHash { approval with Reason = "other-reason" } })).IsSome)), approval
@@ -1984,7 +1985,9 @@ let ``recovery requires the restore plan approval of the record in the trust cha
           // A revoked recovery root leaves the host fenced for good, so a plan approved before it is not applied.
           "revoked root", (fun t -> Assert.True((t.ApprovePlan approval).IsSome); Assert.True(t.RevokeRoot())), approval
           // The plan expiry is the record's approval expiry, so the record's expiry check is the plan's.
-          "other expiry", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with ExpiresAt = e.ExpiresAt + 1L })).IsSome)), approval ]
+          "other expiry", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with ExpiresAt = e.ExpiresAt + 1L })).IsSome)), approval
+          // A plan expiry in milliseconds cannot equal a record expiry with a finer part.
+          "finer expiry", (fun t -> Assert.True((t.ApprovePlan fineExpiry).IsSome)), fineExpiry ]
     for name, prepare, record in cases do
         use trust = new MeasurementHost.GuardRemovalTrust.Trust()
         let observed = MeasurementHost.Recovery.signSnapshots record evidence

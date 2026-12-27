@@ -187,12 +187,14 @@ let restorePlanFor (ledger: Ledger) (subjectHash: string) (through: int64) = res
 
 /// Remaining list item 15: whether the chain holds the waited restore plan approval of one offline recovery record. The
 /// approval names the recovery, its fence and fence generation and carries the record hash as its subject, and its key is
-/// not in a compromised range. The ledger accepted it only after the wait and before its expiry.
-let restorePlanApproved (ledger: Ledger) (recoveryId: string) (fenceId: string) (fenceGeneration: int64) (recordHash: string) =
-    not (isNull (box ledger)) &&
+/// not in a compromised range. The ledger accepted it only after the wait and before its expiry. Its expiry is the record's
+/// approval expiry, so the record's expiry check at apply time is the plan's. A revoked recovery root fences for good.
+let restorePlanApproved (ledger: Ledger) (recoveryId: string) (fenceId: string) (fenceGeneration: int64) (recordHash: string) (approvalExpiry: DateTimeOffset) =
+    not (isNull (box ledger)) && not ledger.Permanent && approvalExpiry.UtcTicks % TimeSpan.TicksPerMillisecond = 0L &&
     ledger.Approvals |> Map.exists (fun _ a ->
         a.Approval.Action = "restore-plan" && a.Approval.RecoveryId = recoveryId && a.Evidence.FenceId = fenceId &&
-        a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.SubjectHash = recordHash && not (suspect ledger a.Approval.KeyId a.Sequence))
+        a.Evidence.FenceGeneration = fenceGeneration && a.Evidence.SubjectHash = recordHash &&
+        a.Evidence.ExpiresAt = approvalExpiry.ToUnixTimeMilliseconds() && not (suspect ledger a.Approval.KeyId a.Sequence))
 
 /// Unit 14: the detail hashes a guard removal approval carries for an offline recovery release. The first binds the guard file
 /// identity and the second the release evidence the operator reports: guard identity checked, removal approved, guard removed

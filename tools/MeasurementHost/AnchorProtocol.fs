@@ -132,7 +132,7 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
     member _.RestorePlanApproved(record: RecoveryValidation.Record) =
         try
             not (obj.ReferenceEquals(record, null)) &&
-            trust () |> Option.exists (fun ledger -> KeyTrust.restorePlanApproved ledger record.RecoveryId record.FenceId record.FenceGeneration (RecoveryValidation.recordHash record))
+            trust () |> Option.exists (fun ledger -> KeyTrust.restorePlanApproved ledger record.RecoveryId record.FenceId record.FenceGeneration (RecoveryValidation.recordHash record) record.ApprovalExpiry)
         with _ -> false
     member _.Current = lock gate (fun () -> current)
     member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
