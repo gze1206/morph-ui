@@ -1077,6 +1077,8 @@ try {
         # Unit 18: a request the attempt or the run directory store would refuse is refused before the run root is registered.
         @{ Name = 'formal-command-request-order'; File = 'FormalCommand.fs'; Old = '(requestOrder config.Lookup request).IsSome && '; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
         @{ Name = 'formal-command-request-store'; File = 'FormalCommand.fs'; Old = ' && MeasurementHost.FileAttemptStore.validRun request.RunId'; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-request-identity'; File = 'FormalCommand.fs'; Old = 'not (try MeasurementHost.FormalPublication.identityPublic config.Home config.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ config.Metrics) with _ -> false) ||'; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
+        @{ Name = 'formal-command-request-series'; File = 'FormalCommand.fs'; Old = 'not (try decide config.Series.Target config.Series.Maximum config.Series.Limit [] None = Ok StartNext with _ -> false) then'; New = 'false then'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |session did not open' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }
