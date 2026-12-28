@@ -156,8 +156,8 @@ let ``service sends signed decision over mutual TLS`` (mode: string) : Task = ta
         Directory.Delete(root, true)
 }
 
-// Remaining list item 4: one test root and peer certificates for every receipt case, so the cases do not each generate keys
-// and import certificates while other test classes run.
+// Remaining list item 4: one test root, peer certificates and signing keys for every receipt case, so the cases do not each
+// generate keys and import certificates while other test classes run.
 let private receiptPeers =
     lazy (
         let caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
@@ -168,7 +168,11 @@ let private receiptPeers =
         let serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         let clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         let otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        ca, serverKey, clientKey, otherKey, issue ca serverKey "localhost" "1.3.6.1.5.5.7.3.1", issue ca clientKey "client" "1.3.6.1.5.5.7.3.2", issue ca otherKey "other" "1.3.6.1.5.5.7.3.2")
+        let observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let runner = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        (ca, serverKey, clientKey, otherKey, issue ca serverKey "localhost" "1.3.6.1.5.5.7.3.1", issue ca clientKey "client" "1.3.6.1.5.5.7.3.2", issue ca otherKey "other" "1.3.6.1.5.5.7.3.2"),
+        (observer, runner, serviceKey))
 
 // Remaining list item 4: the service submits an executor receipt and its service signature to the observer signer over
 // mutual TLS on a private socket. It accepts only an entry that carries the submitted bytes, follows its previous head by
@@ -208,10 +212,7 @@ let private receiptPeers =
 let ``service submits a receipt to the observer signer over mutual TLS`` (mode: string) : Task = task {
     let listener = new TcpListener(IPAddress.Loopback, 0)
     try
-        let ca, serverKey, clientKey, otherKey, serverCert, clientCert, otherCert = receiptPeers.Force()
-        use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        use runner = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let (ca, serverKey, clientKey, otherKey, serverCert, clientCert, otherCert), (observer, runner, serviceKey) = receiptPeers.Force()
         let receiptRecord: CasReceipt =
             { HostId = "host"; OperationId = "operation"; Decision = "applied"; DecisionSequence = 3L; DecisionHash = String.replicate 64 "d"
               ServiceGeneration = 1L; RunnerProcess = "process-1"; KeyId = "runner" }
