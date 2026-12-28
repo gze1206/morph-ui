@@ -95,6 +95,7 @@ let private outcomeText (outcome: Outcome) =
     | Refused reason -> "Refused " + reason
     | Ran results -> "Ran " + (results |> List.map describe |> String.concat " | ")
     | QualificationLost results -> "QualificationLost " + (results |> List.map describe |> String.concat " | ")
+    | Unclosed results -> "Unclosed " + (results |> List.map describe |> String.concat " | ")
 
 // No operator abort source is wired (unit 17 carry-over): the trial reads an empty snapshot through the real check. The
 // default source counts every run as aborted, which the trial records as a refusal.
@@ -182,13 +183,15 @@ type FormalTrialExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
             use document = Text.Json.JsonDocument.Parse(published)
             Assert.False(document.RootElement.GetProperty("valid").GetBoolean(), "the trial published valid evidence")
             Assert.Equal("unverified", document.RootElement.GetProperty("isolationAfter").GetString())
-            // A second new run of the same process on the same management directory.
+            // A second new run of the same process on the same management directory. The first run closed both store
+            // generations (remaining list item 11); the registry's process generation is not used again, so the registry
+            // refuses.
             let second = Path.Combine(Path.GetDirectoryName fixture.Run, "run-2")
             Directory.CreateDirectory second |> ignore
             let again = execute { config with RunRoot = second; Request = { request with RunId = "formal-trial-2" } }
             output.WriteLine("second run in the same process: " + outcomeText again)
             match again with
-            | Refused "barrier" -> ()
-            | other -> Assert.Fail("the second run was not refused at the barrier: " + outcomeText other)
+            | Refused "registry" -> ()
+            | other -> Assert.Fail("the second run was not refused at the registry: " + outcomeText other)
             Assert.Empty(Directory.GetFileSystemEntries second)
             Assert.True(lockFree fixture))

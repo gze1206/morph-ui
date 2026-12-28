@@ -616,9 +616,8 @@ let private secondRoot (fixture: Fixture) =
     Directory.CreateDirectory(root) |> ignore
     root
 
-// GH-164 unit 17: after a completed run, a second run in the same process does not start. Today the refusal comes from the
-// generation marks the stores leave in the chain directories (see the unit 17 section of the measurement flow document);
-// the procedure for a second formal run is not defined.
+// GH-164 unit 17: after a completed run, a second run in the same process does not start. The registry's process generation
+// closed with the first run and is not used again (remaining list item 11), so the registry refuses.
 [<Fact>]
 let ``formal command refuses an in-process restart after a completed run`` () = withFixture normal (fun fixture ->
     let log = Log()
@@ -631,6 +630,91 @@ let ``formal command refuses an in-process restart after a completed run`` () = 
             Assert.Equal(launched, (launches log).Length)
             Assert.Empty(Directory.GetFileSystemEntries(root))
             Assert.True(lockFree fixture)
+        | other -> unexpected other
+    | other -> unexpected other)
+
+// Remaining list item 11: the generation files of a chain directory, without and with the closing suffix.
+let private generationFiles (directory: string) (prefix: string) =
+    let files = Directory.GetFiles(directory, prefix + "*") |> Array.map Path.GetFileName |> Array.sort
+    files |> Array.filter (fun name -> not (name.EndsWith ".closed")), files |> Array.filter (fun name -> name.EndsWith ".closed")
+
+// Remaining list item 11: a completed run closes the process generation of both stores. Each closing file names its
+// generation and the head the anchor binds at the end of the run.
+[<Fact>]
+let ``formal command closes both store generations after a completed run`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort) with
+    | Ran _ ->
+        let registryDirectory = Path.Combine(fixture.Management, RegistryDirectory)
+        let barrierDirectory = Path.Combine(fixture.Management, BarrierDirectory)
+        for directory, prefix, kind in [ registryDirectory, ".registry-generation-", "registry"; barrierDirectory, ".barrier-generation-", "barrier" ] do
+            let markers, closed = generationFiles directory prefix
+            Assert.Equal<string array>([| for marker in markers -> marker + ".closed" |], closed)
+            Assert.Equal(1, closed.Length)
+            let head =
+                if kind = "registry" then (registryHead directory "host" "install").Value
+                else (barrierHead directory).Value
+            let generation = markers[0].Substring(prefix.Length)
+            Assert.Equal(sprintf "gh164-generation-closed-v1 %s %s %d %s\n" kind generation head.Sequence head.Hash, File.ReadAllText(Path.Combine(directory, closed[0])))
+    | other -> unexpected other)
+
+// Remaining list item 11: after a closed run, a later process starts a new run on the same chains, but not the same run
+// again: the registry refuses a second root for the same plan and run. The later process is simulated by giving the closed
+// registry generation files another generation ID, in their names and in the closing file, because the registry's
+// generation is per process.
+[<Fact>]
+let ``a later process starts a new run after a closed run but not the same run`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort) with
+    | Ran _ ->
+        let registryDirectory = Path.Combine(fixture.Management, RegistryDirectory)
+        let markers, _ = generationFiles registryDirectory ".registry-generation-"
+        let renamed = Guid.NewGuid().ToString("N")
+        let previous = ".registry-generation-" + renamed
+        let closing = File.ReadAllText(Path.Combine(registryDirectory, markers[0] + ".closed"))
+        File.Move(Path.Combine(registryDirectory, markers[0]), Path.Combine(registryDirectory, previous))
+        File.Delete(Path.Combine(registryDirectory, markers[0] + ".closed"))
+        File.WriteAllText(Path.Combine(registryDirectory, previous + ".closed"), closing.Replace(markers[0].Substring(".registry-generation-".Length), renamed))
+        let launched = (launches log).Length
+        let again = secondRoot fixture
+        match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with RunRoot = again } with
+        | Refused "registry" ->
+            Assert.Equal(launched, (launches log).Length)
+            Assert.Empty(Directory.GetFileSystemEntries(again))
+        | other -> unexpected other
+        // The refused registration wrote no generation file.
+        Assert.Equal<string array>([| previous |], fst (generationFiles registryDirectory ".registry-generation-"))
+        let other = Path.Combine(Path.GetDirectoryName(fixture.Run), "run-3")
+        Directory.CreateDirectory(other) |> ignore
+        let config = configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort
+        match execute { config with RunRoot = other; Request = { config.Request with RunId = "formal-2" } } with
+        | Ran results ->
+            Assert.NotEmpty(results)
+            Assert.True((launches log).Length > launched)
+        | other -> unexpected other
+    | other -> unexpected other)
+
+// Remaining list item 11: a store that cannot close its generation ends the run as Unclosed and blocks the management
+// directory for the process. Here a stray file appears in the registry directory while the children run, so the registry's
+// closing read refuses; its generation stays open and fences later processes.
+[<Fact>]
+let ``formal command reports an unclosed generation and blocks the directory`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    let registryDirectory = Path.Combine(fixture.Management, RegistryDirectory)
+    boundary.AfterLaunch <- fun _ ->
+        let markers, _ = generationFiles registryDirectory ".registry-generation-"
+        for marker in markers do
+            let stray = Path.Combine(registryDirectory, marker + ".closed")
+            if not (File.Exists stray) then File.WriteAllText(stray, "stray")
+    match execute (configFor fixture boundary noAbort) with
+    | Unclosed results ->
+        Assert.NotEmpty(results)
+        Assert.Empty(snd (generationFiles (Path.Combine(fixture.Management, BarrierDirectory)) ".barrier-generation-"))
+        let root = secondRoot fixture
+        let config = configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort
+        match execute { config with RunRoot = root; Request = { config.Request with RunId = "formal-2" } } with
+        | Refused "qualification" -> Assert.Empty(Directory.GetFileSystemEntries(root))
         | other -> unexpected other
     | other -> unexpected other)
 

@@ -356,8 +356,10 @@ type InputTraceFactAttribute() as this =
 
 let private tracePreload = """'use strict';
 // A failed write must not shorten the trace silently: the start line is written before anything else, a later write failure
-// sets a non-zero exit code and suppresses the end line, and the ESM hook lets its write error fail the load. Node also runs
-// this preload in its module hooks thread; there it only wraps `fs`, and a write failure throws into the call.
+// sets a non-zero exit code and suppresses the end line. Node also runs this preload in its module hooks thread and in worker
+// threads; there it only wraps `fs`. A write failure outside the main thread, and in the ESM hook, terminates the whole
+// process at once, because an error thrown there can be caught by its caller and the main thread would still write the end
+// line.
 const fs = require('node:fs');
 const main = require('node:worker_threads').isMainThread;
 const path = require('node:path');
@@ -366,6 +368,9 @@ const out = process.env.GH164_TRACE_OUT;
 const nonce = process.env.GH164_TRACE_NONCE;
 if (!out || !nonce) throw new Error('GH164_TRACE_OUT and GH164_TRACE_NONCE are required');
 const append = fs.appendFileSync;
+// Captured at load, so a traced program that replaces `process.kill` cannot keep a failed thread alive.
+const kill = process.kill.bind(process);
+const pid = process.pid;
 if (main) append(out, 'start\t' + nonce + '\n');
 let failed = false;
 const seen = new Set();
@@ -382,7 +387,7 @@ const record = (kind, value) => {
   } catch (error) {
     failed = true;
     process.exitCode = 97;
-    if (!main) throw error;
+    if (!main) kill(pid, 'SIGKILL');
   }
 };
 if (main) process.on('exit', () => {
@@ -406,7 +411,12 @@ Module.syncBuiltinESMExports();
 if (main) Module.register('data:text/javascript,' + encodeURIComponent(`
 import { appendFileSync } from 'node:fs';
 const out = ${JSON.stringify(out)};
-export async function load(url, context, next) { appendFileSync(out, 'esm\\t' + url + '\\n'); return next(url, context); }
+const kill = process.kill.bind(process);
+const pid = process.pid;
+export async function load(url, context, next) {
+  try { appendFileSync(out, 'esm\\t' + url + '\\n'); } catch { kill(pid, 'SIGKILL'); }
+  return next(url, context);
+}
 `));
 if (main) {
   record('argv', process.argv.join(' '));
@@ -434,6 +444,13 @@ let private workloadInputs =
 let private contentKinds =
     set [ "cjs"; "esm"; "fs.readFileSync"; "fs.readFile"; "fsp.readFile"; "fs.openSync"; "fs.open"; "fsp.open"; "fs.createReadStream"
           "fs.copyFileSync"; "fs.copyFile"; "fsp.copyFile"; "fs.cpSync"; "fs.cp"; "fsp.cp" ]
+
+// Fail-closed probes for the preload: each makes the trace read-only, then makes a traced call from the main thread, a worker
+// thread or a dynamic import and catches the error. None of them may leave a complete trace.
+let private failureProbes =
+    [ "main", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { fs.readFileSync(process.argv[1] + '.probe'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n"
+      "worker", "import { Worker } from 'node:worker_threads';\nimport fs from 'node:fs';\nconst w = new Worker(\"const fs = require('node:fs'); fs.chmodSync(process.env.GH164_TRACE_OUT, 0o444); try { fs.readFileSync(__filename + '.probe'); } catch {}\", { eval: true });\nawait new Promise(resolve => w.on('exit', resolve));\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n"
+      "hook", "import fs from 'node:fs';\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o444);\ntry { await import('./hook-target.mjs'); } catch {}\nfs.chmodSync(process.env.GH164_TRACE_OUT, 0o644);\n" ]
 
 let private sourceRoot () =
     let rec up (directory: DirectoryInfo) =
@@ -470,6 +487,33 @@ type InputTraceExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
         try
             let preload = Path.Combine(scripts, "trace.cjs")
             File.WriteAllText(preload, tracePreload)
+            File.WriteAllText(Path.Combine(scripts, "hook-target.mjs"), "export default 1;\n")
+            for name, probe in failureProbes do
+                let script = Path.Combine(scripts, name + "-probe.mjs")
+                File.WriteAllText(script, probe)
+                let trace = Path.Combine(scripts, name + "-probe.tsv")
+                let nonce = Guid.NewGuid().ToString("N")
+                use child = new Process()
+                child.StartInfo.FileName <- node
+                child.StartInfo.WorkingDirectory <- scripts
+                child.StartInfo.UseShellExecute <- false
+                child.StartInfo.RedirectStandardOutput <- true
+                child.StartInfo.RedirectStandardError <- true
+                for arg in [ "--require"; preload; script ] do child.StartInfo.ArgumentList.Add arg
+                child.StartInfo.Environment["GH164_TRACE_OUT"] <- trace
+                child.StartInfo.Environment["GH164_TRACE_NONCE"] <- nonce
+                Assert.True(child.Start())
+                let stdout = child.StandardOutput.ReadToEndAsync()
+                let stderr = child.StandardError.ReadToEndAsync()
+                if not (child.WaitForExit 60000) then
+                    (try child.Kill(true) with _ -> ())
+                    failwithf "the %s probe timed out" name
+                stdout.Wait()
+                stderr.Wait()
+                if File.Exists trace then File.SetAttributes(trace, FileAttributes.Normal)
+                let complete = File.Exists trace && (MeasurementHost.FixedInputChecks.InputTrace.paths scripts nonce (File.ReadAllLines trace)).IsSome
+                output.WriteLine(sprintf "failure probe %s exit=%d complete=%b" name child.ExitCode complete)
+                Assert.True(child.ExitCode <> 0 && not complete, sprintf "the %s write failure left a complete trace (exit %d)" name child.ExitCode)
             output.WriteLine(sprintf "node=%s playwright tree files=%d browser tree files=%d" node
                                  (Directory.EnumerateFiles(trees[0], "*", SearchOption.AllDirectories) |> Seq.length)
                                  (Directory.EnumerateFiles(trees[1], "*", SearchOption.AllDirectories) |> Seq.length))

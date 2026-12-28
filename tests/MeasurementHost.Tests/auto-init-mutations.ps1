@@ -387,6 +387,10 @@ try {
     }
     # Publication (platform unit 5, third part): collector normalization, attempt files, the privacy check of raw streams,
     # stop records with both reasons, and the publication order. Run with -OnlyPublicationMutation all or a name.
+    # Remaining list item 11: the closing tests fail with their own Assert.True and Assert.False messages, which xUnit prints
+    # without the "Assert.True() Failure" line, so the evidence lists the wording of those messages. No alternative matches
+    # a test name, so a failure in another place of the same test does not count.
+    $closeEvidence = 'Assert\.\w+\(\) Failure|unexpected result: |was accepted|did not close|closed again|registered a root|read the chain|was used again|closed the generation|store closed|closed after|closed while|read after a failed close|marker closed|write closed|did not register|registered again'
     $publicationMutations = @(
         # 6b-2 shared helpers and key registration. "prefix-all" selects every mutation whose name starts with prefix.
         @{ Name = 'anchor-shared-version'; File = 'AnchorRecord.fs'; After = 'let internal canonical'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
@@ -942,15 +946,27 @@ try {
         @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
+        @{ Name = 'barrier-close-marker-name'; File = 'FileBarrierLedger.fs'; Old = '| true, id -> fileName = prefix + id.ToString("N")'; New = '| true, id -> true'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-earlier-content'; File = 'FileBarrierLedger.fs'; After = 'elif generationMarker ".barrier-generation-" fileName then'; Old = 'if readSmall path <> [| 1uy |] then failwith "invalid generation marker"'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-orphan'; File = 'FileBarrierLedger.fs'; Old = 'if not (previous.Contains marker) then failwith "closing file without marker"'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-head'; File = 'FileBarrierLedger.fs'; Old = ' when records |> List.exists (fun r -> closingBytes "barrier" (marker.Substring(".barrier-generation-".Length)) r.Sequence (recordHash r) = text)'; New = ''; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-open'; File = 'FileBarrierLedger.fs'; Old = '| _ -> failwith "open or damaged generation"'; New = '| _ -> ()'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-generation'; File = 'FileBarrierLedger.fs'; Old = 'closingBytes "barrier" (marker.Substring(".barrier-generation-".Length)) r.Sequence'; New = 'closingBytes "barrier" ((Encoding.ASCII.GetString text).Split('' '')[2]) r.Sequence'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-format'; File = 'FileBarrierLedger.fs'; Old = 'sprintf "gh164-generation-closed-v1 %s %s %d %s\n" kind generation sequence hash'; New = 'sprintf "gh164-generation-closed-v1 %s %s %d %s" kind generation sequence hash'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-blocked'; File = 'FileBarrierLedger.fs'; After = 'member _.Close()'; Old = 'if blocked then false'; New = 'if false then false'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-unmarked'; File = 'FileBarrierLedger.fs'; After = 'member _.Close()'; Old = 'elif not marked then'; New = 'elif false then'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-read'; File = 'FileBarrierLedger.fs'; After = 'let current = read ()'; Old = '| _ -> false'; New = '| _ -> true'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-after'; File = 'FileBarrierLedger.fs'; After = 'let current = read ()'; Old = 'blocked <- true'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'barrier-close-publish'; File = 'FileBarrierLedger.fs'; Old = 'publish directory closedName (closingBytes "barrier" (generation.ToString("N")) state.Sequence state.Hash) = Durable'; New = 'true'; Evidence = $closeEvidence }
         @{ Name = 'registry-owner'; File = 'FileRootRegistry.fs'; Old = '(not view.HasOperations || view.Owner = Some generation)'; New = 'true' }
-        @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let generation = Guid.NewGuid()'; New = 'static let generation = Guid.Parse("11111111-1111-1111-1111-111111111111")'; Evidence = 'RESULT accepted' }
+        @{ Name = 'registry-process-restart'; File = 'FileRootRegistry.fs'; Old = 'static let processGeneration = Guid.NewGuid()'; New = 'static let processGeneration = Guid.Parse("11111111-1111-1111-1111-111111111111")'; Evidence = 'RESULT accepted' }
         @{ Name = 'registry-crash-test-head'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'saved = { op.Expected with Pending = true } && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
         @{ Name = 'registry-crash-test-owner'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'owner = op.Generation && '; New = ''; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
         @{ Name = 'registry-crash-test-operation'; File = 'FileRootRegistryTests.fs'; TestFile = $true; OptIn = $true; Old = 'prepared = op"'; New = 'true"'; Evidence = 'registry exited at before-confirm: System.Exception: registration failed' }
         @{ Name = 'registry-owner-consistency'; File = 'FileRootRegistry.fs'; Old = 'view.HasOperations = view.Owner.IsSome && '; New = '' }
         @{ Name = 'registry-marker-presence'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length <> (if view.HasOperations then 1 else 0) then'; New = 'if false then'; Evidence = 'missing' }
         @{ Name = 'registry-marker-content'; File = 'FileRootRegistry.fs'; Old = 'if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then'; New = 'if false then'; Evidence = 'changed' }
-        @{ Name = 'registry-entry-count'; File = 'FileRootRegistry.fs'; Old = 'if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then'; New = 'if false then'; Evidence = 'pending' }
+        @{ Name = 'registry-entry-count'; File = 'FileRootRegistry.fs'; Old = 'if int64 (entries.Length - markers.Length - earlier.Length - closings.Length) <> head.Sequence + 1L then'; New = 'if false then'; Evidence = 'pending' }
         @{ Name = 'registry-initial-record'; File = 'FileRootRegistry.fs'; Old = 'if FileInfo(genesisPath).Length <> int64 genesisBytes.Length || File.ReadAllBytes(genesisPath) <> genesisBytes then'; New = 'if false then'; Evidence = 'genesis' }
         @{ Name = 'registry-previous-hash'; File = 'FileRootRegistry.fs'; Old = 'record.PreviousHash <> previous || '; New = '' }
         @{ Name = 'registry-anchor-head'; File = 'FileRootRegistry.fs'; Old = 'head.Hash = previous && identitiesMatch'; New = 'identitiesMatch'; Evidence = 'head' }
@@ -971,6 +987,16 @@ try {
         @{ Name = 'registry-confirm'; File = 'FileRootRegistry.fs'; Old = 'elif not (anchor.Confirm(operation)) then block(); false'; New = 'elif (anchor.Confirm(operation) |> ignore; false) then block(); false' }
         @{ Name = 'registry-readback'; File = 'FileRootRegistry.fs'; Old = '| None -> block(); false'; New = '| None -> block(); true' }
         @{ Name = 'registry-uncertain'; File = 'FileRootRegistry.fs'; Old = 'elif publish directory (name next.Sequence) bytes <> Durable then'; New = 'elif publish directory (name next.Sequence) bytes = Failed then' }
+        @{ Name = 'registry-close-earlier-content'; File = 'FileRootRegistry.fs'; Old = 'if FileInfo(marker).Length <> 1L || File.ReadAllBytes(marker) <> [| 1uy |] then failwith "invalid marker"'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-orphan'; File = 'FileRootRegistry.fs'; Old = 'if not (File.Exists(closing.Substring(0, closing.Length - ".closed".Length))) then failwith "closing file without marker"'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-open'; File = 'FileRootRegistry.fs'; Old = 'if not (File.Exists(marker + ".closed")) then failwith "open generation"'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-head'; File = 'FileRootRegistry.fs'; Old = 'if not (heads |> Seq.exists (fun (sequence, value) -> MeasurementHost.FileBarrierLedger.closingBytes "registry" closingGeneration sequence value = text)) then failwith "damaged closing file"'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-generation'; File = 'FileRootRegistry.fs'; Old = 'closingBytes "registry" closingGeneration sequence value'; New = 'closingBytes "registry" ((System.Text.Encoding.ASCII.GetString text).Split('' '')[2]) sequence value'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-blocked'; File = 'FileRootRegistry.fs'; After = 'member _.Close()'; Old = 'if blocked || failedDirectories.ContainsKey directoryKey then false'; New = 'if false then false'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-unmarked'; File = 'FileRootRegistry.fs'; After = 'member _.Close()'; Old = 'elif not marked then'; New = 'elif false then'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-read'; File = 'FileRootRegistry.fs'; After = 'member _.Close()'; Old = '| _ -> block(); false'; New = '| _ -> true'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-after'; File = 'FileRootRegistry.fs'; After = 'let closed = publish'; Old = 'blocked <- true'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'registry-close-publish'; File = 'FileRootRegistry.fs'; Old = 'let closed = publish directory closedName'; New = 'let closed = true || publish directory closedName'; Evidence = $closeEvidence }
         @{ Name = 'store-intent-directory'; File = 'FilePublication.fs'; Old = 'if not (syncDirectory directory) then Failed'; New = 'if false then Failed' }
         @{ Name = 'store-payload-directory'; File = 'FilePublication.fs'; Old = 'elif not (syncDirectory directory) then Uncertain'; New = 'elif false then Uncertain' }
         # Unit 13 offline audit. Every name starts with anchor-audit- so the AnchorAuditTests filter runs it.
@@ -1248,6 +1274,10 @@ try {
         @{ Name = 'plan-config-approved-series'; File = 'Program.fs'; Old = 'seriesApproved mappingDocument.RootElement plan.RootElement planId platform hostSha256 browserSha256'; New = 'true'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: |unexpected restart: |was accepted|was approved|was refused|was valid|was not read|run root holds|does not hold|was not published|unexpected exception|was registered' }
         @{ Name = 'formal-command-abort-before'; File = 'FormalCommand.fs'; Old = 'if (try config.Operator.Aborted request.RunId with _ -> true) then Refused "aborted" else'; New = ''; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: ' }
         @{ Name = 'formal-command-abort-failing'; File = 'FormalCommand.fs'; Old = 'if (try config.Operator.Aborted request.RunId with _ -> true) then'; New = 'if (try config.Operator.Aborted request.RunId with _ -> false) then'; Evidence = 'Assert\.\w+\(\) Failure|unexpected result: ' }
+        @{ Name = 'formal-command-close-registry'; File = 'FormalCommand.fs'; Old = '(try roots.Close() with _ -> false) && '; New = ''; Evidence = $closeEvidence }
+        @{ Name = 'formal-command-close-barrier'; File = 'FormalCommand.fs'; Old = ' && (try barrierStore.Close() with _ -> false)'; New = ''; Evidence = $closeEvidence }
+        @{ Name = 'formal-command-unclosed'; File = 'FormalCommand.fs'; Old = 'Unclosed(List.rev results)'; New = 'Ran(List.rev results)'; Evidence = $closeEvidence }
+        @{ Name = 'formal-command-unclosed-fail'; File = 'FormalCommand.fs'; After = 'elif (try roots.Close()'; Old = 'session.Fail()'; New = '()'; Evidence = $closeEvidence }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }

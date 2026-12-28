@@ -75,13 +75,17 @@ let internal observeWindows (path: string) : Observation option =
                 Some { Identity = ids[ids.Count - 1]; Ancestors = ids |> Seq.take (ids.Count - 1) |> Seq.toList; Lease = { new IDisposable with member _.Dispose() = dispose() } }
     with _ -> dispose(); None
 
-type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string, ?protectContents: string -> IDisposable option) =
-    static let generation = Guid.NewGuid()
+type Store internal (directory: string, anchor: IRegistryAnchor, observe: string -> Observation option, publish: string -> string -> byte array -> Publication, ?repositoryRoot: string, ?protectContents: string -> IDisposable option, ?generation: Guid) =
+    static let processGeneration = Guid.NewGuid()
     static let failedDirectories = ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase)
     let gate = obj()
     let protectContents = defaultArg protectContents (fun _ -> None)
+    // A test stands in for a later process with another generation; production uses the process generation.
+    let generation = defaultArg generation processGeneration
     let generationName = ".registry-generation-" + generation.ToString("N")
+    let closedName = generationName + ".closed"
     let mutable blocked = false
+    let mutable marked = false
     let directoryKey = Path.GetFullPath(directory)
     let block () = blocked <- true; failedDirectories.TryAdd(directoryKey, 0uy) |> ignore
     let name sequence = sprintf "%020d.record" sequence
@@ -135,7 +139,25 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 let markers = entries |> Array.filter (fun path -> Path.GetFileName(path) = generationName)
                 if markers.Length <> (if view.HasOperations then 1 else 0) then failwith "generation mismatch"
                 if markers.Length = 1 && (FileInfo(markers[0]).Length <> 1L || File.ReadAllBytes(markers[0]) <> [| 1uy |]) then failwith "invalid marker"
-                if int64 (entries.Length - markers.Length) <> head.Sequence + 1L then failwith "unexpected files"
+                // Remaining list item 11: markers of earlier generations, each with the closing file of a closed generation.
+                // A closed generation of this process is not used again: its marker is present while a new anchor view holds no
+                // operation for it (the generation check above), and its closing file is not an earlier generation's.
+                let isMarker (fileName: string) = fileName <> generationName && MeasurementHost.FileBarrierLedger.generationMarker ".registry-generation-" fileName
+                let earlier = entries |> Array.filter (fun path -> isMarker (Path.GetFileName path))
+                let closings =
+                    entries |> Array.filter (fun path ->
+                        let fileName = Path.GetFileName path
+                        fileName.EndsWith(".closed", StringComparison.Ordinal) && isMarker (fileName.Substring(0, fileName.Length - ".closed".Length)))
+                for closing in closings do
+                    if not (File.Exists(closing.Substring(0, closing.Length - ".closed".Length))) then failwith "closing file without marker"
+                for marker in earlier do
+                    if FileInfo(marker).Length <> 1L || File.ReadAllBytes(marker) <> [| 1uy |] then failwith "invalid marker"
+                    if not (File.Exists(marker + ".closed")) then failwith "open generation"
+                let closingTexts = closings |> Array.map (fun path ->
+                    let fileName = Path.GetFileName path
+                    fileName.Substring(".registry-generation-".Length, fileName.Length - ".registry-generation-".Length - ".closed".Length), MeasurementHost.FileBarrierLedger.readSmall path)
+                if int64 (entries.Length - markers.Length - earlier.Length - closings.Length) <> head.Sequence + 1L then failwith "unexpected files"
+                let heads = ResizeArray<int64 * string>([ 0L, head.InitialHash ])
                 for sequence in 1L .. head.Sequence do
                     let recordPath = Path.Combine(directory, name sequence)
                     if FileInfo(recordPath).Length > 16384L then failwith "record too large"
@@ -143,18 +165,22 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     let record = JsonSerializer.Deserialize<Stored>(bytes)
                     if record.Sequence <> sequence || record.PreviousHash <> previous || JsonSerializer.SerializeToUtf8Bytes(record) <> bytes || not (rootValid record.Root) || (roots |> Seq.exists (overlaps record.Root)) then failwith "invalid record"
                     previous <- hash bytes
+                    heads.Add((sequence, previous))
                     roots.Add(record.Root)
+                // Each earlier generation closed at a head that is in the chain.
+                for closingGeneration, text in closingTexts do
+                    if not (heads |> Seq.exists (fun (sequence, value) -> MeasurementHost.FileBarrierLedger.closingBytes "registry" closingGeneration sequence value = text)) then failwith "damaged closing file"
                 let identitiesMatch = roots |> Seq.forall (fun root ->
                     match observe root.Path with
                     | Some observation -> leases.Add observation.Lease; observation.Identity = root.Identity && observation.Ancestors = root.Ancestors
                     | None -> false)
-                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots, { new IDisposable with member _.Dispose() = dispose() })
+                if head.Hash = previous && identitiesMatch then Some (List.ofSeq roots, { new IDisposable with member _.Dispose() = dispose() }, head)
                 else dispose(); None
             | _ -> dispose(); None
         with _ -> dispose(); None
     member _.Read() : Root list option = lock gate (fun () ->
         match read None with
-        | Some (roots, lease) -> use held = lease in Some roots
+        | Some (roots, lease, _) -> use held = lease in Some roots
         | None -> None)
     member _.WithRoot(plan: string, run: string, path: string, action: unit -> bool) = lock gate (fun () ->
         try
@@ -163,7 +189,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
             else
                 let full = resolvePath path
                 match read None with
-                | Some (roots, lease) ->
+                | Some (roots, lease, _) ->
                     use held = lease
                     if roots |> List.exists (fun root -> root.Plan = plan && root.Run = run && String.Equals(root.Path, full, StringComparison.OrdinalIgnoreCase)) then action()
                     else false
@@ -173,7 +199,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
         try
             let validPath = pathTextValid path
             match read None with
-            | Some (roots, lease) ->
+            | Some (roots, lease, _) ->
                 use held = lease
                 let full = resolvePath path
                 match anchor.Read(), (if validPath then observe full else None) with
@@ -192,14 +218,14 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                         if not (rootValid root) || bytes.Length > 16384 || head.Sequence = Int64.MaxValue || (roots |> List.exists (overlaps root)) || not (Directory.EnumerateFileSystemEntries(full) |> Seq.isEmpty) then false
                         else
                             let operationName = ".registry-operation-" + operation.Id.ToString("N")
-                            if not view.HasOperations && publish directory generationName [| 1uy |] <> Durable then block(); false
+                            if not view.HasOperations && (marked <- true; publish directory generationName [| 1uy |] <> Durable) then block(); false
                             elif publish directory operationName [| 1uy |] <> Durable then block(); false
                             elif not (anchor.Prepare(operation)) then block(); false
                             elif publish directory (name next.Sequence) bytes <> Durable then block(); false
                             elif not (anchor.Confirm(operation)) then block(); false
                             else
                                 match read (Some operationName) with
-                                | Some (_, verified) ->
+                                | Some (_, verified, _) ->
                                     use heldVerified = verified
                                     File.Delete(Path.Combine(directory, operationName))
                                     true
@@ -207,6 +233,27 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     | Some _ -> false
                 | _ -> false
             | _ -> false
+        with _ -> block(); false)
+    /// Remaining list item 11: closes this process generation at the end of a run. It closes only when the store is not
+    /// blocked (every write that was not durable and confirmed blocks it) and a fresh read finds the chain and the anchor
+    /// head in agreement: it then publishes, without replacing anything, the closing file `<marker>.closed` naming that
+    /// head, and true means the file is durable. A store that wrote no marker closes without writing. Either way the store
+    /// reads and writes nothing afterwards, and the process generation is not used again; a generation that is not closed
+    /// fences every later process until an approved offline recovery. Closing is per store object: a run uses one.
+    member _.Close() : bool = lock gate (fun () ->
+        try
+            if blocked || failedDirectories.ContainsKey directoryKey then false
+            elif not marked then
+                blocked <- true
+                true
+            else
+                match read None with
+                | Some (_, lease, head) ->
+                    use held = lease
+                    let closed = publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" (generation.ToString("N")) head.Sequence head.Hash) = Durable
+                    blocked <- true
+                    if closed then true else block(); false
+                | _ -> block(); false
         with _ -> block(); false)
 
 // A contents protection provider must exclude all other writers until its lease is disposed.
