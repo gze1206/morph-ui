@@ -955,6 +955,17 @@ let ``formal command resume refuses a root the registry does not hold`` () = wit
     Assert.Equal(before, fixture.Service.Read())
     Assert.True(lockFree fixture))
 
+// Remaining list item 10: a qualification lost while the run root is read back refuses before any child.
+[<Fact>]
+let ``formal command resume refuses when the qualification is lost while reading the run root`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = openRun fixture log
+    let launched = (launches log).Length
+    let lease (_: string) = Some { new IDisposable with member _.Dispose() = fixture.FailFrom <- fixture.Reads }
+    match resume { config with Protection = lease } with
+    | Refused "qualification" -> Assert.Equal(launched, (launches log).Length)
+    | other -> unexpected other)
+
 // Remaining list item 10: a run that is complete or deferred, stopped, or aborted by the operator, or whose abort cannot be
 // ruled out, is refused before any child, and its run root is not changed.
 [<Fact>]
@@ -1008,18 +1019,36 @@ let ``formal command resume refuses a run root it cannot read back`` () = withFi
           "other registration", (fun () ->
               let record = (MeasurementHost.FormalRunRecord.parse (File.ReadAllBytes(path "run.json"))).Value
               File.WriteAllBytes(path "run.json", (MeasurementHost.FormalRunRecord.bytes { record with Registration = { record.Registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1#issuecomment-3" } }).Value))
-          "damaged stop record", (fun () -> File.WriteAllBytes(path "run.stopped.json", [| 123uy |])) ]
+          "damaged stop record", (fun () -> File.WriteAllBytes(path "run.stopped.json", [| 123uy |]))
+          // A junction in place of the series directory, to a copy of it outside the run root. mklink /J needs no privilege.
+          "junction series", (fun () ->
+              let target = Path.Combine(Path.GetDirectoryName(fixture.Run), "cold-elsewhere")
+              if Directory.Exists target then Directory.Delete(target, true)
+              Directory.CreateDirectory(target) |> ignore
+              for file in Directory.GetFiles(path "cold") do File.Copy(file, Path.Combine(target, Path.GetFileName file))
+              Directory.Delete(path "cold", true)
+              let link = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("cmd.exe", sprintf "/d /c mklink /J \"%s\" \"%s\"" (path "cold") target, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true))
+              link.WaitForExit()
+              Assert.True(link.ExitCode = 0 && (File.GetAttributes(path "cold") &&& FileAttributes.ReparsePoint) = FileAttributes.ReparsePoint, "the junction was not made")) ]
     for name, damage in cases do
         let saved = runFiles fixture.Run
         damage ()
         match resume config with
         | Refused "resume" -> ()
         | result -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" result in if text.Length > 300 then text.Substring(0, 300) else text))
-        // Restore the run root.
+        // Restore the run root. A junction is removed without following it.
+        if (File.GetAttributes(path "cold") &&& FileAttributes.ReparsePoint) = FileAttributes.ReparsePoint then
+            Directory.Delete(path "cold")
+            Directory.CreateDirectory(path "cold") |> ignore
         for directory in Directory.GetDirectories(fixture.Run, "*", SearchOption.AllDirectories) |> Array.sortDescending do
             if Path.GetFileName(Path.GetDirectoryName(directory)) = "cold" then Directory.Delete(directory)
         for file in Directory.GetFiles(fixture.Run, "*", SearchOption.AllDirectories) do File.Delete file
         for relative, bytes in saved do File.WriteAllBytes(path relative, bytes)
+    // Evidence that fails the public check for this host's user name refuses. The input check does not see the name,
+    // because it is not in the plan, run, series, group or metric names; the evidence holds it as a JSON key.
+    match resume { config with User = "schema" } with
+    | Refused "resume" -> ()
+    | other -> unexpected other
     Assert.Equal(launched, (launches log).Length)
     Assert.Equal(before, fixture.Service.Read())
     // The restored run root still resumes.

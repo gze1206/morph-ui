@@ -383,8 +383,10 @@ let private attemptFile (name: string) =
 /// run.json, the `cold` and `warm` directories and an optional run.stopped.json. run.json must be the canonical record of
 /// the request's plan and run with the configured registration. The resumed series' directory may hold only start markers,
 /// samples and evidence; the other series' directory must be empty. A start marker must be the canonical marker of its
-/// attempt; samples and evidence must both be present, pass the evidence contract for the attempt and the public check.
-/// The stop record, when present, must be a canonical v1 or v3 record of the plan and run. None refuses.
+/// attempt. An attempt's evidence counts only with its samples, and only when it passes the evidence contract for the
+/// attempt and the public check; recover refuses an attempt without it, unless it is the last attempt of an ended run and
+/// holds only its marker. The stop record, when present, must be a canonical v1 or v3 record; any such record ends the
+/// run, so its plan and run are not compared. None refuses.
 let internal readRun (config: Config) : ((int * Attempt) list * StopReason list) option =
     try
         let request = config.Request
@@ -401,7 +403,7 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
             let automatic =
                 if Array.contains stopName entries then
                     match MeasurementHost.FormalPublication.parseStopRecord (readBounded (64 * 1024) (Path.Combine(root, stopName))) with
-                    | Ok stop when stop.PlanId = request.PlanId && stop.RunId = request.RunId -> Some stop.Reasons
+                    | Ok stop -> Some stop.Reasons
                     | _ -> None
                 else Some []
             let other = caches |> List.find (fun (cache, _) -> cache <> request.Cache) |> snd
@@ -425,17 +427,20 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
                                                        Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.AssumeUniversal ||| Globalization.DateTimeStyles.AdjustToUniversal)
                          markerBytes { request with Attempt = number } started = bytes)
                     if not marker then failwith "invalid marker"
-                    match has ".samples.json", has ".evidence.json" with
-                    | true, true ->
-                        let samples, evidence = read number ".samples.json", read number ".evidence.json"
+                    // Evidence that fails the contract or the public check, or samples or evidence alone, give an attempt
+                    // recover refuses; a marker alone is an unfinished attempt, which recover allows only as the last
+                    // attempt of an ended run.
+                    let samples = has ".samples.json"
+                    let evidence =
+                        if not (samples && has ".evidence.json") then None else
+                        let sampleBytes, evidenceBytes = read number ".samples.json", read number ".evidence.json"
                         let plan: FormalEvidence.Plan =
                             { PlanId = request.PlanId; RunId = request.RunId; Cache = request.Cache; Attempt = number; Groups = request.Groups
                               Metrics = config.Metrics; Fixed = config.Target.Fixed.IsSome }
-                        match FormalEvidence.validate plan samples evidence with
-                        | Ok value when publicBytes samples && publicBytes evidence -> number, { Marker = true; Samples = true; Evidence = Some value }
-                        | _ -> failwith "invalid evidence"
-                    | false, false -> number, { Marker = true; Samples = false; Evidence = None }
-                    | _ -> failwith "unfinished attempt")
+                        match FormalEvidence.validate plan sampleBytes evidenceBytes with
+                        | Ok value when publicBytes sampleBytes && publicBytes evidenceBytes -> Some value
+                        | _ -> None
+                    number, { Marker = true; Samples = samples || has ".evidence.json"; Evidence = evidence })
             Some(attempts, automatic.Value)
         | _ -> None
     with _ -> None
