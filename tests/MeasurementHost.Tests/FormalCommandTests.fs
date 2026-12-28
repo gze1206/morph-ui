@@ -918,7 +918,10 @@ let ``formal command resume refuses without the variable, with bad input or by d
     | Disabled -> ()
     | other -> unexpected other
     for change in [ (fun (c: Config) -> { c with Home = "" }); (fun c -> { c with Request = { c.Request with Attempt = 1 } }); (fun c -> { c with RunRoot = "run" })
-                    (fun c -> { c with Series = { Target = 0; Maximum = 1; Limit = 1 } }) ] do
+                    (fun c -> { c with Series = { Target = 0; Maximum = 1; Limit = 1 } })
+                    // Only the run directory store refuses this run ID. execute also refuses it through run.json, which resume
+                    // does not write, so only resume tells the store check apart.
+                    (fun c -> { c with Request = { c.Request with RunId = "formal-a:b" } }) ] do
         match resume (change config) with
         | Refused "input" -> ()
         | other -> unexpected other
