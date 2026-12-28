@@ -318,13 +318,17 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
         File.WriteAllBytes(marker, [| 2uy |])
         Assert.True((later anchor.State).Inspect().IsNone, "a changed marker of a closed generation was accepted")
         File.WriteAllBytes(marker, [| 1uy |])
-        // A marker name that is not the canonical lowercase form is not a generation marker, even with a closing file.
-        let upper = Path.Combine(dir, ".barrier-generation-" + Path.GetFileName(marker).Substring(".barrier-generation-".Length).ToUpperInvariant())
+        // A marker name that is not the canonical lowercase form is not a generation marker, even with a closing file that
+        // names the same form.
+        let upperGeneration = Path.GetFileName(marker).Substring(".barrier-generation-".Length).ToUpperInvariant()
+        let upper = Path.Combine(dir, ".barrier-generation-" + upperGeneration)
         File.Move(marker, upper)
-        File.Move(closed, upper + ".closed")
+        File.Delete closed
+        File.WriteAllText(upper + ".closed", sprintf "gh164-generation-closed-v1 barrier %s 2 %s\n" upperGeneration anchor.State.Hash)
         Assert.True((later anchor.State).Inspect().IsNone, "a marker with a noncanonical name was accepted")
         File.Move(upper, marker)
-        File.Move(upper + ".closed", closed)
+        File.Delete(upper + ".closed")
+        File.WriteAllBytes(closed, original)
         Assert.Equal(Some StructurallyResolved, (later anchor.State).Inspect())
         // The later generation continues the chain and closes in turn; both closed generations are accepted after it.
         let second = InMemoryBarrierAnchorDouble(anchor.State)
