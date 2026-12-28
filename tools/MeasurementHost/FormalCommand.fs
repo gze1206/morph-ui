@@ -202,8 +202,9 @@ type Outcome =
 let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
 
 // The attempts of a registered run, from the attempts its run root already holds: while the series decision allows a start,
-// each attempt runs under the in-run re-judgement, and a run that ends normally closes both store generations.
-let private runAttempts (config: Config) (session: FormalSession) (chains: HostChains) (barrierStore: MeasurementHost.FileBarrierLedger.Store)
+// each attempt runs under the in-run re-judgement, and a run that ends normally closes both store generations. The run
+// directory files are published with `publish`.
+let private runAttempts (publish: string -> string -> byte array -> Publication) (config: Config) (session: FormalSession) (chains: HostChains) (barrierStore: MeasurementHost.FileBarrierLedger.Store)
                         (roots: MeasurementHost.FileRootRegistry.Store) (initial: (int * Attempt) list) : Outcome =
     let request = config.Request
     let ledger = barrierStore :> IBarrierLedger
@@ -213,7 +214,7 @@ let private runAttempts (config: Config) (session: FormalSession) (chains: HostC
         let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
         if not ok then lost <- true
         ok
-    let store = MeasurementHost.FileAttemptStore.create config.RunRoot request.RunId
+    let store = MeasurementHost.FileAttemptStore.Store(config.RunRoot, request.RunId, publish)
     let results =
         { new IResultStore with
             member _.PublishSamples(cache, number, bytes) = if check () then (store :> IResultStore).PublishSamples(cache, number, bytes) else Failed
@@ -346,7 +347,7 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
                 true
             with _ -> false
         if not created then Refused "registry"
-        else runAttempts config session chains barrierStore roots [])
+        else runAttempts publish config session chains barrierStore roots [])
 
 /// No qualification, anchor, keys, contents protection, isolation or abort source: the command refuses.
 let refusingDependencies () : FormalDependencies =
@@ -454,7 +455,7 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
 /// or whose series decision starts nothing, is refused before any child as `resume`. Otherwise attempts continue from the
 /// next attempt number as in execute; nothing is registered and run.json is not written. An attempt that crashed leaves
 /// an unresolved barrier record and is refused at `barrier`.
-let resume (config: Config) : Outcome =
+let internal resumeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
     if isNull (box config) || not (enabled config.Lookup) then Disabled else
     if not (inputValid config) then Refused "input" else
     let request = config.Request
@@ -479,9 +480,12 @@ let resume (config: Config) : Outcome =
         | Some(attempts, automatic) ->
             match recoverReasons request.PlanId request.RunId request.Cache attempts automatic aborted false false false with
             | Ok recovered when (mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered).IsSome ->
-                runAttempts config session chains barrierStore roots attempts
+                runAttempts publish config session chains barrierStore roots attempts
             | _ -> Refused "resume"
         | None -> Refused "resume")
+
+/// Resumes a registered run with the run directory files published without replacement.
+let resume (config: Config) : Outcome = resumeWith MeasurementHost.FilePublication.Publish config
 
 /// One series of a formal plan: its cache, warm-up count and decision inputs.
 type PlanSeries = { Cache: string; Warmup: int; ValidTarget: int; MaxAttempts: int }
