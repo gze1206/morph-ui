@@ -184,7 +184,9 @@ type Outcome =
     /// was registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not
     /// published durably; the management directory is blocked for the life of the process). `resume` also refuses with
     /// `registry` (the root is not registered for the plan, run and path, or no contents protection) and `resume` (the run
-    /// root cannot be read back, recover refuses it, or the run ended or its series decision starts nothing).
+    /// root cannot be read back, does not hold exactly the attempts the anchored barrier chain recorded as launched, recover
+    /// refuses it, or the run ended, the operator abort source reports an abort or cannot rule one out, or its series
+    /// decision starts nothing).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
     /// Both stores closed their process generation (remaining list item 11).
@@ -195,8 +197,9 @@ type Outcome =
     /// child started and nothing was published after it. An exception inside an attempt also ends the run here and blocks
     /// the management directory for the life of the process.
     | QualificationLost of AttemptResult list
-    /// Remaining list item 11: the attempts ran, but a store could not close its process generation, so a later process
-    /// refuses the chains until an approved offline recovery. The management directory is blocked for this process.
+    /// Remaining list item 11: the attempts ran, but a store could not close its process generation, or the last attempt
+    /// ended as `ResultUnpublished` so neither generation is closed (remaining list item 10); a later process refuses the
+    /// chains until an approved offline recovery. The management directory is blocked for this process.
     | Unclosed of AttemptResult list
 
 let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
@@ -370,10 +373,19 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
 let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
 
 // Remaining list item 10: reads a file of at most `limit` bytes; a larger file, a directory or a reparse point is refused.
+// It reads at most one byte past the bound from one open stream, so a file that grows after it was opened is also refused
+// without reading more.
 let private readBounded (limit: int) (path: string) =
-    let info = FileInfo(path)
-    if (info.Attributes &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 || info.Length > int64 limit then failwith "unreadable file"
-    File.ReadAllBytes(path)
+    if (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 then failwith "unreadable file"
+    use stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+    let buffer = Array.zeroCreate<byte> (limit + 1)
+    let mutable total = 0
+    let mutable reading = true
+    while reading && total < buffer.Length do
+        let count = stream.Read(buffer, total, buffer.Length - total)
+        if count = 0 then reading <- false else total <- total + count
+    if total > limit then failwith "unreadable file"
+    Array.sub buffer 0 total
 
 // The attempt number of a run directory file name `<n>.start.json`, `.samples.json` or `.evidence.json`, written without
 // leading zeros as the attempt store writes it, and the suffix.
@@ -454,9 +466,10 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
 
 /// Remaining list item 10: resumes a registered run. It makes the input, session, anchor and barrier checks of execute,
 /// then requires the run root in the registry for the same plan, run and path with a matching identity, and reads the run
-/// root back while the registry holds the identity and the contents protection is held (`readRun`). The attempts, the stop
-/// record and the operator abort source go to recover. A run that recover refuses, that is complete, stopped or aborted,
-/// or whose series decision starts nothing, is refused before any child as `resume`. Otherwise attempts continue from the
+/// root back while the registry holds the identity and the contents protection is held (`readRun`). The run root must hold
+/// exactly the attempt numbers the anchored barrier chain recorded as launched. The attempts, the stop record and the
+/// operator abort source go to recover. A run root with other attempt numbers, a run that recover refuses, that is
+/// complete, stopped or aborted, or whose series decision starts nothing, is refused before any child as `resume`. Otherwise attempts continue from the
 /// next attempt number as in execute; nothing is registered and run.json is not written. An attempt that crashed leaves
 /// an unresolved barrier record and is refused at `barrier`.
 let internal resumeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
