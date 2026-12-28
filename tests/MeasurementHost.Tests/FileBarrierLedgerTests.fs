@@ -270,7 +270,8 @@ let ``file publication and refusing anchor remain fail closed`` () =
         Assert.Equal(Failed, refused.Publish(Active sample)))
 
 // Remaining list item 11: the closing file of a barrier generation names the head it closed at.
-let private closingText (sequence: int64) (hash: string) = sprintf "gh164-generation-closed-v1 barrier %d %s\n" sequence hash
+// It also names the generation, so a closing file copied to another generation's name does not close that generation.
+let private closingText (generation: string) (sequence: int64) (hash: string) = sprintf "gh164-generation-closed-v1 barrier %s %d %s\n" generation sequence hash
 
 // Remaining list item 11: a generation that closed normally does not fence a later generation, which reads the chain and
 // continues it. The later process is a new store over an anchor that keeps no owner across processes, as HostChains does.
@@ -287,6 +288,7 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
         Assert.True(store.Close(), "the generation did not close")
         let marker = Directory.GetFiles(dir, ".barrier-generation-*") |> Array.filter (fun path -> not (path.EndsWith ".closed")) |> Array.exactlyOne
         let closed = marker + ".closed"
+        let closingText = closingText (Path.GetFileName(marker).Substring(".barrier-generation-".Length))
         Assert.Equal(closingText 2L anchor.State.Hash, File.ReadAllText closed)
         Assert.Equal(Some StructurallyResolved, (later anchor.State).Inspect())
         // A closed generation reads and writes nothing more, and closes once.
@@ -304,6 +306,8 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
                               "version", (closingText 2L anchor.State.Hash).Replace("-v1", "-v2") ] do
             File.WriteAllText(closed, text)
             Assert.True((later anchor.State).Inspect().IsNone, sprintf "a closing file with a changed %s was accepted" damage)
+        File.WriteAllText(closed, (closingText 2L anchor.State.Hash).Replace(Path.GetFileName(marker).Substring(".barrier-generation-".Length), Guid.NewGuid().ToString("N")))
+        Assert.True((later anchor.State).Inspect().IsNone, "a closing file naming another generation was accepted")
         File.WriteAllBytes(closed, original)
         File.Delete closed
         Assert.True((later anchor.State).Inspect().IsNone, "a marker without its closing file was accepted")
@@ -330,6 +334,14 @@ let ``a closed barrier generation lets a later generation continue the chain`` (
         Assert.True((later second.State).Inspect().IsNone, "the open second generation was accepted")
         Assert.True(next.Close(), "the second generation did not close")
         Assert.Equal(2, Directory.GetFiles(dir, ".barrier-generation-*.closed").Length)
+        Assert.Equal(Some StructurallyResolved, (later second.State).Inspect())
+        // The first generation's closing file copied over the second's does not close the second, although the head it names
+        // is in the chain.
+        let secondClosed = Directory.GetFiles(dir, ".barrier-generation-*.closed") |> Array.filter (fun path -> path <> closed) |> Array.exactlyOne
+        let secondOriginal = File.ReadAllBytes secondClosed
+        File.Copy(closed, secondClosed, true)
+        Assert.True((later second.State).Inspect().IsNone, "a closing file copied from another generation was accepted")
+        File.WriteAllBytes(secondClosed, secondOriginal)
         Assert.Equal(Some StructurallyResolved, (later second.State).Inspect()))
 
 // Remaining list item 11: a generation closes only when nothing it did is uncertain and the anchor still holds the head it

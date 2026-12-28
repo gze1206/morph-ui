@@ -831,7 +831,8 @@ let ``file root registry revalidates identity after restart`` () =
     finally Directory.Delete(dir, true)
 
 // Remaining list item 11: the closing file of a registry generation names the head it closed at.
-let private closingText (sequence: int64) (hash: string) = sprintf "gh164-generation-closed-v1 registry %d %s\n" sequence hash
+// It also names the generation, so a closing file copied to another generation's name does not close that generation.
+let private closingText (generation: Guid) (sequence: int64) (hash: string) = sprintf "gh164-generation-closed-v1 registry %s %d %s\n" (generation.ToString("N")) sequence hash
 
 let private withRegistry (action: string -> string -> (string -> byte array -> Publication) -> unit) =
     let dir = Path.Combine(Path.GetTempPath(), "gh164-registry-close-" + Guid.NewGuid().ToString("N"))
@@ -864,6 +865,7 @@ let ``a closed registry generation lets a later generation register`` () = withR
     Assert.True(registry.Close(), "the generation did not close")
     let marker = Path.Combine(storage, ".registry-generation-" + first.ToString("N"))
     let closed = marker + ".closed"
+    let closingText = closingText first
     Assert.Equal(closingText 1L anchor.State.Hash, File.ReadAllText closed)
     Assert.Equal(1, (later (Guid.NewGuid()) anchor.State).Read().Value.Length)
     // A closed generation reads and writes nothing more, closes once and is not used again by its process.
@@ -883,6 +885,8 @@ let ``a closed registry generation lets a later generation register`` () = withR
                           "kind", (closingText 1L anchor.State.Hash).Replace("registry", "barrier") ] do
         File.WriteAllText(closed, text)
         Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, sprintf "a closing file with a changed %s was accepted" damage)
+    File.WriteAllText(closed, (closingText 1L anchor.State.Hash).Replace(first.ToString("N"), Guid.NewGuid().ToString("N")))
+    Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "a closing file naming another generation was accepted")
     File.WriteAllBytes(closed, original)
     File.Delete closed
     Assert.True((later (Guid.NewGuid()) anchor.State).Read().IsNone, "a marker without its closing file was accepted")
@@ -902,6 +906,14 @@ let ``a closed registry generation lets a later generation register`` () = withR
     Assert.True((later (Guid.NewGuid()) secondAnchor.State).Read().IsNone, "the open second generation was accepted")
     Assert.True(next.Close(), "the second generation did not close")
     Assert.Equal(2, Directory.GetFiles(storage, ".registry-generation-*.closed").Length)
+    Assert.Equal(2, (later (Guid.NewGuid()) secondAnchor.State).Read().Value.Length)
+    // The first generation's closing file copied over the second's does not close the second, although the head it names
+    // is in the chain.
+    let secondClosed = Path.Combine(storage, ".registry-generation-" + second.ToString("N") + ".closed")
+    let secondOriginal = File.ReadAllBytes secondClosed
+    File.Copy(closed, secondClosed, true)
+    Assert.True((later (Guid.NewGuid()) secondAnchor.State).Read().IsNone, "a closing file copied from another generation was accepted")
+    File.WriteAllBytes(secondClosed, secondOriginal)
     Assert.Equal(2, (later (Guid.NewGuid()) secondAnchor.State).Read().Value.Length))
 
 // Remaining list item 11: a registry generation closes only when nothing it did is uncertain and the anchor still holds
