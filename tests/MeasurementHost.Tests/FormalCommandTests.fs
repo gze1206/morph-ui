@@ -862,3 +862,167 @@ let ``formal command fails closed on an exception inside an attempt`` () = withF
         let dependencies = fixture.Dependencies
         Assert.True((FormalSession.Open(dependencies.Directory, dependencies.Qualification)).IsNone)
     | other -> unexpected other)
+
+// Remaining list item 10: a run the first call left open, seen by a later process. The first call runs one attempt with a
+// series maximum of one, so the series decision defers; the resume raises the maximum to two, which stands in for an attempt
+// the first process could not start. The later process is simulated as in the closed-generation test above: the closed
+// registry generation files get another generation ID.
+let private openRun (fixture: Fixture) (log: Log) =
+    match execute (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort) with
+    | Ran [ Recorded _ ] ->
+        let registryDirectory = Path.Combine(fixture.Management, RegistryDirectory)
+        let markers, _ = generationFiles registryDirectory ".registry-generation-"
+        let renamed = Guid.NewGuid().ToString("N")
+        let previous = ".registry-generation-" + renamed
+        let closing = File.ReadAllText(Path.Combine(registryDirectory, markers[0] + ".closed"))
+        File.Move(Path.Combine(registryDirectory, markers[0]), Path.Combine(registryDirectory, previous))
+        File.Delete(Path.Combine(registryDirectory, markers[0] + ".closed"))
+        File.WriteAllText(Path.Combine(registryDirectory, previous + ".closed"), closing.Replace(markers[0].Substring(".registry-generation-".Length), renamed))
+        { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Series = { Target = 1; Maximum = 2; Limit = 1 } }
+    | other -> unexpected other; Unchecked.defaultof<Config>
+
+// The files of a run root, relative to it, for comparing a refused resume with the run root before it.
+let private runFiles (root: string) =
+    Directory.GetFiles(root, "*", SearchOption.AllDirectories) |> Array.map (fun path -> Path.GetRelativePath(root, path), File.ReadAllBytes path) |> Array.sortBy fst
+
+// Remaining list item 10: a later process resumes a registered run from its next attempt. It registers nothing, keeps
+// run.json, runs attempt 1 through the same components and closes both store generations.
+[<Fact>]
+let ``formal command resumes a registered open run from its next attempt`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = openRun fixture log
+    let runJson = File.ReadAllBytes(Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName))
+    let launched = (launches log).Length
+    match resume config with
+    | Ran [ Recorded _ ] ->
+        Assert.Equal(launched + 3, (launches log).Length)
+        for suffix in [ ".start.json"; ".samples.json"; ".evidence.json" ] do
+            Assert.True(File.Exists(Path.Combine(fixture.Run, "cold", "1" + suffix)), sprintf "missing 1%s" suffix)
+        Assert.Equal<byte>(runJson, File.ReadAllBytes(Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName)))
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+        Assert.Equal(2, (snd (generationFiles (Path.Combine(fixture.Management, BarrierDirectory)) ".barrier-generation-")).Length)
+        Assert.True(lockFree fixture)
+        // The series is deferred now, so a further resume starts nothing.
+        match resume config with
+        | Refused "resume" -> Assert.Equal(launched + 3, (launches log).Length)
+        | other -> unexpected other
+    | other -> unexpected other)
+
+// Remaining list item 10: resume has the opt-in, input, session, anchor and barrier checks of execute, and the default
+// configuration refuses.
+[<Fact>]
+let ``formal command resume refuses without the variable, with bad input or by default`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort
+    match resume { config with Lookup = fun _ -> null } with
+    | Disabled -> ()
+    | other -> unexpected other
+    for change in [ (fun (c: Config) -> { c with Home = "" }); (fun c -> { c with Request = { c.Request with Attempt = 1 } }); (fun c -> { c with RunRoot = "run" })
+                    (fun c -> { c with Series = { Target = 0; Maximum = 1; Limit = 1 } }) ] do
+        match resume (change config) with
+        | Refused "input" -> ()
+        | other -> unexpected other
+    Assert.Equal(0, fixture.Reads)
+    match resume { defaultConfig fixture.Run config.Request with Lookup = config.Lookup } with
+    | Refused _ -> ()
+    | other -> unexpected other
+    Assert.Empty(launches log)
+    Assert.True(lockFree fixture))
+
+// Remaining list item 10: an unresolved barrier refuses a resume as it refuses a new run.
+[<Fact>]
+let ``formal command resume starts no child while the barrier is unresolved`` () = withFixture { normal with BarrierActive = true } (fun fixture ->
+    let log = Log()
+    match resume (configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort) with
+    | Refused "barrier" -> Assert.Empty(launches log)
+    | other -> unexpected other)
+
+// Remaining list item 10: only a root the registry holds for the same plan, run and path is resumed, and only while the
+// contents protection is held for reading it.
+[<Fact>]
+let ``formal command resume refuses a root the registry does not hold`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = openRun fixture log
+    let launched = (launches log).Length
+    let before = fixture.Service.Read()
+    let other = secondRoot fixture
+    for name, changed in [ "root", { config with RunRoot = other }; "run", { config with Request = { config.Request with RunId = "formal-2" } }
+                           "protection", { config with Protection = fun _ -> None } ] do
+        match resume changed with
+        | Refused "registry" -> ()
+        | result -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" result in if text.Length > 300 then text.Substring(0, 300) else text))
+    Assert.Equal(launched, (launches log).Length)
+    Assert.Equal(before, fixture.Service.Read())
+    Assert.True(lockFree fixture))
+
+// Remaining list item 10: a run that is complete or deferred, stopped, or aborted by the operator, or whose abort cannot be
+// ruled out, is refused before any child, and its run root is not changed.
+[<Fact>]
+let ``formal command resume refuses an ended run`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = openRun fixture log
+    let launched = (launches log).Length
+    let files = runFiles fixture.Run
+    let aborted = MeasurementHost.FormalRunTests.OperatorFlag()
+    aborted.Aborted <- true
+    let throwing = { new IOperatorStops with member _.Aborted _ = failwith "source" }
+    for name, changed in [ "deferred", { config with Series = { Target = 1; Maximum = 1; Limit = 1 } }; "operator abort", { config with Operator = aborted }
+                           "abort unknown", { config with Operator = throwing } ] do
+        match resume changed with
+        | Refused "resume" -> ()
+        | result -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" result in if text.Length > 300 then text.Substring(0, 300) else text))
+    let stopped = Path.Combine(fixture.Run, "run.stopped.json")
+    File.WriteAllBytes(stopped, stopBytes plan "formal-1" FixedInputChanged (DateTimeOffset(2026, 12, 27, 2, 0, 0, TimeSpan.Zero)))
+    match resume config with
+    | Refused "resume" -> ()
+    | other -> unexpected other
+    File.Delete stopped
+    Assert.Equal(launched, (launches log).Length)
+    Assert.Equal<(string * byte array) array>(files, runFiles fixture.Run)
+    Assert.True(lockFree fixture))
+
+// Remaining list item 10: the run root may hold only run.json for the same plan, run and registration, the two cache
+// directories with start markers, samples and evidence numbered from 0 without gaps in the resumed series, and an optional
+// stop record. Anything else, an unfinished or changed attempt, or files in the other series refuses before any child.
+[<Fact>]
+let ``formal command resume refuses a run root it cannot read back`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let config = openRun fixture log
+    let launched = (launches log).Length
+    let before = fixture.Service.Read()
+    let path (relative: string) = Path.Combine(fixture.Run, relative)
+    let cases: (string * (unit -> unit)) list =
+        [ "pending file", (fun () -> File.WriteAllBytes(path ".pending-x", [| 1uy |]))
+          "unknown root file", (fun () -> File.WriteAllBytes(path "notes.txt", [| 1uy |]))
+          "unknown cache file", (fun () -> File.WriteAllBytes(path "cold\\0.notes.json", [| 1uy |]))
+          "noncanonical number", (fun () -> File.Copy(path "cold\\0.start.json", path "cold\\00.start.json"))
+          "directory in cache", (fun () -> Directory.CreateDirectory(path "cold\\1.start.json") |> ignore)
+          "other series", (fun () -> File.Copy(path "cold\\0.start.json", path "warm\\0.start.json"))
+          "gap", (fun () -> for suffix in [ ".start.json"; ".samples.json"; ".evidence.json" ] do File.Copy(path ("cold\\0" + suffix), path ("cold\\2" + suffix)))
+          "marker only", (fun () -> File.Copy(path "cold\\0.start.json", path "cold\\1.start.json"))
+          "no samples", (fun () -> File.Delete(path "cold\\0.samples.json"))
+          "no evidence", (fun () -> File.Delete(path "cold\\0.evidence.json"))
+          "changed evidence", (fun () -> File.WriteAllBytes(path "cold\\0.evidence.json", Array.append (File.ReadAllBytes(path "cold\\0.evidence.json")) [| 32uy |]))
+          "changed marker", (fun () -> File.WriteAllText(path "cold\\0.start.json", File.ReadAllText(path "cold\\0.start.json").Replace("\"attempt\":0", "\"attempt\":1")))
+          "no run.json", (fun () -> File.Delete(path "run.json"))
+          "other registration", (fun () ->
+              let record = (MeasurementHost.FormalRunRecord.parse (File.ReadAllBytes(path "run.json"))).Value
+              File.WriteAllBytes(path "run.json", (MeasurementHost.FormalRunRecord.bytes { record with Registration = { record.Registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1#issuecomment-3" } }).Value))
+          "damaged stop record", (fun () -> File.WriteAllBytes(path "run.stopped.json", [| 123uy |])) ]
+    for name, damage in cases do
+        let saved = runFiles fixture.Run
+        damage ()
+        match resume config with
+        | Refused "resume" -> ()
+        | result -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" result in if text.Length > 300 then text.Substring(0, 300) else text))
+        // Restore the run root.
+        for directory in Directory.GetDirectories(fixture.Run, "*", SearchOption.AllDirectories) |> Array.sortDescending do
+            if Path.GetFileName(Path.GetDirectoryName(directory)) = "cold" then Directory.Delete(directory)
+        for file in Directory.GetFiles(fixture.Run, "*", SearchOption.AllDirectories) do File.Delete file
+        for relative, bytes in saved do File.WriteAllBytes(path relative, bytes)
+    Assert.Equal(launched, (launches log).Length)
+    Assert.Equal(before, fixture.Service.Read())
+    // The restored run root still resumes.
+    match resume config with
+    | Ran [ Recorded _ ] -> ()
+    | other -> unexpected other)

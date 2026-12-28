@@ -339,6 +339,9 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
 /// Runs a new formal run with run.json published without replacement.
 let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
 
+/// Remaining list item 10: resuming a registered run is not implemented yet; it refuses.
+let resume (config: Config) : Outcome = Refused "unimplemented"
+
 /// One series of a formal plan: its cache, warm-up count and decision inputs.
 type PlanSeries = { Cache: string; Warmup: int; ValidTarget: int; MaxAttempts: int }
 
