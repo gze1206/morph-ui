@@ -199,34 +199,88 @@ type Outcome =
 
 let private valid (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
 
-/// Runs a new formal run: refuses unless enabled, then opens the session, checks that the anchor binds the local registry
-/// and barrier heads, inspects the barrier, registers the run root and runs attempts while the series decision is StartNext.
-/// Only a run whose root is not yet registered is supported; resuming a registered run is not wired.
-let internal executeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
-    if isNull (box config) || not (enabled config.Lookup) then Disabled else
+// The attempts of a registered run, from the attempts its run root already holds: while the series decision allows a start,
+// each attempt runs under the in-run re-judgement, and a run that ends normally closes both store generations.
+let private runAttempts (config: Config) (session: FormalSession) (chains: HostChains) (barrierStore: MeasurementHost.FileBarrierLedger.Store)
+                        (roots: MeasurementHost.FileRootRegistry.Store) (initial: (int * Attempt) list) : Outcome =
+    let request = config.Request
+    let ledger = barrierStore :> IBarrierLedger
+    // The in-run re-judgement: the session (qualification, guard, observed management path) and the anchor binding.
+    let mutable lost = false
+    let check () =
+        let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
+        if not ok then lost <- true
+        ok
+    let store = MeasurementHost.FileAttemptStore.create config.RunRoot request.RunId
+    let results =
+        { new IResultStore with
+            member _.PublishSamples(cache, number, bytes) = if check () then (store :> IResultStore).PublishSamples(cache, number, bytes) else Failed
+            member _.PublishEvidence(cache, number, bytes) = if check () then (store :> IResultStore).PublishEvidence(cache, number, bytes) else Failed }
+    let stops =
+        { new IStopStore with
+            member _.Recorded runId = not (check ()) || (store :> IStopStore).Recorded runId
+            member _.PublishStop bytes = if check () then (store :> IStopStore).PublishStop bytes else Failed }
+    // A lost qualification halts the attempt before the next group's active record is written, as an abort does; the
+    // outcome reports it as a lost qualification, not as an operator abort. The abort source is read first, so the
+    // check is the last read before the record. The record's CAS is the last re-judgement before the launch: the
+    // boundary checks again after every step, and the ledger reads the anchor binding again before it reports Durable.
+    let operator =
+        { new IOperatorStops with
+            member _.Aborted runId = config.Operator.Aborted runId || not (check ()) }
+    let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
+    // A boundary failure inside a chain advance blocks the directory, which the session check sees here. A run that
+    // ends normally closes the process generation of both stores (remaining list item 11), so a later process can use
+    // the chains; a generation that does not close stays open and fences later processes, and blocks this process.
+    let ended (results: AttemptResult list) =
+        if lost || not (check ()) then QualificationLost(List.rev results)
+        elif (try roots.Close() with _ -> false) && (try barrierStore.Close() with _ -> false) then Ran(List.rev results)
+        else
+            session.Fail()
+            Unclosed(List.rev results)
+    // The attempts so far, for the outcome of an exception.
+    let mutable sofar: AttemptResult list = []
+    let rec loop (attempts: (int * Attempt) list) (results: AttemptResult list) =
+        if not (check ()) then ended results else
+        match recover request.PlanId request.RunId request.Cache attempts None false false false false with
+        | Error _ -> ended results
+        | Ok recovered ->
+            match mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered with
+            | None -> ended results
+            | Some permit ->
+                let next = { request with Attempt = recovered.NextAttempt }
+                let result = attempt ledger (store :> IAttemptStore) stops operator config.Boundary config.Lookup publisher permit next
+                sofar <- result :: results
+                match result with
+                | Recorded(_, evidence) ->
+                    loop (attempts @ [ recovered.NextAttempt, { Marker = true; Samples = true; Evidence = Some evidence } ]) (result :: results)
+                | _ -> ended (result :: results)
+    // Fail closed: an exception blocks the management directory, so no later run of this process starts on it.
+    try loop initial []
+    with _ ->
+        session.Fail()
+        QualificationLost(List.rev sofar)
+
+// The input checks execute and resume share: the dependencies, the host-specific privacy inputs, a fully qualified run root,
+// a request the attempt and the run directory store accept, a public identity, and a series decision that would start an
+// attempt of a new run.
+let private inputValid (config: Config) =
     let d = config.Dependencies
     let request = config.Request
-    // The run.json bytes for a start read from the clock now, truncated to milliseconds; None when run.json cannot hold them.
-    let recordNow () =
-        try
-            let now = config.Clock()
-            MeasurementHost.FormalRunRecord.bytes
-                { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
-                  StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
-        with _ -> None
-    if isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
-       isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
-       not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
-       request.Attempt <> 0 ||
-       // The registration and a start read from the clock before registration must fit run.json, so a comment at or after
-       // the host clock is refused here and not after the run root is registered.
-       (recordNow ()).IsNone ||
-       // A request the attempt or the run directory store would refuse is refused before the run root is registered.
-       not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
-       // The attempt's identity privacy check and the series decision for a new run are also judged before registration.
-       not (try MeasurementHost.FormalPublication.identityPublic config.Home config.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ config.Metrics) with _ -> false) ||
-       not (try decide config.Series.Target config.Series.Maximum config.Series.Limit [] None = Ok StartNext with _ -> false) then Refused "input"
-    else
+    not (isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
+         isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
+         not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
+         request.Attempt <> 0 ||
+         // A request the attempt or the run directory store would refuse is refused before the run root is registered.
+         not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
+         // The attempt's identity privacy check and the series decision for a new run are also judged before registration.
+         not (try MeasurementHost.FormalPublication.identityPublic config.Home config.User ([ request.PlanId; request.RunId; request.Cache ] @ request.Groups @ config.Metrics) with _ -> false) ||
+         not (try decide config.Series.Target config.Series.Maximum config.Series.Limit [] None = Ok StartNext with _ -> false))
+
+// The part execute and resume share after the input checks: opens the session, checks that the anchor binds the local
+// registry and barrier heads, inspects the barrier, and gives the session, the chains, the barrier store and the root
+// registry to `action` when the barrier is structurally resolved.
+let private withChains (config: Config) (action: FormalSession -> HostChains -> MeasurementHost.FileBarrierLedger.Store -> MeasurementHost.FileRootRegistry.Store -> Outcome) : Outcome =
+    let d = config.Dependencies
     match FormalSession.Open(d.Directory, d.Qualification) with
     | None -> Refused "qualification"
     | Some session ->
@@ -242,86 +296,55 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
         let ledger = barrierStore :> IBarrierLedger
         match (try ledger.Inspect() with _ -> None) with
         | Some StructurallyResolved ->
-            // Remaining list item 7: an abort for the run, or a source that cannot rule one out, refuses before the root is
-            // registered, so an aborted run leaves no registration, anchor advance or run root files.
-            if (try config.Operator.Aborted request.RunId with _ -> true) then Refused "aborted" else
             let roots = MeasurementHost.FileRootRegistry.createWithProtection config.RunRoot registryDirectory chains.Registry config.Protection
-            if not (session.Check()) then Refused "qualification"
-            elif not (try roots.Register(request.PlanId, request.RunId, config.RunRoot) with _ -> false) then Refused "registry"
-            else
-            // The in-run re-judgement: the session (qualification, guard, observed management path) and the anchor binding.
-            let mutable lost = false
-            let check () =
-                let ok = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
-                if not ok then lost <- true
-                ok
-            // run.json is published once, after the registration and before anything else in the run root. The start is read
-            // from the clock again, so a clock that moved back since the check before registration still refuses here.
-            let published =
-                match recordNow () with
-                | Some bytes -> check () && (try publish config.RunRoot MeasurementHost.FormalRunRecord.FileName bytes = Durable with _ -> false)
-                | None -> false
-            if not published then
-                session.Fail()
-                Refused "run"
-            else
-            let created =
-                try
-                    for cache in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(config.RunRoot, cache)) |> ignore
-                    true
-                with _ -> false
-            let store = MeasurementHost.FileAttemptStore.create config.RunRoot request.RunId
-            let results =
-                { new IResultStore with
-                    member _.PublishSamples(cache, number, bytes) = if check () then (store :> IResultStore).PublishSamples(cache, number, bytes) else Failed
-                    member _.PublishEvidence(cache, number, bytes) = if check () then (store :> IResultStore).PublishEvidence(cache, number, bytes) else Failed }
-            let stops =
-                { new IStopStore with
-                    member _.Recorded runId = not (check ()) || (store :> IStopStore).Recorded runId
-                    member _.PublishStop bytes = if check () then (store :> IStopStore).PublishStop bytes else Failed }
-            // A lost qualification halts the attempt before the next group's active record is written, as an abort does; the
-            // outcome reports it as a lost qualification, not as an operator abort. The abort source is read first, so the
-            // check is the last read before the record. The record's CAS is the last re-judgement before the launch: the
-            // boundary checks again after every step, and the ledger reads the anchor binding again before it reports Durable.
-            let operator =
-                { new IOperatorStops with
-                    member _.Aborted runId = config.Operator.Aborted runId || not (check ()) }
-            let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
-            // A boundary failure inside a chain advance blocks the directory, which the session check sees here. A run that
-            // ends normally closes the process generation of both stores (remaining list item 11), so a later process can use
-            // the chains; a generation that does not close stays open and fences later processes, and blocks this process.
-            let ended (results: AttemptResult list) =
-                if lost || not (check ()) then QualificationLost(List.rev results)
-                elif (try roots.Close() with _ -> false) && (try barrierStore.Close() with _ -> false) then Ran(List.rev results)
-                else
-                    session.Fail()
-                    Unclosed(List.rev results)
-            // The attempts so far, for the outcome of an exception.
-            let mutable sofar: AttemptResult list = []
-            let rec loop (attempts: (int * Attempt) list) (results: AttemptResult list) =
-                if not (check ()) then ended results else
-                match recover request.PlanId request.RunId request.Cache attempts None false false false false with
-                | Error _ -> ended results
-                | Ok recovered ->
-                    match mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered with
-                    | None -> ended results
-                    | Some permit ->
-                        let next = { request with Attempt = recovered.NextAttempt }
-                        let result = attempt ledger (store :> IAttemptStore) stops operator config.Boundary config.Lookup publisher permit next
-                        sofar <- result :: results
-                        match result with
-                        | Recorded(_, evidence) ->
-                            loop (attempts @ [ recovered.NextAttempt, { Marker = true; Samples = true; Evidence = Some evidence } ]) (result :: results)
-                        | _ -> ended (result :: results)
-            // Fail closed: an exception blocks the management directory, so no later run of this process starts on it.
-            if not created then Refused "registry"
-            else
-                try loop [] []
-                with _ ->
-                    session.Fail()
-                    QualificationLost(List.rev sofar)
+            action session chains barrierStore roots
         | _ -> Refused "barrier"
     | _ -> Refused "chains"
+
+/// Runs a new formal run: refuses unless enabled, then opens the session, checks that the anchor binds the local registry
+/// and barrier heads, inspects the barrier, registers the run root and runs attempts while the series decision is StartNext.
+/// Only a run whose root is not yet registered is started; `resume` continues a registered one.
+let internal executeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
+    if isNull (box config) || not (enabled config.Lookup) then Disabled else
+    let request = config.Request
+    // The run.json bytes for a start read from the clock now, truncated to milliseconds; None when run.json cannot hold them.
+    let recordNow () =
+        try
+            let now = config.Clock()
+            MeasurementHost.FormalRunRecord.bytes
+                { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
+                  StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
+        with _ -> None
+    if not (inputValid config) ||
+       // The registration and a start read from the clock before registration must fit run.json, so a comment at or after
+       // the host clock is refused here and not after the run root is registered.
+       (recordNow ()).IsNone then Refused "input"
+    else
+    withChains config (fun session chains barrierStore roots ->
+        // Remaining list item 7: an abort for the run, or a source that cannot rule one out, refuses before the root is
+        // registered, so an aborted run leaves no registration, anchor advance or run root files.
+        if (try config.Operator.Aborted request.RunId with _ -> true) then Refused "aborted" else
+        if not (session.Check()) then Refused "qualification"
+        elif not (try roots.Register(request.PlanId, request.RunId, config.RunRoot) with _ -> false) then Refused "registry"
+        else
+        let check () = (try session.Check() with _ -> false) && (try chains.Bound() with _ -> false)
+        // run.json is published once, after the registration and before anything else in the run root. The start is read
+        // from the clock again, so a clock that moved back since the check before registration still refuses here.
+        let published =
+            match recordNow () with
+            | Some bytes -> check () && (try publish config.RunRoot MeasurementHost.FormalRunRecord.FileName bytes = Durable with _ -> false)
+            | None -> false
+        if not published then
+            session.Fail()
+            Refused "run"
+        else
+        let created =
+            try
+                for cache in [ "cold"; "warm" ] do Directory.CreateDirectory(Path.Combine(config.RunRoot, cache)) |> ignore
+                true
+            with _ -> false
+        if not created then Refused "registry"
+        else runAttempts config session chains barrierStore roots [])
 
 /// No qualification, anchor, keys, contents protection, isolation or abort source: the command refuses.
 let refusingDependencies () : FormalDependencies =
@@ -339,8 +362,119 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
 /// Runs a new formal run with run.json published without replacement.
 let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
 
-/// Remaining list item 10: resuming a registered run is not implemented yet; it refuses.
-let resume (config: Config) : Outcome = Refused "unimplemented"
+// Remaining list item 10: reads a file of at most `limit` bytes; a larger file, a directory or a reparse point is refused.
+let private readBounded (limit: int) (path: string) =
+    let info = FileInfo(path)
+    if (info.Attributes &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 || info.Length > int64 limit then failwith "unreadable file"
+    File.ReadAllBytes(path)
+
+// The attempt number of a run directory file name `<n>.start.json`, `.samples.json` or `.evidence.json`, written without
+// leading zeros as the attempt store writes it, and the suffix.
+let private attemptFile (name: string) =
+    [ ".start.json"; ".samples.json"; ".evidence.json" ]
+    |> List.tryPick (fun suffix ->
+        if not (name.EndsWith(suffix, StringComparison.Ordinal)) then None else
+        let number = name.Substring(0, name.Length - suffix.Length)
+        match Int32.TryParse(number, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture) with
+        | true, value when value >= 0 && value <= 9999 && string value = number -> Some(value, suffix)
+        | _ -> None)
+
+/// Remaining list item 10: what a registered run root holds for the resumed series, read back. The run root may hold only
+/// run.json, the `cold` and `warm` directories and an optional run.stopped.json. run.json must be the canonical record of
+/// the request's plan and run with the configured registration. The resumed series' directory may hold only start markers,
+/// samples and evidence; the other series' directory must be empty. A start marker must be the canonical marker of its
+/// attempt; samples and evidence must both be present, pass the evidence contract for the attempt and the public check.
+/// The stop record, when present, must be a canonical v1 or v3 record of the plan and run. None refuses.
+let internal readRun (config: Config) : ((int * Attempt) list * StopReason list) option =
+    try
+        let request = config.Request
+        let root = config.RunRoot
+        let entries = Directory.GetFileSystemEntries(root) |> Array.map Path.GetFileName |> Array.sort
+        let stopName = "run.stopped.json"
+        let allowed = [| "cold"; MeasurementHost.FormalRunRecord.FileName; "warm" |]
+        if entries <> allowed && entries <> Array.sort (Array.append allowed [| stopName |]) then None else
+        let caches = [ "cold"; "warm" ] |> List.map (fun cache -> cache, Path.Combine(root, cache))
+        if caches |> List.exists (fun (_, path) -> (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> FileAttributes.Directory) then None else
+        let record = MeasurementHost.FormalRunRecord.parse (readBounded MeasurementHost.FormalRunRecord.MaxBytes (Path.Combine(root, MeasurementHost.FormalRunRecord.FileName)))
+        match record with
+        | Some r when r.PlanId = request.PlanId && r.RunId = request.RunId && r.Registration = config.Registration ->
+            let automatic =
+                if Array.contains stopName entries then
+                    match MeasurementHost.FormalPublication.parseStopRecord (readBounded (64 * 1024) (Path.Combine(root, stopName))) with
+                    | Ok stop when stop.PlanId = request.PlanId && stop.RunId = request.RunId -> Some stop.Reasons
+                    | _ -> None
+                else Some []
+            let other = caches |> List.find (fun (cache, _) -> cache <> request.Cache) |> snd
+            let directory = Path.Combine(root, request.Cache)
+            let names = Directory.GetFileSystemEntries(directory) |> Array.map Path.GetFileName
+            let files = names |> Array.map (fun name -> name, attemptFile name)
+            if automatic.IsNone || not (Directory.GetFileSystemEntries(other) |> Array.isEmpty) || files |> Array.exists (fun (_, parsed) -> parsed.IsNone) then None else
+            let present = files |> Array.choose snd |> Set.ofArray
+            let read number suffix = readBounded (1024 * 1024) (Path.Combine(directory, string number + suffix))
+            let publicBytes bytes = (try FormalEvidence.inspectPublic config.Home config.User bytes with _ -> FormalEvidence.Hold) = FormalEvidence.Public
+            let attempts =
+                present |> Set.map fst |> Set.toList |> List.map (fun number ->
+                    let has suffix = present.Contains((number, suffix))
+                    // The marker must be the bytes the attempt writes for this request and attempt at its recorded start.
+                    let marker =
+                        has ".start.json" &&
+                        (let bytes = read number ".start.json"
+                         use document = Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte>(bytes))
+                         let started =
+                             DateTimeOffset.ParseExact(document.RootElement.GetProperty("startedUtc").GetString(), "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+                                                       Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.AssumeUniversal ||| Globalization.DateTimeStyles.AdjustToUniversal)
+                         markerBytes { request with Attempt = number } started = bytes)
+                    if not marker then failwith "invalid marker"
+                    match has ".samples.json", has ".evidence.json" with
+                    | true, true ->
+                        let samples, evidence = read number ".samples.json", read number ".evidence.json"
+                        let plan: FormalEvidence.Plan =
+                            { PlanId = request.PlanId; RunId = request.RunId; Cache = request.Cache; Attempt = number; Groups = request.Groups
+                              Metrics = config.Metrics; Fixed = config.Target.Fixed.IsSome }
+                        match FormalEvidence.validate plan samples evidence with
+                        | Ok value when publicBytes samples && publicBytes evidence -> number, { Marker = true; Samples = true; Evidence = Some value }
+                        | _ -> failwith "invalid evidence"
+                    | false, false -> number, { Marker = true; Samples = false; Evidence = None }
+                    | _ -> failwith "unfinished attempt")
+            Some(attempts, automatic.Value)
+        | _ -> None
+    with _ -> None
+
+/// Remaining list item 10: resumes a registered run. It makes the input, session, anchor and barrier checks of execute,
+/// then requires the run root in the registry for the same plan, run and path with a matching identity, and reads the run
+/// root back while the registry holds the identity and the contents protection is held (`readRun`). The attempts, the stop
+/// record and the operator abort source go to recover. A run that recover refuses, that is complete, stopped or aborted,
+/// or whose series decision starts nothing, is refused before any child as `resume`. Otherwise attempts continue from the
+/// next attempt number as in execute; nothing is registered and run.json is not written. An attempt that crashed leaves
+/// an unresolved barrier record and is refused at `barrier`.
+let resume (config: Config) : Outcome =
+    if isNull (box config) || not (enabled config.Lookup) then Disabled else
+    if not (inputValid config) then Refused "input" else
+    let request = config.Request
+    withChains config (fun session chains barrierStore roots ->
+        // An abort source that cannot rule out an abort counts as an abort.
+        let aborted = try config.Operator.Aborted request.RunId with _ -> true
+        let mutable read = None
+        let registered =
+            try
+                roots.WithRoot(request.PlanId, request.RunId, config.RunRoot, fun () ->
+                    match config.Protection config.RunRoot with
+                    | Some protection when not (isNull protection) ->
+                        use _ = protection
+                        read <- readRun config
+                        true
+                    | _ -> false)
+            with _ -> false
+        if not (session.Check()) then Refused "qualification"
+        elif not registered then Refused "registry"
+        else
+        match read with
+        | Some(attempts, automatic) ->
+            match recoverReasons request.PlanId request.RunId request.Cache attempts automatic aborted false false false with
+            | Ok recovered when (mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered).IsSome ->
+                runAttempts config session chains barrierStore roots attempts
+            | _ -> Refused "resume"
+        | None -> Refused "resume")
 
 /// One series of a formal plan: its cache, warm-up count and decision inputs.
 type PlanSeries = { Cache: string; Warmup: int; ValidTarget: int; MaxAttempts: int }
