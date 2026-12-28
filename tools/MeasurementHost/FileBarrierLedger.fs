@@ -63,8 +63,17 @@ let internal closingBytes (kind: string) (generation: string) (sequence: int64) 
 
 /// Reads a marker or closing file of at most 16 KiB, the bound record files also have; a larger file refuses unread.
 let internal readSmall (path: string) =
-    if FileInfo(path).Length > 16384L then failwith "file too large"
-    File.ReadAllBytes(path)
+    // Reads at most one byte past the bound from one open stream, so a file that grows after it was opened is also refused
+    // without reading more.
+    use stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+    let buffer = Array.zeroCreate<byte> 16385
+    let mutable total = 0
+    let mutable reading = true
+    while reading && total < buffer.Length do
+        let count = stream.Read(buffer, total, buffer.Length - total)
+        if count = 0 then reading <- false else total <- total + count
+    if total > 16384 then failwith "file too large"
+    Array.sub buffer 0 total
 
 /// Whether a marker name is `<prefix><32 lowercase hex digits>`, the name a generation's marker has.
 let internal generationMarker (prefix: string) (fileName: string) =

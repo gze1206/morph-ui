@@ -395,3 +395,17 @@ let ``a barrier generation closes only after confirmed writes`` () =
             Assert.False(store.Close(), sprintf "a %A closing publication closed the generation" result)
             Assert.Equal(None, (store :> IBarrierLedger).Inspect())
             Assert.Equal(Failed, (store :> IBarrierLedger).Publish(Resolved(sample.Token, IsolationEnded))))
+
+// Remaining list item 11 review: closing files and markers are read up to 16 KiB from one open stream, so a larger file is
+// refused without reading it all, also when it grows after the size was seen.
+[<Fact>]
+let ``closing files and markers are read up to 16 KiB`` () =
+    let path = Path.Combine(Path.GetTempPath(), "morph-read-small-" + Guid.NewGuid().ToString("N"))
+    try
+        File.WriteAllBytes(path, Array.create 16384 1uy)
+        Assert.Equal(16384, (readSmall path).Length)
+        File.WriteAllBytes(path, Array.create 16385 1uy)
+        Assert.Throws<exn>(fun () -> readSmall path |> ignore) |> ignore
+        File.WriteAllBytes(path, [||])
+        Assert.Empty(readSmall path)
+    finally File.Delete path

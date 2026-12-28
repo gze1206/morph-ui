@@ -946,6 +946,7 @@ try {
         @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
+        @{ Name = 'barrier-close-read-bound'; File = 'FileBarrierLedger.fs'; Old = 'if total > 16384 then failwith "file too large"'; New = 'if false then failwith "file too large"' }
         @{ Name = 'barrier-close-marker-name'; File = 'FileBarrierLedger.fs'; Old = '| true, id -> fileName = prefix + id.ToString("N")'; New = '| true, id -> true'; Evidence = $closeEvidence }
         @{ Name = 'barrier-close-earlier-content'; File = 'FileBarrierLedger.fs'; After = 'elif generationMarker ".barrier-generation-" fileName then'; Old = 'if readSmall path <> [| 1uy |] then failwith "invalid generation marker"'; New = '()'; Evidence = $closeEvidence }
         @{ Name = 'barrier-close-orphan'; File = 'FileBarrierLedger.fs'; Old = 'if not (previous.Contains marker) then failwith "closing file without marker"'; New = '()'; Evidence = $closeEvidence }
