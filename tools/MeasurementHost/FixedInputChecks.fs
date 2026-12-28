@@ -1,4 +1,4 @@
-module MeasurementHost.FixedInputChecks
+﻿module MeasurementHost.FixedInputChecks
 
 open System
 open System.Diagnostics

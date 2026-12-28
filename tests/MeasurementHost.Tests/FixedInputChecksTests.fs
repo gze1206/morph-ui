@@ -368,6 +368,9 @@ const out = process.env.GH164_TRACE_OUT;
 const nonce = process.env.GH164_TRACE_NONCE;
 if (!out || !nonce) throw new Error('GH164_TRACE_OUT and GH164_TRACE_NONCE are required');
 const append = fs.appendFileSync;
+// Captured at load, so a traced program that replaces `process.kill` cannot keep a failed thread alive.
+const kill = process.kill.bind(process);
+const pid = process.pid;
 if (main) append(out, 'start\t' + nonce + '\n');
 let failed = false;
 const seen = new Set();
@@ -384,7 +387,7 @@ const record = (kind, value) => {
   } catch (error) {
     failed = true;
     process.exitCode = 97;
-    if (!main) process.kill(process.pid, 'SIGKILL');
+    if (!main) kill(pid, 'SIGKILL');
   }
 };
 if (main) process.on('exit', () => {
@@ -408,8 +411,10 @@ Module.syncBuiltinESMExports();
 if (main) Module.register('data:text/javascript,' + encodeURIComponent(`
 import { appendFileSync } from 'node:fs';
 const out = ${JSON.stringify(out)};
+const kill = process.kill.bind(process);
+const pid = process.pid;
 export async function load(url, context, next) {
-  try { appendFileSync(out, 'esm\\t' + url + '\\n'); } catch { process.kill(process.pid, 'SIGKILL'); }
+  try { appendFileSync(out, 'esm\\t' + url + '\\n'); } catch { kill(pid, 'SIGKILL'); }
   return next(url, context);
 }
 `));
