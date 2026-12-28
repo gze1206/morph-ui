@@ -1297,7 +1297,6 @@ try {
         @{ Name = 'formal-command-resume-canonical-number'; File = 'FormalCommand.fs'; Old = 'string value = number'; New = 'true' }
         @{ Name = 'formal-command-resume-marker'; File = 'FormalCommand.fs'; Old = 'markerBytes { request with Attempt = number } started = bytes)'; New = 'true)' }
         @{ Name = 'formal-command-resume-evidence-public'; File = 'FormalCommand.fs'; Old = '| Ok value when publicBytes sampleBytes && publicBytes evidenceBytes -> Some value'; New = '| Ok value -> Some value' }
-        @{ Name = 'formal-command-resume-evidence-alone'; File = 'FormalCommand.fs'; Old = 'Samples = samples || has ".evidence.json"'; New = 'Samples = samples' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }

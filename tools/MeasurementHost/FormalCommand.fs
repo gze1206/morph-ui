@@ -429,9 +429,9 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
                                                        Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.AssumeUniversal ||| Globalization.DateTimeStyles.AdjustToUniversal)
                          markerBytes { request with Attempt = number } started = bytes)
                     if not marker then failwith "invalid marker"
-                    // Evidence that fails the contract or the public check, or samples or evidence alone, give an attempt
-                    // recover refuses; a marker alone is an unfinished attempt, which recover allows only as the last
-                    // attempt of an ended run.
+                    // Evidence that fails the contract or the public check, or samples alone, give an attempt recover
+                    // refuses. Evidence without samples is not read, so the attempt counts as its marker alone: an unfinished
+                    // attempt, which recover allows only as the last attempt of an ended run, and an ended run is refused.
                     let samples = has ".samples.json"
                     let evidence =
                         if not (samples && has ".evidence.json") then None else
@@ -442,7 +442,7 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
                         match FormalEvidence.validate plan sampleBytes evidenceBytes with
                         | Ok value when publicBytes sampleBytes && publicBytes evidenceBytes -> Some value
                         | _ -> None
-                    number, { Marker = true; Samples = samples || has ".evidence.json"; Evidence = evidence })
+                    number, { Marker = true; Samples = samples; Evidence = evidence })
             Some(attempts, automatic.Value)
         | _ -> None
     with _ -> None

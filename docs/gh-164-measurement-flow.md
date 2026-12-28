@@ -434,7 +434,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 - 닫힘 파일과의 관계: 재개는 남은 일 11의 닫는 파일 완화를 넓히지 않는다. 앞 프로세스가 닫지 못한 세대(강제 종료, 실패, 닫기 실패)는 지금처럼 장벽이나 등록부 읽기에서 거부되고(`chains`, `barrier`), 재개도 오프라인 복구 전에는 시작하지 않는다. 시도 중 강제 종료는 해소되지 않은 장벽 `active` 기록을 남겨 `barrier`에서 거부된다.
 - 같은 프로세스: 등록부의 프로세스 세대는 정상 종료한 실행에서 닫혀 다시 쓰이지 않는다. 그래서 같은 프로세스에서 실행 뒤의 재개는 등록부 읽기에서 거부된다(`registry`). 시험의 나중 프로세스는 남은 일 11의 시험처럼 닫힌 등록부 세대 파일의 세대를 바꾸어 대신했다.
 - 한계: 한 실행 루트는 한 계열만 다룬다. 다른 계열의 디렉터리에 파일이 있으면 거부하므로, 같은 실행의 다른 계열을 재개로 시작하지 않는다. 시험의 열린 실행은 첫 호출이 최대 시도 1로 끝난 실행을 최대 시도 2로 재개해서 만들었다. 실제로는 첫 프로세스가 시작하지 못한 시도에 해당한다. 크기 한도는 증거 판독기도 같은 한도를 두므로 시험으로 구별되지 않는다. 표지·표본·증거 파일이 재분석 지점인지는 보지만, 파일 심볼릭 링크는 권한이 필요해 시험하지 않았다.
-- 변이: `formal-command-resume-input`, `-abort-source`, `-abort-unknown`, `-protection`, `-session`, `-registered`, `-start`, `-stop-reasons`, `-unreadable`, `-root-entries`, `-series-reparse`, `-run-record`, `-stop-damaged`, `-other-series`, `-unknown-file`, `-canonical-number`, `-marker`, `-evidence-public`, `-evidence-alone`. 원문이 바뀐 `formal-command-request-series`, `run-json-registered`를 맞췄다. 결과는 PR 본문에 적는다.
+- 변이: `formal-command-resume-input`, `-abort-source`, `-abort-unknown`, `-protection`, `-session`, `-registered`, `-start`, `-stop-reasons`, `-unreadable`, `-root-entries`, `-series-reparse`, `-run-record`, `-stop-damaged`, `-other-series`, `-unknown-file`, `-canonical-number`, `-marker`, `-evidence-public`. 표본 없는 증거를 증거로 세는 항을 지우는 변이는 살아남았다. 표본 없는 시도는 열린 실행에서는 `recover`가, 끝난 실행에서는 재개 거부가 막으므로 그 항을 지우고 변이도 두지 않았다. `formal-command-request-store`(입력 검사의 `validRun`)는 main에서도 살아남는다. `execute`에서는 `run.json` 기록 검사도 같은 실행 ID를 거부하기 때문이다. 그래서 재개의 입력 시험에 그 실행 ID를 더해 구별했다. 원문이 바뀐 `formal-command-request-series`, `run-json-registered`를 맞췄다. 결과는 PR 본문에 적는다.
 
 ## 남은 일 9 기록 배치
 
