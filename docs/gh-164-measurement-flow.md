@@ -441,6 +441,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 - 시험 이중: `GuardRemovalTrust`는 복원 적용 전에 계획 승인을 만들고(`ApprovePlan`, `ApprovePlanWith`), 뒤 단계(`ApproveUntilRelease`, `ApproveChain`)는 그 계획을 다시 쓴다. 계획 증거의 만료는 기록의 `approvalExpiry`이고, 그 전에 대기와 승인을 마치도록 사슬 시계는 2026-11-01에서 시작한다. 한 신뢰 사슬에서 복원 ID마다 계획은 하나다. 그래서 서로 다른 잘못된 기록을 차례로 보는 시험은 기록마다 사슬을 새로 만든다. 다른 기록을 주제로 한 완료 확인은 이제 원장이 접수 때 거부한다(기존 "chain names another record" 시험의 `completion` 경우). 그래서 가드 제거 판정의 완료 확인 주제 검사는 따로 시험한다. 계획과 완료 확인이 다른 기록을 주제로 하고 가드 제거만 이 기록을 주제로 한 사슬을 만들어, 앵커 대역이 가드 제거를 승인하지 않는지 본다.
 - 새 시험: 계획 없음, 다른 기록·복원 ID·펜스·펜스 세대의 계획, 침해 범위의 승인자 키, 의심 구간의 계획 뒤에 믿을 수 있는 키가 한 완료 확인, 비어 있지 않은 `signature`, 대기 승인 없는 접수, 복구 루트 폐기 뒤, 만료가 기록과 다른 계획, 밀리초 아래 자리가 있는 기록 만료를 거부한다. 이 기록의 계획이 있으면 복원한다. 계획 뒤의 행위는 같은 기록 해시를 담고 만료가 0이므로, `restorePlanApproved`를 직접 불러 Unix 기원 만료에서도 계획 승인만 세는지 본다(적용 단계는 그런 기록을 이미 만료로 거부한다). 신뢰 사슬이 없는 앵커는 복원을 거부한다.
 - 변이: `approval-signature`(빈 `signature` 확인을 지우도록 바꿈), `plan-approval`, `plan-approval-action`, `-recovery`, `-fence`, `-generation`, `-subject`, `-suspect`, `-expiry`, `-expiry-ticks`, `-permanent`. `anchor-validation-boundary`의 Old는 단위 14에서 `verify`에 `removalFor` 인자가 붙은 뒤로 맞지 않아 main에서도 "Mutation did not match"였다. 지금 코드에 맞췄다. 결과는 PR 본문에 적는다.
+
 ## 남은 일 4 기록 배치
 
 이 절은 단위 18 기록 배치의 남은 일 목록 중 (4)의 수신 확인 제출 전송이다. 구현은 `tools/MeasurementHost/SignerTransport.fs`의 `submitReceipt`(서비스 쪽)와 `serveReceiptOnce`(관찰자 서명기 쪽)다. 조정자가 승인한 범위는 서비스에서 관찰자 서명기로 가는 수신 확인 제출뿐이다. 루프백과 시험 인증서만 쓰고 실행기에는 연결하지 않는다. 관찰자 로그 읽기의 네트워크 경로는 조정자가 소유자 결정 목록으로 넘겼고, 이 배치는 시작하지 않았다.
