@@ -1652,13 +1652,18 @@ let releaseEvidence: MeasurementHost.Recovery.ReleaseEvidence = { GuardIdentity 
 let recoveryBaseline = { Host = "host"; Install = "install"; Token = "token"; RegistrySequence = 0L; RegistryHash = rawEvidence.RegistryHead; BarrierSequence = 1L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash active }
 let recoveryResolved: MeasurementHost.CleanupBarrier.Record = { Sequence = 2L; PreviousHash = recoveryBaseline.BarrierHash; Event = Resolved("child", IsolationEnded) }
 let recoveryAfter = { recoveryBaseline with BarrierSequence = 2L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash recoveryResolved }
-let approval = { SchemaVersion = 1; RecoveryId = "recovery"; HostId = "host"; InstallId = "install"; OperationId = "operation"; Scope = "barrier"; Reason = "interrupted"; BeforeAnchor = { Revision = 0; Baselines = Some recoveryBaseline }; AfterAnchor = { Revision = 1; Baselines = Some recoveryAfter }; RegistryHead = rawEvidence.RegistryHead; BarrierHead = MeasurementHost.CleanupBarrier.recordHash active; EvidenceHashes = rawEvidence.EvidenceHashes; Decision = "resolve"; ApproverId = "fixture-approver"; ApprovalTime = recoveryNow; ApprovalExpiry = recoveryNow.AddMinutes 5.; FenceId = "recovery"; FenceGeneration = 1L; ServiceGeneration = 1L; ObserverHead = rawEvidence.ObserverHead; LocalSnapshotHash = rawEvidence.LocalSnapshotHash; ResolvedOperationIds = []; PreviousRecoveryHash = ""; Signature = "" } |> MeasurementHost.Recovery.sign
+let approval = { SchemaVersion = 1; RecoveryId = "recovery"; HostId = "host"; InstallId = "install"; OperationId = "operation"; Scope = "barrier"; Reason = "interrupted"; BeforeAnchor = { Revision = 0; Baselines = Some recoveryBaseline }; AfterAnchor = { Revision = 1; Baselines = Some recoveryAfter }; RegistryHead = rawEvidence.RegistryHead; BarrierHead = MeasurementHost.CleanupBarrier.recordHash active; EvidenceHashes = rawEvidence.EvidenceHashes; Decision = "resolve"; ApproverId = "fixture-approver"; ApprovalTime = recoveryNow; ApprovalExpiry = recoveryNow.AddMinutes 5.; FenceId = "recovery"; FenceGeneration = 1L; ServiceGeneration = 1L; ObserverHead = rawEvidence.ObserverHead; LocalSnapshotHash = rawEvidence.LocalSnapshotHash; ResolvedOperationIds = []; PreviousRecoveryHash = ""; Signature = "" }
 let evidence = MeasurementHost.Recovery.signSnapshots approval rawEvidence
 let private recoveryFixtureWith (trust: MeasurementHost.GuardRemovalTrust.Trust) observed =
     let initial = TestDouble(0).Snapshot()
     let anchor = TestDouble.Restore({ initial with Baselines = Some recoveryBaseline }, trust = trust.Source)
     anchor, MeasurementHost.Recovery.Fixture(anchor, [genesis; active], observed)
 let private recoveryFixture trust = recoveryFixtureWith trust evidence
+// Remaining list item 15: a recovery is applied only after the waited restore plan approval of its record in the trust
+// chain, so the test approves the plan of the record it passes (or reuses the plan of the same recovery) and then recovers.
+let private recover (trust: MeasurementHost.GuardRemovalTrust.Trust) (service: MeasurementHost.Recovery.Fixture) (operatorId: string, record: MeasurementHost.Recovery.Record, observed, now, fault: string) =
+    if not (obj.ReferenceEquals(record, null)) then trust.ApprovePlan record |> ignore
+    service.Recover(operatorId, record, observed, now, fault)
 
 // GH-164 AC-9: fixture record bytes use exactly the proposed field names.
 [<Fact>]
@@ -1679,7 +1684,7 @@ let ``approved recovery appends a resolution without replacing the original`` ()
     Assert.False(service.CanRun())
     Assert.False(anchor.Prepare(request "before-fence"))
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.False(service.CanRun())
     let recordBytes = MeasurementHost.Recovery.recordBytes approval
     Assert.False(anchor.ReleaseOfflineRecovery("recovery", "unauthorized", recordBytes, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence)))
@@ -1717,7 +1722,7 @@ let ``reconstructed recovery anchor blocks CAS until its proof is verified`` () 
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let savedAnchor = anchor.Snapshot()
     let savedRecovery = service.Snapshot()
@@ -1747,7 +1752,7 @@ let ``reconstructed recovery cannot replay a prior release to admit CAS`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let saved = anchor.Snapshot()
     let reconstructed = TestDouble.Restore(saved, trust = trust.Source)
@@ -1766,7 +1771,7 @@ let ``recovery rejects unchanged head after validating prior history`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let saved = anchor.Snapshot()
     let reconstructed = TestDouble.Restore(saved, trust = trust.Source)
@@ -1782,12 +1787,12 @@ let ``reconstructed recovery stays blocked after releasing a fresh record`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let saved = anchor.Snapshot()
     let reconstructed = TestDouble.Restore(saved, trust = trust.Source)
     let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
-    let fresh = { approval with RecoveryId = "probe-next"; FenceId = "probe-next"; FenceGeneration = saved.RecoveryFenceGeneration + 1L; PreviousRecoveryHash = saved.RecoveryHead } |> MeasurementHost.Recovery.sign
+    let fresh = { approval with RecoveryId = "probe-next"; FenceId = "probe-next"; FenceGeneration = saved.RecoveryFenceGeneration + 1L; PreviousRecoveryHash = saved.RecoveryHead }
     let freshHead = MeasurementHost.Recovery.recordHash fresh
     Assert.True(reconstructed.BeginOfflineRecovery("probe-next"))
     Assert.True(reconstructed.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, freshHead))
@@ -1799,7 +1804,7 @@ let ``reconstructed recovery stays blocked after releasing a fresh record`` () =
 
 let private releaseFreshRecovery (trust: MeasurementHost.GuardRemovalTrust.Trust) (target: TestDouble) (saved: MeasurementHost.AnchorContract.Snapshot) =
     let pending = Set.difference (saved.Operations |> Map.keys |> Set.ofSeq) saved.RecoveredOperations
-    let fresh = { approval with RecoveryId = "probe-next"; FenceId = "probe-next"; FenceGeneration = saved.RecoveryFenceGeneration + 1L; PreviousRecoveryHash = saved.RecoveryHead } |> MeasurementHost.Recovery.sign
+    let fresh = { approval with RecoveryId = "probe-next"; FenceId = "probe-next"; FenceGeneration = saved.RecoveryFenceGeneration + 1L; PreviousRecoveryHash = saved.RecoveryHead }
     let freshHead = MeasurementHost.Recovery.recordHash fresh
     Assert.True(target.BeginOfflineRecovery("probe-next"))
     Assert.True(target.ApplyOfflineRecovery("probe-next", saved.Baselines, saved.Baselines.Value, pending, saved.RecoveryHead, freshHead))
@@ -1812,7 +1817,7 @@ let ``restarted recovery anchor stays blocked after releasing a fresh record`` (
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     Assert.True(anchor.Prepare(request "before-restart"))
     Assert.True(anchor.Decide(request "before-restart").IsSome)
@@ -1829,7 +1834,7 @@ let ``invalidated recovery anchor stays blocked after releasing a fresh record``
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let saved = anchor.Snapshot()
     let reconstructed = TestDouble.Restore(saved, trust = trust.Source)
@@ -1847,7 +1852,7 @@ let ``reconstructed anchor rejects verification without recovery history`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let saved = anchor.Snapshot()
     let recovery = service.Snapshot()
@@ -1863,7 +1868,7 @@ let ``recovery verification rejects a changed recovered operation set`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
     let original = anchor.Snapshot()
     let valid = TestDouble.Restore(original, trust = trust.Source)
@@ -1883,7 +1888,7 @@ let ``recovery requires complete independent release evidence`` () =
         use trust = new MeasurementHost.GuardRemovalTrust.Trust()
         let anchor, service = recoveryFixture trust
         Assert.True(service.Fence("recovery"))
-        Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+        Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
         // The chain approves exactly this evidence, so only the evidence check can refuse it.
         let removal = trust.Approve(approval, bad)
         Assert.False(service.Release("fixture-operator", approval, evidence, bad, recoveryNow, removal, "none"))
@@ -1900,7 +1905,7 @@ let ``recovery requires independent cleanup and never adopts a backup`` () =
         let anchor, service = recoveryFixtureWith trust bad
         Assert.True(service.Fence("recovery"))
         let before = service.Snapshot()
-        Assert.False(service.Recover("fixture-operator", approval, bad, recoveryNow, "none"))
+        Assert.False(recover trust service ("fixture-operator", approval, bad, recoveryNow, "none"))
         let after = service.Snapshot()
         Assert.True((before.Barrier = after.Barrier))
         Assert.True((before.Records = after.Records))
@@ -1923,35 +1928,94 @@ let ``recovery requires independent cleanup and never adopts a backup`` () =
 [<Fact>]
 let ``recovery rejects forged stale and mismatched approval`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
-    let badRecords = [ { approval with Signature = "forged" }; MeasurementHost.Recovery.sign { approval with ApproverId = "fixture-operator" }; MeasurementHost.Recovery.sign { approval with HostId = "other" }; MeasurementHost.Recovery.sign { approval with Reason = "/private/process/path" }; MeasurementHost.Recovery.sign { approval with ObserverHead = String.replicate 64 "e" }; MeasurementHost.Recovery.sign { approval with FenceGeneration = 2L }; MeasurementHost.Recovery.sign { approval with BeforeAnchor = { approval.BeforeAnchor with Revision = 1 } }; MeasurementHost.Recovery.sign { approval with AfterAnchor = approval.BeforeAnchor }; MeasurementHost.Recovery.sign { approval with AfterAnchor = { approval.AfterAnchor with Baselines = Some recoveryBaseline } }; MeasurementHost.Recovery.sign { approval with EvidenceHashes = [String.replicate 64 "f"] }; MeasurementHost.Recovery.sign { approval with ApprovalExpiry = recoveryNow } ]
+    let badRecords = [ { approval with Signature = "forged" }; { approval with ApproverId = "fixture-operator" }; { approval with HostId = "other" }; { approval with Reason = "/private/process/path" }; { approval with ObserverHead = String.replicate 64 "e" }; { approval with FenceGeneration = 2L }; { approval with BeforeAnchor = { approval.BeforeAnchor with Revision = 1 } }; { approval with AfterAnchor = approval.BeforeAnchor }; { approval with AfterAnchor = { approval.AfterAnchor with Baselines = Some recoveryBaseline } }; { approval with EvidenceHashes = [String.replicate 64 "f"] }; { approval with ApprovalExpiry = recoveryNow } ]
     for bad in badRecords do
+        // Each record gets its own chain, so its plan is approved and the record check itself refuses it.
+        use trust = new MeasurementHost.GuardRemovalTrust.Trust()
         let observed = MeasurementHost.Recovery.signSnapshots bad evidence
         let anchor, service = recoveryFixtureWith trust observed
         Assert.True(service.Fence("recovery"))
-        Assert.False(service.Recover("fixture-operator", bad, observed, recoveryNow, "none"))
+        Assert.False(recover trust service ("fixture-operator", bad, observed, recoveryNow, "none"))
         Assert.Equal(0, anchor.Current)
         Assert.Empty(service.Snapshot().Records)
         Assert.Equal(None, service.Snapshot().Intent)
         Assert.False(service.CanRun())
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.False(service.Recover("unauthorized", approval, evidence, recoveryNow, "none"))
+    Assert.False(recover trust service ("unauthorized", approval, evidence, recoveryNow, "none"))
     service.ChangeObservation({ evidence with LocalSnapshotHash = String.replicate 64 "e" })
-    Assert.False(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.False(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.Equal(0, anchor.Current)
     Assert.Equal(2, service.Snapshot().Barrier.Length)
     let changedAnchor = TestDouble.Restore({ (TestDouble(0).Snapshot()) with Baselines = Some recoveryBaseline; ServiceGeneration = 2L }, trust = trust.Source)
     let changed = MeasurementHost.Recovery.Fixture(changedAnchor, [genesis; active], evidence)
     Assert.True(changed.Fence("recovery"))
-    Assert.False(changed.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.False(recover trust changed ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.Equal(0, changedAnchor.Current)
     Assert.Empty(changed.Snapshot().Records)
     let mutableEvidence = { evidence with EvidenceBytes = evidence.EvidenceBytes |> List.map Array.copy; LocalSnapshotBytes = Array.copy evidence.LocalSnapshotBytes }
     let _, isolated = recoveryFixtureWith trust mutableEvidence
     mutableEvidence.EvidenceBytes.Head.[0] <- mutableEvidence.EvidenceBytes.Head.[0] ^^^ 1uy
     Assert.True(isolated.Fence("recovery"))
-    Assert.False(isolated.Recover("fixture-operator", approval, mutableEvidence, recoveryNow, "none"))
+    Assert.False(recover trust isolated ("fixture-operator", approval, mutableEvidence, recoveryNow, "none"))
     Assert.Empty(isolated.Snapshot().Records)
+
+// Remaining list item 15: the recovery is applied only with the waited restore plan approval of this record in the trust
+// chain. No plan, a plan of another record, fence or fence generation, or a plan whose approver key is in a compromised range
+// is refused. A record whose signature field is not empty is refused even with its own plan.
+[<Fact>]
+let ``recovery requires the restore plan approval of the record in the trust chain`` () =
+    let forged = { approval with Signature = "forged" }
+    let fineExpiry = { approval with ApprovalExpiry = approval.ApprovalExpiry.AddTicks 1L }
+    let cases: (string * (MeasurementHost.GuardRemovalTrust.Trust -> unit) * MeasurementHost.Recovery.Record) list =
+        [ "no plan", ignore, approval
+          "other record", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with SubjectHash = MeasurementHost.Recovery.recordHash { approval with Reason = "other-reason" } })).IsSome)), approval
+          "other fence", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with FenceId = "other-fence" })).IsSome)), approval
+          "other generation", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with FenceGeneration = approval.FenceGeneration + 1L })).IsSome)), approval
+          "other recovery", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with RecoveryId = "other-recovery" })).IsSome)), approval
+          "suspect approver", (fun t -> let s = (t.ApprovePlan approval).Value in Assert.True(t.RevokeApprover(s - 1L))), approval
+          // A completion confirmation of the record by a trusted second approver does not stand in for the suspect plan.
+          "suspect plan with a completion", (fun t ->
+              let s = (t.ApprovePlan approval).Value
+              let subject = MeasurementHost.Recovery.recordHash approval
+              t.ApproveChain(approval, releaseEvidence, subject, subject, []) |> ignore
+              Assert.True(t.RevokeApprover(s - 1L))), approval
+          "signature", (fun t -> Assert.True((t.ApprovePlan forged).IsSome)), forged
+          "receipt without approval", (fun t -> Assert.True((t.ReceivePlan approval).IsSome)), approval
+          // A revoked recovery root leaves the host fenced for good, so a plan approved before it is not applied.
+          "revoked root", (fun t -> Assert.True((t.ApprovePlan approval).IsSome); Assert.True(t.RevokeRoot())), approval
+          // The plan expiry is the record's approval expiry, so the record's expiry check is the plan's.
+          "other expiry", (fun t -> Assert.True((t.ApprovePlanWith(approval, fun e -> { e with ExpiresAt = e.ExpiresAt + 1L })).IsSome)), approval
+          // A plan expiry in milliseconds cannot equal a record expiry with a finer part.
+          "finer expiry", (fun t -> Assert.True((t.ApprovePlan fineExpiry).IsSome)), fineExpiry ]
+    for name, prepare, record in cases do
+        use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+        let observed = MeasurementHost.Recovery.signSnapshots record evidence
+        let anchor, service = recoveryFixtureWith trust observed
+        Assert.True(service.Fence("recovery"))
+        prepare trust
+        Assert.Equal((name, false), (name, service.Recover("fixture-operator", record, observed, recoveryNow, "none")))
+        Assert.Equal(0, anchor.Current)
+        Assert.Empty(service.Snapshot().Records)
+        Assert.Equal(None, service.Snapshot().Intent)
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, service = recoveryFixture trust
+    Assert.True(service.Fence("recovery"))
+    Assert.True((trust.ApprovePlan approval).IsSome)
+    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.Equal(1, anchor.Current)
+
+// Remaining list item 15: only a restore plan approval counts. The later actions of the same record carry its hash and a zero
+// expiry, which would equal a record approval expiry at the Unix epoch.
+[<Fact>]
+let ``recovery plan check counts only restore plan approvals`` () =
+    use trust = new MeasurementHost.GuardRemovalTrust.Trust()
+    Assert.True((trust.ApprovePlan approval).IsSome)
+    let subject = MeasurementHost.Recovery.recordHash approval
+    trust.ApproveChain(approval, releaseEvidence, subject, subject, []) |> ignore
+    let check (expiry: DateTimeOffset) = MeasurementHost.KeyTrust.restorePlanApproved (trust.Ledger()) approval.RecoveryId approval.FenceId approval.FenceGeneration subject expiry
+    Assert.True(check approval.ApprovalExpiry)
+    Assert.False(check DateTimeOffset.UnixEpoch)
 
 // GH-164 AC-9: malformed fixture inputs fail closed without publishing or releasing a fence.
 [<Fact>]
@@ -1961,10 +2025,10 @@ let ``recovery rejects missing evidence and record fields`` () =
     Assert.True(service.Fence("recovery"))
     let missingRecord = Unchecked.defaultof<MeasurementHost.Recovery.Record>
     let missingEvidence = Unchecked.defaultof<MeasurementHost.Recovery.Evidence>
-    Assert.False(service.Recover("fixture-operator", missingRecord, evidence, recoveryNow, "none"))
-    Assert.False(service.Recover("fixture-operator", approval, missingEvidence, recoveryNow, "none"))
-    Assert.False(service.Recover("fixture-operator", { approval with ResolvedOperationIds = Unchecked.defaultof<_> }, evidence, recoveryNow, "none"))
-    Assert.False(service.Recover("fixture-operator", approval, { evidence with LocalSnapshotBytes = null }, recoveryNow, "none"))
+    Assert.False(recover trust service ("fixture-operator", missingRecord, evidence, recoveryNow, "none"))
+    Assert.False(recover trust service ("fixture-operator", approval, missingEvidence, recoveryNow, "none"))
+    Assert.False(recover trust service ("fixture-operator", { approval with ResolvedOperationIds = Unchecked.defaultof<_> }, evidence, recoveryNow, "none"))
+    Assert.False(recover trust service ("fixture-operator", approval, { evidence with LocalSnapshotBytes = null }, recoveryNow, "none"))
     Assert.Equal(0, anchor.Current)
     Assert.Equal(2, service.Snapshot().Barrier.Length)
     Assert.Equal(Some "recovery", service.Snapshot().Fence)
@@ -1985,7 +2049,7 @@ let ``recovery cannot release after a lost lock is reacquired`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     service.ChangeObservation({ evidence with NormalLockHeld = false })
     service.ChangeObservation(evidence)
     Assert.True(anchor.Snapshot().RecoverySuspended)
@@ -2000,9 +2064,9 @@ let ``recovery crash boundaries preserve originals and fence`` () =
         let anchor, service = recoveryFixture trust
         Assert.True(service.Fence("recovery"))
         if List.contains fault ["after-guard-remove"; "after-guard-flush"; "release-lost"] then
-            Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+            Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
             Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), fault))
-        else Assert.False(service.Recover("fixture-operator", approval, evidence, recoveryNow, fault))
+        else Assert.False(recover trust service ("fixture-operator", approval, evidence, recoveryNow, fault))
         let saved = service.Snapshot()
         Assert.Equal(Some "recovery", saved.Fence)
         Assert.Equal(genesis, saved.Barrier.[0])
@@ -2017,7 +2081,7 @@ let ``recovery crash boundaries preserve originals and fence`` () =
             let restartedAnchor = TestDouble.Restore(anchor.Snapshot(), trust = trust.Source)
             let restarted = MeasurementHost.Recovery.Fixture.Restore(restartedAnchor, saved, evidence)
             Assert.False(restarted.CanRun())
-            Assert.False(restarted.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+            Assert.False(recover trust restarted ("fixture-operator", approval, evidence, recoveryNow, "none"))
             Assert.False(restartedAnchor.Prepare(request "restart"))
 
 // GH-164 AC-9: concurrent operators share a single fenced service.
@@ -2029,6 +2093,7 @@ let ``concurrent recovery attempts have one winner`` () =
     let contenders = [| for i in 1..16 -> System.Threading.Tasks.Task.Run(fun () -> (if i % 2 = 0 then service else other).Fence("recovery")) |]
     System.Threading.Tasks.Task.WaitAll(contenders |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
     Assert.Equal(1, contenders |> Array.filter (fun t -> t.Result) |> Array.length)
+    trust.ApprovePlan approval |> ignore
     let attempts = [| for i in 1..16 -> System.Threading.Tasks.Task.Run(fun () -> (if i % 2 = 0 then service else other).Recover("fixture-operator", approval, evidence, recoveryNow, "none")) |]
     System.Threading.Tasks.Task.WaitAll(attempts |> Array.map (fun t -> t :> System.Threading.Tasks.Task))
     Assert.Equal(1, attempts |> Array.filter (fun t -> t.Result) |> Array.length)
@@ -2069,11 +2134,11 @@ let ``recovery records a decided operation across reconstruction`` () =
     Assert.Equal(Some Applied, original.Decide r)
     let baselines = { Host = "host"; Install = "install"; Token = "token"; RegistrySequence = 0L; RegistryHash = evidence.RegistryHead; BarrierSequence = 1L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash active }
     let anchor = TestDouble.Restore({ original.Snapshot() with Baselines = Some baselines }, trust = trust.Source)
-    let decision = MeasurementHost.Recovery.sign { approval with OperationId = r.Id; BeforeAnchor = { approval.BeforeAnchor with Revision = 1 }; AfterAnchor = { approval.AfterAnchor with Revision = 2 }; ResolvedOperationIds = [r.Id] }
+    let decision = { approval with OperationId = r.Id; BeforeAnchor = { approval.BeforeAnchor with Revision = 1 }; AfterAnchor = { approval.AfterAnchor with Revision = 2 }; ResolvedOperationIds = [r.Id] }
     let observed = MeasurementHost.Recovery.signSnapshots decision evidence
     let service = MeasurementHost.Recovery.Fixture(anchor, [genesis; active], observed)
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", decision, observed, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", decision, observed, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", decision, observed, releaseEvidence, recoveryNow, trust.Approve(decision, releaseEvidence), "none"))
     let restartedAnchor = TestDouble.Restore(anchor.Snapshot(), trust = trust.Source)
     let restarted = MeasurementHost.Recovery.Fixture.Restore(restartedAnchor, service.Snapshot(), observed)
@@ -2089,13 +2154,13 @@ let ``recovery rejects earlier history tampering after a second recovery`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, trust.Approve(approval, releaseEvidence), "none"))
-    let next = MeasurementHost.Recovery.sign { approval with RecoveryId = "recovery-two"; FenceId = "recovery-two"; FenceGeneration = 2L; OperationId = "operation-two"; Scope = "host"; BeforeAnchor = { Revision = 1; Baselines = Some recoveryAfter }; AfterAnchor = { Revision = 2; Baselines = Some recoveryAfter }; BarrierHead = recoveryAfter.BarrierHash; PreviousRecoveryHash = MeasurementHost.Recovery.recordHash approval }
+    let next = { approval with RecoveryId = "recovery-two"; FenceId = "recovery-two"; FenceGeneration = 2L; OperationId = "operation-two"; Scope = "host"; BeforeAnchor = { Revision = 1; Baselines = Some recoveryAfter }; AfterAnchor = { Revision = 2; Baselines = Some recoveryAfter }; BarrierHead = recoveryAfter.BarrierHash; PreviousRecoveryHash = MeasurementHost.Recovery.recordHash approval }
     let nextEvidence = MeasurementHost.Recovery.signSnapshots next { evidence with FenceGeneration = 2L }
     service.ChangeObservation(nextEvidence)
     Assert.True(service.Fence("recovery-two"))
-    Assert.True(service.Recover("fixture-operator", next, nextEvidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", next, nextEvidence, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", next, nextEvidence, releaseEvidence, recoveryNow, trust.Approve(next, releaseEvidence), "none"))
     Assert.True(service.CanRun())
     let saved = service.Snapshot()
@@ -2118,12 +2183,12 @@ let ``recovery cannot resolve an unsealed prepared request`` () =
     let r = request "prepared"
     Assert.True(original.Prepare r)
     let baselines = { Host = "host"; Install = "install"; Token = "token"; RegistrySequence = 0L; RegistryHash = evidence.RegistryHead; BarrierSequence = 1L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash active }
-    let decision = MeasurementHost.Recovery.sign { approval with OperationId = r.Id; ResolvedOperationIds = [r.Id] }
+    let decision = { approval with OperationId = r.Id; ResolvedOperationIds = [r.Id] }
     let observed = MeasurementHost.Recovery.signSnapshots decision evidence
     let unsealed = TestDouble.Restore({ original.Snapshot() with Baselines = Some baselines }, trust = trust.Source)
     let refused = MeasurementHost.Recovery.Fixture(unsealed, [genesis; active], observed)
     Assert.True(refused.Fence("recovery"))
-    Assert.False(refused.Recover("fixture-operator", decision, observed, recoveryNow, "none"))
+    Assert.False(recover trust refused ("fixture-operator", decision, observed, recoveryNow, "none"))
     Assert.Equal(0, unsealed.Current)
     Assert.False(refused.CanRun())
     let anchor = TestDouble.Restore({ original.Snapshot() with Baselines = Some baselines }, trust = trust.Source)
@@ -2131,7 +2196,7 @@ let ``recovery cannot resolve an unsealed prepared request`` () =
     Assert.True(service.Fence("recovery"))
     let authorization = issuer.IssueRecoveryAuthorization(r, "recovery")
     Assert.True(anchor.SealNotApplied(r, authorization))
-    Assert.True(service.Recover("fixture-operator", decision, observed, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", decision, observed, recoveryNow, "none"))
     Assert.True(service.Release("fixture-operator", decision, observed, releaseEvidence, recoveryNow, trust.Approve(decision, releaseEvidence), "none"))
     Assert.False(TestDouble.Restore(anchor.Snapshot(), trust = trust.Source).Unresolved)
 
@@ -2140,20 +2205,22 @@ let ``recovery cannot resolve an unsealed prepared request`` () =
 let ``recovery creates a missing normal lock only under an approved plan`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let noLock = { evidence with NormalLockPresent = false; NormalLockHeld = false }
-    let anchor, refused = recoveryFixtureWith trust noLock
+    // The refused barrier-scope record gets its own chain, since a chain holds one plan per recovery.
+    use refusedTrust = new MeasurementHost.GuardRemovalTrust.Trust()
+    let anchor, refused = recoveryFixtureWith refusedTrust noLock
     Assert.True(refused.Fence("recovery"))
-    Assert.False(refused.Recover("fixture-operator", approval, noLock, recoveryNow, "none"))
+    Assert.False(recover refusedTrust refused ("fixture-operator", approval, noLock, recoveryNow, "none"))
     Assert.False(refused.Snapshot().NormalLockCreated)
     Assert.Equal(0, anchor.Current)
     let _, service = recoveryFixtureWith trust noLock
-    let plan = MeasurementHost.Recovery.sign { approval with Scope = "host-create-lock" }
+    let plan = { approval with Scope = "host-create-lock" }
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", plan, noLock, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", plan, noLock, recoveryNow, "none"))
     Assert.True(service.Snapshot().NormalLockCreated)
     Assert.True(service.Release("fixture-operator", plan, noLock, releaseEvidence, recoveryNow, trust.Approve(plan, releaseEvidence), "none"))
     let interruptedAnchor, interrupted = recoveryFixtureWith trust noLock
     Assert.True(interrupted.Fence("recovery"))
-    Assert.False(interrupted.Recover("fixture-operator", plan, noLock, recoveryNow, "after-lock"))
+    Assert.False(recover trust interrupted ("fixture-operator", plan, noLock, recoveryNow, "after-lock"))
     Assert.True(interrupted.Snapshot().NormalLockCreated)
     Assert.Equal(0, interruptedAnchor.Current)
     Assert.Equal(2, interrupted.Snapshot().Barrier.Length)
@@ -2165,13 +2232,13 @@ let ``recovery advances a partial initialization only under its signed plan`` ()
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let noLock = { evidence with NormalLockPresent = false; NormalLockHeld = false }
     let target = { recoveryBaseline with BarrierSequence = 0L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash genesis }
-    let plan = MeasurementHost.Recovery.sign { approval with Scope = "host-bootstrap"; BeforeAnchor = { Revision = 1; Baselines = None }; AfterAnchor = { Revision = 2; Baselines = Some target }; BarrierHead = target.BarrierHash }
+    let plan = { approval with Scope = "host-bootstrap"; BeforeAnchor = { Revision = 1; Baselines = None }; AfterAnchor = { Revision = 2; Baselines = Some target }; BarrierHead = target.BarrierHash }
     let bootstrapEvidence = MeasurementHost.Recovery.signSnapshots plan noLock
     for fault in ["after-fence"; "after-containment"; "after-snapshot"; "after-offline"; "after-validation"; "after-intent"; "after-lock"; "after-barrier-publish"; "after-publish"; "after-anchor"; "after-verify"; "after-complete"; "none"] do
         let anchor = TestDouble(1, trust = trust.Source)
         let service = MeasurementHost.Recovery.Fixture(anchor, [], bootstrapEvidence)
         Assert.True(service.Fence("recovery"))
-        let result = service.Recover("fixture-operator", plan, bootstrapEvidence, recoveryNow, fault)
+        let result = recover trust service ("fixture-operator", plan, bootstrapEvidence, recoveryNow, fault)
         if fault = "none" then
             Assert.True(result)
             Assert.True(service.Snapshot().NormalLockCreated)
@@ -2196,11 +2263,11 @@ let ``recovery hands partial initialization back to the shared first-state autho
     let anchor = first.RecoveryAnchor().Value
     let noLock = { evidence with NormalLockPresent = false; NormalLockHeld = false }
     let target = { recoveryBaseline with BarrierSequence = 0L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash genesis }
-    let plan = MeasurementHost.Recovery.sign { approval with Scope = "host-bootstrap"; BeforeAnchor = { Revision = 1; Baselines = None }; AfterAnchor = { Revision = 2; Baselines = Some target }; BarrierHead = target.BarrierHash }
+    let plan = { approval with Scope = "host-bootstrap"; BeforeAnchor = { Revision = 1; Baselines = None }; AfterAnchor = { Revision = 2; Baselines = Some target }; BarrierHead = target.BarrierHash }
     let bootstrapEvidence = MeasurementHost.Recovery.signSnapshots plan noLock
     let recovery = MeasurementHost.Recovery.Fixture(anchor, [], bootstrapEvidence)
     Assert.True(recovery.Fence("recovery"))
-    Assert.True(recovery.Recover("fixture-operator", plan, bootstrapEvidence, recoveryNow, "none"))
+    Assert.True(recover trust recovery ("fixture-operator", plan, bootstrapEvidence, recoveryNow, "none"))
     Assert.True(first.ActiveAnchor().IsNone)
     Assert.True(first.Snapshot().RestoreRequired)
     Assert.False(anchor.Prepare(request "before-adoption"))
@@ -2235,7 +2302,7 @@ let ``recovery rejects a modified registry and accepts the intact chain`` () =
     let next = { baseline with BarrierSequence = 2L; BarrierHash = MeasurementHost.CleanupBarrier.recordHash recoveryResolved }
     let observedBase = { evidence with RegistryHead = baseline.RegistryHash }
     let operationIds = source.Anchor.Operations |> Map.toList |> List.map fst
-    let plan = MeasurementHost.Recovery.sign { approval with OperationId = operationIds.Head; BeforeAnchor = { Revision = source.Anchor.Current; Baselines = Some baseline }; AfterAnchor = { Revision = source.Anchor.Current + 1; Baselines = Some next }; RegistryHead = baseline.RegistryHash; ResolvedOperationIds = operationIds }
+    let plan = { approval with OperationId = operationIds.Head; BeforeAnchor = { Revision = source.Anchor.Current; Baselines = Some baseline }; AfterAnchor = { Revision = source.Anchor.Current + 1; Baselines = Some next }; RegistryHead = baseline.RegistryHash; ResolvedOperationIds = operationIds }
     let observed = MeasurementHost.Recovery.signSnapshots plan observedBase
     for tamper in [true; false] do
         let anchor = TestDouble.Restore({ source.Anchor with Baselines = Some baseline }, trust = trust.Source)
@@ -2243,7 +2310,7 @@ let ``recovery rejects a modified registry and accepts the intact chain`` () =
         let records = if tamper then [ { source.Records.Head with PreviousHash = String.replicate 64 "f" } ] else source.Records
         service.ChangeRegistry records
         Assert.True(service.Fence("recovery"))
-        let result = service.Recover("fixture-operator", plan, observed, recoveryNow, "none")
+        let result = recover trust service ("fixture-operator", plan, observed, recoveryNow, "none")
         if tamper then
             Assert.False(result)
             Assert.Equal(source.Anchor.Current, anchor.Current)
@@ -2257,10 +2324,16 @@ let ``recovery rejects a modified registry and accepts the intact chain`` () =
 [<Fact>]
 let ``recovery release requires a trust chain guard removal approval`` () =
     let initial = TestDouble(0).Snapshot()
-    let untrusted = TestDouble.Restore({ initial with Baselines = Some recoveryBaseline })
+    // Remaining list item 15: without a trust chain the recovery itself is refused, since no plan approval can be read.
+    let chainless = MeasurementHost.Recovery.Fixture(TestDouble.Restore({ initial with Baselines = Some recoveryBaseline }), [genesis; active], evidence)
+    Assert.True(chainless.Fence("recovery"))
+    Assert.False(chainless.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    // A chain that holds only the plan approval recovers, and a release approved in another chain is refused.
+    use planOnly = new MeasurementHost.GuardRemovalTrust.Trust()
+    let untrusted = TestDouble.Restore({ initial with Baselines = Some recoveryBaseline }, trust = planOnly.Source)
     let refused = MeasurementHost.Recovery.Fixture(untrusted, [genesis; active], evidence)
     Assert.True(refused.Fence("recovery"))
-    Assert.True(refused.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover planOnly refused ("fixture-operator", approval, evidence, recoveryNow, "none"))
     use other = new MeasurementHost.GuardRemovalTrust.Trust()
     let foreign = other.Approve(approval, releaseEvidence)
     Assert.False(untrusted.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, foreign))
@@ -2270,7 +2343,7 @@ let ``recovery release requires a trust chain guard removal approval`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     let completion = trust.ApproveUntilRelease approval
     let ledger = trust.Ledger()
     // No earlier approval of the same recovery and no unrelated entry releases the fence.
@@ -2290,19 +2363,26 @@ let ``recovery release requires a trust chain guard removal approval`` () =
 [<Fact>]
 let ``recovery release refuses a guard removal approval of other evidence or another record`` () =
     let otherGuard = { releaseEvidence with GuardIdentity = MeasurementHost.AnchorRecord.guardIdentityText 1UL 0UL 3UL }
-    let otherRecord = MeasurementHost.Recovery.sign { approval with RecoveryId = "recovery-other"; FenceId = "recovery-other" }
-    let otherGeneration = MeasurementHost.Recovery.sign { approval with FenceGeneration = 2L }
+    let otherRecord = { approval with RecoveryId = "recovery-other"; FenceId = "recovery-other" }
+    let otherGeneration = { approval with FenceGeneration = 2L }
     let malformed = { releaseEvidence with GuardIdentity = "not-a-guard" }
-    let otherReason = MeasurementHost.Recovery.sign { approval with Reason = "other-reason" }
+    let otherReason = { approval with Reason = "other-reason" }
     for approved, release in [ approval, otherGuard; approval, { releaseEvidence with CompletionReviewed = false }; otherRecord, releaseEvidence; otherGeneration, releaseEvidence; otherReason, releaseEvidence; approval, malformed ] do
         use trust = new MeasurementHost.GuardRemovalTrust.Trust()
         let anchor, service = recoveryFixture trust
         Assert.True(service.Fence("recovery"))
-        Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
-        let removal = trust.Approve(approved, release)
-        Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, removal))
-        Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
-        if release = malformed then Assert.False(service.Release("fixture-operator", approval, evidence, malformed, recoveryNow, removal, "none"))
+        Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
+        // Remaining list item 15: the plan approved before the recovery names the applied record, so the ledger refuses the
+        // completion of another record of the same recovery when it is received, and no removal approval exists for it.
+        match (try Some (trust.Approve(approved, release)) with _ -> None) with
+        | Some removal ->
+            Assert.False(anchor.ReleaseOfflineRecovery("recovery", "fixture-operator", MeasurementHost.Recovery.recordBytes approval, releaseEvidence, recoveryNow, removal))
+            Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
+            if release = malformed then Assert.False(service.Release("fixture-operator", approval, evidence, malformed, recoveryNow, removal, "none"))
+        | None ->
+            Assert.True(approved.RecoveryId = approval.RecoveryId && approved <> approval, "the chain refused an approval of the applied record")
+            // The ledger refused the completion receipt itself; nothing else failed.
+            Assert.Equal(0, trust.Ledger().Receipts |> Map.filter (fun _ r -> r.Evidence.Action = "restore-completion") |> Map.count)
         Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
         Assert.False(service.CanRun())
 
@@ -2324,7 +2404,7 @@ let ``recovery release requires the guard identity of the recorded consumption``
         let anchor = TestDouble.Restore({ initial with Baselines = Some recoveryBaseline }, trust = source)
         let service = MeasurementHost.Recovery.Fixture(anchor, [genesis; active], evidence)
         Assert.True(service.Fence("recovery"))
-        Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+        Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
         let removal = trust.Approve(approval, releaseEvidence)
         let released = service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none")
         Assert.True((released = expected), $"{name}: release was {released}")
@@ -2346,7 +2426,7 @@ let ``recovery release history is verified against the trust chain`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     let removal = trust.Approve(approval, releaseEvidence)
     Assert.True(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
     let saved = service.Snapshot()
@@ -2373,7 +2453,7 @@ let ``recovery release is refused while a revocation fence is open`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     let removal = trust.Approve(approval, releaseEvidence)
     Assert.True(trust.RevokeApprover(removal))
     Assert.False(service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))
@@ -2386,7 +2466,7 @@ let ``recovery release refuses a suspect guard removal approval`` () =
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     let removal = trust.Approve(approval, releaseEvidence)
     Assert.True(trust.RevokeApprover(removal - 1L))
     let revokedAt = trust.Ledger().Head.Sequence
@@ -2408,7 +2488,7 @@ let ``recovery release refuses a guard removal whose dependency approval is susp
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     let subject = MeasurementHost.Recovery.recordHash approval
     let actions = if compromised = "none" then [] else [ compromised ]
     let sequences = trust.ApproveChain(approval, releaseEvidence, subject, subject, actions)
@@ -2426,7 +2506,8 @@ let ``recovery release refuses a guard removal whose dependency approval is susp
 
 // Unit 14: the guard removal and the completion it cites must both carry the released record as their subject. "completion"
 // cites a completion of another record of the same recovery, "removal" approves the removal of another record, "none" is
-// released.
+// released. Since remaining list item 15 the plan approved before the recovery names the record, so the ledger already
+// refuses the completion of another record when it is received.
 [<Theory>]
 [<InlineData("none")>]
 [<InlineData("completion")>]
@@ -2435,12 +2516,24 @@ let ``recovery release refuses a guard removal whose chain names another record`
     use trust = new MeasurementHost.GuardRemovalTrust.Trust()
     let anchor, service = recoveryFixture trust
     Assert.True(service.Fence("recovery"))
-    Assert.True(service.Recover("fixture-operator", approval, evidence, recoveryNow, "none"))
+    Assert.True(recover trust service ("fixture-operator", approval, evidence, recoveryNow, "none"))
     let subject = MeasurementHost.Recovery.recordHash approval
     let otherSubject = MeasurementHost.Recovery.recordHash { approval with OperationId = "other-operation" }
     Assert.NotEqual<string>(subject, otherSubject)
     let completion = if other = "completion" then otherSubject else subject
     let removalSubject = if other = "removal" then otherSubject else subject
+    if other = "completion" then
+        Assert.ThrowsAny<exn>(fun () -> trust.ApproveChain(approval, releaseEvidence, completion, removalSubject, []) |> ignore) |> ignore
+        Assert.Equal(Some "recovery", anchor.Snapshot().RecoveryFence)
+        Assert.False(service.Snapshot().GuardRemoved)
+        // A chain whose plan and completion name another record, with a removal of this record citing that completion,
+        // approves no removal of this record.
+        use planned = new MeasurementHost.GuardRemovalTrust.Trust()
+        Assert.True((planned.ApprovePlanWith(approval, fun e -> { e with SubjectHash = otherSubject })).IsSome)
+        let foreign = planned.ApproveChain(approval, releaseEvidence, otherSubject, subject, [])["guard-removal"]
+        let probe = TestDouble.Restore(anchor.Snapshot(), trust = planned.Source)
+        Assert.Equal(None, probe.GuardRemovalApproved(approval, releaseEvidence, foreign))
+    else
     let removal = trust.ApproveChain(approval, releaseEvidence, completion, removalSubject, [])["guard-removal"]
     let released = other = "none"
     Assert.Equal(released, service.Release("fixture-operator", approval, evidence, releaseEvidence, recoveryNow, removal, "none"))

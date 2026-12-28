@@ -156,12 +156,12 @@ module RecoveryValidation =
     // Exact fixture bytes are deterministic camel-case JSON in declared field order, encoded as UTF-8.
     let internal jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
     let internal recordBytes (record: Record) = JsonSerializer.SerializeToUtf8Bytes(record, jsonOptions)
-    // The plan approval and snapshot attestations remain fixture HMACs. The release is approved by a guard removal
-    // approval in the trust chain (unit 14), not by this function.
+    // Remaining list item 15: the plan is approved by the waited restore plan approval in the trust chain, whose subject is
+    // the record hash, and the release by a guard removal approval there (unit 14). The record's `signature` field stays in
+    // the proposed format and must be empty. The snapshot attestations remain fixture HMACs.
     let internal mac purpose (data: byte array) =
         use hmac = new HMACSHA256(Encoding.UTF8.GetBytes("recovery-fixture-" + purpose))
         hmac.ComputeHash(data) |> Convert.ToHexString |> fun x -> x.ToLowerInvariant()
-    let internal sign (record: Record) = { record with Signature = mac "approval" (recordBytes { record with Signature = "" }) }
     /// The release chain links the record, the release evidence and the trust entry hash of the guard removal approval.
     let internal releaseHash (previous: string) record (evidence: ReleaseEvidence) (approvalHash: string) =
         let payload = Array.append (recordBytes record) (JsonSerializer.SerializeToUtf8Bytes(evidence, jsonOptions))
@@ -205,7 +205,7 @@ module RecoveryValidation =
             if obj.ReferenceEquals(record, null) || obj.ReferenceEquals(record.ResolvedOperationIds, null) then valid <- false
             else
                 let ids = Set.ofList record.ResolvedOperationIds
-                if record.PreviousRecoveryHash <> previous || seen.Contains record.RecoveryId || record.Signature <> (sign record).Signature ||
+                if record.PreviousRecoveryHash <> previous || seen.Contains record.RecoveryId || record.Signature <> "" ||
                    ids.Count <> record.ResolvedOperationIds.Length || not (Set.intersect ids resolved).IsEmpty then valid <- false
                 else previous <- recordHash record; seen <- seen.Add record.RecoveryId; resolved <- Set.union resolved ids
         valid && previous = state.RecoveryHead && seen = state.RecoveryIds && resolved = state.RecoveredOperations

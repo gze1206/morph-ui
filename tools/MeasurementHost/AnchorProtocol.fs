@@ -128,6 +128,12 @@ type internal TestDouble(initial: int, ?saved: Snapshot, ?syncRoot: obj, ?startB
         TestDouble(snapshot.Current, snapshot, ?syncRoot = syncRoot, ?startBlocked = startBlocked, ?trust = trust)
     /// The trust entry hash of the guard removal approval at `sequence` for the record and release evidence, or None.
     member _.GuardRemovalApproved(record: RecoveryValidation.Record, evidence: ReleaseEvidence, sequence: int64) = removalFor record evidence sequence
+    /// Remaining list item 15: whether the injected trust chain holds the waited restore plan approval of the record.
+    member _.RestorePlanApproved(record: RecoveryValidation.Record) =
+        try
+            not (obj.ReferenceEquals(record, null)) &&
+            trust () |> Option.exists (fun ledger -> KeyTrust.restorePlanApproved ledger record.RecoveryId record.FenceId record.FenceGeneration (RecoveryValidation.recordHash record) record.ApprovalExpiry)
+        with _ -> false
     member _.Current = lock gate (fun () -> current)
     member _.SetStorageSink(sink: Snapshot -> unit) = lock gate (fun () -> storageSink <- sink)
     member _.SetRecoveryReleaseSink(sink: Snapshot -> bool) = lock gate (fun () -> recoveryReleaseSink <- sink)

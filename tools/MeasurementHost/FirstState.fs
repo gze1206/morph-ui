@@ -546,7 +546,6 @@ module Recovery =
     type ReleaseProof = RecoveryValidation.ReleaseProof
     type Snapshot = RecoveryValidation.Snapshot
     let internal recordBytes = RecoveryValidation.recordBytes
-    let internal sign = RecoveryValidation.sign
     let internal recordHash = RecoveryValidation.recordHash
     let internal signSnapshots = RecoveryValidation.signSnapshots
     let internal validAttestation = RecoveryValidation.validAttestation
@@ -641,7 +640,7 @@ module Recovery =
             let prior = shared.Records |> List.tryLast |> Option.map recordHash |> Option.defaultValue ""
             let approved =
                 operatorId = "fixture-operator" && operatorId <> record.ApproverId && record.ApproverId = "fixture-approver" &&
-                record.Signature = (sign record).Signature && record.SchemaVersion = 1 && record.RecoveryId = record.FenceId &&
+                record.Signature = "" && shared.Anchor.RestorePlanApproved record && record.SchemaVersion = 1 && record.RecoveryId = record.FenceId &&
                 state.RecoveryFence = Some record.FenceId && not state.RecoverySuspended &&
                 ([record.RecoveryId; record.FenceId; record.HostId; record.InstallId; record.OperationId; record.Reason] |> List.forall validCode) &&
                 (record.Scope = "barrier" || record.Scope = "host" || record.Scope = "host-create-lock" || record.Scope = "host-bootstrap") && record.Decision = "resolve" &&
