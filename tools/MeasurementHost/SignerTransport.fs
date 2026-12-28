@@ -168,15 +168,27 @@ let private decodeReceiptResponse (bytes: byte array) =
         | None -> None
     with _ -> None
 
-/// The returned entry carries exactly the submitted receipt, executor signature and service signature, follows its previous
-/// head by one, and holds a storage proof for this receipt at that head that the observer key signed.
+let private isHash (value: string) = not (isNull value) && value.Length = 64 && value |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+let private validHead (head: LogHead) = not (isNull (box head)) && head.Sequence >= 0L && isHash head.Hash
+
+/// The returned entry carries exactly the submitted receipt, executor signature and service signature and follows the head
+/// the service holds (`previous`) by one. Its storage proof names this receipt's host, operation, decision sequence and
+/// service generation, the new head's sequence, the previous head's hash, the last proof hash the service holds and the
+/// observer key, and that key signed it. These are the values `AnchorService` checks when it completes the operation. The
+/// new head's hash is not in the signed proof, so only mutual TLS authenticates it; the service must still read the entry
+/// back before it relies on that hash, and that read path is not part of this transport.
 let internal receiptEntryMatches (observerKey: ECDsa) (observerKeyId: string) (previous: LogHead) (previousProofHash: string) (receipt: byte array) (signature: byte array) (submission: byte array) (entry: ReceiptEntry) =
-    not (isNull (box entry)) && not (isNull (box entry.Proof)) &&
-    entry.Receipt = receipt && entry.ReceiptSignature = signature && entry.ServiceSignature = submission &&
-    entry.Previous.Sequence < Int64.MaxValue && entry.Head.Sequence = entry.Previous.Sequence + 1L &&
-    entry.Proof.Sequence = entry.Head.Sequence && entry.Proof.PreviousHash = entry.Previous.Hash &&
-    entry.Proof.ReceiptHash = receiptEnvelopeHash receipt signature && entry.Proof.KeyId = observerKeyId &&
-    verifyStorageProofForKey observerKeyId observerKey (encodeStorageProof entry.Proof) entry.ProofSignature
+    match decodeCasReceipt receipt with
+    | None -> false
+    | Some cas ->
+        not (isNull (box entry)) && not (isNull (box entry.Proof)) && entry.Previous = previous && validHead entry.Head &&
+        entry.Receipt = receipt && entry.ReceiptSignature = signature && entry.ServiceSignature = submission &&
+        entry.Previous.Sequence < Int64.MaxValue && entry.Head.Sequence = entry.Previous.Sequence + 1L &&
+        entry.Proof.Sequence = entry.Head.Sequence && entry.Proof.PreviousHash = entry.Previous.Hash &&
+        entry.Proof.HostId = cas.HostId && entry.Proof.OperationId = cas.OperationId && entry.Proof.DecisionSequence = cas.DecisionSequence &&
+        entry.Proof.ServiceGeneration = cas.ServiceGeneration && entry.Proof.PreviousProofHash = previousProofHash &&
+        entry.Proof.ReceiptHash = receiptEnvelopeHash receipt signature && entry.Proof.KeyId = observerKeyId &&
+        verifyStorageProofForKey observerKeyId observerKey (encodeStorageProof entry.Proof) entry.ProofSignature
 
 /// Serves one receipt submission: mutual TLS on a private socket, one canonical request, the signer's append, one response.
 let internal serveReceiptOnce (client: TcpClient) (certificate: X509Certificate2) (policy: PeerPolicy) (completions: ICompletionLog) (token: CancellationToken) : Task<bool> = task {
@@ -204,7 +216,7 @@ let internal serveReceiptOnce (client: TcpClient) (certificate: X509Certificate2
 let internal submitReceipt (address: IPAddress) (port: int) (host: string) (certificate: X509Certificate2) (policy: PeerPolicy) (observerKey: ECDsa) (observerKeyId: string) (previous: LogHead) (previousProofHash: string) (receipt: byte array) (signature: byte array) (submission: byte array) (token: CancellationToken) : Task<ReceiptEntry option> = task {
     try
         if not (isPrivate address) || port <= 0 || port > 65535 || String.IsNullOrWhiteSpace host || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId ||
-           isNull receipt || isNull signature || isNull submission then return None else
+           not (validHead previous) || not (isHash previousProofHash) || isNull receipt || isNull signature || isNull submission then return None else
         let receipt, signature, submission = Array.copy receipt, Array.copy signature, Array.copy submission
         let bytes = encodeReceiptRequest receipt signature submission
         if (decodeReceiptRequest bytes).IsNone then return None else
