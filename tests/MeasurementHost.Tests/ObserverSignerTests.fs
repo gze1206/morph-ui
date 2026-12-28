@@ -1463,6 +1463,8 @@ let ``observer signer serves receipt submissions over mutual TLS`` () = withComp
     let serverPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (serverKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.1"; RevocationClear = fun _ -> true }
     let clientPolicy: MeasurementHost.AnchorAuthentication.PeerPolicy = { Root = ca; KeyHash = digest (clientKey.ExportSubjectPublicKeyInfo()); Eku = "1.3.6.1.5.5.7.3.2"; RevocationClear = fun _ -> true }
     let completions = Binding(signer) :> ICompletionLog
+    // The first storage proof of this host follows no earlier proof.
+    let before = signer.Head() |> Option.get
     let submitOnce () =
         let listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
         try
@@ -1475,10 +1477,9 @@ let ``observer signer serves receipt submissions over mutual TLS`` () = withComp
             }
             let result =
                 MeasurementHost.SignerTransport.submitReceipt System.Net.IPAddress.Loopback port "localhost" clientCert serverPolicy fixture.Observer "observer"
-                    bytes runnerSignature submission cancel.Token
+                    before noPreviousProof bytes runnerSignature submission cancel.Token
             result.Result, serving.Result
         finally listener.Stop()
-    let before = signer.Head() |> Option.get
     let entry, served = submitOnce ()
     Assert.True(served)
     Assert.True(entry.IsSome)

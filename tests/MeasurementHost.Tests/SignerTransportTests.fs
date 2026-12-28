@@ -156,6 +156,20 @@ let ``service sends signed decision over mutual TLS`` (mode: string) : Task = ta
         Directory.Delete(root, true)
 }
 
+// Remaining list item 4: one test root and peer certificates for every receipt case, so the cases do not each generate keys
+// and import certificates while other test classes run.
+let private receiptPeers =
+    lazy (
+        let caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let request = CertificateRequest("CN=test root", caKey, HashAlgorithmName.SHA256)
+        request.CertificateExtensions.Add(X509BasicConstraintsExtension(true, false, 0, true))
+        request.CertificateExtensions.Add(X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true))
+        let ca = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
+        let serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        let otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+        ca, serverKey, clientKey, otherKey, issue ca serverKey "localhost" "1.3.6.1.5.5.7.3.1", issue ca clientKey "client" "1.3.6.1.5.5.7.3.2", issue ca otherKey "other" "1.3.6.1.5.5.7.3.2")
+
 // Remaining list item 4: the service submits an executor receipt and its service signature to the observer signer over
 // mutual TLS on a private socket. It accepts only an entry that carries the submitted bytes, follows its previous head by
 // one and holds a storage proof the observer key signed for this receipt at that head. The signer side here is a test
@@ -183,20 +197,18 @@ let ``service sends signed decision over mutual TLS`` (mode: string) : Task = ta
 [<InlineData("proof-previous")>]
 [<InlineData("proof-key-id")>]
 [<InlineData("head-gap")>]
+[<InlineData("proof-host")>]
+[<InlineData("proof-operation")>]
+[<InlineData("proof-decision")>]
+[<InlineData("proof-generation")>]
+[<InlineData("proof-previous-proof")>]
+[<InlineData("other-previous")>]
+[<InlineData("bad-head-hash")>]
+[<InlineData("noncanonical-response")>]
 let ``service submits a receipt to the observer signer over mutual TLS`` (mode: string) : Task = task {
     let listener = new TcpListener(IPAddress.Loopback, 0)
     try
-        use caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        let request = CertificateRequest("CN=test root", caKey, HashAlgorithmName.SHA256)
-        request.CertificateExtensions.Add(X509BasicConstraintsExtension(true, false, 0, true))
-        request.CertificateExtensions.Add(X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true))
-        use ca = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))
-        use serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        use clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        use otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
-        use serverCert = issue ca serverKey "localhost" "1.3.6.1.5.5.7.3.1"
-        use clientCert = issue ca clientKey "client" "1.3.6.1.5.5.7.3.2"
-        use otherCert = issue ca otherKey "other" "1.3.6.1.5.5.7.3.2"
+        let ca, serverKey, clientKey, otherKey, serverCert, clientCert, otherCert = receiptPeers.Force()
         use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         use runner = ECDsa.Create(ECCurve.NamedCurves.nistP256)
         use serviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256)
@@ -206,11 +218,15 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
         let receipt = encodeCasReceipt receiptRecord
         let signature = sign runner receipt
         let submission = sign serviceKey (encodeReceiptSubmission "host" "operation" (receiptEnvelopeHash receipt signature) 1L "service")
-        let previous: MeasurementHost.AnchorService.LogHead = { Sequence = 4L; Hash = String.replicate 64 "a" }
-        let head: MeasurementHost.AnchorService.LogHead = { Sequence = (if mode = "head-gap" then 6L else 5L); Hash = String.replicate 64 "b" }
+        // The service passes the head and the last proof hash it holds; the entry must follow exactly them.
+        let expectedPrevious: MeasurementHost.AnchorService.LogHead = { Sequence = 4L; Hash = String.replicate 64 "a" }
+        let lastProof = String.replicate 64 "c"
+        let previous = if mode = "other-previous" then { expectedPrevious with Hash = String.replicate 64 "9" } else expectedPrevious
+        let head: MeasurementHost.AnchorService.LogHead =
+            { Sequence = (if mode = "head-gap" then 6L else 5L); Hash = (if mode = "bad-head-hash" then String.replicate 64 "B" else String.replicate 64 "b") }
         let proof: StorageProof =
             { HostId = "host"; OperationId = "operation"; ReceiptHash = receiptEnvelopeHash receipt signature; Sequence = 5L; PreviousHash = previous.Hash
-              DecisionSequence = 3L; PreviousProofHash = String.replicate 64 "c"; ServiceGeneration = 1L; KeyId = "observer" }
+              DecisionSequence = 3L; PreviousProofHash = lastProof; ServiceGeneration = 1L; KeyId = "observer" }
         let proof =
             match mode with
             | "proof-receipt-hash" -> { proof with ReceiptHash = String.replicate 64 "e" }
@@ -218,6 +234,11 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
             | "proof-previous" -> { proof with PreviousHash = String.replicate 64 "f" }
             | "proof-key-id" -> { proof with KeyId = "other" }
             | "head-gap" -> { proof with Sequence = 6L }
+            | "proof-host" -> { proof with HostId = "other" }
+            | "proof-operation" -> { proof with OperationId = "other" }
+            | "proof-decision" -> { proof with DecisionSequence = 4L }
+            | "proof-generation" -> { proof with ServiceGeneration = 2L }
+            | "proof-previous-proof" -> { proof with PreviousProofHash = String.replicate 64 "e" }
             | _ -> proof
         let entry: MeasurementHost.AnchorService.ReceiptEntry =
             { Previous = previous; Head = head
@@ -250,6 +271,21 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
                     use stream = stream
                     let! _ = receive stream cancel.Token
                     Assert.True(completions.AppendReceipt(receipt, signature, submission).IsSome)
+                    return false
+                | None -> return false
+            elif mode = "noncanonical-response" then
+                // The fields of the valid entry with kind before version.
+                let! authenticated = authenticateServer (accepted.GetStream()) serverCert clientPolicy cancel.Token
+                match authenticated with
+                | Some stream ->
+                    use stream = stream
+                    let! _ = receive stream cancel.Token
+                    let b64 (value: byte array) = Convert.ToBase64String value
+                    let raw =
+                        sprintf "{\"kind\":\"signer-receipt-response\",\"version\":1,\"previousSequence\":%d,\"previousHash\":\"%s\",\"sequence\":%d,\"headHash\":\"%s\",\"receipt\":\"%s\",\"receiptSignature\":\"%s\",\"proof\":\"%s\",\"proofSignature\":\"%s\",\"serviceSignature\":\"%s\"}"
+                            entry.Previous.Sequence entry.Previous.Hash entry.Head.Sequence entry.Head.Hash (b64 entry.Receipt) (b64 entry.ReceiptSignature)
+                            (b64 (encodeStorageProof entry.Proof)) (b64 entry.ProofSignature) (b64 entry.ServiceSignature)
+                    let! _ = send stream (System.Text.Encoding.UTF8.GetBytes raw) cancel.Token
                     return false
                 | None -> return false
             else return! serveReceiptOnce accepted serverCert clientPolicy completions cancel.Token
@@ -286,7 +322,7 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
                     return None
             } else
                 submitReceipt IPAddress.Loopback port (if mode = "wrong-host" then "wrong.example" else "localhost") (if mode = "wrong-client-cert" then otherCert else clientCert)
-                    serverPolicy (if mode = "wrong-observer-key" then otherKey else observer) "observer" receipt signature submission cancel.Token
+                    serverPolicy (if mode = "wrong-observer-key" then otherKey else observer) "observer" expectedPrevious lastProof receipt signature submission cancel.Token
         let! served = accepting
         if mode = "valid" then
             Assert.True(served)
@@ -298,6 +334,10 @@ let ``service submits a receipt to the observer signer over mutual TLS`` (mode: 
                 Assert.False(served)
                 Assert.Equal(0, calls)
             if mode = "lost-response" || mode = "refused" then Assert.Equal(1, calls)
+            // A connection that fails authentication never reaches the signer.
+            if List.contains mode [ "wrong-client-cert"; "revoked-client"; "wrong-host"; "wrong-server-pin"; "revoked-server" ] then
+                Assert.False(served)
+                Assert.Equal(0, calls)
     finally
         listener.Stop()
 }
@@ -313,12 +353,14 @@ let ``receipt submission refuses public addresses and missing parts`` () : Task 
     let receipt = encodeCasReceipt { HostId = "host"; OperationId = "operation"; Decision = "applied"; DecisionSequence = 3L; DecisionHash = String.replicate 64 "d"; ServiceGeneration = 1L; RunnerProcess = "process-1"; KeyId = "runner" }
     let signature = Array.zeroCreate<byte> 64
     use cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5.))
-    let! publicAddress = submitReceipt (IPAddress.Parse("8.8.8.8")) 443 "localhost" cert policy observer "observer" receipt signature signature cancel.Token
+    let head: MeasurementHost.AnchorService.LogHead = { Sequence = 4L; Hash = String.replicate 64 "a" }
+    let lastProof = String.replicate 64 "c"
+    let! publicAddress = submitReceipt (IPAddress.Parse("8.8.8.8")) 443 "localhost" cert policy observer "observer" head lastProof receipt signature signature cancel.Token
     Assert.Equal(None, publicAddress)
-    let! noReceipt = submitReceipt IPAddress.Loopback 1 "localhost" cert policy observer "observer" null signature signature cancel.Token
+    let! noReceipt = submitReceipt IPAddress.Loopback 1 "localhost" cert policy observer "observer" head lastProof null signature signature cancel.Token
     Assert.Equal(None, noReceipt)
-    let! shortSignature = submitReceipt IPAddress.Loopback 1 "localhost" cert policy observer "observer" receipt [| 1uy |] signature cancel.Token
+    let! shortSignature = submitReceipt IPAddress.Loopback 1 "localhost" cert policy observer "observer" head lastProof receipt [| 1uy |] signature cancel.Token
     Assert.Equal(None, shortSignature)
-    let! notReceipt = submitReceipt IPAddress.Loopback 1 "localhost" cert policy observer "observer" [| 1uy |] signature signature cancel.Token
+    let! notReceipt = submitReceipt IPAddress.Loopback 1 "localhost" cert policy observer "observer" head lastProof [| 1uy |] signature signature cancel.Token
     Assert.Equal(None, notReceipt)
 }

@@ -170,7 +170,7 @@ let private decodeReceiptResponse (bytes: byte array) =
 
 /// The returned entry carries exactly the submitted receipt, executor signature and service signature, follows its previous
 /// head by one, and holds a storage proof for this receipt at that head that the observer key signed.
-let internal receiptEntryMatches (observerKey: ECDsa) (observerKeyId: string) (receipt: byte array) (signature: byte array) (submission: byte array) (entry: ReceiptEntry) =
+let internal receiptEntryMatches (observerKey: ECDsa) (observerKeyId: string) (previous: LogHead) (previousProofHash: string) (receipt: byte array) (signature: byte array) (submission: byte array) (entry: ReceiptEntry) =
     not (isNull (box entry)) && not (isNull (box entry.Proof)) &&
     entry.Receipt = receipt && entry.ReceiptSignature = signature && entry.ServiceSignature = submission &&
     entry.Previous.Sequence < Int64.MaxValue && entry.Head.Sequence = entry.Previous.Sequence + 1L &&
@@ -201,7 +201,7 @@ let internal serveReceiptOnce (client: TcpClient) (certificate: X509Certificate2
 
 /// Submits one executor receipt and its service signature to the observer signer at a private address and returns the
 /// entry when it matches the submission and carries a storage proof signed by the observer key; None otherwise.
-let internal submitReceipt (address: IPAddress) (port: int) (host: string) (certificate: X509Certificate2) (policy: PeerPolicy) (observerKey: ECDsa) (observerKeyId: string) (receipt: byte array) (signature: byte array) (submission: byte array) (token: CancellationToken) : Task<ReceiptEntry option> = task {
+let internal submitReceipt (address: IPAddress) (port: int) (host: string) (certificate: X509Certificate2) (policy: PeerPolicy) (observerKey: ECDsa) (observerKeyId: string) (previous: LogHead) (previousProofHash: string) (receipt: byte array) (signature: byte array) (submission: byte array) (token: CancellationToken) : Task<ReceiptEntry option> = task {
     try
         if not (isPrivate address) || port <= 0 || port > 65535 || String.IsNullOrWhiteSpace host || isNull observerKey || String.IsNullOrWhiteSpace observerKeyId ||
            isNull receipt || isNull signature || isNull submission then return None else
@@ -222,7 +222,7 @@ let internal submitReceipt (address: IPAddress) (port: int) (host: string) (cert
             if not sent then return None else
             let! response = receive stream timeout.Token
             match response |> Option.bind decodeReceiptResponse with
-            | Some entry when receiptEntryMatches observerKey observerKeyId receipt signature submission entry -> return Some entry
+            | Some entry when receiptEntryMatches observerKey observerKeyId previous previousProofHash receipt signature submission entry -> return Some entry
             | _ -> return None
     with _ -> return None
 }
