@@ -160,6 +160,14 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                             | _ -> blocked <- true; Uncertain
                 | _ -> Failed
             with _ -> blocked <- true; Uncertain)
+    /// Remaining list item 10: the attempt numbers of a plan, run and series that have an `active` record in the verified
+    /// chain, the anchored history of the attempts that launched children. None when the chain does not read.
+    member internal _.ActiveAttempts(planId: string, runId: string, series: string) : Set<int> option = lock gate (fun () ->
+        read () |> Option.map (fun (_, records, _) ->
+            records |> List.choose (fun r ->
+                match r.Event with
+                | Active a when a.PlanId = planId && a.RunId = runId && a.Series = series -> Some a.Attempt
+                | _ -> None) |> Set.ofList))
     /// Remaining list item 11: closes this store's process generation at the end of a run. It closes only when the store
     /// is not blocked (every write that was not durable and confirmed blocks it) and a fresh read finds the chain and the
     /// anchor head in agreement: it then publishes, without replacing anything, the closing file `<marker>.closed` naming

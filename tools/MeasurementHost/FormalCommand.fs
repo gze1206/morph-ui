@@ -233,10 +233,14 @@ let private runAttempts (publish: string -> string -> byte array -> Publication)
     let publisher = { Results = results; After = config.After; Target = config.Target; Metrics = config.Metrics; Home = config.Home; User = config.User }
     // A boundary failure inside a chain advance blocks the directory, which the session check sees here. A run that
     // ends normally closes the process generation of both stores (remaining list item 11), so a later process can use
-    // the chains; a generation that does not close stays open and fences later processes, and blocks this process.
+    // the chains; a generation that does not close stays open and fences later processes, and blocks this process. A run
+    // whose last attempt did not publish its results ends without closing: the samples or evidence may have reached the run
+    // root although the publication was not durable, and a later resume would count such an attempt as complete.
     let ended (results: AttemptResult list) =
         if lost || not (check ()) then QualificationLost(List.rev results)
-        elif (try roots.Close() with _ -> false) && (try barrierStore.Close() with _ -> false) then Ran(List.rev results)
+        else
+        let unpublished = match results with ResultUnpublished _ :: _ -> true | _ -> false
+        if not unpublished && (try roots.Close() with _ -> false) && (try barrierStore.Close() with _ -> false) then Ran(List.rev results)
         else
             session.Fail()
             Unclosed(List.rev results)
@@ -476,13 +480,17 @@ let internal resumeWith (publish: string -> string -> byte array -> Publication)
         if not (session.Check()) then Refused "qualification"
         elif not registered then Refused "registry"
         else
+        // The run root must hold exactly the attempts the anchored barrier chain recorded as launched: an attempt whose files
+        // were removed, or files of an attempt that never launched, refuse, so no attempt number runs twice. The chain was
+        // verified against the anchor when the barrier was inspected.
+        let anchored = try barrierStore.ActiveAttempts(request.PlanId, request.RunId, request.Cache) with _ -> None
         match read with
-        | Some(attempts, automatic) ->
+        | Some(attempts, automatic) when anchored = Some(attempts |> List.map fst |> Set.ofList) ->
             match recoverReasons request.PlanId request.RunId request.Cache attempts automatic aborted false false false with
             | Ok recovered when (mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered).IsSome ->
                 runAttempts publish config session chains barrierStore roots attempts
             | _ -> Refused "resume"
-        | None -> Refused "resume")
+        | _ -> Refused "resume")
 
 /// Resumes a registered run with the run directory files published without replacement.
 let resume (config: Config) : Outcome = resumeWith MeasurementHost.FilePublication.Publish config
