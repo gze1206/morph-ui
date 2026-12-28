@@ -390,7 +390,7 @@ try {
     # Remaining list item 11: the closing tests fail with their own Assert.True and Assert.False messages, which xUnit prints
     # without the "Assert.True() Failure" line, so the evidence lists the wording of those messages. No alternative matches
     # a test name, so a failure in another place of the same test does not count.
-    $closeEvidence = 'Assert\.\w+\(\) Failure|unexpected result: |was accepted|did not close|closed again|registered a root|read the chain|was used again|closed the generation|store closed|closed after|closed while|read after a failed close|marker closed|write closed'
+    $closeEvidence = 'Assert\.\w+\(\) Failure|unexpected result: |was accepted|did not close|closed again|registered a root|read the chain|was used again|closed the generation|store closed|closed after|closed while|read after a failed close|marker closed|write closed|did not register|registered again'
     $publicationMutations = @(
         # 6b-2 shared helpers and key registration. "prefix-all" selects every mutation whose name starts with prefix.
         @{ Name = 'anchor-shared-version'; File = 'AnchorRecord.fs'; After = 'let internal canonical'; Old = 'writer.WriteNumber("version", 1)'; New = 'writer.WriteNumber("version", 2)' }
