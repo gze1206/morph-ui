@@ -56,9 +56,15 @@ let internal decode (data: byte array) =
 let private name sequence = sprintf "%020d.record" sequence
 
 /// Remaining list item 11: the closing file of a closed process generation, `<marker>.closed`, holds this ASCII line: the
-/// format, the chain kind and the head the generation closed at.
-let internal closingBytes (kind: string) (sequence: int64) (hash: string) =
-    Encoding.ASCII.GetBytes(sprintf "gh164-generation-closed-v1 %s %d %s\n" kind sequence hash)
+/// format, the chain kind, the generation in 32 lowercase hex digits and the head the generation closed at. The generation
+/// binds the file to its marker, so a closing file copied to another generation's name does not close that generation.
+let internal closingBytes (kind: string) (generation: string) (sequence: int64) (hash: string) =
+    Encoding.ASCII.GetBytes(sprintf "gh164-generation-closed-v1 %s %s %d %s\n" kind generation sequence hash)
+
+/// Reads a marker or closing file of at most 16 KiB, the bound record files also have; a larger file refuses unread.
+let internal readSmall (path: string) =
+    if FileInfo(path).Length > 16384L then failwith "file too large"
+    File.ReadAllBytes(path)
 
 /// Whether a marker name is `<prefix><32 lowercase hex digits>`, the name a generation's marker has.
 let internal generationMarker (prefix: string) (fileName: string) =
@@ -92,16 +98,16 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                             if (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 then failwith "invalid entry"
                             let fileName = Path.GetFileName(path)
                             if fileName = generationName then
-                                if File.ReadAllBytes(path) <> [| 1uy |] then failwith "invalid generation marker"
+                                if readSmall path <> [| 1uy |] then failwith "invalid generation marker"
                                 markerSeen <- true
                                 None
                             // Remaining list item 11: a marker of an earlier generation, and the closing file of a closed one.
                             elif generationMarker ".barrier-generation-" fileName then
-                                if File.ReadAllBytes(path) <> [| 1uy |] then failwith "invalid generation marker"
+                                if readSmall path <> [| 1uy |] then failwith "invalid generation marker"
                                 previous.Add fileName
                                 None
                             elif fileName.EndsWith(".closed", StringComparison.Ordinal) && generationMarker ".barrier-generation-" (fileName.Substring(0, fileName.Length - ".closed".Length)) then
-                                closings[fileName.Substring(0, fileName.Length - ".closed".Length)] <- File.ReadAllBytes(path)
+                                closings[fileName.Substring(0, fileName.Length - ".closed".Length)] <- readSmall path
                                 None
                             else
                                 let record = decode (File.ReadAllBytes(path))
@@ -114,7 +120,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                         if not (previous.Contains marker) then failwith "closing file without marker"
                     for marker in previous do
                         match closings.TryGetValue marker with
-                        | true, text when records |> List.exists (fun r -> closingBytes "barrier" r.Sequence (recordHash r) = text) -> ()
+                        | true, text when records |> List.exists (fun r -> closingBytes "barrier" (marker.Substring(".barrier-generation-".Length)) r.Sequence (recordHash r) = text) -> ()
                         | _ -> failwith "open or damaged generation"
                     match inspect (Some state) records with
                     | None -> None
@@ -161,7 +167,7 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                 let current = read ()
                 blocked <- true
                 match current with
-                | Some(state, _, _) -> publish directory closedName (closingBytes "barrier" state.Sequence state.Hash) = Durable
+                | Some(state, _, _) -> publish directory closedName (closingBytes "barrier" (generation.ToString("N")) state.Sequence state.Hash) = Durable
                 | _ -> false
         with _ -> blocked <- true; false)
 

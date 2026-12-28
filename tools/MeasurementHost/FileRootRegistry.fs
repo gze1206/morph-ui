@@ -153,7 +153,9 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 for marker in earlier do
                     if FileInfo(marker).Length <> 1L || File.ReadAllBytes(marker) <> [| 1uy |] then failwith "invalid marker"
                     if not (File.Exists(marker + ".closed")) then failwith "open generation"
-                let closingTexts = closings |> Array.map File.ReadAllBytes
+                let closingTexts = closings |> Array.map (fun path ->
+                    let fileName = Path.GetFileName path
+                    fileName.Substring(".registry-generation-".Length, fileName.Length - ".registry-generation-".Length - ".closed".Length), MeasurementHost.FileBarrierLedger.readSmall path)
                 if int64 (entries.Length - markers.Length - earlier.Length - closings.Length) <> head.Sequence + 1L then failwith "unexpected files"
                 let heads = ResizeArray<int64 * string>([ 0L, head.InitialHash ])
                 for sequence in 1L .. head.Sequence do
@@ -166,8 +168,8 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                     heads.Add((sequence, previous))
                     roots.Add(record.Root)
                 // Each earlier generation closed at a head that is in the chain.
-                for text in closingTexts do
-                    if not (heads |> Seq.exists (fun (sequence, value) -> MeasurementHost.FileBarrierLedger.closingBytes "registry" sequence value = text)) then failwith "damaged closing file"
+                for closingGeneration, text in closingTexts do
+                    if not (heads |> Seq.exists (fun (sequence, value) -> MeasurementHost.FileBarrierLedger.closingBytes "registry" closingGeneration sequence value = text)) then failwith "damaged closing file"
                 let identitiesMatch = roots |> Seq.forall (fun root ->
                     match observe root.Path with
                     | Some observation -> leases.Add observation.Lease; observation.Identity = root.Identity && observation.Ancestors = root.Ancestors
@@ -248,7 +250,7 @@ type Store internal (directory: string, anchor: IRegistryAnchor, observe: string
                 match read None with
                 | Some (_, lease, head) ->
                     use held = lease
-                    let closed = publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" head.Sequence head.Hash) = Durable
+                    let closed = publish directory closedName (MeasurementHost.FileBarrierLedger.closingBytes "registry" (generation.ToString("N")) head.Sequence head.Hash) = Durable
                     blocked <- true
                     if closed then true else block(); false
                 | _ -> block(); false

@@ -638,8 +638,8 @@ let private generationFiles (directory: string) (prefix: string) =
     let files = Directory.GetFiles(directory, prefix + "*") |> Array.map Path.GetFileName |> Array.sort
     files |> Array.filter (fun name -> not (name.EndsWith ".closed")), files |> Array.filter (fun name -> name.EndsWith ".closed")
 
-// Remaining list item 11: a completed run closes the process generation of both stores. Each closing file names the head
-// the anchor binds at the end of the run.
+// Remaining list item 11: a completed run closes the process generation of both stores. Each closing file names its
+// generation and the head the anchor binds at the end of the run.
 [<Fact>]
 let ``formal command closes both store generations after a completed run`` () = withFixture normal (fun fixture ->
     let log = Log()
@@ -654,12 +654,14 @@ let ``formal command closes both store generations after a completed run`` () = 
             let head =
                 if kind = "registry" then (registryHead directory "host" "install").Value
                 else (barrierHead directory).Value
-            Assert.Equal(sprintf "gh164-generation-closed-v1 %s %d %s\n" kind head.Sequence head.Hash, File.ReadAllText(Path.Combine(directory, closed[0])))
+            let generation = markers[0].Substring(prefix.Length)
+            Assert.Equal(sprintf "gh164-generation-closed-v1 %s %s %d %s\n" kind generation head.Sequence head.Hash, File.ReadAllText(Path.Combine(directory, closed[0])))
     | other -> unexpected other)
 
 // Remaining list item 11: after a closed run, a later process starts a new run on the same chains, but not the same run
 // again: the registry refuses a second root for the same plan and run. The later process is simulated by giving the closed
-// registry generation files another generation ID, because the registry's generation is per process.
+// registry generation files another generation ID, in their names and in the closing file, because the registry's
+// generation is per process.
 [<Fact>]
 let ``a later process starts a new run after a closed run but not the same run`` () = withFixture normal (fun fixture ->
     let log = Log()
@@ -667,9 +669,12 @@ let ``a later process starts a new run after a closed run but not the same run``
     | Ran _ ->
         let registryDirectory = Path.Combine(fixture.Management, RegistryDirectory)
         let markers, _ = generationFiles registryDirectory ".registry-generation-"
-        let previous = ".registry-generation-" + Guid.NewGuid().ToString("N")
+        let renamed = Guid.NewGuid().ToString("N")
+        let previous = ".registry-generation-" + renamed
+        let closing = File.ReadAllText(Path.Combine(registryDirectory, markers[0] + ".closed"))
         File.Move(Path.Combine(registryDirectory, markers[0]), Path.Combine(registryDirectory, previous))
-        File.Move(Path.Combine(registryDirectory, markers[0] + ".closed"), Path.Combine(registryDirectory, previous + ".closed"))
+        File.Delete(Path.Combine(registryDirectory, markers[0] + ".closed"))
+        File.WriteAllText(Path.Combine(registryDirectory, previous + ".closed"), closing.Replace(markers[0].Substring(".registry-generation-".Length), renamed))
         let launched = (launches log).Length
         let again = secondRoot fixture
         match execute { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with RunRoot = again } with
