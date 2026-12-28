@@ -530,8 +530,8 @@ try {
         @{ Name = 'signer-transport-ipv6'; File = 'SignerTransport.fs'; Old = '(ip.GetAddressBytes()[0] &&& 0xfeuy) = 0xfcuy'; New = 'true' }
         @{ Name = 'signer-transport-canonical'; File = 'SignerTransport.fs'; Old = 'signature.Length = 64 && encodeRequest record signature = bytes'; New = 'signature.Length = 64' }
         @{ Name = 'signer-transport-response-signature'; File = 'SignerTransport.fs'; Old = 'when verifyAppendReceipt observerKey observerKeyId record signed receipt'; New = 'when true' }
-        @{ Name = 'signer-transport-client-revocation'; File = 'SignerTransport.fs'; Old = 'authenticateServer (client.GetStream()) certificate policy timeout.Token'; New = 'authenticateServer (client.GetStream()) certificate { policy with RevocationClear = fun _ -> true } timeout.Token' }
-        @{ Name = 'signer-transport-server-revocation'; File = 'SignerTransport.fs'; Old = 'authenticateClient (client.GetStream()) host certificate policy timeout.Token'; New = 'authenticateClient (client.GetStream()) host certificate { policy with RevocationClear = fun _ -> true } timeout.Token' }
+        @{ Name = 'signer-transport-client-revocation'; File = 'SignerTransport.fs'; After = 'let internal serveOnce'; Old = 'authenticateServer (client.GetStream()) certificate policy timeout.Token'; New = 'authenticateServer (client.GetStream()) certificate { policy with RevocationClear = fun _ -> true } timeout.Token' }
+        @{ Name = 'signer-transport-server-revocation'; File = 'SignerTransport.fs'; After = 'let internal append'; Old = 'authenticateClient (client.GetStream()) host certificate policy timeout.Token'; New = 'authenticateClient (client.GetStream()) host certificate { policy with RevocationClear = fun _ -> true } timeout.Token' }
         @{ Name = 'signer-transport-receipt-request-canonical'; File = 'SignerTransport.fs'; Old = 'submission.Length = 64 && encodeReceiptRequest receipt signature submission = bytes then'; New = 'submission.Length = 64 then' }
         @{ Name = 'signer-transport-receipt-request-cas'; File = 'SignerTransport.fs'; Old = 'if (decodeCasReceipt receipt).IsSome && signature.Length = 64'; New = 'if signature.Length = 64' }
         @{ Name = 'signer-transport-receipt-entry-receipt'; File = 'SignerTransport.fs'; Old = 'entry.Receipt = receipt && '; New = '' }
@@ -541,6 +541,15 @@ try {
         @{ Name = 'signer-transport-receipt-proof-sequence'; File = 'SignerTransport.fs'; Old = 'entry.Proof.Sequence = entry.Head.Sequence && '; New = '' }
         @{ Name = 'signer-transport-receipt-proof-previous'; File = 'SignerTransport.fs'; Old = 'entry.Proof.PreviousHash = entry.Previous.Hash &&'; New = 'true &&' }
         @{ Name = 'signer-transport-receipt-proof-hash'; File = 'SignerTransport.fs'; Old = 'entry.Proof.ReceiptHash = receiptEnvelopeHash receipt signature && '; New = '' }
+        @{ Name = 'signer-transport-receipt-entry-previous'; File = 'SignerTransport.fs'; Old = ' && entry.Previous = previous && validHead entry.Head &&'; New = ' && validHead entry.Head &&' }
+        @{ Name = 'signer-transport-receipt-entry-valid-head'; File = 'SignerTransport.fs'; Old = 'entry.Previous = previous && validHead entry.Head &&'; New = 'entry.Previous = previous &&' }
+        @{ Name = 'signer-transport-receipt-entry-overflow'; Equivalent = $true; File = 'SignerTransport.fs'; Old = 'entry.Previous.Sequence < Int64.MaxValue && entry.Head.Sequence'; New = 'entry.Head.Sequence' }
+        @{ Name = 'signer-transport-receipt-proof-host'; File = 'SignerTransport.fs'; Old = 'entry.Proof.HostId = cas.HostId && '; New = '' }
+        @{ Name = 'signer-transport-receipt-proof-operation'; File = 'SignerTransport.fs'; Old = 'entry.Proof.OperationId = cas.OperationId && '; New = '' }
+        @{ Name = 'signer-transport-receipt-proof-decision'; File = 'SignerTransport.fs'; Old = 'entry.Proof.DecisionSequence = cas.DecisionSequence &&'; New = 'true &&' }
+        @{ Name = 'signer-transport-receipt-proof-generation'; File = 'SignerTransport.fs'; Old = 'entry.Proof.ServiceGeneration = cas.ServiceGeneration && '; New = '' }
+        @{ Name = 'signer-transport-receipt-proof-previous-proof'; File = 'SignerTransport.fs'; Old = ' && entry.Proof.PreviousProofHash = previousProofHash &&'; New = ' &&' }
+        @{ Name = 'signer-transport-receipt-response-canonical'; File = 'SignerTransport.fs'; Old = 'if encodeReceiptResponse entry = bytes then Some entry else None'; New = 'Some entry' }
         @{ Name = 'signer-transport-receipt-proof-key-id'; Equivalent = $true; File = 'SignerTransport.fs'; Old = ' && entry.Proof.KeyId = observerKeyId &&'; New = ' &&' }
         @{ Name = 'signer-transport-receipt-proof-signature'; File = 'SignerTransport.fs'; Old = 'verifyStorageProofForKey observerKeyId observerKey (encodeStorageProof entry.Proof) entry.ProofSignature'; New = 'true' }
         @{ Name = 'signer-transport-receipt-client-revocation'; File = 'SignerTransport.fs'; After = 'let internal serveReceiptOnce'; Old = 'authenticateServer (client.GetStream()) certificate policy timeout.Token'; New = 'authenticateServer (client.GetStream()) certificate { policy with RevocationClear = fun _ -> true } timeout.Token' }
