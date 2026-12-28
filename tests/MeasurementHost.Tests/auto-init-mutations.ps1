@@ -1278,7 +1278,8 @@ try {
         @{ Name = 'formal-command-close-registry'; File = 'FormalCommand.fs'; Old = '(try roots.Close() with _ -> false) && '; New = ''; Evidence = $closeEvidence }
         @{ Name = 'formal-command-close-barrier'; File = 'FormalCommand.fs'; Old = ' && (try barrierStore.Close() with _ -> false)'; New = ''; Evidence = $closeEvidence }
         @{ Name = 'formal-command-unclosed'; File = 'FormalCommand.fs'; Old = 'Unclosed(List.rev results)'; New = 'Ran(List.rev results)'; Evidence = $closeEvidence }
-        @{ Name = 'formal-command-unclosed-fail'; File = 'FormalCommand.fs'; After = 'elif (try roots.Close()'; Old = 'session.Fail()'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'formal-command-unclosed-fail'; File = 'FormalCommand.fs'; After = 'if not unpublished && (try roots.Close()'; Old = 'session.Fail()'; New = '()'; Evidence = $closeEvidence }
+        @{ Name = 'formal-command-unpublished-close'; File = 'FormalCommand.fs'; Old = 'let unpublished = match results with ResultUnpublished _ :: _ -> true | _ -> false'; New = 'let unpublished = false'; Evidence = $closeEvidence }
         # Remaining list item 10: the resume entry and its run root reader.
         @{ Name = 'formal-command-resume-input'; File = 'FormalCommand.fs'; Old = 'if not (inputValid config) then Refused "input" else'; New = 'if false then Refused "input" else' }
         @{ Name = 'formal-command-resume-abort-source'; File = 'FormalCommand.fs'; Old = 'let aborted = try config.Operator.Aborted request.RunId with _ -> true'; New = 'let aborted = false' }
@@ -1288,7 +1289,8 @@ try {
         @{ Name = 'formal-command-resume-registered'; File = 'FormalCommand.fs'; Old = 'elif not registered then Refused "registry"'; New = 'elif false then Refused "registry"' }
         @{ Name = 'formal-command-resume-start'; File = 'FormalCommand.fs'; Old = '| Ok recovered when (mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered).IsSome ->'; New = '| Ok recovered ->' }
         @{ Name = 'formal-command-resume-stop-reasons'; File = 'FormalCommand.fs'; Old = 'attempts automatic aborted false false false'; New = 'attempts [] aborted false false false' }
-        @{ Name = 'formal-command-resume-unreadable'; File = 'FormalCommand.fs'; Old = '| None -> Refused "resume")'; New = '| None -> runAttempts config session chains barrierStore roots [])' }
+        @{ Name = 'formal-command-resume-unreadable'; File = 'FormalCommand.fs'; Old = '| _ -> Refused "resume")'; New = '| _ -> runAttempts publish config session chains barrierStore roots [])' }
+        @{ Name = 'formal-command-resume-anchored'; File = 'FormalCommand.fs'; Old = '| Some(attempts, automatic) when anchored = Some(attempts |> List.map fst |> Set.ofList) ->'; New = '| Some(attempts, automatic) ->' }
         @{ Name = 'formal-command-resume-root-entries'; File = 'FormalCommand.fs'; Old = 'if entries <> allowed && entries <> Array.sort (Array.append allowed [| stopName |]) then None else'; New = 'if false then None else' }
         @{ Name = 'formal-command-resume-series-reparse'; File = 'FormalCommand.fs'; Old = '(File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> FileAttributes.Directory'; New = '(File.GetAttributes(path) &&& FileAttributes.Directory) <> FileAttributes.Directory' }
         @{ Name = 'formal-command-resume-run-record'; File = 'FormalCommand.fs'; Old = '| Some r when r.PlanId = request.PlanId && r.RunId = request.RunId && r.Registration = config.Registration ->'; New = '| Some r ->' }
