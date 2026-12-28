@@ -182,7 +182,9 @@ type Outcome =
     /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `aborted` (the operator abort source
     /// reports an abort for the run or cannot rule one out, before the run root is registered), `registry` or `run` (the root
     /// was registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not
-    /// published durably; the management directory is blocked for the life of the process).
+    /// published durably; the management directory is blocked for the life of the process). `resume` also refuses with
+    /// `registry` (the root is not registered for the plan, run and path, or no contents protection) and `resume` (the run
+    /// root cannot be read back, recover refuses it, or the run ended or its series decision starts nothing).
     | Refused of string
     /// The attempts that ran, in order. The last one ends the run when it is not `Recorded`, or the series decision ended.
     /// Both stores closed their process generation (remaining list item 11).
