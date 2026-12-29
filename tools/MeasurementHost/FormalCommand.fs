@@ -276,7 +276,7 @@ let private runAttempts (publish: string -> string -> byte array -> Publication)
 let private inputValid (config: Config) =
     let d = config.Dependencies
     let request = config.Request
-    not (isNull (box d) || isNull (box d.Runner) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
+    not (isNull (box d) || isNull (box d.Runner) || isNull (box d.Peers) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
          isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
          not (valid d.Runner.HostId && valid d.Runner.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
          request.Attempt <> 0 ||

@@ -194,11 +194,13 @@ type PeerKeys =
     /// The uncompressed SEC1 P-256 point of the service key in lowercase hex, as its registration carries it.
     member this.ServicePublicKey = this.ServicePoint
     member this.ObserverKeyId = this.Observer
-    /// The uncompressed SEC1 P-256 point of the observer key in lowercase hex, as the trust chain genesis carries it.
+    /// The uncompressed SEC1 P-256 point of the observer key in lowercase hex: the observer key the trust chain was replayed
+    /// with, which the caller gives when it builds the chain. The genesis does not carry it.
     member this.ObserverPublicKey = this.ObserverPoint
 
 /// The peer keys of a trust chain ledger: the service key registered with role "service" and not revoked through the
-/// ledger head, and the observer key of the genesis.
+/// ledger head, and the observer key the ledger was replayed with. The observer key is trusted from the chain's construction,
+/// not from an entry; the replay checks every entry signature with it. Pass only a ledger that `TrustChain.Read` returned.
 let peerKeysOf (ledger: MeasurementHost.KeyTrust.Ledger) (serviceKeyId: string) : PeerKeys option =
     let point (hex: string) = match MeasurementHost.KeyTrust.importPoint hex with Some key -> key.Dispose(); true | None -> false
     let present (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256

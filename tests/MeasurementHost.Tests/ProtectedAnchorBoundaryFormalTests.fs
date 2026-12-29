@@ -83,6 +83,12 @@ type private Fixture(root: string, ?qualifyDirectory: string) =
     /// The private service and observer keys stay with the fixture, which plays the service and the observer.
     member _.ServiceKey = service
     member _.ObserverKey = observer
+    /// The approver revokes the service key in the qualification chain for `reason`.
+    member _.RevokeService(reason: string) =
+        let current = qualification.Read(contains) |> Option.get
+        let record: KeyRevocation = { RevokedKeyId = "service"; Reason = reason; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "approver" }
+        let through = current.Head.Sequence
+        qualification.Revoke(contains, record, sign approver (encodeTrustRevocation record through), through)
     member this.Dependencies: FormalDependencies =
         { Directory = dirs["management"]; Qualification = this.Source; Anchor = ServiceAnchorStore(decisions)
           Prepare = preparedBy prepared this.Runner; Completion = LocalCompletionPath(decisions, signer); Runner = this.Runner; Peers = this.Peers }
@@ -145,6 +151,23 @@ let ``formal boundary holds the management directory and the lock during the ope
     // After the operation both are released.
     Directory.Move(fixture.Management, fixture.Management + "-moved")
     Directory.Move(fixture.Management + "-moved", fixture.Management))
+
+// GH-164 remaining item 9 (unit 2b review): the boundary keeps the peer keys it was built with. A service key revoked
+// during the run for compromise or loss opens a revocation fence, which the host qualification checked at every step
+// refuses. A rotation opens no fence, so the boundary still accepts the old key; this is the gap decision 5 closes. Reading
+// the peer keys again refuses all three.
+[<Fact>]
+let ``formal boundary keeps its peer keys when the service key is revoked during the run`` () =
+    for reason, expected in [ "compromise", None; "loss", None; "rotation", Some MeasurementHost.AnchorContract.Applied ] do
+        withFixture false (fun fixture ->
+            let boundary = FormalBoundary(fixture.Dependencies)
+            let first = fixture.Next "op-1"
+            Assert.Equal(Some MeasurementHost.AnchorContract.Applied, boundary.Execute first)
+            fixture.Advance first
+            Assert.True(fixture.RevokeService reason)
+            Assert.Equal((reason, expected), (reason, boundary.Execute(fixture.Next "op-2")))
+            let again = fixture.Source.Trust() |> Option.bind (fun ledger -> peerKeysOf ledger "service")
+            Assert.Equal((reason, true), (reason, again.IsNone)))
 
 // Injected failure of one real dependency: `false` returns a refusal (or a wrong value), `true` throws. `Stage` names the
 // last dependency step that returned; `VerifyAt` makes the qualification observation fail only right after that step, so

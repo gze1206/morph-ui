@@ -318,7 +318,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 
 ## 단위 16 기록 배치
 
-이 문단은 계약 순서 계획 16행(보호된 앵커 경계의 실제 구성)의 배치다. 구현은 `tools/MeasurementHost/ProtectedAnchorBoundary.fs`의 `ManagementGuard`, `ICompletionPath`, `LocalCompletionPath`, `FormalKeys`, `FormalDependencies`, `preparedBy`, `FormalBoundary`와 `refusingFormal`이다. 정수 시험 프로토콜의 기존 `Boundary`와 `Dependencies`는 이전 단위의 시험을 위해 그대로 두었다. 새 구성은 `BootstrapGuard`와 `AutoInitialization`을 쓰므로 `ProtectedAnchorBoundary.fs`의 컴파일 순서를 그 뒤로 옮겼다. 단위 16은 한 PR로 끝난다.
+이 문단은 계약 순서 계획 16행(보호된 앵커 경계의 실제 구성)의 배치다. 구현은 `tools/MeasurementHost/ProtectedAnchorBoundary.fs`의 `ManagementGuard`, `ICompletionPath`, `LocalCompletionPath`, `RunnerKeys`와 `PeerKeys`(단위 2b 전에는 `FormalKeys`), `FormalDependencies`, `preparedBy`, `FormalBoundary`와 `refusingFormal`이다. 정수 시험 프로토콜의 기존 `Boundary`와 `Dependencies`는 이전 단위의 시험을 위해 그대로 두었다. 새 구성은 `BootstrapGuard`와 `AutoInitialization`을 쓰므로 `ProtectedAnchorBoundary.fs`의 컴파일 순서를 그 뒤로 옮겼다. 단위 16은 한 PR로 끝난다.
 
 - 가드: 계약 16행의 "실제 가드"는 어느 가드인지 문서에 정해져 있지 않다. `bootstrap.guard`는 최초 설치와 복원에만 있고, 일반 실행이 만들면 종료 뒤 부분 초기화로 보인다. 그래서 일반 실행의 가드는 관리 디렉터리 핸들(`ManagementGuard`)로 두었다. 핸들은 목록 권한과 속성 읽기를 요청하고 읽기·쓰기만 공유하며(삭제 공유 없음) 재분석 지점을 따라가지 않는다. 가드 확인(`Matches`)은 핸들이 열려 있고, 핸들과 고정 경로가 같은 일반 디렉터리를 가리키고, `bootstrap.guard`가 없을 때만 참이다. 플랫폼 제안의 "일반 실행은 기존 일반 잠금 아래 부트스트랩 또는 복원 미결 상태를 검사한다"를 가드 확인에 넣은 것이다. 이 해석은 2026-12-27 작업 조율에 질문했고, 답이 없어 작업자가 권장안으로 정했다.
 - 잠금: 단위 15의 `acquireFormal`을 관리 디렉터리의 `formal.lock`(`AutoInitialization.LockName`)에 쓴다. 단계마다 하는 재확인은 호스트 자격 판정에 더해 가드 확인과, 관측한 관리 경로(`ManagementPath`)가 쥔 가드의 파일 식별자와 같은지를 본다. 단위 15에 남긴 "잠금 파일 경로와 관측한 관리 디렉터리를 같은 위치로 묶는 일"은 이것으로 닫았다. 다른 디렉터리를 관측해 자격을 받은 기록은 경계를 막는다.
@@ -511,12 +511,19 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 - `peerKeysOf ledger serviceKeyId`: 신뢰 사슬 원장(`KeyTrust.Ledger`)에서 읽는다. 다음을 모두 지킬 때만 값을 낸다.
   - 서비스 키 ID가 앞뒤 공백 없는 256자 이하 문자열이다.
   - 그 ID가 역할 `service`로 등록돼 있고, 원장 머리까지 폐기되지 않았다(`keyValidThrough`).
-  - 관찰자 키는 원장 최초 항목의 관찰자 키 ID와 점이다. 서비스와 관찰자의 ID와 점이 서로 다르다.
+  - 관찰자 키는 원장을 재생할 때 구성으로 준 관찰자 키 ID와 점이다(#320 검수 뒤 고침). 신뢰 사슬의 최초 항목은 호스트 ID, 설치 ID, 복구 루트 키 ID와 점만 해시에 넣고 관찰자 키는 담지 않는다. 재생은 모든 항목의 서명을 이 키로 확인한다. 그래서 관찰자 키의 신뢰 근거는 원장 항목이 아니라 `TrustChain`을 만드는 호출자의 구성이고, 결정 5에서 따로 고정해야 한다.
+  - 서비스와 관찰자의 ID와 점이 서로 다르다.
   - 두 점 모두 P-256 곡선 위의 점으로 가져올 수 있다.
 - 확인: 경계는 결정, 완료, 저장 증명의 서명을 확인할 때마다 공개 점에서 공개 키만 있는 `ECDsa`를 가져오고(`KeyTrust.importPoint`, 이 배치에서 공개로 바꿈), 확인 뒤 해제한다. 확인 규칙과 서명 바이트는 그대로다.
-- 원장을 읽는 때: `peerKeysOf`는 의존성을 구성할 때 한 번 부른다. 경계가 단계마다 원장을 다시 읽지는 않는다. 동작을 바꾸지 않으려고 고른 것이다. 서비스 키가 실행 중 폐기될 때 경계를 멈출지는 실행기 연결(결정 5)에서 정한다. 호스트 자격 판정은 지금처럼 단계마다 원장을 다시 읽는다.
-- 시험: 두 정식 시험 고정 장치(`ProtectedAnchorBoundaryFormalTests`, `FormalCommandTests`)는 자격 사슬에 승인자가 서명한 서비스 키 등록을 더하고, 그 원장에서 `peerKeysOf`로 `PeerKeys`를 만든다. 서비스·관찰자 개인 키는 고정 장치에만 남고, 변조 시험의 재서명도 고정 장치의 키로 한다. `peerKeysOf` 시험은 손으로 만든 원장으로 각 거부 조건을 따로 확인한다. 리플렉션으로 `PeerKeys`의 필드와 속성이 문자열뿐인지도 확인한다.
-- 변이: `peer-keys-*` 9개(필터 `peer keys`)를 더했다. `protected-boundary-decision-point`, `protected-boundary-completion-point`, `protected-boundary-proof-point`는 서명 확인에 다른 상대의 점을 쓰게 한다. 기존 서명 변이 세 개는 새 원문으로 옮겼다. 원장 머리가 없는 경우와 경계의 `PeerKeys` 빈 값 검사는 다음 식에서 예외로 같은 거부가 되므로 변이를 두지 않았다. 결과는 PR 본문에 적는다.
+- 원장을 읽는 때: `peerKeysOf`는 의존성을 구성할 때 한 번 부른다. 경계가 단계마다 `PeerKeys`를 다시 만들지는 않는다. 동작을 바꾸지 않으려고 고른 것이고, 조정자가 이 선택을 유지하고 결정 5로 미루기로 했다. 실행 중 서비스 키가 폐기될 때의 지금 동작은 폐기 사유에 따라 다르다(#320 검수 뒤 시험으로 고정).
+  - `compromise`와 `loss` 폐기는 폐기 펜스를 연다. 경계가 단계마다 하는 호스트 자격 판정(`HostQualification.qualified`)이 열린 펜스를 보고 거부한다.
+  - `rotation` 폐기는 펜스를 열지 않는다. 그래서 경계는 옛 서비스 키의 결정을 계속 받는다. 남는 틈은 이것이고, `peerKeysOf`를 부른 때부터 그 의존성을 쓰는 동안 이어진다.
+  - 반대로 서비스가 새 키로 서명하기 시작하면, 옛 공개 점을 쥔 경계는 CAS가 적용된 뒤 결정 확인에서 거부한다. 그 작업은 미해결로 남는다.
+  - 세 경우 모두 `peerKeysOf`를 다시 부르면 값이 없다.
+- 결정 5에서 확인할 것(#320 검수 뒤): `peerKeysOf`에 준 원장이 `Qualification.Trust()`와 같은 사슬인지, 원장의 호스트·설치 ID가 `RunnerKeys`와 같은지는 지금 어디서도 확인하지 않는다. 이전에도 호출자가 키를 넣었으므로 회귀는 아니다. `peerKeysOf`는 받은 원장을 그대로 믿으므로 `TrustChain.Read`가 낸 원장만 넘겨야 한다. 관찰자 키의 고정, `rotation` 폐기의 틈도 함께 정한다.
+- 입력 검사(#320 검수 뒤): 정식 명령의 `inputValid`는 `Runner`와 함께 `Peers`가 비어 있어도 실행 루트를 등록하기 전에 `Refused "input"`으로 거부한다. 처음에는 `Peers`를 보지 않아, 비면 등록 기록을 쓴 뒤 경계에서야 거부했다.
+- 시험: 두 정식 시험 고정 장치(`ProtectedAnchorBoundaryFormalTests`, `FormalCommandTests`)는 자격 사슬에 승인자가 서명한 서비스 키 등록을 더하고, 그 원장에서 `peerKeysOf`로 `PeerKeys`를 만든다. 서비스·관찰자 개인 키는 고정 장치에만 남고, 변조 시험의 재서명도 고정 장치의 키로 한다. `peerKeysOf` 시험은 손으로 만든 원장으로 각 거부 조건을 따로 확인한다. 리플렉션으로 `PeerKeys`의 필드와 속성이 문자열뿐인지도 확인한다. 폐기 사유별 동작과 빈 `Runner`·`Peers`의 입력 거부도 시험한다.
+- 변이: `peer-keys-*` 9개(필터 `peer keys`)와 `formal-command-input-peers`를 더했다. `protected-boundary-decision-point`, `protected-boundary-completion-point`, `protected-boundary-proof-point`는 서명 확인에 다른 상대의 점을 쓰게 한다. 기존 서명 변이 세 개는 새 원문으로 옮겼다. 원장 머리가 없는 경우와 경계 안의 `PeerKeys` 빈 값 검사는 다음 식에서 예외로 같은 거부가 되므로 변이를 두지 않았다. 결과는 PR 본문에 적는다.
 
 ## 남은 일 7 기록 배치
 
