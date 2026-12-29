@@ -26,36 +26,44 @@ let ClientAuthentication = "1.3.6.1.5.5.7.3.2"
 /// mask and the entry flags.
 type KeyAce = { Sid: string; Kind: byte; Mask: uint32; Flags: byte }
 
-/// What the store reports of one certificate and its private key, read without signing: the certificate, the key storage
-/// provider, the key algorithm group and size, the CNG export policy flags, and the owner and DACL of the key.
+/// What the store reports of one certificate and its private key, read without signing: the certificate, the private key
+/// handle the other facts were read from (null when it did not open), the key storage provider, the key algorithm group and
+/// size, the CNG export policy flags, and the owner and DACL of the key. The caller owns the certificate and the key.
 type KeyFacts =
-    { Certificate: X509Certificate2; Provider: string; AlgorithmGroup: string; KeySize: int; ExportPolicy: int
+    { Certificate: X509Certificate2; Key: ECDsa; Provider: string; AlgorithmGroup: string; KeySize: int; ExportPolicy: int
       Owner: string; DaclPresent: bool; Aces: KeyAce list }
 
 /// The computer certificate store as the host key needs it.
 type IHostKeyStore =
-    /// Every certificate in `LocalMachine\My` with the thumbprint and the facts of its private key. A certificate whose
-    /// key facts cannot be read is still reported, with an empty provider, so it still counts.
+    /// Every certificate in `LocalMachine\My` with the thumbprint and the facts of its private key, as new objects the caller
+    /// owns. A certificate whose key facts cannot be read is still reported, with an empty provider, so it still counts.
     abstract Find: string -> KeyFacts list
     /// Whether the TPM key storage provider is present and supports ECDSA P-256; None when that cannot be told.
     abstract TpmP256: unit -> bool option
-    /// The private key of the certificate, opened for signing.
-    abstract Open: X509Certificate2 -> ECDsa option
 
-/// The opened host key: the certificate for mutual TLS, the private key for request and receipt signatures, and the
-/// SHA-256 of the certificate's SubjectPublicKeyInfo in lowercase hex, which the service's peer policy pins.
-type HostKey = { Certificate: X509Certificate2; Key: ECDsa; PublicKeyHash: string }
+/// The opened host key: the certificate for mutual TLS, the private key for request and receipt signatures (the handle its
+/// facts were read from), and the SHA-256 of the certificate's SubjectPublicKeyInfo in lowercase hex, which the service's
+/// peer policy pins. The holder disposes it, which disposes the certificate and the key.
+type HostKey =
+    { Certificate: X509Certificate2; Key: ECDsa; PublicKeyHash: string }
+    interface IDisposable with
+        member this.Dispose() =
+            this.Key.Dispose()
+            this.Certificate.Dispose()
 
 let private thumbprintPattern = Regex(@"\A[0-9A-F]{40}\z", RegexOptions.CultureInvariant)
 
-/// Whether `value` is a certificate thumbprint as Windows shows it: 40 uppercase hexadecimal digits.
+/// Whether `value` is a certificate thumbprint as Windows shows it: 40 uppercase hexadecimal digits. The thumbprint is SHA-1,
+/// which is not collision resistant. It only selects the certificate: a second certificate with the same thumbprint is
+/// refused by the count rule, only administrators write `LocalMachine\My`, and the service pins the SHA-256 of the public key.
 let thumbprint (value: string) = not (isNull value) && thumbprintPattern.IsMatch value
 
 let private administrators = set [ "S-1-5-32-544"; "S-1-5-18" ]
 
-// Rights that change, replace, remove or re-grant the key: write data, append data, write extended attributes, delete
-// child, write attributes, delete, WRITE_DAC, WRITE_OWNER, MAXIMUM_ALLOWED, GENERIC_ALL and GENERIC_WRITE.
-let private writeRights = 0x2u ||| 0x4u ||| 0x10u ||| 0x40u ||| 0x100u ||| 0x10000u ||| 0x40000u ||| 0x80000u ||| 0x02000000u ||| 0x10000000u ||| 0x40000000u
+// Review of #319: the rights the runner's entry may grant, an allow list. GENERIC_READ, GENERIC_EXECUTE, READ_CONTROL,
+// SYNCHRONIZE, FILE_READ_DATA, FILE_READ_EA, FILE_EXECUTE and FILE_READ_ATTRIBUTES; FILE_GENERIC_READ is made of them. Any
+// other bit, including undefined specific rights and ACCESS_SYSTEM_SECURITY, refuses.
+let private runnerRights = ~~~(0x2u ||| 0x4u ||| 0x10u ||| 0x40u ||| 0x100u ||| 0x10000u ||| 0x40000u ||| 0x80000u ||| 0x02000000u ||| 0x10000000u ||| 0x40000000u)
 
 let private p256 = "1.2.840.10045.3.1.7"
 
@@ -66,46 +74,89 @@ let private p256Key (certificate: X509Certificate2) =
     use key = certificate.GetECDsaPublicKey()
     not (isNull key) && key.ExportParameters(false).Curve.Oid.Value = p256
 
-// The certificate is the one named, carries a private key, an ECDSA P-256 public key and the client authentication usage.
-let private certificateFits (value: string) (certificate: X509Certificate2) =
-    not (isNull certificate) && certificate.Thumbprint = value && certificate.HasPrivateKey && p256Key certificate &&
-    (certificate.Extensions |> Seq.cast<X509Extension> |> Seq.exists (fun extension ->
-        match extension with
-        | :? X509EnhancedKeyUsageExtension as usage -> usage.EnhancedKeyUsages |> Seq.cast<Oid> |> Seq.exists (fun oid -> oid.Value = ClientAuthentication)
-        | _ -> false))
+let private usageOf<'T when 'T :> X509Extension> (certificate: X509Certificate2) =
+    certificate.Extensions |> Seq.cast<X509Extension> |> Seq.tryPick (fun extension -> match extension with :? 'T as usage -> Some usage | _ -> None)
+
+// The certificate is the one named, valid at `now`, carries a private key, an ECDSA P-256 public key and the client
+// authentication usage, and a key usage extension, when present, allows digital signatures. The service's peer check
+// refuses the rest too; they are refused here so a bad certificate fails before any connection.
+let private certificateFits (now: DateTime) (value: string) (certificate: X509Certificate2) =
+    not (isNull certificate) && certificate.Thumbprint = value && certificate.HasPrivateKey &&
+    p256Key certificate &&
+    (match usageOf<X509EnhancedKeyUsageExtension> certificate with
+     | Some usage -> usage.EnhancedKeyUsages |> Seq.cast<Oid> |> Seq.exists (fun oid -> oid.Value = ClientAuthentication)
+     | None -> false) &&
+    true
 
 // Decision 2 and evidence `anchor-nonadmin-key-refusal`: Administrators or SYSTEM own the key, so no other account can
 // re-grant it, and it has a DACL of plain allow and deny entries. Every allow entry that applies to the key names
-// Administrators, SYSTEM or the runner, and the runner's grants no right that changes or re-grants the key. Deny and
-// inherit-only entries grant nothing on the key.
+// Administrators, SYSTEM or the runner, and the runner's grants only the rights above. Deny and inherit-only entries grant
+// nothing on the key.
 let private accessFits (runner: string) (facts: KeyFacts) =
     not (String.IsNullOrEmpty runner) &&
     administrators.Contains facts.Owner && facts.DaclPresent && not (isNull (box facts.Aces)) &&
     facts.Aces |> List.forall (fun a ->
         not (isNull (box a)) && (a.Kind = 0uy || a.Kind = 1uy) &&
-        (a.Kind = 1uy || (a.Flags &&& 0x08uy) <> 0uy || administrators.Contains a.Sid || (a.Sid = runner && (a.Mask &&& writeRights) = 0u)))
+        (a.Kind = 1uy || (a.Flags &&& 0x08uy) <> 0uy || administrators.Contains a.Sid || (a.Sid = runner && (a.Mask &&& ~~~runnerRights) = 0u)))
 
 // The provider rule of decision 2: the TPM provider, or the software provider when the TPM provider is missing or lacks
 // P-256. The TPM is asked only for a software key, and a TPM that cannot be told refuses.
 let private providerFits (store: IHostKeyStore) (facts: KeyFacts) =
     facts.Provider = TpmProvider || (facts.Provider = SoftwareProvider && store.TpmP256() = Some false)
 
-/// The host key of the certificate with thumbprint `value` in `store`, for the runner account SID `runner`: exactly one
-/// such certificate, fitting as above, with a non-exportable ECDSA P-256 key of an allowed provider, the access rule
-/// above, and an opened private key whose public key is the certificate's. None refuses.
-let internal openWith (store: IHostKeyStore) (runner: string) (value: string) : HostKey option =
+/// The host key of the certificate with thumbprint `value` among `found`, for the runner account SID `runner` at `now`:
+/// exactly one such certificate, fitting as above, with a non-exportable ECDSA P-256 key of an allowed provider, the access
+/// rule above, and a key handle whose public key is the certificate's. The facts are not disposed here. None refuses.
+let internal select (store: IHostKeyStore) (now: DateTime) (runner: string) (value: string) (found: KeyFacts list) : HostKey option =
     try
-        if isNull (box store) || not (thumbprint value) then None else
-        match store.Find value with
-        | [ facts ] when not (isNull (box facts)) && certificateFits value facts.Certificate && facts.AlgorithmGroup = "ECDSA" &&
-                         facts.KeySize = 256 && facts.ExportPolicy = 0 && accessFits runner facts && providerFits store facts ->
-            match store.Open facts.Certificate with
-            | Some key when key.ExportSubjectPublicKeyInfo() = facts.Certificate.PublicKey.ExportSubjectPublicKeyInfo() ->
-                Some { Certificate = facts.Certificate; Key = key; PublicKeyHash = publicKeyHash facts.Certificate }
-            | Some key -> key.Dispose(); None
-            | None -> None
+        match found with
+        | [ facts ] when not (isNull (box facts)) && certificateFits now value facts.Certificate && facts.AlgorithmGroup = "ECDSA" &&
+                         facts.KeySize = 256 && facts.ExportPolicy = 0 && accessFits runner facts && providerFits store facts &&
+                         not (isNull facts.Key) && facts.Key.ExportSubjectPublicKeyInfo() = facts.Certificate.PublicKey.ExportSubjectPublicKeyInfo() ->
+            Some { Certificate = facts.Certificate; Key = facts.Key; PublicKeyHash = publicKeyHash facts.Certificate }
         | _ -> None
     with _ -> None
+
+let private release (facts: KeyFacts) =
+    if not (isNull (box facts)) then
+        if not (isNull facts.Key) then (try facts.Key.Dispose() with _ -> ())
+        if not (isNull facts.Certificate) then (try facts.Certificate.Dispose() with _ -> ())
+
+/// The host key named by `value` in `store` for the runner account SID `runner`, when this process runs as `current`. A
+/// runner that is not configured, or another account than this process, refuses. Every certificate and key the store
+/// returned and the result does not hold is disposed. None refuses.
+let internal openWith (store: IHostKeyStore) (now: DateTime) (current: string) (runner: string) (value: string) : HostKey option =
+    try
+        if isNull (box store) || not (thumbprint value) then None else
+        let found = store.Find value
+        let result = try select store now runner value found with _ -> None
+        result
+    with _ -> None
+
+/// Review of #319: what an `NCryptOpenStorageProvider` status for the TPM provider and, when it opened, the
+/// `NCryptIsAlgSupported` status for ECDSA P-256 say about TPM P-256 support. A provider that is not installed or a TPM
+/// device that is not found is a missing TPM; an algorithm the TPM does not support is no support; success is support. Any
+/// other status (access denied, no memory, a provider or TPM service error) cannot be told and refuses a software key.
+let internal tpmSupport (opened: int) (algorithm: int) : bool option =
+    // NTE_BAD_PROVIDER, NTE_PROV_DLL_NOT_FOUND, NTE_DEVICE_NOT_FOUND and TBS_E_TPM_NOT_FOUND.
+    let missing = set [ 0x80090013; 0x8009001E; 0x80090035; 0x8028400F ]
+    if opened <> 0 then Some false
+    elif algorithm = 0 then Some true
+    elif algorithm = 0x80090029 then Some false
+    else None
+
+/// Review of #319: the owner, whether a DACL is present and its entries, of a security descriptor in binary form. An entry
+/// that is not a common entry (an object entry, for one) is kept with type 255 so the access rule refuses it; a NULL DACL is
+/// no DACL; no owner is the empty owner.
+let internal descriptorFacts (bytes: byte array) : string * bool * KeyAce list =
+    let descriptor = RawSecurityDescriptor(bytes, 0)
+    let aces =
+        if isNull descriptor.DiscretionaryAcl then [] else
+        [ for ace in descriptor.DiscretionaryAcl do
+            match ace with
+            | :? CommonAce as common -> yield { Sid = common.SecurityIdentifier.Value; Kind = byte common.AceType; Mask = uint32 common.AccessMask; Flags = byte common.AceFlags }
+            | _ -> yield { Sid = ""; Kind = 255uy; Mask = 0u; Flags = 0uy } ]
+    (if isNull descriptor.Owner then "" else descriptor.Owner.Value), not (isNull descriptor.DiscretionaryAcl), aces
 
 [<DllImport("ncrypt.dll", CharSet = CharSet.Unicode)>]
 extern int private NCryptOpenStorageProvider(nativeint& provider, string name, int flags)
@@ -120,25 +171,18 @@ extern int private NCryptFreeObject(nativeint handle)
 let private securityProperty = "Security Descr"
 let private ownerAndDacl : CngPropertyOptions = enum 0x5
 
+// The facts of a certificate, read from one private key handle that the facts then hold, so the key used is the key checked.
 let private factsOf (certificate: X509Certificate2) : KeyFacts =
-    let unread = { Certificate = certificate; Provider = ""; AlgorithmGroup = ""; KeySize = 0; ExportPolicy = -1; Owner = ""; DaclPresent = false; Aces = [] }
+    let unread key = { Certificate = certificate; Key = key; Provider = ""; AlgorithmGroup = ""; KeySize = 0; ExportPolicy = -1; Owner = ""; DaclPresent = false; Aces = [] }
+    let key = try certificate.GetECDsaPrivateKey() with _ -> null
     try
-        use key = certificate.GetECDsaPrivateKey()
         match key with
         | :? ECDsaCng as cng ->
-            let descriptor = RawSecurityDescriptor(cng.Key.GetProperty(securityProperty, ownerAndDacl).GetValue(), 0)
-            let aces =
-                if isNull descriptor.DiscretionaryAcl then [] else
-                [ for ace in descriptor.DiscretionaryAcl do
-                    match ace with
-                    | :? CommonAce as common -> yield { Sid = common.SecurityIdentifier.Value; Kind = byte common.AceType; Mask = uint32 common.AccessMask; Flags = byte common.AceFlags }
-                    | _ -> yield { Sid = ""; Kind = 255uy; Mask = 0u; Flags = 0uy } ]
-            { Certificate = certificate; Provider = cng.Key.Provider.Provider; AlgorithmGroup = cng.Key.AlgorithmGroup.AlgorithmGroup
-              KeySize = cng.Key.KeySize; ExportPolicy = int cng.Key.ExportPolicy
-              Owner = (if isNull descriptor.Owner then "" else descriptor.Owner.Value)
-              DaclPresent = not (isNull descriptor.DiscretionaryAcl); Aces = aces }
-        | _ -> unread
-    with _ -> unread
+            let owner, present, aces = descriptorFacts (cng.Key.GetProperty(securityProperty, ownerAndDacl).GetValue())
+            { Certificate = certificate; Key = key; Provider = cng.Key.Provider.Provider; AlgorithmGroup = cng.Key.AlgorithmGroup.AlgorithmGroup
+              KeySize = cng.Key.KeySize; ExportPolicy = int cng.Key.ExportPolicy; Owner = owner; DaclPresent = present; Aces = aces }
+        | _ -> unread key
+    with _ -> unread key
 
 /// The computer certificate store of this Windows host, opened read-only. Elsewhere it finds nothing.
 type WindowsHostKeyStore() =
@@ -147,27 +191,28 @@ type WindowsHostKeyStore() =
             if not (OperatingSystem.IsWindows()) then [] else
             use store = new X509Store(StoreName.My, StoreLocation.LocalMachine)
             store.Open(OpenFlags.ReadOnly ||| OpenFlags.OpenExistingOnly)
-            [ for certificate in store.Certificates.Find(X509FindType.FindByThumbprint, value, false) -> factsOf certificate ]
+            let all = store.Certificates
+            let found = all.Find(X509FindType.FindByThumbprint, value, false)
+            let kept = [ for certificate in found -> certificate ]
+            // The store copy of every other certificate is released now; the found ones go to the caller.
+            for certificate in all do
+                if not (kept |> List.exists (fun k -> Object.ReferenceEquals(k, certificate))) then certificate.Dispose()
+            kept |> List.map factsOf
         member _.TpmP256() =
             if not (OperatingSystem.IsWindows()) then None else
             try
                 let mutable provider = 0n
-                // A provider that does not open is a missing TPM; NTE_NOT_SUPPORTED is a TPM without P-256.
-                if NCryptOpenStorageProvider(&provider, TpmProvider, 0) <> 0 then Some false else
-                try
-                    match NCryptIsAlgSupported(provider, "ECDSA_P256", 0) with
-                    | 0 -> Some true
-                    | 0x80090029 -> Some false
-                    | _ -> None
+                let opened = NCryptOpenStorageProvider(&provider, TpmProvider, 0)
+                if opened <> 0 then tpmSupport opened 0 else
+                try tpmSupport 0 (NCryptIsAlgSupported(provider, "ECDSA_P256", 0))
                 finally NCryptFreeObject provider |> ignore
             with _ -> None
-        member _.Open(certificate) =
-            try Option.ofObj (certificate.GetECDsaPrivateKey()) with _ -> None
 
-/// The host key named by `value` in this host's computer certificate store, for the account this process runs as.
-let openMachine (value: string) : HostKey option =
+/// The host key named by `value` in this host's computer certificate store for the configured runner account SID
+/// `runner`, which must be the account this process runs as. The holder disposes the result.
+let openMachine (runner: string) (value: string) : HostKey option =
     try
         if not (OperatingSystem.IsWindows()) || not (thumbprint value) then None else
         use identity = System.Security.Principal.WindowsIdentity.GetCurrent()
-        openWith (WindowsHostKeyStore()) identity.User.Value value
+        openWith (WindowsHostKeyStore()) DateTime.UtcNow identity.User.Value identity.User.Value value
     with _ -> None
