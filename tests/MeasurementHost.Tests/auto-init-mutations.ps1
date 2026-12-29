@@ -1094,6 +1094,8 @@ try {
         # Review of #318: the management directory judged by file identity, reserved device names and the explicit BOM check.
         @{ Name = 'host-settings-read-outside-settings'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management s.HostEvidence ->' }
         @{ Name = 'host-settings-read-outside-evidence'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management path ->' }
+        # Delta review of #318: the record file side of the identity comparison, kept only by holding its ancestors.
+        @{ Name = 'host-settings-read-evidence-identity'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management path && (match MeasurementHost.WindowsPathObservation.holdAncestors s.HostEvidence with Some held -> (held :> IDisposable).Dispose(); true | None -> false) ->' }
         @{ Name = 'host-settings-read-identity'; File = 'FormalLock.fs'; Old = '            | Some identity -> identity <> directory'; New = '            | Some identity -> true' }
         # A directory whose handle gives no file identity is not made by these tests; NTFS gives every directory one.
         @{ Name = 'host-settings-read-no-identity'; File = 'FormalLock.fs'; Old = '            | None -> false)'; New = '            | None -> true)'; Equivalent = $true }

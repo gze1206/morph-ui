@@ -635,12 +635,14 @@ let ``host observe command prints the observation of the host settings`` () =
                 // Review of #318: the management directory is found by file identity, so its 8.3 short name does not
                 // hide that the settings file or the record file is inside it. A record file whose directory is missing
                 // is refused too. The short-name cases need a volume that makes short names, as this test host does.
+                // In the first two cases only the management directory is written short, so the path text check passes,
+                // the directories above each file are held, and only the identity comparison refuses.
                 let shortFolder = shortPath folder
                 let shortDirectory = shortPath directory
                 if shortFolder <> folder && shortDirectory <> directory then
                     File.WriteAllText(settings, settingsText shortFolder (Path.Combine(directory, "host-evidence.json")) "service-1")
                     Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
-                    File.WriteAllText(settings, settingsText directory (Path.Combine(shortDirectory, "host-evidence.json")) "service-1")
+                    File.WriteAllText(settings, settingsText shortDirectory (Path.Combine(directory, "host-evidence.json")) "service-1")
                     Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
                     // A record path written with a short name is refused even outside the management directory: the
                     // directories above it are held only under their full names.
