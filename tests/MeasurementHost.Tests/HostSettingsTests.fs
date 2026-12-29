@@ -11,11 +11,12 @@ open MeasurementHost.HostSettings
 
 let private valid =
     "{\n  \"schema\": \"gh164-host-settings-v1\",\n  \"managementDirectory\": \"D:\\\\gh164\\\\management\",\n" +
-    "  \"hostEvidence\": \"C:\\\\ProgramData\\\\morph-ui\\\\gh164\\\\host-evidence.json\",\n  \"serviceVersion\": \"service-1.2\",\n  \"observerVersion\": \"observer_3+a\"\n}\n"
+    "  \"hostEvidence\": \"C:\\\\ProgramData\\\\morph-ui\\\\gh164\\\\host-evidence.json\",\n  \"serviceVersion\": \"service-1.2\",\n" +
+    "  \"hostKeyThumbprint\": \"0123456789ABCDEF0123456789ABCDEF01234567\",\n  \"observerVersion\": \"observer_3+a\"\n}\n"
 
 let private expected =
     { ManagementDirectory = @"D:\gh164\management"; HostEvidence = @"C:\ProgramData\morph-ui\gh164\host-evidence.json"
-      ServiceVersion = "service-1.2"; ObserverVersion = "observer_3+a" }
+      ServiceVersion = "service-1.2"; ObserverVersion = "observer_3+a"; HostKeyThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567" }
 
 let private bytesOf (text: string) = Encoding.UTF8.GetBytes text
 let private parseText (text: string) = parse (bytesOf text)
@@ -36,12 +37,12 @@ let ``host settings live at the fixed program data path`` () =
     if OperatingSystem.IsWindows() then
         Assert.Equal(Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "morph-ui", "gh164", "host-settings.json"), defaultPath ())
 
-// Decision 1: the reader accepts the five keys in any order and with any JSON whitespace, and the hash is the SHA-256 of
+// Decision 1: the reader accepts the six keys in any order and with any JSON whitespace, and the hash is the SHA-256 of
 // the exact bytes.
 [<Fact>]
-let ``host settings parse accepts the five keys`` () =
+let ``host settings parse accepts the six keys`` () =
     Assert.Equal(Some expected, parseText valid)
-    let compact = "{\"observerVersion\":\"observer_3+a\",\"serviceVersion\":\"service-1.2\",\"hostEvidence\":\"C:\\\\ProgramData\\\\morph-ui\\\\gh164\\\\host-evidence.json\",\"managementDirectory\":\"D:\\\\gh164\\\\management\",\"schema\":\"gh164-host-settings-v1\"}"
+    let compact = "{\"observerVersion\":\"observer_3+a\",\"serviceVersion\":\"service-1.2\",\"hostKeyThumbprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\",\"hostEvidence\":\"C:\\\\ProgramData\\\\morph-ui\\\\gh164\\\\host-evidence.json\",\"managementDirectory\":\"D:\\\\gh164\\\\management\",\"schema\":\"gh164-host-settings-v1\"}"
     Assert.Equal(Some expected, parseText compact)
     // An escaped character in a value decodes to the same settings.
     Assert.Equal(Some expected, parseText (valid.Replace("service-1.2", "servic\\u0065-1.2")))
@@ -115,6 +116,14 @@ let ``host settings parse refuses paths that are not local full paths`` () =
     Assert.True((parseText (withValue "hostEvidence" @"D:\gh164\management-settings\host-evidence.json")).IsSome)
     Assert.True(inside @"D:\gh164\management" @"D:\GH164\MANAGEMENT\x")
     Assert.False(inside @"D:\gh164\management" @"D:\gh164\managementx")
+
+// Decision 2: the host key certificate is named by its thumbprint, 40 uppercase hexadecimal digits.
+[<Fact>]
+let ``host settings parse refuses malformed host key thumbprints`` () =
+    Assert.Equal(Some { expected with HostKeyThumbprint = String.replicate 40 "F" }, parseText (withValue "hostKeyThumbprint" (String.replicate 40 "F")))
+    for value in [ ""; "0123456789abcdef0123456789abcdef01234567"; String.replicate 39 "A"; String.replicate 41 "A"; String.replicate 39 "A" + "G"; " " + String.replicate 40 "A" ] do
+        Assert.Equal((value, None), (value, parseText (withValue "hostKeyThumbprint" value)))
+    Assert.Equal(None, parseText (valid.Replace("  \"hostKeyThumbprint\": \"0123456789ABCDEF0123456789ABCDEF01234567\",\n", "")))
 
 // Decision 1: each version is 1 to 128 characters of letters, digits and `._+-`, starting with a letter or digit.
 [<Fact>]

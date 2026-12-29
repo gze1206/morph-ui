@@ -12,9 +12,10 @@ open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
 
-/// What the host settings file holds: the management directory, the signed host evidence record file and the deployed
-/// service and observer versions the host observation reports.
-type Settings = { ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string }
+/// What the host settings file holds: the management directory, the signed host evidence record file, the deployed
+/// service and observer versions the host observation reports, and (decision 2) the thumbprint of the host key certificate
+/// in the computer certificate store.
+type Settings = { ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string; HostKeyThumbprint: string }
 
 [<Literal>]
 let Schema = "gh164-host-settings-v1"
@@ -33,7 +34,7 @@ let defaultPath () =
 /// The SHA-256 of the exact file bytes, in lowercase hexadecimal; the host evidence record carries this value.
 let hash (bytes: byte array) = (SHA256.HashData bytes |> Convert.ToHexString).ToLowerInvariant()
 
-let private keys = [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion" ]
+let private keys = [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion"; "hostKeyThumbprint" ]
 let private version = Regex(@"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\z", RegexOptions.CultureInvariant)
 let private strict = UTF8Encoding(false, true)
 
@@ -55,10 +56,11 @@ let inside (directory: string) (path: string) =
     path.StartsWith(directory.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)
 
 /// The settings of exact file bytes: BOM-free strict UTF-8 of at most `MaxBytes` bytes holding one JSON object with exactly
-/// the keys `schema`, `managementDirectory`, `hostEvidence`, `serviceVersion` and `observerVersion` in any order and
-/// whitespace, each once and each a string. The schema is `gh164-host-settings-v1`; both paths are local drive paths in full
-/// form and the record file is not inside the management directory; each version is 1 to 128 characters of letters,
-/// digits and `._+-`, starting with a letter or digit. None refuses.
+/// the keys `schema`, `managementDirectory`, `hostEvidence`, `serviceVersion`, `observerVersion` and `hostKeyThumbprint` in
+/// any order and whitespace, each once and each a string. The schema is `gh164-host-settings-v1`; both paths are local drive
+/// paths in full form and the record file is not inside the management directory; each version is 1 to 128 characters of
+/// letters, digits and `._+-`, starting with a letter or digit; the thumbprint is 40 uppercase hexadecimal digits. None
+/// refuses.
 let parse (bytes: byte array) : Settings option =
     try
         if isNull bytes || bytes.Length > MaxBytes then None
@@ -74,10 +76,11 @@ let parse (bytes: byte array) : Settings option =
         let text (key: string) = (properties |> List.find (fun p -> p.Name = key)).Value.GetString()
         let settings =
             { ManagementDirectory = text "managementDirectory"; HostEvidence = text "hostEvidence"
-              ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion" }
+              ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion"; HostKeyThumbprint = text "hostKeyThumbprint" }
         if text "schema" <> Schema then None
         elif not (localPath settings.ManagementDirectory && localPath settings.HostEvidence) then None
         elif inside settings.ManagementDirectory settings.HostEvidence then None
         elif not (version.IsMatch settings.ServiceVersion && version.IsMatch settings.ObserverVersion) then None
+        elif not (MeasurementHost.HostKey.thumbprint settings.HostKeyThumbprint) then None
         else Some settings
     with _ -> None
