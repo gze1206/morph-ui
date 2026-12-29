@@ -2414,7 +2414,8 @@ let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) (cli
 // lookup fails.
 let private formalRegistrationWith (lookup: string -> JsonElement) (bytes: byte array) (freeze: string) (start: string) : MeasurementHost.FormalRunRecord.Registration option =
     try
-        if isNull bytes || bytes.Length = 0 || bytes.Length > rawLimit || isNull freeze || isNull start then None else
+        // A missing argument throws below and refuses; a plan larger than the plan reader's limit is refused here.
+        if bytes.Length > rawLimit then None else
         let parse (text: string) =
             if text.Length > 0 && text[0] = '\uFEFF' then invalidArg "registration" "BOM"
             JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
