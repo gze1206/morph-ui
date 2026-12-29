@@ -22,6 +22,9 @@ type private Checkpoints() =
 
 let private hashOf (text: string) = SHA256.HashData(Text.Encoding.UTF8.GetBytes text) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
 
+// The host settings hash the records and observations of these tests carry, unless a test reads a settings file.
+let private settingsHash = hashOf "settings"
+
 let private passedAll =
     hostFlagEvidence |> List.collect snd |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
     |> List.map (fun name -> { Name = name; Passed = true; Hash = hashOf name; Run = "0f8fad5b-d9cb-469f-a165-70867728950e" })
@@ -29,7 +32,7 @@ let private passedAll =
 let private record (evidence: HostEvidenceItem list) : HostEvidence =
     { ScopeVersion = HostScopeVersion; HostId = "host"; InstallId = "install"; OsBuild = "26300.1"; FileSystem = "NTFS"; Volume = "volume-1"
       Device = "device-1"; Runtime = ".NET 11.0.0"; ManagementPath = "path-1"; Acl = hashOf "acl"; ServiceVersion = "service-1"; ObserverVersion = "observer-1"
-      SourceCommit = String.replicate 40 "a"; Build = hashOf "build"; Evidence = evidence; Verified = hostFlags evidence; KeyId = "approver" }
+      HostSettings = settingsHash; SourceCommit = String.replicate 40 "a"; Build = hashOf "build"; Evidence = evidence; Verified = hostFlags evidence; KeyId = "approver" }
 
 let private full = { record passedAll with Verified = allFlags }
 
@@ -174,7 +177,11 @@ let ``host qualification refuses a claimed flag without its evidence`` () =
 [<Fact>]
 let ``host evidence decoding refuses malformed records`` () =
     let variants = [
-        { full with ScopeVersion = "gh164-host-scope-v2" }
+        // Item 192 decision 1: a record of the scope version before the host settings hash, or of a later one, is refused.
+        { full with ScopeVersion = "gh164-host-scope-v1" }; { full with ScopeVersion = "gh164-host-scope-v3" }
+        // The host settings hash is 64 lowercase hexadecimal digits.
+        { full with HostSettings = "" }; { full with HostSettings = "ab" }; { full with HostSettings = String.replicate 64 "A" }
+        { full with HostSettings = String.replicate 63 "a" }; { full with HostSettings = String.replicate 64 "g" }
         // Sorts after every known name, so only the known-name check refuses it.
         { full with Evidence = passedAll @ [ { Name = "zz-unknown"; Passed = true; Hash = hashOf "other"; Run = (List.head passedAll).Run } ] }
 
@@ -209,6 +216,8 @@ let ``host qualification refuses a changed host field`` () =
         { observed with OsBuild = "26300.2" }; { observed with FileSystem = "ReFS" }; { observed with Volume = "volume-2" }
         { observed with Device = "device-2" }; { observed with Runtime = ".NET 11.0.1" }; { observed with ManagementPath = "path-2" }
         { observed with Acl = hashOf "other" }; { observed with ServiceVersion = "service-2" }; { observed with ObserverVersion = "observer-2" }
+        // Item 192 decision 1: a host that read other host settings bytes is not the host the record was signed for.
+        { observed with HostSettings = hashOf "other" }
         // A record made with another build of the measurement host does not qualify this one.
         { observed with Build = hashOf "other" } ]
     for variant in variants do refused (sourceFor chain full variant)
@@ -234,7 +243,7 @@ let ``host qualification refuses unsigned and unrecorded records`` () =
     // The approval must name the key that signed it.
     Assert.False(chain.Qualify({ full with KeyId = "other" }, chain.SignApproval { full with KeyId = "other" }))
     // An approval of another scope version or a malformed hash is refused.
-    for approval in [ { hostQualificationApproval full with ScopeVersion = "gh164-host-scope-v2" }; { hostQualificationApproval full with EvidenceHash = "ab" } ] do
+    for approval in [ { hostQualificationApproval full with ScopeVersion = "gh164-host-scope-v1" }; { hostQualificationApproval full with EvidenceHash = "ab" } ] do
         Assert.False(chain.QualifyApproval(approval, sign chain.Approver (encodeHostQualificationApproval approval)))
     // A refused approval writes nothing; the chain still reads and records a valid approval.
     Assert.True(chain.Qualify full)
@@ -346,13 +355,14 @@ let private withDirectory (action: string -> unit) =
 let ``windows host observation reads every host field`` () =
     if OperatingSystem.IsWindows() then
         withDirectory (fun directory ->
-            let observed = observeWindows directory "service-1" "observer-1"
+            let observed = observeWindows directory "service-1" "observer-1" settingsHash
             Assert.True(observed.IsSome)
             let o = observed.Value
             for value in [ o.OsBuild; o.FileSystem; o.Volume; o.Device; o.Runtime; o.ManagementPath; o.Acl ] do Assert.False(String.IsNullOrWhiteSpace value)
             Assert.Equal("service-1", o.ServiceVersion)
             Assert.Equal("observer-1", o.ObserverVersion)
-            Assert.Equal(observed, observeWindows directory "service-1" "observer-1")
+            Assert.Equal(settingsHash, o.HostSettings)
+            Assert.Equal(observed, observeWindows directory "service-1" "observer-1" settingsHash)
             Assert.Matches("^[0-9]+\\.[0-9]+$", o.OsBuild)
             Assert.True(isGuardIdentity o.ManagementPath)
             Assert.Matches("^[0-9a-f]{64}$", o.Device)
@@ -363,28 +373,31 @@ let ``windows host observation reads every host field`` () =
             Assert.Equal(expectedBuild, o.Build)
             // Another directory on the same volume differs only in its identity and, possibly, its ACL.
             withDirectory (fun other ->
-                let second = (observeWindows other "service-1" "observer-1").Value
+                let second = (observeWindows other "service-1" "observer-1" settingsHash).Value
                 Assert.NotEqual<string>(o.ManagementPath, second.ManagementPath)
                 Assert.Equal({ o with ManagementPath = second.ManagementPath; Acl = second.Acl }, second))
             for service, observer in [ "", "observer-1"; "service-1", " "; null, "observer-1" ] do
-                Assert.Equal(None, observeWindows directory service observer)
-            Assert.Equal(None, observeWindows (Path.Combine(directory, "missing")) "service-1" "observer-1")
+                Assert.Equal(None, observeWindows directory service observer settingsHash)
+            // Item 192 decision 1: the settings hash is the SHA-256 of the settings bytes in lowercase hexadecimal.
+            for settings in [ null; ""; "ab"; String.replicate 64 "A"; String.replicate 63 "a"; String.replicate 64 "g" ] do
+                Assert.Equal(None, observeWindows directory "service-1" "observer-1" settings)
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "missing")) "service-1" "observer-1" settingsHash)
             File.WriteAllText(Path.Combine(directory, "file"), "")
-            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1")
+            Assert.Equal(None, observeWindows (Path.Combine(directory, "file")) "service-1" "observer-1" settingsHash)
             // Remaining list item 14: a management directory reached through a junction in its parent path is not observed.
             let inner = Path.Combine(directory, "parent", "management")
             Directory.CreateDirectory(inner) |> ignore
-            Assert.True((observeWindows inner "service-1" "observer-1").IsSome)
+            Assert.True((observeWindows inner "service-1" "observer-1" settingsHash).IsSome)
             let link = Path.Combine(directory, "link")
             junction link (Path.Combine(directory, "parent"))
-            Assert.Equal(None, observeWindows (Path.Combine(link, "management")) "service-1" "observer-1")
+            Assert.Equal(None, observeWindows (Path.Combine(link, "management")) "service-1" "observer-1" settingsHash)
             Directory.Delete(link))
-    else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1")
+    else Assert.Equal(None, observeWindows (Path.GetTempPath()) "service-1" "observer-1" settingsHash)
 
 let private recordJson (r: HostEvidence) =
     let items = r.Evidence |> List.map (fun i -> sprintf "{\"name\":\"%s\",\"passed\":%s,\"hash\":\"%s\",\"run\":\"%s\"}" i.Name (if i.Passed then "true" else "false") i.Hash i.Run) |> String.concat ","
-    sprintf "{\"scopeVersion\":\"%s\",\"hostId\":\"%s\",\"installId\":\"%s\",\"osBuild\":\"%s\",\"fileSystem\":\"%s\",\"volume\":\"%s\",\"device\":\"%s\",\"runtime\":\"%s\",\"managementPath\":\"%s\",\"acl\":\"%s\",\"serviceVersion\":\"%s\",\"observerVersion\":\"%s\",\"sourceCommit\":\"%s\",\"build\":\"%s\",\"evidence\":[%s],\"keyId\":\"%s\"}"
-        r.ScopeVersion r.HostId r.InstallId r.OsBuild r.FileSystem r.Volume r.Device r.Runtime r.ManagementPath r.Acl r.ServiceVersion r.ObserverVersion r.SourceCommit r.Build items r.KeyId
+    sprintf "{\"scopeVersion\":\"%s\",\"hostId\":\"%s\",\"installId\":\"%s\",\"osBuild\":\"%s\",\"fileSystem\":\"%s\",\"volume\":\"%s\",\"device\":\"%s\",\"runtime\":\"%s\",\"managementPath\":\"%s\",\"acl\":\"%s\",\"serviceVersion\":\"%s\",\"observerVersion\":\"%s\",\"hostSettings\":\"%s\",\"sourceCommit\":\"%s\",\"build\":\"%s\",\"evidence\":[%s],\"keyId\":\"%s\"}"
+        r.ScopeVersion r.HostId r.InstallId r.OsBuild r.FileSystem r.Volume r.Device r.Runtime r.ManagementPath r.Acl r.ServiceVersion r.ObserverVersion r.HostSettings r.SourceCommit r.Build items r.KeyId
 
 let private runCommand (name: string) (args: string array) =
     let output = new StringWriter()
@@ -429,7 +442,8 @@ let ``host evidence signing tool signs only test keys and fills the flags`` () =
         | None -> failwith "signing refused"
         Assert.True((MeasurementHost.HostQualificationTool.signRecord key "approver" (recordJson { testRecord with KeyId = "approver" }) results).IsNone)
         Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-other" (recordJson testRecord) results).IsNone)
-        Assert.True((sign { testRecord with ScopeVersion = "gh164-host-scope-v2" }).IsNone)
+        Assert.True((sign { testRecord with ScopeVersion = "gh164-host-scope-v1" }).IsNone)
+        Assert.True((sign { testRecord with HostSettings = "ab" }).IsNone)
         Assert.True((MeasurementHost.HostQualificationTool.signRecord key "test-approver" "{}" results).IsNone)
         use rsa = ECDsa.Create(ECCurve.NamedCurves.nistP384)
         Assert.True((MeasurementHost.HostQualificationTool.signRecord rsa "test-approver" (recordJson testRecord) results).IsNone)
@@ -548,90 +562,166 @@ let ``host evidence signing command checks the TRX files beside the record`` () 
             Assert.Equal(1, fst (runCommand "host-evidence-sign" [| keyPath; "test-approver"; recordPath |]))
         finally Environment.SetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING", previousFlag))
 
-// GH-164 unit 15: the observe command prints the observation; a missing directory is refused.
+// Item 192 decision 1: a settings directory with its own protected DACL: SYSTEM, Administrators and the current user,
+// inherited by its files. A temporary directory may inherit write grants for other accounts.
+let private protectFolder (folder: string) =
+    let user = Security.Principal.WindowsIdentity.GetCurrent().User
+    let protectedFolder = Security.AccessControl.DirectorySecurity()
+    protectedFolder.SetAccessRuleProtection(true, false)
+    for sid in [ Security.Principal.SecurityIdentifier("S-1-5-18"); Security.Principal.SecurityIdentifier("S-1-5-32-544"); user ] do
+        protectedFolder.AddAccessRule(Security.AccessControl.FileSystemAccessRule(sid, Security.AccessControl.FileSystemRights.FullControl, Security.AccessControl.InheritanceFlags.ContainerInherit ||| Security.AccessControl.InheritanceFlags.ObjectInherit, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow))
+    DirectoryInfo(folder).SetAccessControl(protectedFolder)
+
+// Administrators, SYSTEM and the current user, who owns the files a test creates.
+let private trustedUser () =
+    MeasurementHost.WindowsAclVerification.administratorSids |> Set.add (Security.Principal.WindowsIdentity.GetCurrent().User.Value)
+
+// A host settings file text with the given management directory, record file and service version.
+let private settingsText (management: string) (evidence: string) (service: string) =
+    System.Text.Json.JsonSerializer.Serialize(
+        dict [ "schema", MeasurementHost.HostSettings.Schema; "managementDirectory", management; "hostEvidence", evidence
+               "serviceVersion", service; "observerVersion", "observer-1" ])
+
+let private runCommandWith (trusted: Set<string>) (name: string) (args: string array) =
+    let output = new StringWriter()
+    let previous = Console.Out
+    Console.SetOut(output)
+    try MeasurementHost.HostQualificationTool.commandWith trusted name args, output.ToString()
+    finally Console.SetOut(previous)
+
+// GH-164 unit 15: the observe command prints the observation. Item 192 decision 1: it reads the management directory and
+// the versions from the host settings file, read as an administrator-owned setting, and prints the hash of its bytes.
 [<Fact>]
-let ``host observe command prints the observation`` () =
+let ``host observe command prints the observation of the host settings`` () =
     if OperatingSystem.IsWindows() then
+        let trusted = trustedUser ()
         withDirectory (fun directory ->
-            let code, output = runCommand "host-observe" [| directory; "service-1"; "observer-1" |]
-            Assert.Equal(0, code)
-            use doc = System.Text.Json.JsonDocument.Parse(output)
-            let field (name: string) = doc.RootElement.GetProperty(name).GetString()
-            let expected = (observeWindows directory "service-1" "observer-1").Value
-            Assert.Equal(expected, { OsBuild = field "osBuild"; FileSystem = field "fileSystem"; Volume = field "volume"; Device = field "device"; Runtime = field "runtime"
-                                     ManagementPath = field "managementPath"; Acl = field "acl"; ServiceVersion = field "serviceVersion"; ObserverVersion = field "observerVersion"; Build = field "build" })
-            Assert.Equal(1, fst (runCommand "host-observe" [| Path.Combine(directory, "missing"); "service-1"; "observer-1" |]))
-            Assert.Equal(1, fst (runCommand "host-observe" [| directory |])))
+            withDirectory (fun folder ->
+                protectFolder folder
+                let settings = Path.Combine(folder, MeasurementHost.HostSettings.FileName)
+                let evidence = Path.Combine(folder, "host-evidence.json")
+                File.WriteAllText(settings, settingsText directory evidence "service-1")
+                let hash = MeasurementHost.HostSettings.hash (File.ReadAllBytes settings)
+                let code, output = runCommandWith trusted "host-observe" [| settings |]
+                Assert.Equal(0, code)
+                use doc = System.Text.Json.JsonDocument.Parse(output)
+                let field (name: string) = doc.RootElement.GetProperty(name).GetString()
+                let expected = (observeWindows directory "service-1" "observer-1" hash).Value
+                Assert.Equal(expected, { OsBuild = field "osBuild"; FileSystem = field "fileSystem"; Volume = field "volume"; Device = field "device"; Runtime = field "runtime"
+                                         ManagementPath = field "managementPath"; Acl = field "acl"; ServiceVersion = field "serviceVersion"; ObserverVersion = field "observerVersion"
+                                         HostSettings = field "hostSettings"; Build = field "build" })
+                Assert.Equal(hash, field "hostSettings")
+                // The public command trusts only Administrators and SYSTEM and refuses the same file.
+                Assert.Equal(1, fst (runCommand "host-observe" [| settings |]))
+                Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| Path.Combine(folder, "missing.json") |]))
+                Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings; "service-1" |]))
+                // Settings naming a missing management directory, malformed settings and settings inside the management
+                // directory they name are refused.
+                File.WriteAllText(settings, settingsText (Path.Combine(directory, "missing")) evidence "service-1")
+                Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                File.WriteAllText(settings, "{}")
+                Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                File.WriteAllText(settings, settingsText folder (Path.Combine(directory, "host-evidence.json")) "service-1")
+                Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                // The same management directory with the settings file outside it is observed.
+                File.WriteAllText(settings, settingsText directory evidence "service-1")
+                Assert.Equal(0, fst (runCommandWith trusted "host-observe" [| settings |]))))
+    // Without an argument the command reads the fixed location, where this test host has no administrator-owned file.
+    if not (File.Exists(MeasurementHost.HostSettings.defaultPath ())) then
+        Assert.Equal(1, fst (runCommandWith (trustedUser ()) "host-observe" [||]))
 
 // GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
-// Remaining list item 14, decision 12: the record file and its directory must be owned and writable only by Administrators
-// or SYSTEM, and no directory from the drive root to the file may be a reparse point. A file this test creates is owned
-// by the current user (by Administrators for an elevated administrator) and the current user may write it, so the positive
-// case trusts the current user through the internal constructor; the public constructor trusts only Administrators and
-// SYSTEM and refuses the same file.
+// Remaining list item 14, decision 12: the settings and record files and their directory must be owned and writable only by
+// Administrators or SYSTEM, and no directory from the drive root to a file may be a reparse point. A file this test creates
+// is owned by the current user (by Administrators for an elevated administrator) and the current user may write it, so the
+// positive case trusts the current user through the internal constructor; the public constructor trusts only
+// Administrators and SYSTEM and refuses the same files. Item 192 decision 1: the record file, the management directory and
+// the versions come from the host settings file, and the record qualifies only the settings bytes it carries the hash of.
 [<Fact>]
 let ``file qualification source opens the lock for the observed directory`` () =
     if OperatingSystem.IsWindows() then
         use chain = new Chain()
-        let user = Security.Principal.WindowsIdentity.GetCurrent().User
-        let trusted = MeasurementHost.WindowsAclVerification.administratorSids |> Set.add user.Value
+        let trusted = trustedUser ()
         withDirectory (fun directory ->
             withDirectory (fun settings ->
-                let o = (observeWindows directory "service-1" "observer-1").Value
-                let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
-                                    ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion; Build = o.Build }
-                Assert.True(chain.Qualify r)
-                // The settings directory gets its own protected DACL: SYSTEM, Administrators and the current user, inherited
-                // by the file. A temporary directory may inherit write grants for other accounts.
-                let protectedFolder = Security.AccessControl.DirectorySecurity()
-                protectedFolder.SetAccessRuleProtection(true, false)
-                for sid in [ Security.Principal.SecurityIdentifier("S-1-5-18"); Security.Principal.SecurityIdentifier("S-1-5-32-544"); user ] do
-                    protectedFolder.AddAccessRule(Security.AccessControl.FileSystemAccessRule(sid, Security.AccessControl.FileSystemRights.FullControl, Security.AccessControl.InheritanceFlags.ContainerInherit ||| Security.AccessControl.InheritanceFlags.ObjectInherit, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow))
-                DirectoryInfo(settings).SetAccessControl(protectedFolder)
+                protectFolder settings
                 let signed = Path.Combine(settings, "host-evidence.json")
+                let settingsPath = Path.Combine(settings, MeasurementHost.HostSettings.FileName)
+                let write (text: string) =
+                    File.WriteAllText(settingsPath, text)
+                    MeasurementHost.HostSettings.hash (File.ReadAllBytes settingsPath)
+                let hash = write (settingsText directory signed "service-1")
+                let o = (observeWindows directory "service-1" "observer-1" hash).Value
+                let r = { full with OsBuild = o.OsBuild; FileSystem = o.FileSystem; Volume = o.Volume; Device = o.Device; Runtime = o.Runtime
+                                    ManagementPath = o.ManagementPath; Acl = o.Acl; ServiceVersion = o.ServiceVersion; ObserverVersion = o.ObserverVersion
+                                    HostSettings = o.HostSettings; Build = o.Build }
+                Assert.True(chain.Qualify r)
                 let content = sprintf "{\"record\":\"%s\",\"signature\":\"%s\"}" (Convert.ToBase64String(encodeHostEvidence r)) (Convert.ToBase64String(chain.Sign r))
                 File.WriteAllText(signed, content)
                 let trust () = Some (chain.Ledger())
-                let sourceAt (path: string) (dir: string) (service: string) = FileQualificationSource(path, trust, dir, service, "observer-1", trusted) :> IQualificationSource
-                let source = sourceAt signed
-                acquires (source directory "service-1")
-                refused (source directory "service-2")
-                withDirectory (fun other -> refused (source other "service-1"))
+                let sourceAt (path: string) = FileQualificationSource(path, trust, trusted) :> IQualificationSource
+                let source = sourceAt settingsPath
+                let restore () = Assert.Equal(hash, write (settingsText directory signed "service-1"))
+                acquires source
+                // Another service version, another management directory, or the same values in other bytes refuse the record.
+                write (settingsText directory signed "service-2") |> ignore
+                refused source
+                withDirectory (fun other -> write (settingsText other signed "service-1") |> ignore; refused source)
+                write (settingsText directory signed "service-1" + "\n") |> ignore
+                refused source
+                restore ()
+                acquires source
+                // Malformed settings, settings naming a missing record file and settings inside the management directory they
+                // name are refused.
+                write "{}" |> ignore
+                refused source
+                write (settingsText directory (Path.Combine(settings, "missing.json")) "service-1") |> ignore
+                refused source
+                restore ()
                 // The public constructor trusts only Administrators and SYSTEM.
-                refused (FileQualificationSource(signed, trust, directory, "service-1", "observer-1") :> IQualificationSource)
-                // A write right for another account on the file or on its directory refuses the record.
+                refused (FileQualificationSource(settingsPath, trust) :> IQualificationSource)
+                // A write right for another account on the record file, on the settings file or on their directory refuses.
                 let everyone = Security.Principal.SecurityIdentifier(Security.Principal.WellKnownSidType.WorldSid, null)
-                let fileRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.WriteData, Security.AccessControl.AccessControlType.Allow)
-                let info = FileInfo(signed)
-                let fileSecurity = info.GetAccessControl()
-                fileSecurity.AddAccessRule(fileRule)
-                info.SetAccessControl(fileSecurity)
-                refused (source directory "service-1")
-                fileSecurity.RemoveAccessRuleSpecific(fileRule)
-                info.SetAccessControl(fileSecurity)
-                acquires (source directory "service-1")
+                for path in [ signed; settingsPath ] do
+                    let fileRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.WriteData, Security.AccessControl.AccessControlType.Allow)
+                    let info = FileInfo(path)
+                    let fileSecurity = info.GetAccessControl()
+                    fileSecurity.AddAccessRule(fileRule)
+                    info.SetAccessControl(fileSecurity)
+                    refused source
+                    fileSecurity.RemoveAccessRuleSpecific(fileRule)
+                    info.SetAccessControl(fileSecurity)
+                    acquires source
                 let folderRule = Security.AccessControl.FileSystemAccessRule(everyone, Security.AccessControl.FileSystemRights.CreateFiles, Security.AccessControl.InheritanceFlags.None, Security.AccessControl.PropagationFlags.None, Security.AccessControl.AccessControlType.Allow)
                 let folder = DirectoryInfo(settings)
                 let folderSecurity = folder.GetAccessControl()
                 folderSecurity.AddAccessRule(folderRule)
                 folder.SetAccessControl(folderSecurity)
-                refused (source directory "service-1")
+                refused source
                 folderSecurity.RemoveAccessRuleSpecific(folderRule)
                 folder.SetAccessControl(folderSecurity)
-                acquires (source directory "service-1")
-                // The same file reached through a junction in its path is refused.
+                acquires source
+                // The same files reached through a junction in their path are refused.
                 withDirectory (fun parent ->
                     let link = Path.Combine(parent, "link")
                     junction link settings
-                    refused (sourceAt (Path.Combine(link, "host-evidence.json")) directory "service-1")
+                    refused (sourceAt (Path.Combine(link, MeasurementHost.HostSettings.FileName)))
+                    write (settingsText directory (Path.Combine(link, "host-evidence.json")) "service-1") |> ignore
+                    refused source
+                    restore ()
                     Directory.Delete(link))
+                acquires source
                 // A relative path and a share path are refused.
-                refused (sourceAt "host-evidence.json" directory "service-1")
-                refused (sourceAt (@"\\localhost\" + signed.Substring(0, 1) + "$" + signed.Substring(2)) directory "service-1")
+                refused (sourceAt MeasurementHost.HostSettings.FileName)
+                refused (sourceAt (@"\\localhost\" + settingsPath.Substring(0, 1) + "$" + settingsPath.Substring(2)))
                 File.WriteAllText(signed, "{}")
-                refused (source directory "service-1")
+                refused source
                 File.Delete(signed)
-                refused (source directory "service-1")))
+                refused source
+                File.WriteAllText(signed, content)
+                acquires source
+                File.Delete(settingsPath)
+                refused source))
 
 // GH-164 unit 15, decisions 9 and 12: the off-site trust chain keeps only the hash of the host evidence record and
 // non-identifying fields; the record with its host fields stays in the local file.
@@ -676,5 +766,5 @@ let ``trust chain replay refuses an entry of the earlier host evidence format`` 
 let ``file qualification source exposes only the administrator constructor`` () =
     let constructors = typeof<FileQualificationSource>.GetConstructors()
     Assert.Equal(1, constructors.Length)
-    Assert.Equal<Type list>([ typeof<string>; typeof<unit -> Ledger option>; typeof<string>; typeof<string>; typeof<string> ],
+    Assert.Equal<Type list>([ typeof<string>; typeof<unit -> Ledger option> ],
                             constructors[0].GetParameters() |> Array.map (fun p -> p.ParameterType) |> List.ofArray)

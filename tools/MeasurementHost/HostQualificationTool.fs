@@ -1,7 +1,7 @@
 module MeasurementHost.HostQualificationTool
 
-// Unit 15: the host qualification commands. `host-observe` prints the host fields of the current host for a management
-// directory. `host-evidence-sign` is the approver's signing tool for a host evidence record: it reads the record as JSON and
+// Unit 15: the host qualification commands. `host-observe` prints the host fields of the current host for the management
+// directory of the host settings file (item 192 decision 1). `host-evidence-sign` is the approver's signing tool for a host evidence record: it reads the record as JSON and
 // a P-256 PKCS#8 PEM key, fills the verified flags from the evidence, re-encodes the record canonically, refuses anything the
 // decoder refuses and prints the canonical bytes and signature. It signs only for a key id that starts with `test-` and runs
 // only with GH164_HOST_EVIDENCE_TEST_SIGNING=1; it cannot tell a test key from a real one, so a real approver key must never
@@ -31,7 +31,7 @@ let canonicalRecord (json: string) : byte array option =
             { ScopeVersion = text root "scopeVersion"; HostId = text root "hostId"; InstallId = text root "installId"; OsBuild = text root "osBuild"
               FileSystem = text root "fileSystem"; Volume = text root "volume"; Device = text root "device"; Runtime = text root "runtime"
               ManagementPath = text root "managementPath"; Acl = text root "acl"; ServiceVersion = text root "serviceVersion"; ObserverVersion = text root "observerVersion"
-              SourceCommit = text root "sourceCommit"; Build = text root "build"; Evidence = items; Verified = hostFlags items; KeyId = text root "keyId" }
+              HostSettings = text root "hostSettings"; SourceCommit = text root "sourceCommit"; Build = text root "build"; Evidence = items; Verified = hostFlags items; KeyId = text root "keyId" }
         let bytes = encodeHostEvidence r
         decodeHostEvidence bytes |> Option.map (fun _ -> bytes)
     with _ -> None
@@ -136,23 +136,26 @@ let observationJson (o: HostObservation) : string =
         use writer = new Utf8JsonWriter(stream)
         writer.WriteStartObject()
         for name, value in [ "osBuild", o.OsBuild; "fileSystem", o.FileSystem; "volume", o.Volume; "device", o.Device; "runtime", o.Runtime
-                             "managementPath", o.ManagementPath; "acl", o.Acl; "serviceVersion", o.ServiceVersion; "observerVersion", o.ObserverVersion; "build", o.Build ] do
+                             "managementPath", o.ManagementPath; "acl", o.Acl; "serviceVersion", o.ServiceVersion; "observerVersion", o.ObserverVersion; "hostSettings", o.HostSettings; "build", o.Build ] do
             writer.WriteString(name, value)
         writer.WriteEndObject()
     )
     Text.Encoding.UTF8.GetString(stream.ToArray())
 
-/// `host-observe <directory> <service version> <observer version>` and
-/// `host-evidence-sign <key.pem> <key id> <record.json>`. The signing command checks the record against the TRX files in
+/// `host-observe [<host-settings.json>]` and `host-evidence-sign <key.pem> <key id> <record.json>`. The observe command
+/// reads the host settings file at the given path or at its fixed location (`HostSettings.defaultPath`) as an
+/// administrator-owned setting, owned and writable only by `trusted` SIDs, and prints the observation with the hash of the
+/// file. The signing command checks the record against the TRX files in
 /// the record's directory. The signing command prints the record and its signature for the
 /// local file and the approval and its signature for the trust chain, in base64. Exit code 1 and `host-qualification-refused` on any refusal,
 /// including a signing run without GH164_HOST_EVIDENCE_TEST_SIGNING=1.
-let command (name: string) (args: string array) : int =
+let internal commandWith (trusted: Set<string>) (name: string) (args: string array) : int =
     let refuse () = Console.Error.Write("host-qualification-refused\n"); 1
     try
         match name, args with
-        | "host-observe", [| directory; serviceVersion; observerVersion |] ->
-            match observeWindows directory serviceVersion observerVersion with
+        | "host-observe", ([||] | [| _ |]) ->
+            let path = if args.Length = 0 then MeasurementHost.HostSettings.defaultPath () else args[0]
+            match MeasurementHost.FormalLock.observeSettings trusted path with
             | Some observed -> Console.Write(observationJson observed + "\n"); 0
             | None -> refuse ()
         | "host-evidence-sign", [| keyPath; keyId; recordPath |] when Environment.GetEnvironmentVariable("GH164_HOST_EVIDENCE_TEST_SIGNING") = "1" ->
@@ -166,3 +169,6 @@ let command (name: string) (args: string array) : int =
             | None -> refuse ()
         | _ -> refuse ()
     with _ -> refuse ()
+
+/// The commands with the settings file trusted only when BUILTIN\Administrators or SYSTEM own and alone may change it.
+let command (name: string) (args: string array) : int = commandWith MeasurementHost.WindowsAclVerification.administratorSids name args

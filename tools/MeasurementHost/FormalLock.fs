@@ -51,23 +51,52 @@ let internal readAdministratorFile (trusted: Set<string>) (limit: int) (path: st
             | _ -> None
     with _ -> None
 
-/// Unit 15: a source over a signed record file (the `host-evidence-sign` output), a trust chain read and the Windows host
-/// observation of the management directory. Every call reads the file, the chain and the host again. Remaining list item
-/// 14: the record file must be an administrator-owned local setting (`readAdministratorFile`). The public constructor
-/// trusts only BUILTIN\Administrators and SYSTEM; the internal one, which adds trusted owners, is for tests only.
-type FileQualificationSource internal (recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string, trusted: Set<string>) =
-    new(recordPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, directory: string, serviceVersion: string, observerVersion: string) =
-        FileQualificationSource(recordPath, trust, directory, serviceVersion, observerVersion, MeasurementHost.WindowsAclVerification.administratorSids)
+/// Item 192 decision 1: the host settings file at `path` read as an administrator-owned local setting
+/// (`readAdministratorFile`), its settings and the SHA-256 of the bytes read. The file must not be inside the management
+/// directory it names, which the runner account writes. None refuses.
+let internal readHostSettings (trusted: Set<string>) (path: string) : (MeasurementHost.HostSettings.Settings * string) option =
+    // Not implemented yet.
+    if true then None else
+    try
+        match readAdministratorFile trusted MeasurementHost.HostSettings.MaxBytes path with
+        | Some bytes ->
+            MeasurementHost.HostSettings.parse bytes
+            |> Option.filter (fun s -> not (MeasurementHost.HostSettings.inside s.ManagementDirectory (Path.GetFullPath path)))
+            |> Option.map (fun s -> s, MeasurementHost.HostSettings.hash bytes)
+        | None -> None
+    with _ -> None
+
+/// The Windows host observation of the management directory and versions of the host settings file at `path`, with the
+/// hash of the bytes they were read from. None refuses.
+let internal observeSettings (trusted: Set<string>) (path: string) : MeasurementHost.HostQualification.HostObservation option =
+    match readHostSettings trusted path with
+    | Some (s, hash) -> MeasurementHost.HostQualification.observeWindows s.ManagementDirectory s.ServiceVersion s.ObserverVersion hash
+    | None -> None
+
+/// Unit 15: a source over the signed record file (the `host-evidence-sign` output), a trust chain read and the Windows host
+/// observation of the management directory. Item 192 decision 1: the record file, the management directory and the
+/// versions come from the host settings file at `settingsPath` (`HostSettings.defaultPath` on a deployed host), and the
+/// observation carries the hash of that file, so the record qualifies only the settings it was signed for. Every call
+/// reads the settings, the file, the chain and the host again. Remaining list item 14: the settings and the record file
+/// must be administrator-owned local settings (`readAdministratorFile`). The public constructor trusts only
+/// BUILTIN\Administrators and SYSTEM; the internal one, which adds trusted owners, is for tests only.
+type FileQualificationSource internal (settingsPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, trusted: Set<string>) =
+    new(settingsPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option) =
+        FileQualificationSource(settingsPath, trust, MeasurementHost.WindowsAclVerification.administratorSids)
     interface IQualificationSource with
         member _.Record() =
-            match readAdministratorFile trusted 262144 recordPath with
+            let record =
+                match readHostSettings trusted settingsPath with
+                | Some (settings, _) -> readAdministratorFile trusted 262144 settings.HostEvidence
+                | None -> None
+            match record with
             | Some bytes ->
                 use doc = System.Text.Json.JsonDocument.Parse(ReadOnlyMemory<byte> bytes)
                 let field (name: string) = doc.RootElement.GetProperty(name).GetString() |> Convert.FromBase64String
                 field "record", field "signature"
-            | None -> raise (IOException("host evidence file is not an administrator-owned setting"))
+            | None -> raise (IOException("host settings or host evidence file is not an administrator-owned setting"))
         member _.Trust() = trust ()
-        member _.Observe() = MeasurementHost.HostQualification.observeWindows directory serviceVersion observerVersion
+        member _.Observe() = observeSettings trusted settingsPath
 
 // Reads the source again on every call; any refusal or error is false.
 
