@@ -562,8 +562,8 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 - 찾은 일: 정식 등록의 앞쪽 입력 검사 중 빈 바이트와 null 인자 검사는 뒤의 해석이 예외로 거부해 구별되지 않았다. 지웠다. `planConfig`의 null 출처 검사도 명령이 출처 호출의 예외를 거부로 다루므로 지웠다. 기록의 BOM 검사도 JSON 읽기가 앞의 U+FEFF를 거부해 변이로 구별되지 않았다. 지우고 BOM 시험만 남겼다. 계획 읽기 상한 검사는 상한을 넘는 계획 사례를 더해 남겼다.
 - 변이: `formal-registration-*` 필터(`FormalRegistrationTests`)를 더했다. `formal-registration-validator`, `-limit`, `-blob-sha`, `-copy`. `-depth`는 동등 변이로 적었다(깊이 검사는 등록 규칙의 재귀 검사 전에 깊이를 반복문으로 막는다. 깊은 기록은 필드 규칙도 거부하므로 결과가 같다). `formal-command-authenticate-run-catch`, `-run-none`, `-run-once`, `-run-record`, `-resume-catch`, `-resume-none`, `-resume-once`, `formal-command-resume-registration`, `plan-config-authenticate`. 기존 `formal-command-resume-run-record`는 새 비교 대상에 맞췄다. 결과는 PR 본문에 적는다.
 - 남는 것:
-  - `start` 기록의 해석: 지금은 파일럿과 같이 `start.planId`가 계획 ID와 같고 `freeze` 시각이 `start` 시각보다 이른지만 본다. `start.timestamp`를 `run.json`의 `startedUtc`나 실행기 시계에 묶을지는 계약 해석이라 정하지 않았다. 실제 시작 시각은 지금처럼 `Clock`에서 읽는다.
-  - `FormalRunRecord`의 blob 경로 형식은 그대로 `.`으로 시작하지 않는 모든 경로를 받는다. 경로 규칙은 인증이 지킨다.
+  - `start` 기록의 해석: 지금은 파일럿과 같이 `start.planId`가 계획 ID와 같고 `freeze` 시각이 `start` 시각보다 이른지만 본다. `start.timestamp`를 `run.json`의 `startedUtc`나 실행기 시계에 묶는 일은 유효성 규칙 변경이라 소유자 결정을 기다린다(#322 검토에서 조정자가 정했다). 실제 시작 시각은 지금처럼 `Clock`에서 읽는다.
+  - `FormalRunRecord`의 blob 경로 형식은 그대로 `.`으로 시작하지 않는 모든 경로를 받는다. 경로 규칙은 인증이 지킨다. `run.json` 읽기에서도 `docs/benchmarks/gh-51/<이름>.json` 규칙을 강제할지는 소유자 결정을 기다린다.
   - CLI 명령(결정 5)과 실행기 연결.
 
 ## 남은 일 7 기록 배치
