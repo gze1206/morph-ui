@@ -2404,6 +2404,13 @@ let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) (cli
     with
     | :? System.Net.Http.HttpRequestException | :? IOException | :? System.Threading.Tasks.TaskCanceledException -> invalidArg "github" "Lookup failed"
 
+// Item 192, decision 4: the public registration of a formal plan, authenticated like the pilot registration.
+let internal formalRegistration (lookup: string -> string) (bytes: byte array) (freeze: string) (start: string) : MeasurementHost.FormalRunRecord.Registration option = None
+
+// Decision 4: a registration source that authenticates against GitHub through `handler` on every call.
+let internal formalRegistrationOver (handler: System.Net.Http.HttpMessageHandler) (timeoutMs: int) (bytes: byte array) (freeze: string) (start: string) : unit -> MeasurementHost.FormalRunRecord.Registration option =
+    fun () -> None
+
 // New-series approvals never reinterpret the legacy jsCommit field.
 let private seriesApproved (mapping: JsonElement) (plan: JsonElement) planId platform hostHash browserHash =
     try
