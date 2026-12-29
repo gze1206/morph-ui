@@ -946,6 +946,9 @@ try {
         @{ Name = 'barrier-prepare'; File = 'FileBarrierLedger.fs'; Old = 'if not (anchor.Prepare(operation)) then blocked <- true; Uncertain'; New = 'if not (anchor.Prepare(operation)) then blocked <- true; Durable' }
         @{ Name = 'barrier-confirm'; File = 'FileBarrierLedger.fs'; Old = '| Durable when anchor.Confirm(operation) ->'; New = '| Durable when (anchor.Confirm(operation) |> ignore; true) ->' }
         @{ Name = 'barrier-restart-fence'; File = 'FileBarrierLedger.fs'; Old = '| Some view when not view.HasOperations || view.Owner = Some generation ->'; New = '| Some view when true ->' }
+        @{ Name = 'barrier-active-attempts-plan'; File = 'FileBarrierLedger.fs'; Old = 'a.PlanId = planId && '; New = '' }
+        @{ Name = 'barrier-active-attempts-run'; File = 'FileBarrierLedger.fs'; Old = 'a.RunId = runId && '; New = '' }
+        @{ Name = 'barrier-active-attempts-series'; File = 'FileBarrierLedger.fs'; Old = '&& a.Series = series '; New = '' }
         @{ Name = 'barrier-close-read-bound'; File = 'FileBarrierLedger.fs'; Old = 'if total > 16384 then failwith "file too large"'; New = 'if false then failwith "file too large"' }
         @{ Name = 'barrier-close-marker-name'; File = 'FileBarrierLedger.fs'; Old = '| true, id -> fileName = prefix + id.ToString("N")'; New = '| true, id -> true'; Evidence = $closeEvidence }
         @{ Name = 'barrier-close-earlier-content'; File = 'FileBarrierLedger.fs'; After = 'elif generationMarker ".barrier-generation-" fileName then'; Old = 'if readSmall path <> [| 1uy |] then failwith "invalid generation marker"'; New = '()'; Evidence = $closeEvidence }
@@ -1290,6 +1293,8 @@ try {
         @{ Name = 'formal-command-resume-start'; File = 'FormalCommand.fs'; Old = '| Ok recovered when (mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered).IsSome ->'; New = '| Ok recovered ->' }
         @{ Name = 'formal-command-resume-stop-reasons'; File = 'FormalCommand.fs'; Old = 'attempts automatic aborted false false false'; New = 'attempts [] aborted false false false' }
         @{ Name = 'formal-command-resume-unreadable'; File = 'FormalCommand.fs'; Old = '| _ -> Refused "resume")'; New = '| _ -> runAttempts publish config session chains barrierStore roots [])' }
+        @{ Name = 'formal-command-resume-anchored-extra'; File = 'FormalCommand.fs'; Old = '| Some(attempts, automatic) when anchored = Some(attempts |> List.map fst |> Set.ofList) ->'; New = '| Some(attempts, automatic) when anchored |> Option.exists (fun a -> Set.isSubset a (attempts |> List.map fst |> Set.ofList)) ->' }
+        @{ Name = 'formal-command-read-bound'; File = 'FormalCommand.fs'; Old = 'if total > limit then failwith "unreadable file"'; New = '()' }
         @{ Name = 'formal-command-resume-anchored'; File = 'FormalCommand.fs'; Old = '| Some(attempts, automatic) when anchored = Some(attempts |> List.map fst |> Set.ofList) ->'; New = '| Some(attempts, automatic) ->' }
         @{ Name = 'formal-command-resume-root-entries'; File = 'FormalCommand.fs'; Old = 'if entries <> allowed && entries <> Array.sort (Array.append allowed [| stopName |]) then None else'; New = 'if false then None else' }
         @{ Name = 'formal-command-resume-series-reparse'; File = 'FormalCommand.fs'; Old = '(File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> FileAttributes.Directory'; New = '(File.GetAttributes(path) &&& FileAttributes.Directory) <> FileAttributes.Directory' }

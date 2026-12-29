@@ -1021,6 +1021,46 @@ let ``formal command resume refuses a run root that lost an anchored attempt`` (
     | Ran [ Recorded _ ] -> ()
     | other -> unexpected other)
 
+// Remaining list item 10: the other direction of the same check. A complete attempt the barrier never recorded as launched
+// is added to the run root: its marker, samples and evidence are canonical, because they come from attempt 1 of the same
+// plan and run in another fixture, and evidence carries no signature. With a series that would start another attempt, only
+// the comparison with the anchored attempts refuses it.
+[<Fact>]
+let ``formal command resume refuses a run root with an attempt the barrier did not record`` () =
+    let mutable extra: (string * byte array) array = [||]
+    withFixture normal (fun fixture ->
+        let log = Log()
+        match resume (openRun fixture log) with
+        | Ran [ Recorded _ ] -> extra <- Directory.GetFiles(Path.Combine(fixture.Run, "cold"), "1.*") |> Array.map (fun path -> Path.GetFileName path, File.ReadAllBytes path)
+        | other -> unexpected other)
+    if OperatingSystem.IsWindows() then Assert.Equal(3, extra.Length)
+    withFixture normal (fun fixture ->
+        let log = Log()
+        let config = { openRun fixture log with Series = { Target = 3; Maximum = 3; Limit = 1 } }
+        let launched = (launches log).Length
+        for name, bytes in extra do File.WriteAllBytes(Path.Combine(fixture.Run, "cold", name), bytes)
+        match resume config with
+        | Refused "resume" -> Assert.Equal(launched, (launches log).Length)
+        | other -> unexpected other)
+
+// Remaining list item 10: run directory files are read up to their bound from one open stream; one byte more, a directory
+// or a missing file is refused.
+[<Fact>]
+let ``run root files are read up to their bound`` () =
+    let directory = Path.Combine(Path.GetTempPath(), "morph-bounded-" + Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(directory) |> ignore
+    try
+        let file = Path.Combine(directory, "file")
+        File.WriteAllBytes(file, Array.create 8 7uy)
+        Assert.Equal<byte>(Array.create 8 7uy, readBounded 8 file)
+        File.WriteAllBytes(file, [||])
+        Assert.Empty(readBounded 8 file)
+        File.WriteAllBytes(file, Array.create 9 7uy)
+        Assert.ThrowsAny<exn>(fun () -> readBounded 8 file |> ignore) |> ignore
+        Assert.ThrowsAny<exn>(fun () -> readBounded 8 directory |> ignore) |> ignore
+        Assert.ThrowsAny<exn>(fun () -> readBounded 8 (Path.Combine(directory, "missing")) |> ignore) |> ignore
+    finally Directory.Delete(directory, true)
+
 // Remaining list item 10: a resume in the process that ran the first call is refused at the registry, because that
 // process's registry generation already holds the run root; no child starts.
 [<Fact>]
@@ -1036,7 +1076,9 @@ let ``formal command resume in the same process is refused at the registry`` () 
     | other -> unexpected other)
 
 // Remaining list item 10: evidence whose publication is uncertain may have reached the run root, so the run does not close
-// the store generations: it ends as Unclosed, blocks the management directory, and no later resume counts the attempt.
+// the store generations: it ends as Unclosed and blocks the management directory. A resume in this process is refused at
+// the session. A later process cannot be simulated here, because the block is kept per directory identity for the life of
+// the process; it meets the open generations, which the remaining list item 11 tests show fence later processes.
 [<Fact>]
 let ``formal command leaves the generations open when the evidence publication is uncertain`` () = withFixture normal (fun fixture ->
     let log = Log()
@@ -1054,7 +1096,7 @@ let ``formal command leaves the generations open when the evidence publication i
         Assert.True((FormalSession.Open(dependencies.Directory, dependencies.Qualification)).IsNone)
         let launched = (launches log).Length
         match resume { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Series = { Target = 1; Maximum = 2; Limit = 1 } } with
-        | Refused _ -> Assert.Equal(launched, (launches log).Length)
+        | Refused "qualification" -> Assert.Equal(launched, (launches log).Length)
         | other -> unexpected other
     | other -> unexpected other)
 

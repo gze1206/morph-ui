@@ -375,7 +375,7 @@ let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublica
 // Remaining list item 10: reads a file of at most `limit` bytes; a larger file, a directory or a reparse point is refused.
 // It reads at most one byte past the bound from one open stream, so a file that grows after it was opened is also refused
 // without reading more.
-let private readBounded (limit: int) (path: string) =
+let internal readBounded (limit: int) (path: string) =
     if (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> enum 0 then failwith "unreadable file"
     use stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
     let buffer = Array.zeroCreate<byte> (limit + 1)
