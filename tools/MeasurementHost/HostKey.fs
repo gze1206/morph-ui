@@ -64,7 +64,7 @@ let private publicKeyHash (certificate: X509Certificate2) =
 
 let private p256Key (certificate: X509Certificate2) =
     use key = certificate.GetECDsaPublicKey()
-    not (isNull key) && key.KeySize = 256 && key.ExportParameters(false).Curve.Oid.Value = p256
+    not (isNull key) && key.ExportParameters(false).Curve.Oid.Value = p256
 
 // The certificate is the one named, carries a private key, an ECDSA P-256 public key and the client authentication usage.
 let private certificateFits (value: string) (certificate: X509Certificate2) =

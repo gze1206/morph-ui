@@ -111,9 +111,13 @@ let ``host key refuses certificates and keys that do not fit`` () =
     refused "null facts" (storeOf [ Unchecked.defaultof<KeyFacts> ]) certificate.Thumbprint
     refused "null certificate" (storeOf [ { factsOf certificate with Certificate = null } ]) certificate.Thumbprint
     use publicOnly = X509CertificateLoader.LoadCertificate(certificate.RawData)
-    refused "no private key" (storeOf [ factsOf publicOnly ]) certificate.Thumbprint
+    // The store reports no private key even though the key opens.
+    refused "no private key" (FakeStore([ factsOf publicOnly ], Some false, fun _ -> privateKey certificate)) certificate.Thumbprint
     use p384 = certificateWith ECCurve.NamedCurves.nistP384 [ ClientAuthentication ]
     refused "P-384" (storeOf [ factsOf p384 ]) p384.Thumbprint
+    // A 256-bit curve that is not P-256.
+    use brainpool = certificateWith ECCurve.NamedCurves.brainpoolP256r1 [ ClientAuthentication ]
+    refused "brainpoolP256r1" (storeOf [ factsOf brainpool ]) brainpool.Thumbprint
     use rsaKey = RSA.Create(2048)
     use rsa =
         let request = CertificateRequest("CN=gh164 test host", rsaKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
@@ -164,9 +168,11 @@ let ``host key refuses keys other accounts may use or re-grant`` () =
         check (sprintf "runner 0x%x" mask) false { fits with Aces = [ ace administrators all; ace runner (read ||| mask) ] }
     check "unknown entry" false { fits with Aces = fits.Aces @ [ { ace administrators all with Kind = 2uy } ] }
     check "object entry" false { fits with Aces = fits.Aces @ [ { ace administrators all with Kind = 5uy } ] }
-    // No runner account refuses.
+    // No runner account refuses, even for a key only Administrators and SYSTEM may use.
+    let administratorsOnly = { fits with Aces = [ ace system all; ace administrators all ] }
+    Assert.True((openWith (storeOf [ administratorsOnly ]) runner certificate.Thumbprint).IsSome)
     for account in [ null; "" ] do
-        Assert.Equal((account, false), (account, (openWith (storeOf [ fits ]) account certificate.Thumbprint).IsSome))
+        Assert.Equal((account, false), (account, (openWith (storeOf [ administratorsOnly ]) account certificate.Thumbprint).IsSome))
 
 // Decision 2: the Windows store is searched read-only; a thumbprint no certificate has finds nothing and opens nothing.
 // Elsewhere the store finds nothing.
