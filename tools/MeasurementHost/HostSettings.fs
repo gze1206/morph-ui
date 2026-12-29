@@ -33,7 +33,7 @@ let defaultPath () =
 /// The SHA-256 of the exact file bytes, in lowercase hexadecimal; the host evidence record carries this value.
 let hash (bytes: byte array) = (SHA256.HashData bytes |> Convert.ToHexString).ToLowerInvariant()
 
-let private keys = set [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion" ]
+let private keys = [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion" ]
 let private version = Regex(@"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\z", RegexOptions.CultureInvariant)
 let private strict = UTF8Encoding(false, true)
 
@@ -61,12 +61,12 @@ let parse (bytes: byte array) : Settings option =
     try
         if isNull bytes || bytes.Length > MaxBytes then None else
         use document = JsonDocument.Parse(strict.GetString bytes)
-        let root = document.RootElement
-        if root.ValueKind <> JsonValueKind.Object then None else
-        let properties = root.EnumerateObject() |> List.ofSeq
-        // As many properties as known names and every name known: no duplicate, missing or unknown key.
-        if properties.Length <> keys.Count || set (properties |> List.map (fun p -> p.Name)) <> keys then None
-        elif properties |> List.exists (fun p -> p.Value.ValueKind <> JsonValueKind.String) then None else
+        // Enumerating anything but an object throws, and so does reading a number, an array or an object as a string; a
+        // JSON null reads as null, which no check below accepts.
+        let properties = document.RootElement.EnumerateObject() |> List.ofSeq
+        // As many properties as names, and reading each name below throws when it is missing: no duplicate, missing or
+        // unknown key.
+        if properties.Length <> keys.Length then None else
         let text (key: string) = (properties |> List.find (fun p -> p.Name = key)).Value.GetString()
         let settings =
             { ManagementDirectory = text "managementDirectory"; HostEvidence = text "hostEvidence"

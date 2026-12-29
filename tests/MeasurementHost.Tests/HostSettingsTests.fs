@@ -59,8 +59,8 @@ let ``host settings parse refuses malformed files`` () =
     Assert.Equal(None, parse null)
     Assert.Equal(None, parse [||])
     Assert.Equal(None, parse (Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (bytesOf valid)))
-    // An invalid UTF-8 byte inside a value is refused, not replaced.
-    let invalid = bytesOf (withValue "serviceVersion" "service-X")
+    // An invalid UTF-8 byte inside a value is refused, not replaced. A path name would accept the replacement character.
+    let invalid = bytesOf (withValue "managementDirectory" @"D:\gh164\management-X")
     invalid[Array.IndexOf(invalid, byte 'X')] <- 0xFFuy
     Assert.Equal(None, parse invalid)
     // The byte limit: padding with whitespace to exactly MaxBytes is read, one byte more is refused.
@@ -94,15 +94,15 @@ let ``host settings parse refuses paths that are not local full paths`` () =
         for path in [ ""; "C:"; @"C:\"; @"C:\gh164\"; "gh164"; @"\gh164"; @"C:gh164"; "C:/gh164"; @"C:\gh164/management"; @"C:\gh164\\management"
                       @"\\server\share\gh164"; @"\\?\C:\gh164"; @"\\.\C:\gh164"; @"C:\gh164\..\management"; @"C:\gh164\.\management"
                       @"C:\gh164\management."; @"C:\gh164\management "; @"C:\gh164\a:b"; @"C:\gh164\a*b"; @"C:\gh164\a?b"
-                      @"C:\gh164\a<b"; @"C:\gh164\a>b"; @"C:\gh164\a|b"; "C:\\gh164\\a\"b"; "C:\\gh164\\a\tb"; "C:\\gh164\\a\u0001b"; @"1:\gh164"
+                      @"C:\gh164\a<b"; @"C:\gh164\a>b"; @"C:\gh164\a|b"; "C:\\gh164\\a\"b"; "C:\\gh164\\a\tb"; "C:\\gh164\\a\u0001b"; @"1:\gh164"; @"CD\gh164"
                       @"C:\" + String.replicate 257 "a" ] do
-            Assert.True((parseText (withValue key path)).IsNone, sprintf "%s %s" key path)
+            Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
     // The longest accepted path and names with dots, spaces and other characters inside.
     Assert.True((parseText (withValue "managementDirectory" (@"C:\" + String.replicate 256 "a"))).IsSome)
     Assert.True((parseText (withValue "managementDirectory" @"e:\gh 164\.management\v1.0\a~b")).IsSome)
     // The record file in the management directory, in a directory below it, or the directory itself, in any case.
     for evidence in [ @"D:\gh164\management\host-evidence.json"; @"d:\GH164\Management\host-evidence.json"; @"D:\gh164\management\sub\host-evidence.json"; @"D:\gh164\management" ] do
-        Assert.True((parseText (withValue "hostEvidence" evidence)).IsNone, evidence)
+        Assert.Equal((evidence, None), (evidence, parseText (withValue "hostEvidence" evidence)))
     // A sibling whose name only starts like the management directory is outside it.
     Assert.True((parseText (withValue "hostEvidence" @"D:\gh164\management-settings\host-evidence.json")).IsSome)
     Assert.True(inside @"D:\gh164\management" @"D:\GH164\MANAGEMENT\x")
@@ -113,4 +113,4 @@ let ``host settings parse refuses paths that are not local full paths`` () =
 let ``host settings parse refuses malformed versions`` () =
     for key in [ "serviceVersion"; "observerVersion" ] do
         for version in [ ""; " "; "service 1"; " service"; "service "; "-service"; ".service"; "service/1"; "service\n"; "서비스"; String.replicate 129 "a" ] do
-            Assert.True((parseText (withValue key version)).IsNone, sprintf "%s %s" key version)
+            Assert.Equal((key, version, None), (key, version, parseText (withValue key version)))
