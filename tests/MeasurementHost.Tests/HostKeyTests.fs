@@ -95,6 +95,8 @@ let ``host key opens a non-exportable TPM key of the named certificate`` () =
     let store = FakeStore((fun () -> [ fresh certificate.RawData parameters () ]), Some false)
     match openWith store now runner runner value with
     | Some key ->
+        // The objects the result holds are not disposed.
+        Assert.False(disposed store.Found.Head)
         Assert.Same(store.Found.Head.Certificate, key.Certificate)
         Assert.Same(store.Found.Head.Key, key.Key)
         Assert.Equal(value, key.Certificate.Thumbprint)
@@ -265,44 +267,45 @@ let private descriptorBytes (owner: string option) (dacl: GenericAce list option
 
 // Review of #319: the owner and DACL of the key are read from its security descriptor bytes. Entry types and flags keep
 // their values, entries that are not common entries become type 255, a NULL DACL is no DACL, and no owner is the empty
-// owner; the access rule then judges what was read.
+// owner; the access rule then judges what was read. SIDs are Windows only, as the store that reads the descriptor is.
 [<Fact>]
 let ``host key reads the owner and DACL from the security descriptor`` () =
-    let allowed = AceQualifier.AccessAllowed
-    let entries =
-        [ commonAce AceFlags.None allowed (int all) system; commonAce AceFlags.None allowed (int all) administrators
-          commonAce AceFlags.None allowed (int read) runner ]
-    let owner, present, found = descriptorFacts (descriptorBytes (Some administrators) (Some entries))
-    Assert.Equal((administrators, true), (owner, present))
-    Assert.Equal<KeyAce list>(aces, found)
-    use certificate = hostCertificate ()
-    let judged (bytes: byte array) =
-        let owner, present, found = descriptorFacts bytes
-        fits { factsOf certificate with Owner = owner; DaclPresent = present; Aces = found }
-    Assert.True(judged (descriptorBytes (Some administrators) (Some entries)))
-    // A deny entry inherited from a parent and an inherit-only allow entry keep their type and flags.
-    let flagged =
-        [ commonAce AceFlags.Inherited AceQualifier.AccessDenied (int all) users; commonAce AceFlags.InheritOnly allowed (int read) users ]
-    let _, _, found = descriptorFacts (descriptorBytes (Some system) (Some flagged))
-    Assert.Equal<KeyAce list>([ { Sid = users; Kind = 1uy; Mask = all; Flags = 0x10uy }; { Sid = users; Kind = 0uy; Mask = read; Flags = 0x08uy } ], found)
-    Assert.True(judged (descriptorBytes (Some system) (Some (entries @ flagged))))
-    // A NULL DACL, which grants everyone everything, is no DACL; an empty DACL is a DACL without entries.
-    Assert.Equal(("", false, ([]: KeyAce list)), descriptorFacts (descriptorBytes None None))
-    Assert.False(judged (descriptorBytes (Some administrators) None))
-    Assert.Equal((administrators, true, ([]: KeyAce list)), descriptorFacts (descriptorBytes (Some administrators) (Some [])))
-    Assert.False(judged (descriptorBytes None (Some entries)))
-    // A callback entry keeps its own type and an object entry becomes type 255; the access rule refuses both.
-    let callback = CommonAce(AceFlags.None, allowed, int read, sidOf administrators, true, [| 0uy; 0uy; 0uy; 0uy |]) :> GenericAce
-    let _, _, found = descriptorFacts (descriptorBytes (Some administrators) (Some [ callback ]))
-    Assert.Equal<KeyAce list>([ { Sid = administrators; Kind = 9uy; Mask = read; Flags = 0uy } ], found)
-    Assert.False(judged (descriptorBytes (Some administrators) (Some (entries @ [ callback ]))))
-    let objectAce =
-        ObjectAce(AceFlags.None, allowed, int read, sidOf administrators, ObjectAceFlags.ObjectAceTypePresent, Guid("bf967aba-0de6-11d0-a285-00aa003049e2"), Guid.Empty, false, null) :> GenericAce
-    let _, _, found = descriptorFacts (descriptorBytes (Some administrators) (Some [ objectAce ]))
-    Assert.Equal<KeyAce list>([ { Sid = ""; Kind = 255uy; Mask = 0u; Flags = 0uy } ], found)
-    Assert.False(judged (descriptorBytes (Some administrators) (Some (entries @ [ objectAce ]))))
-    // Another account's read entry is refused as read from the bytes too.
-    Assert.False(judged (descriptorBytes (Some administrators) (Some (entries @ [ commonAce AceFlags.None allowed (int read) users ]))))
+    if OperatingSystem.IsWindows() then
+        let allowed = AceQualifier.AccessAllowed
+        let entries =
+            [ commonAce AceFlags.None allowed (int all) system; commonAce AceFlags.None allowed (int all) administrators
+              commonAce AceFlags.None allowed (int read) runner ]
+        let owner, present, found = descriptorFacts (descriptorBytes (Some administrators) (Some entries))
+        Assert.Equal((administrators, true), (owner, present))
+        Assert.Equal<KeyAce list>(aces, found)
+        use certificate = hostCertificate ()
+        let judged (bytes: byte array) =
+            let owner, present, found = descriptorFacts bytes
+            fits { factsOf certificate with Owner = owner; DaclPresent = present; Aces = found }
+        Assert.True(judged (descriptorBytes (Some administrators) (Some entries)))
+        // A deny entry inherited from a parent and an inherit-only allow entry keep their type and flags.
+        let flagged =
+            [ commonAce AceFlags.Inherited AceQualifier.AccessDenied (int all) users; commonAce AceFlags.InheritOnly allowed (int read) users ]
+        let _, _, found = descriptorFacts (descriptorBytes (Some system) (Some flagged))
+        Assert.Equal<KeyAce list>([ { Sid = users; Kind = 1uy; Mask = all; Flags = 0x10uy }; { Sid = users; Kind = 0uy; Mask = read; Flags = 0x08uy } ], found)
+        Assert.True(judged (descriptorBytes (Some system) (Some (entries @ flagged))))
+        // A NULL DACL, which grants everyone everything, is no DACL; an empty DACL is a DACL without entries.
+        Assert.Equal(("", false, ([]: KeyAce list)), descriptorFacts (descriptorBytes None None))
+        Assert.False(judged (descriptorBytes (Some administrators) None))
+        Assert.Equal((administrators, true, ([]: KeyAce list)), descriptorFacts (descriptorBytes (Some administrators) (Some [])))
+        Assert.False(judged (descriptorBytes None (Some entries)))
+        // A callback entry keeps its own type and an object entry becomes type 255; the access rule refuses both.
+        let callback = CommonAce(AceFlags.None, allowed, int read, sidOf administrators, true, [| 0uy; 0uy; 0uy; 0uy |]) :> GenericAce
+        let _, _, found = descriptorFacts (descriptorBytes (Some administrators) (Some [ callback ]))
+        Assert.Equal<KeyAce list>([ { Sid = administrators; Kind = 9uy; Mask = read; Flags = 0uy } ], found)
+        Assert.False(judged (descriptorBytes (Some administrators) (Some (entries @ [ callback ]))))
+        let objectAce =
+            ObjectAce(AceFlags.None, allowed, int read, sidOf administrators, ObjectAceFlags.ObjectAceTypePresent, Guid("bf967aba-0de6-11d0-a285-00aa003049e2"), Guid.Empty, false, null) :> GenericAce
+        let _, _, found = descriptorFacts (descriptorBytes (Some administrators) (Some [ objectAce ]))
+        Assert.Equal<KeyAce list>([ { Sid = ""; Kind = 255uy; Mask = 0u; Flags = 0uy } ], found)
+        Assert.False(judged (descriptorBytes (Some administrators) (Some (entries @ [ objectAce ]))))
+        // Another account's read entry is refused as read from the bytes too.
+        Assert.False(judged (descriptorBytes (Some administrators) (Some (entries @ [ commonAce AceFlags.None allowed (int read) users ]))))
 
 // Decision 2: the Windows store is searched read-only; a thumbprint no certificate has finds nothing and opens nothing.
 // Elsewhere the store finds nothing. Review of #319: without a configured runner the machine key does not open.

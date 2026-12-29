@@ -1114,7 +1114,7 @@ try {
         @{ Name = 'host-key-thumbprint-length'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-F]{39,41}\z"' }
         @{ Name = 'host-key-count'; File = 'HostKey.fs'; Old = '| [ facts ] when'; New = '| facts :: _ when' }
         @{ Name = 'host-key-thumbprint-match'; File = 'HostKey.fs'; Old = 'certificate.Thumbprint = value && '; New = '' }
-        @{ Name = 'host-key-private'; File = 'HostKey.fs'; Old = 'certificate.HasPrivateKey && '; New = '' }
+        @{ Name = 'host-key-private'; File = 'HostKey.fs'; Old = 'certificate.HasPrivateKey &&'; New = '' }
         @{ Name = 'host-key-curve'; File = 'HostKey.fs'; Old = 'key.ExportParameters(false).Curve.Oid.Value = p256'; New = 'true' }
         @{ Name = 'host-key-p256'; File = 'HostKey.fs'; Old = 'p256Key certificate &&'; New = '' }
         @{ Name = 'host-key-usage'; File = 'HostKey.fs'; Old = 'oid.Value = ClientAuthentication'; New = 'true' }
@@ -1122,10 +1122,9 @@ try {
         @{ Name = 'host-key-size'; File = 'HostKey.fs'; Old = 'facts.KeySize = 256 && '; New = '' }
         @{ Name = 'host-key-export'; File = 'HostKey.fs'; Old = 'facts.ExportPolicy = 0 && '; New = '' }
         @{ Name = 'host-key-access'; File = 'HostKey.fs'; Old = 'accessFits runner facts && '; New = '' }
-        @{ Name = 'host-key-provider'; File = 'HostKey.fs'; Old = '&& providerFits store facts ->'; New = '->' }
+        @{ Name = 'host-key-provider'; File = 'HostKey.fs'; Old = 'accessFits runner facts && providerFits store facts &&'; New = 'accessFits runner facts &&' }
         @{ Name = 'host-key-software'; File = 'HostKey.fs'; Old = 'store.TpmP256() = Some false'; New = 'store.TpmP256() <> Some true' }
         @{ Name = 'host-key-tpm'; File = 'HostKey.fs'; Old = 'facts.Provider = TpmProvider || '; New = '' }
-        @{ Name = 'host-key-public-match'; File = 'HostKey.fs'; Old = '| Some key when key.ExportSubjectPublicKeyInfo() = facts.Certificate.PublicKey.ExportSubjectPublicKeyInfo() ->'; New = '| Some key when true ->' }
         @{ Name = 'host-key-hash'; File = 'HostKey.fs'; Old = 'PublicKeyHash = publicKeyHash facts.Certificate'; New = 'PublicKeyHash = ""' }
         @{ Name = 'host-key-runner'; File = 'HostKey.fs'; Old = 'not (String.IsNullOrEmpty runner) &&'; New = 'true &&' }
         @{ Name = 'host-key-owner'; File = 'HostKey.fs'; Old = 'administrators.Contains facts.Owner && '; New = '' }
@@ -1135,10 +1134,32 @@ try {
         @{ Name = 'host-key-inherit-only'; File = 'HostKey.fs'; Old = '(a.Flags &&& 0x08uy) <> 0uy || '; New = '' }
         @{ Name = 'host-key-administrator-entry'; File = 'HostKey.fs'; Old = 'administrators.Contains a.Sid || '; New = '' }
         @{ Name = 'host-key-runner-entry'; File = 'HostKey.fs'; Old = 'a.Sid = runner && '; New = '' }
-        @{ Name = 'host-key-runner-rights'; File = 'HostKey.fs'; Old = '(a.Mask &&& writeRights) = 0u'; New = 'true' }
-        @{ Name = 'host-key-rights-dac'; File = 'HostKey.fs'; Old = '0x10000u ||| 0x40000u ||| 0x80000u'; New = '0x10000u ||| 0x80000u' }
-        @{ Name = 'host-key-rights-all'; File = 'HostKey.fs'; Old = '0x02000000u ||| 0x10000000u ||| 0x40000000u'; New = '0x02000000u ||| 0x40000000u' }
         @{ Name = 'host-key-administrators'; File = 'HostKey.fs'; Old = 'set [ "S-1-5-32-544"; "S-1-5-18" ]'; New = 'set [ "S-1-5-32-544" ]' }
+        @{ Name = 'host-key-public-match'; File = 'HostKey.fs'; Old = 'facts.Key.ExportSubjectPublicKeyInfo() = facts.Certificate.PublicKey.ExportSubjectPublicKeyInfo() ->'; New = 'true ->' }
+        @{ Name = 'host-key-runner-rights'; File = 'HostKey.fs'; Old = '(a.Mask &&& ~~~runnerRights) = 0u'; New = 'true' }
+        @{ Name = 'host-key-rights-extra'; File = 'HostKey.fs'; Old = '0x1u ||| 0x8u ||| 0x20u ||| 0x80u'; New = '0x1u ||| 0x8u ||| 0x20u ||| 0x80u ||| 0x200u' }
+        @{ Name = 'host-key-rights-missing'; File = 'HostKey.fs'; Old = '0x1u ||| 0x8u ||| 0x20u ||| 0x80u'; New = '0x1u ||| 0x8u ||| 0x20u' }
+        @{ Name = 'host-key-valid-before'; File = 'HostKey.fs'; Old = 'certificate.NotBefore.ToUniversalTime() <= now && '; New = '' }
+        @{ Name = 'host-key-valid-after'; File = 'HostKey.fs'; Old = 'now <= certificate.NotAfter.ToUniversalTime() && '; New = '' }
+        @{ Name = 'host-key-key-usage'; File = 'HostKey.fs'; Old = 'usage.KeyUsages.HasFlag X509KeyUsageFlags.DigitalSignature'; New = 'true' }
+        @{ Name = 'host-key-key-usage-absent'; File = 'HostKey.fs'; Old = '     | None -> true)'; New = '     | None -> false)' }
+        @{ Name = 'host-key-open-current'; File = 'HostKey.fs'; Old = 'current <> runner || '; New = '' }
+        # The configured runner is compared with this process account, which is never empty; the access rule refuses an empty runner too.
+        @{ Name = 'host-key-open-runner'; File = 'HostKey.fs'; Old = 'String.IsNullOrEmpty runner || current <> runner'; New = 'current <> runner'; Equivalent = $true }
+        @{ Name = 'host-key-release'; File = 'HostKey.fs'; Old = '                | _ -> release facts'; New = '                | _ -> ()' }
+        @{ Name = 'host-key-release-kept'; File = 'HostKey.fs'; Old = '| Some key when not (isNull (box facts)) && Object.ReferenceEquals(facts.Key, key.Key) && Object.ReferenceEquals(facts.Certificate, key.Certificate) -> ()'; New = '| Some key when false -> ()' }
+        @{ Name = 'host-key-dispose'; File = 'HostKey.fs'; Old = '            this.Key.Dispose()
+            this.Certificate.Dispose()'; New = '            this.Certificate.Dispose()' }
+        @{ Name = 'host-key-tpm-open'; File = 'HostKey.fs'; Old = 'if opened <> 0 then (if missing.Contains opened then Some false else None)'; New = 'if opened <> 0 then Some false' }
+        @{ Name = 'host-key-tpm-missing'; File = 'HostKey.fs'; Old = 'set [ 0x80090013; 0x8009001E; 0x80090035; 0x8028400F ]'; New = 'set [ 0x80090013; 0x8009001E; 0x80090035 ]' }
+        @{ Name = 'host-key-tpm-success'; File = 'HostKey.fs'; Old = 'elif algorithm = 0 then Some true'; New = 'elif algorithm = 0 then Some false' }
+        @{ Name = 'host-key-tpm-bad-algorithm'; File = 'HostKey.fs'; Old = 'algorithm = 0x80090029 || algorithm = 0x80090008'; New = 'algorithm = 0x80090029' }
+        @{ Name = 'host-key-tpm-algorithm-missing'; File = 'HostKey.fs'; Old = 'elif missing.Contains algorithm then Some false'; New = 'elif false then Some false' }
+        @{ Name = 'host-key-tpm-unknown'; File = 'HostKey.fs'; Old = 'elif missing.Contains algorithm then Some false'; New = 'elif true then Some false' }
+        @{ Name = 'host-key-descriptor-kind'; File = 'HostKey.fs'; Old = 'Kind = byte common.AceType; Mask = uint32 common.AccessMask; Flags = byte common.AceFlags'; New = 'Kind = byte common.AceFlags; Mask = uint32 common.AccessMask; Flags = byte common.AceType' }
+        @{ Name = 'host-key-descriptor-null-dacl'; File = 'HostKey.fs'; Old = 'not (isNull descriptor.DiscretionaryAcl), aces'; New = 'true, aces' }
+        @{ Name = 'host-key-descriptor-other'; File = 'HostKey.fs'; Old = '| _ -> yield { Sid = ""; Kind = 255uy'; New = '| _ -> yield { Sid = ""; Kind = 0uy' }
+        @{ Name = 'host-key-descriptor-owner'; File = 'HostKey.fs'; Old = '(if isNull descriptor.Owner then "" else descriptor.Owner.Value)'; New = '""' }
         # Unit 15: host evidence records and the formal lock.
         @{ Name = 'host-qual-flags-passed'; File = 'AnchorRecord.fs'; Old = 'List.filter (fun i -> i.Passed && isSha256 i.Hash)'; New = 'List.filter (fun i -> isSha256 i.Hash)' }
         @{ Name = 'host-qual-flags-hash'; File = 'AnchorRecord.fs'; Old = 'List.filter (fun i -> i.Passed && isSha256 i.Hash)'; New = 'List.filter (fun i -> i.Passed)' }
