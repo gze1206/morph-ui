@@ -12,10 +12,21 @@ open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
 
+/// Decision 3: where the host reaches the anchor service, and what it pins there. The address is a private IP literal
+/// (no DNS name), the server name is only checked in the TLS server certificate, and the client accepts only the private
+/// certificate authority with this certificate SHA-256 and a service certificate with this public key SHA-256.
+type ServiceEndpoint = { Address: string; Port: int; ServerName: string; CaSha256: string; KeySha256: string }
+
+/// Decision 3: where the host reads the observer log, and the SHA-256 of the certificate authority certificate the read TLS
+/// is pinned to. The object store provider is not chosen yet, so the URL is only required to be present.
+type ObserverEndpoint = { ReadUrl: string; ReadCaSha256: string }
+
 /// What the host settings file holds: the management directory, the signed host evidence record file, the deployed
-/// service and observer versions the host observation reports, and (decision 2) the thumbprint of the host key certificate
-/// in the computer certificate store.
-type Settings = { ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string; HostKeyThumbprint: string }
+/// service and observer versions the host observation reports, (decision 2) the thumbprint of the host key certificate
+/// in the computer certificate store and (decision 3) the service and observer endpoints.
+type Settings = {
+    ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string; HostKeyThumbprint: string
+    Service: ServiceEndpoint; Observer: ObserverEndpoint }
 
 [<Literal>]
 let Schema = "gh164-host-settings-v1"
@@ -76,7 +87,8 @@ let parse (bytes: byte array) : Settings option =
         let text (key: string) = (properties |> List.find (fun p -> p.Name = key)).Value.GetString()
         let settings =
             { ManagementDirectory = text "managementDirectory"; HostEvidence = text "hostEvidence"
-              ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion"; HostKeyThumbprint = text "hostKeyThumbprint" }
+              ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion"; HostKeyThumbprint = text "hostKeyThumbprint"
+              Service = { Address = ""; Port = 0; ServerName = ""; CaSha256 = ""; KeySha256 = "" }; Observer = { ReadUrl = ""; ReadCaSha256 = "" } }
         if text "schema" <> Schema then None
         elif not (localPath settings.ManagementDirectory && localPath settings.HostEvidence) then None
         elif inside settings.ManagementDirectory settings.HostEvidence then None
