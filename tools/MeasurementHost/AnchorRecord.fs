@@ -605,7 +605,7 @@ let firstStateProofHash (p: FirstStateProof) = encodeFirstStateProof p |> signin
 /// Unit 15: the version of the section 8 table of required evidence and of the record fields. A record of any other scope
 /// version is refused. Item 192 decision 1 raised it to v2 when the record gained the host settings hash.
 [<Literal>]
-let HostScopeVersion = "gh164-host-scope-v1"
+let HostScopeVersion = "gh164-host-scope-v2"
 
 /// Unit 15: the required evidence of each verification flag in the section 8 table, in flag order. Each list also holds the
 /// pass record of every prerequisite unit of that flag (`unit-N-pass`). A flag is true only when every name is present and passed.
@@ -676,6 +676,7 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
         // The record binds the source commit, the measurement host build and the test run of each item.
         elif not (isGitCommit r.SourceCommit && isSha256 r.Build && r.Evidence |> List.forall (fun i -> isRunId i.Run)) then None
         // The record binds the bytes of the host settings file the host read.
+        elif not (isSha256 r.HostSettings) then None
         elif r.Verified <> hostFlags r.Evidence then None
         elif [ r.HostId;
  r.InstallId; r.OsBuild; r.FileSystem; r.Volume; r.Device; r.Runtime; r.ManagementPath; r.Acl; r.ServiceVersion; r.ObserverVersion; r.KeyId ]

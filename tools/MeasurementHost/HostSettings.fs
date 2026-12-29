@@ -58,8 +58,6 @@ let inside (directory: string) (path: string) =
 /// form and the record file is not inside the management directory; each version is 1 to 128 characters of letters,
 /// digits and `._+-`, starting with a letter or digit. None refuses.
 let parse (bytes: byte array) : Settings option =
-    // Not implemented yet.
-    if true then None else
     try
         if isNull bytes || bytes.Length > MaxBytes then None else
         use document = JsonDocument.Parse(strict.GetString bytes)

@@ -95,7 +95,7 @@ let private assemblyBuild () = File.ReadAllBytes(typeof<HostObservation>.Assembl
 let observeWindows (directory: string) (serviceVersion: string) (observerVersion: string) (settings: string) : HostObservation option =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || String.IsNullOrWhiteSpace serviceVersion || String.IsNullOrWhiteSpace observerVersion then None
-        else
+        elif isNull settings || settings.Length <> 64 || not (settings |> Seq.forall (fun c -> Char.IsAsciiDigit c || (c >= 'a' && c <= 'f'))) then None else
         let full = Path.GetFullPath directory
         let root = Path.GetPathRoot full
         if isNull root || root.Length <> 3 || not (Char.IsAsciiLetter root[0]) || root[1] <> ':' then None else

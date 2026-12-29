@@ -55,8 +55,6 @@ let internal readAdministratorFile (trusted: Set<string>) (limit: int) (path: st
 /// (`readAdministratorFile`), its settings and the SHA-256 of the bytes read. The file must not be inside the management
 /// directory it names, which the runner account writes. None refuses.
 let internal readHostSettings (trusted: Set<string>) (path: string) : (MeasurementHost.HostSettings.Settings * string) option =
-    // Not implemented yet.
-    if true then None else
     try
         match readAdministratorFile trusted MeasurementHost.HostSettings.MaxBytes path with
         | Some bytes ->

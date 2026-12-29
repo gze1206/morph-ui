@@ -1,18 +1,17 @@
 # GH-164 unit 15: the host qualification command of section 8 of the anchor trust contract.
 # It runs the existing experiments and the prerequisite unit tests on this host, observes the host fields of the management
-# directory and writes an unsigned host evidence record (the input of `host-evidence-sign`) with one item per evidence it ran.
+# directory named by the host settings file (item 192 decision 1: an administrator-owned file, by default at
+# %ProgramData%\morph-ui\gh164\host-settings.json, that also names the service and observer versions) and writes an unsigned host evidence record (the input of `host-evidence-sign`) with one item per evidence it ran.
 # The record names the clean source commit, the SHA-256 of the measurement host assembly it built and tested, and the TRX
 # test run id of each item; keep the TRX files beside the signed record.
 # Evidence it cannot produce on this host is left out and listed in summary.json with the reason; a flag whose evidence is
 # missing stays false. It never signs, records the evidence in a trust chain, elevates privileges or creates accounts.
 param(
-    [Parameter(Mandatory)][string]$ManagementDirectory,
     [Parameter(Mandatory)][string]$Output,
+    [string]$Settings = '',
     [string]$HostId = 'host',
     [string]$InstallId = 'install',
-    [string]$KeyId = 'test-approver',
-    [string]$ServiceVersion = 'not-deployed',
-    [string]$ObserverVersion = 'not-deployed'
+    [string]$KeyId = 'test-approver'
 )
 $ErrorActionPreference = 'Stop'
 if (-not [OperatingSystem]::IsWindows() -or $env:CI -or $env:GH164_HOST_QUALIFICATION -ne '1') { throw 'Requires Windows, explicit GH164_HOST_QUALIFICATION=1 and no CI' }
@@ -29,7 +28,9 @@ $commit = (& git -C $root rev-parse HEAD).Trim()
 & dotnet build $project --nologo -v q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 $hostDll = Get-ChildItem (Join-Path $root 'tests/MeasurementHost.Tests/bin') -Recurse -Filter 'MeasurementHost.dll' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$observation = & dotnet $hostDll.FullName host-observe $ManagementDirectory $ServiceVersion $ObserverVersion
+# Without -Settings the command reads the fixed location.
+$observeArgs = if ($Settings) { @('host-observe', $Settings) } else { @('host-observe') }
+$observation = & dotnet $hostDll.FullName @observeArgs
 if ($LASTEXITCODE -ne 0) { throw 'host observation failed' }
 [IO.File]::WriteAllText((Join-Path $Output 'observation.json'), ($observation -join "`n"))
 $observed = $observation | ConvertFrom-Json
@@ -97,9 +98,10 @@ $list.Sort([Comparison[object]] { param($left, $right) [string]::CompareOrdinal(
 $items = @($list)
 
 $record = [ordered]@{
-    scopeVersion = 'gh164-host-scope-v1'; hostId = $HostId; installId = $InstallId
+    scopeVersion = 'gh164-host-scope-v2'; hostId = $HostId; installId = $InstallId
     osBuild = $observed.osBuild; fileSystem = $observed.fileSystem; volume = $observed.volume; device = $observed.device; runtime = $observed.runtime
     managementPath = $observed.managementPath; acl = $observed.acl; serviceVersion = $observed.serviceVersion; observerVersion = $observed.observerVersion
+    hostSettings = $observed.hostSettings
     sourceCommit = $commit; build = $observed.build
     evidence = $items; keyId = $KeyId
 }
