@@ -76,7 +76,7 @@ type internal Fixture(root: string, setup: Setup) =
     let log: LogHead = { Sequence = 3L; Hash = String.replicate 64 "c" }
     let contains (head: LogHead) = head = log
     let qualification = TrustChain(DirectoryLog(dirs["qualification"]), "host", "install", observer, "observer", "root", recovery, (fun () -> now, now), MemoryChainCheckpoints())
-    let observe () = observeWindows (if setup.QualifyOther then dirs["other"] else management) "service-1" "observer-1"
+    let observe () = observeWindows (if setup.QualifyOther then dirs["other"] else management) "service-1" "observer-1" (String.replicate 64 "5")
     let observed = observe () |> Option.get
     let hashOf (text: string) = SHA256.HashData(Text.Encoding.UTF8.GetBytes text) |> Convert.ToHexString |> fun value -> value.ToLowerInvariant()
     let names = setup.Evidence |> Option.defaultValue (hostFlagEvidence |> List.collect snd)
@@ -85,7 +85,7 @@ type internal Fixture(root: string, setup: Setup) =
         |> List.map (fun name -> { Name = name; Passed = true; Hash = hashOf name; Run = "0f8fad5b-d9cb-469f-a165-70867728950e" })
     let record: HostEvidence =
         { ScopeVersion = HostScopeVersion; HostId = "host"; InstallId = "install"; OsBuild = observed.OsBuild; FileSystem = observed.FileSystem; Volume = observed.Volume
-          Device = observed.Device; Runtime = observed.Runtime; ManagementPath = observed.ManagementPath; Acl = observed.Acl; ServiceVersion = "service-1"; ObserverVersion = "observer-1"
+          Device = observed.Device; Runtime = observed.Runtime; ManagementPath = observed.ManagementPath; Acl = observed.Acl; ServiceVersion = "service-1"; ObserverVersion = "observer-1"; HostSettings = observed.HostSettings
           SourceCommit = String.replicate 40 "a"; Build = observed.Build; Evidence = evidence; Verified = hostFlags evidence; KeyId = "approver" }
     let recordBytes = encodeHostEvidence record
     let recordSignature = sign approver recordBytes

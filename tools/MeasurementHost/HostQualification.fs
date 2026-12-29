@@ -14,14 +14,15 @@ open MeasurementHost.KeyTrust
 
 /// The host fields of a record as the current host shows them. Service and observer versions come from the deployment
 /// configuration; the others from the host.
+/// HostSettings is the SHA-256 of the host settings file the versions and the management directory were read from.
 type HostObservation = {
     OsBuild: string; FileSystem: string; Volume: string; Device: string; Runtime: string; ManagementPath: string; Acl: string
-    ServiceVersion: string; ObserverVersion: string; Build: string }
+    ServiceVersion: string; ObserverVersion: string; HostSettings: string; Build: string }
 
 /// The host fields a record carries.
 let observationOf (r: HostEvidence) : HostObservation =
     { OsBuild = r.OsBuild; FileSystem = r.FileSystem; Volume = r.Volume; Device = r.Device; Runtime = r.Runtime; ManagementPath = r.ManagementPath
-      Acl = r.Acl; ServiceVersion = r.ServiceVersion; ObserverVersion = r.ObserverVersion; Build = r.Build }
+      Acl = r.Acl; ServiceVersion = r.ServiceVersion; ObserverVersion = r.ObserverVersion; HostSettings = r.HostSettings; Build = r.Build }
 
 /// Every flag of the section 8 table.
 let allFlags = hostFlagEvidence |> List.map fst
@@ -43,8 +44,10 @@ let qualified (ledger: Ledger) (bytes: byte array) (signature: byte array) (obse
 /// Unit 15: the host fields of the current Windows host for the management directory `directory`. The OS build is the
 /// registry build number and update revision; the file system, volume serial and file identity come from an open handle
 /// of the directory; the device is the SHA-256 of the storage device descriptor of its volume; the ACL is the SHA-256 of the
-/// DACL read from the same handle. Service and observer versions are the deployment's configured versions. None on any
-/// failure, a reparse point at or above the directory or another platform. An observation, not a policy decision.
+/// DACL read from the same handle. Service and observer versions are the deployment's configured versions and `settings`
+/// is the SHA-256 of the host settings file they came from (`FormalLock.observeSettings`). None on any failure, a settings
+/// hash that is not 64 lowercase hexadecimal digits, a reparse point at or above the directory or another platform. An
+/// observation, not a policy decision.
 [<DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)>]
 extern SafeFileHandle private createFile(string path, uint32 access, uint32 share, nativeint security, uint32 creation, uint32 flags, nativeint templateHandle)
 [<DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", CharSet = CharSet.Unicode, SetLastError = true)>]
@@ -89,9 +92,10 @@ let private acl (handle: SafeFileHandle) =
 // The SHA-256 of the measurement host assembly that observes; a record made with another build does not qualify it.
 let private assemblyBuild () = File.ReadAllBytes(typeof<HostObservation>.Assembly.Location) |> hex
 
-let observeWindows (directory: string) (serviceVersion: string) (observerVersion: string) : HostObservation option =
+let observeWindows (directory: string) (serviceVersion: string) (observerVersion: string) (settings: string) : HostObservation option =
     try
-        if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || String.IsNullOrWhiteSpace serviceVersion || String.IsNullOrWhiteSpace observerVersion then None else
+        if not (OperatingSystem.IsWindows()) || String.IsNullOrWhiteSpace directory || String.IsNullOrWhiteSpace serviceVersion || String.IsNullOrWhiteSpace observerVersion then None
+        elif isNull settings || settings.Length <> 64 || not (settings |> Seq.forall (fun c -> Char.IsAsciiDigit c || (c >= 'a' && c <= 'f'))) then None else
         let full = Path.GetFullPath directory
         let root = Path.GetPathRoot full
         if isNull root || root.Length <> 3 || not (Char.IsAsciiLetter root[0]) || root[1] <> ':' then None else
@@ -112,7 +116,7 @@ let observeWindows (directory: string) (serviceVersion: string) (observerVersion
                 Some { OsBuild = build; FileSystem = fileSystem.ToString(); Volume = sprintf "%016x" identity.Volume; Device = storage
                        Runtime = RuntimeInformation.FrameworkDescription + " " + RuntimeInformation.RuntimeIdentifier
                        ManagementPath = guardIdentityText identity.Volume identity.IdHigh identity.IdLow; Acl = dacl
-                       ServiceVersion = serviceVersion; ObserverVersion = observerVersion; Build = assemblyBuild () }
+                       ServiceVersion = serviceVersion; ObserverVersion = observerVersion; HostSettings = settings; Build = assemblyBuild () }
             | _ -> None
         | _ -> None
     with _ -> None

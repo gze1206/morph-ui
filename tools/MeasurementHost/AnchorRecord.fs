@@ -602,9 +602,10 @@ let verifyFirstStateProofForKey (keyId: string) key (bytes: byte array) (signatu
 /// The hash a consumption entry and the audit use for a proof: the domain-prefixed proof bytes.
 let firstStateProofHash (p: FirstStateProof) = encodeFirstStateProof p |> signingInput |> sha256Hex
 
-/// Unit 15: the version of the section 8 table of required evidence. A record of any other scope version is refused.
+/// Unit 15: the version of the section 8 table of required evidence and of the record fields. A record of any other scope
+/// version is refused. Item 192 decision 1 raised it to v2 when the record gained the host settings hash.
 [<Literal>]
-let HostScopeVersion = "gh164-host-scope-v1"
+let HostScopeVersion = "gh164-host-scope-v2"
 
 /// Unit 15: the required evidence of each verification flag in the section 8 table, in flag order. Each list also holds the
 /// pass record of every prerequisite unit of that flag (`unit-N-pass`). A flag is true only when every name is present and passed.
@@ -622,10 +623,11 @@ type HostEvidenceItem = { Name: string; Passed: bool; Hash: string; Run: string 
 
 /// Unit 15: the approver-signed host qualification record of section 8. Verified lists the flags the record claims; the
 /// decoder accepts it only when it equals the flags its evidence supports, so a claimed flag without its evidence is refused.
+/// HostSettings is the SHA-256 of the host settings file bytes (item 192 decision 1).
 type HostEvidence = {
     ScopeVersion: string; HostId: string; InstallId: string
     OsBuild: string; FileSystem: string; Volume: string; Device: string; Runtime: string; ManagementPath: string; Acl: string
-    ServiceVersion: string; ObserverVersion: string; SourceCommit: string; Build: string
+    ServiceVersion: string; ObserverVersion: string; HostSettings: string; SourceCommit: string; Build: string
     Evidence: HostEvidenceItem list; Verified: string list; KeyId: string }
 
 /// The flags the evidence supports, in flag order.
@@ -646,7 +648,7 @@ let encodeHostEvidence (r: HostEvidence) =
     canonical "host-evidence" [ "scopeVersion", Text r.ScopeVersion; "hostId", Text r.HostId; "installId", Text r.InstallId; "osBuild", Text r.OsBuild
                                 "fileSystem", Text r.FileSystem; "volume", Text r.Volume; "device", Text r.Device; "runtime", Text r.Runtime
                                 "managementPath", Text r.ManagementPath; "acl", Text r.Acl; "serviceVersion", Text r.ServiceVersion; "observerVersion", Text r.ObserverVersion
-                                "sourceCommit", Text r.SourceCommit; "build", Text r.Build; "evidence", Texts (r.Evidence |> List.map evidenceText); "verified", Texts r.Verified; "keyId", Text r.KeyId ]
+                                "hostSettings", Text r.HostSettings; "sourceCommit", Text r.SourceCommit; "build", Text r.Build; "evidence", Texts (r.Evidence |> List.map evidenceText); "verified", Texts r.Verified; "keyId", Text r.KeyId ]
 
 let decodeHostEvidence (bytes: byte array) : HostEvidence option =
     bytes |> decodeWith (fun root ->
@@ -664,7 +666,7 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
                   OsBuild = root.GetProperty("osBuild").GetString(); FileSystem = root.GetProperty("fileSystem").GetString(); Volume = root.GetProperty("volume").GetString()
                   Device = root.GetProperty("device").GetString(); Runtime = root.GetProperty("runtime").GetString(); ManagementPath = root.GetProperty("managementPath").GetString()
                   Acl = root.GetProperty("acl").GetString(); ServiceVersion = root.GetProperty("serviceVersion").GetString(); ObserverVersion = root.GetProperty("observerVersion").GetString()
-                  SourceCommit = root.GetProperty("sourceCommit").GetString(); Build = root.GetProperty("build").GetString()
+                  HostSettings = root.GetProperty("hostSettings").GetString(); SourceCommit = root.GetProperty("sourceCommit").GetString(); Build = root.GetProperty("build").GetString()
                   Evidence = items |> List.choose id; Verified = texts "verified"; KeyId = root.GetProperty("keyId").GetString() }
         let known = hostFlagEvidence |> List.collect snd |> set
         let names = r.Evidence |> List.map (fun i -> i.Name)
@@ -673,6 +675,8 @@ let decodeHostEvidence (bytes: byte array) : HostEvidence option =
         elif not (List.forall known.Contains names && ordered names && r.Evidence |> List.forall (fun i -> isSha256 i.Hash)) then None
         // The record binds the source commit, the measurement host build and the test run of each item.
         elif not (isGitCommit r.SourceCommit && isSha256 r.Build && r.Evidence |> List.forall (fun i -> isRunId i.Run)) then None
+        // The record binds the bytes of the host settings file the host read.
+        elif not (isSha256 r.HostSettings) then None
         elif r.Verified <> hostFlags r.Evidence then None
         elif [ r.HostId;
  r.InstallId; r.OsBuild; r.FileSystem; r.Volume; r.Device; r.Runtime; r.ManagementPath; r.Acl; r.ServiceVersion; r.ObserverVersion; r.KeyId ]
