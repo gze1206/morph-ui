@@ -147,7 +147,9 @@ let internal openWith (store: IHostKeyStore) (now: DateTime) (current: string) (
 let internal tpmSupport (opened: int) (algorithm: int) : bool option =
     // NTE_BAD_PROVIDER, NTE_PROV_DLL_NOT_FOUND, NTE_DEVICE_NOT_FOUND and TBS_E_TPM_NOT_FOUND.
     let missing = set [ 0x80090013; 0x8009001E; 0x80090035; 0x8028400F ]
-    if opened <> 0 then (if missing.Contains opened then Some false else None)
+    // Delta review of #319: STATUS_NOT_FOUND. Windows 11 build 26300 returns it from NCryptOpenStorageProvider for a provider
+    // name that is not registered, as the reviewer and this change observed; it means a missing provider only when opening.
+    if opened <> 0 then (if missing.Contains opened || opened = 0xC0000225 then Some false else None)
     elif algorithm = 0 then Some true
     // NTE_NOT_SUPPORTED and NTE_BAD_ALGID.
     elif algorithm = 0x80090029 || algorithm = 0x80090008 then Some false
