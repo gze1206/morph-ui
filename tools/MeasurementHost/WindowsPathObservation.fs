@@ -102,6 +102,8 @@ let internal observe root rootId parts =
 /// parent directory, opened with READ_CONTROL. Disposing releases every handle.
 type internal HeldAncestors(handles: SafeFileHandle list) =
     member _.Parent : SafeFileHandle = List.last handles
+    /// Every held directory, from the drive root to the parent.
+    member _.Handles : SafeFileHandle list = handles
     interface IDisposable with
         member _.Dispose() = for h in List.rev handles do (try h.Dispose() with _ -> ())
 

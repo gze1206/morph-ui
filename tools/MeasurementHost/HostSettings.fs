@@ -39,8 +39,10 @@ let private strict = UTF8Encoding(false, true)
 
 // A local drive path in full form: a drive letter, `:\` and one or more names separated by single backslashes. No name is
 // empty, ends with a dot or a space (so none is `.` or `..`), or holds a control character or one of `<>:"/\|?*`. Device, share and
-// extended-length prefixes, forward slashes and a final separator do not match.
-let private name = Regex(@"\A[^\x00-\x1f<>:""/\\|?*]*[^\x00-\x1f<>:""/\\|?*. ]\z", RegexOptions.CultureInvariant)
+// extended-length prefixes, forward slashes and a final separator do not match. Review of #318: a reserved device name
+// (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9` and their superscript-digit forms, `CONIN$`, `CONOUT$`), in
+// any case and also before spaces and an extension, is not a name either.
+let private name = Regex(@"\A(?!(?i:CON|PRN|AUX|NUL|COM[0-9\u00B9\u00B2\u00B3]|LPT[0-9\u00B9\u00B2\u00B3]|CONIN\$|CONOUT\$) *(?:\.|\z))[^\x00-\x1f<>:""/\\|?*]*[^\x00-\x1f<>:""/\\|?*. ]\z", RegexOptions.CultureInvariant)
 
 /// Whether `value` is a local drive path in full form (see above), shorter than 260 characters.
 let localPath (value: string) =
@@ -59,7 +61,9 @@ let inside (directory: string) (path: string) =
 /// digits and `._+-`, starting with a letter or digit. None refuses.
 let parse (bytes: byte array) : Settings option =
     try
-        if isNull bytes || bytes.Length > MaxBytes then None else
+        if isNull bytes || bytes.Length > MaxBytes then None
+        // A byte order mark is refused here; the JSON reader would also refuse the U+FEFF it decodes to.
+        elif bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then None else
         use document = JsonDocument.Parse(strict.GetString bytes)
         // Enumerating anything but an object throws, and so does reading a number, an array or an object as a string; a
         // JSON null reads as null, which no check below accepts.

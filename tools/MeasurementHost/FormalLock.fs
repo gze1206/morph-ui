@@ -51,16 +51,41 @@ let internal readAdministratorFile (trusted: Set<string>) (limit: int) (path: st
             | _ -> None
     with _ -> None
 
+// The volume and file id of the directory at `path`, opened for attributes only without following a reparse point. None
+// for a reparse point, a file or any failure.
+let private directoryIdentity (path: string) =
+    // FILE_READ_ATTRIBUTES, all sharing, backup semantics and the reparse point itself.
+    use handle = createFile(path, 0x80u, 7u, 0n, 3u, 0x02200000u, 0n)
+    if handle.IsInvalid then None else MeasurementHost.RootObservation.observe handle
+
+// Whether `directory` is none of the directories from the drive root to the parent of `path`, judged by file identity while
+// they are held, so another spelling of the same directory (an 8.3 short name, another case) is still found. False when the
+// ancestors cannot be held or one has no identity.
+let private outside (directory: MeasurementHost.RootObservation.RootIdentity) (path: string) =
+    match MeasurementHost.WindowsPathObservation.holdAncestors path with
+    | Some held ->
+        use held = held
+        held.Handles |> List.forall (fun handle ->
+            match MeasurementHost.RootObservation.fileIdentity handle with
+            | Some identity -> identity <> directory
+            | None -> false)
+    | None -> false
+
 /// Item 192 decision 1: the host settings file at `path` read as an administrator-owned local setting
-/// (`readAdministratorFile`), its settings and the SHA-256 of the bytes read. The file must not be inside the management
-/// directory it names, which the runner account writes. None refuses.
+/// (`readAdministratorFile`), its settings and the SHA-256 of the bytes read. Neither the settings file nor the record file
+/// it names may be inside the management directory, which the runner account writes. Review of #318: that is judged by the
+/// file identity of the management directory against every directory above each file, not by the path text alone, so the
+/// management directory must exist and the record file's directory too. None refuses.
 let internal readHostSettings (trusted: Set<string>) (path: string) : (MeasurementHost.HostSettings.Settings * string) option =
     try
         match readAdministratorFile trusted MeasurementHost.HostSettings.MaxBytes path with
         | Some bytes ->
-            MeasurementHost.HostSettings.parse bytes
-            |> Option.filter (fun s -> not (MeasurementHost.HostSettings.inside s.ManagementDirectory (Path.GetFullPath path)))
-            |> Option.map (fun s -> s, MeasurementHost.HostSettings.hash bytes)
+            match MeasurementHost.HostSettings.parse bytes with
+            | Some s ->
+                match directoryIdentity s.ManagementDirectory with
+                | Some management when outside management path && outside management s.HostEvidence -> Some (s, MeasurementHost.HostSettings.hash bytes)
+                | _ -> None
+            | None -> None
         | None -> None
     with _ -> None
 
@@ -75,7 +100,9 @@ let internal observeSettings (trusted: Set<string>) (path: string) : Measurement
 /// observation of the management directory. Item 192 decision 1: the record file, the management directory and the
 /// versions come from the host settings file at `settingsPath` (`HostSettings.defaultPath` on a deployed host), and the
 /// observation carries the hash of that file, so the record qualifies only the settings it was signed for. Every call
-/// reads the settings, the file, the chain and the host again. Remaining list item 14: the settings and the record file
+/// reads the settings, the file, the chain and the host again. Record and Observe each read the settings: when the file
+/// changes between the two, the record path and the observed hash come from different versions, and the record, which
+/// carries the hash of one version, then fails the hash comparison unless both reads saw the bytes it was signed for. Remaining list item 14: the settings and the record file
 /// must be administrator-owned local settings (`readAdministratorFile`). The public constructor trusts only
 /// BUILTIN\Administrators and SYSTEM; the internal one, which adds trusted owners, is for tests only.
 type FileQualificationSource internal (settingsPath: string, trust: unit -> MeasurementHost.KeyTrust.Ledger option, trusted: Set<string>) =
