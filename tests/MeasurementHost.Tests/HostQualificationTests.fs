@@ -651,9 +651,10 @@ let ``host observe command prints the observation of the host settings`` () =
                 // The same management directory with the settings file outside it is observed.
                 File.WriteAllText(settings, settingsText directory evidence "service-1")
                 Assert.Equal(0, fst (runCommandWith trusted "host-observe" [| settings |]))))
-    // Without an argument the command reads the fixed location, where this test host has no administrator-owned file.
+    // Without an argument the command reads the fixed location, where this test host has no administrator-owned file. The
+    // public command is used here because the current user's SID can be read only on Windows.
     if not (File.Exists(MeasurementHost.HostSettings.defaultPath ())) then
-        Assert.Equal(1, fst (runCommandWith (trustedUser ()) "host-observe" [||]))
+        Assert.Equal(1, fst (runCommand "host-observe" [||]))
 
 // GH-164 unit 15: the file source opens the formal lock for a recorded record of the observed management directory only.
 // Remaining list item 14, decision 12: the settings and record files and their directory must be owned and writable only by
