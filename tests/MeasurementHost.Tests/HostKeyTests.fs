@@ -118,7 +118,7 @@ let ``host key opens a non-exportable TPM key of the named certificate`` () =
     Assert.True(disposed refusedKey.Found.Head)
     // A runner that is not configured, another account than this process, a store that is missing or a thumbprint that is
     // not a thumbprint is refused before the store is searched.
-    for current, configured, thumb in [ runner, null, value; runner, "", value; "S-1-5-21-1000-2000-3000-1002", runner, value
+    for current, configured, thumb in [ runner, null, value; runner, "", value; "", "", value; null, null, value; "S-1-5-21-1000-2000-3000-1002", runner, value
                                         null, runner, value; runner, runner, value.ToLowerInvariant(); runner, runner, null ] do
         let unsearched = FakeStore((fun () -> [ fresh certificate.RawData parameters () ]), Some false)
         Assert.Equal((current, configured, thumb, false), (current, configured, thumb, (openWith unsearched now current configured thumb).IsSome))
@@ -147,6 +147,9 @@ let ``host key reads TPM support from the provider statuses`` () =
         [ 0, 0, Some true
           0, 0x80090029, Some false; 0, 0x80090008, Some false; 0, 0x8028400F, Some false; 0, 0x80090035, Some false
           0x80090013, 0, Some false; 0x8009001E, 0, Some false; 0x80090035, 0, Some false; 0x8028400F, 0, Some false
+          // Delta review of #319: STATUS_NOT_FOUND, which Windows 11 build 26300 returns for a provider that is not registered.
+          // It is a missing provider only when opening; after the provider opened it cannot be told.
+          0xC0000225, 0, Some false; 0, 0xC0000225, None
           // E_ACCESSDENIED, NTE_NO_MEMORY, NTE_FAIL, TBS_E_SERVICE_NOT_RUNNING, NTE_DEVICE_NOT_READY, an unknown status.
           0x80070005, 0, None; 0x8009000E, 0, None; 0x80090020, 0, None; 0x80284008, 0, None; 0x80090030, 0, None; 1, 0, None
           0, 0x80070005, None; 0, 0x80090020, None; 0, 0x80284008, None; 0, 1, None ]
@@ -248,6 +251,10 @@ let ``host key refuses keys other accounts may use or re-grant`` () =
     Assert.True(fits administratorsOnly)
     for account in [ null; "" ] do
         Assert.Equal((account, false), (account, (select (storeWith (Some false)) now account certificate.Thumbprint [ administratorsOnly ]).IsSome))
+    // Delta review of #319: a runner that is SYSTEM is taken today, as SYSTEM's entries are administrator entries and the
+    // runner allow list does not apply. Whether a dedicated runner account is required is left with the choice of where the
+    // runner SID is bound.
+    Assert.True((select (storeWith (Some false)) now system certificate.Thumbprint [ administratorsOnly ]).IsSome)
 
 let private sidOf (value: string) = SecurityIdentifier(value)
 let private commonAce (flags: AceFlags) (qualifier: AceQualifier) (mask: int) (sid: string) = CommonAce(flags, qualifier, mask, sidOf sid, false, null) :> GenericAce
@@ -289,7 +296,17 @@ let ``host key reads the owner and DACL from the security descriptor`` () =
         let _, _, found = descriptorFacts (descriptorBytes (Some system) (Some flagged))
         Assert.Equal<KeyAce list>([ { Sid = users; Kind = 1uy; Mask = all; Flags = 0x10uy }; { Sid = users; Kind = 0uy; Mask = read; Flags = 0x08uy } ], found)
         Assert.True(judged (descriptorBytes (Some system) (Some (entries @ flagged))))
-        // A NULL DACL, which grants everyone everything, is no DACL; an empty DACL is a DACL without entries.
+        // A NULL DACL, which grants everyone everything, is no DACL: the DACL-present flag with no DACL, and a descriptor
+        // without the flag. An empty DACL is a DACL without entries.
+        let nullDacl =
+            let descriptor = RawSecurityDescriptor(ControlFlags.SelfRelative ||| ControlFlags.DiscretionaryAclPresent, sidOf administrators, null, null, null)
+            let bytes = Array.zeroCreate<byte> descriptor.BinaryLength
+            descriptor.GetBinaryForm(bytes, 0)
+            bytes
+        // SE_DACL_PRESENT in the control word and a zero DACL offset.
+        Assert.Equal((0x4us, 0), (BitConverter.ToUInt16(nullDacl, 2) &&& 0x4us, BitConverter.ToInt32(nullDacl, 16)))
+        Assert.Equal((administrators, false, ([]: KeyAce list)), descriptorFacts nullDacl)
+        Assert.False(judged nullDacl)
         Assert.Equal(("", false, ([]: KeyAce list)), descriptorFacts (descriptorBytes None None))
         Assert.False(judged (descriptorBytes (Some administrators) None))
         Assert.Equal((administrators, true, ([]: KeyAce list)), descriptorFacts (descriptorBytes (Some administrators) (Some [])))
@@ -319,3 +336,21 @@ let ``host key machine store finds no certificate for an unused thumbprint`` () 
     Assert.Equal(None, openMachine "" unused)
     if not (OperatingSystem.IsWindows()) then
         Assert.Equal(None, (WindowsHostKeyStore() :> IHostKeyStore).TpmP256())
+
+// Delta review of #319: the machine entry compares the configured runner with the user SID of this process, over a fake
+// store holding a key only that account and administrators may use.
+[<Fact>]
+let ``host key machine entry compares the runner with this process account`` () =
+    if OperatingSystem.IsWindows() then
+        use identity = WindowsIdentity.GetCurrent()
+        let current = identity.User.Value
+        let certificate, parameters = materialWith ECCurve.NamedCurves.nistP256 [ Usages [ ClientAuthentication ] ]
+        use certificate = certificate
+        let found () = [ { fresh certificate.RawData parameters () with Aces = [ ace system all; ace administrators all; ace current read ] } ]
+        match openAsCurrent (FakeStore(found, Some false)) current certificate.Thumbprint with
+        | Some key -> (key :> IDisposable).Dispose()
+        | None -> Assert.Fail("the key of this process account was refused")
+        for configured in [ runner; system; ""; null ] do
+            let store = FakeStore(found, Some false)
+            Assert.Equal((configured, false), (configured, (openAsCurrent store configured certificate.Thumbprint).IsSome))
+            Assert.Empty(store.Searched)

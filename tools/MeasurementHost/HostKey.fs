@@ -217,11 +217,15 @@ type WindowsHostKeyStore() =
                 finally NCryptFreeObject provider |> ignore
             with _ -> None
 
-/// The host key named by `value` in this host's computer certificate store for the configured runner account SID
-/// `runner`, which must be the account this process runs as. The holder disposes the result.
-let openMachine (runner: string) (value: string) : HostKey option =
+/// The host key named by `value` in `store` for the configured runner account SID `runner`, compared with the user SID of
+/// the account this process runs as. Windows only; the holder disposes the result.
+let internal openAsCurrent (store: IHostKeyStore) (runner: string) (value: string) : HostKey option =
     try
         if not (OperatingSystem.IsWindows()) || String.IsNullOrEmpty runner || not (thumbprint value) then None else
         use identity = System.Security.Principal.WindowsIdentity.GetCurrent()
-        openWith (WindowsHostKeyStore()) DateTime.UtcNow identity.User.Value runner value
+        openWith store DateTime.UtcNow identity.User.Value runner value
     with _ -> None
+
+/// The host key named by `value` in this host's computer certificate store for the configured runner account SID
+/// `runner`, which must be the account this process runs as. The holder disposes the result.
+let openMachine (runner: string) (value: string) : HostKey option = openAsCurrent (WindowsHostKeyStore()) runner value
