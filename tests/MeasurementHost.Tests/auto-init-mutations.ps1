@@ -1144,13 +1144,15 @@ try {
         @{ Name = 'host-key-key-usage'; File = 'HostKey.fs'; Old = 'usage.KeyUsages.HasFlag X509KeyUsageFlags.DigitalSignature'; New = 'true' }
         @{ Name = 'host-key-key-usage-absent'; File = 'HostKey.fs'; Old = '     | None -> true)'; New = '     | None -> false)' }
         @{ Name = 'host-key-open-current'; File = 'HostKey.fs'; Old = 'current <> runner || '; New = '' }
-        # The configured runner is compared with this process account, which is never empty; the access rule refuses an empty runner too.
-        @{ Name = 'host-key-open-runner'; File = 'HostKey.fs'; Old = 'String.IsNullOrEmpty runner || current <> runner'; New = 'current <> runner'; Equivalent = $true }
+        @{ Name = 'host-key-open-runner'; File = 'HostKey.fs'; Old = 'String.IsNullOrEmpty runner || current <> runner'; New = 'current <> runner' }
         @{ Name = 'host-key-release'; File = 'HostKey.fs'; Old = '                | _ -> release facts'; New = '                | _ -> ()' }
         @{ Name = 'host-key-release-kept'; File = 'HostKey.fs'; Old = '| Some key when not (isNull (box facts)) && Object.ReferenceEquals(facts.Key, key.Key) && Object.ReferenceEquals(facts.Certificate, key.Certificate) -> ()'; New = '| Some key when false -> ()' }
         @{ Name = 'host-key-dispose'; File = 'HostKey.fs'; Old = '            this.Key.Dispose()
             this.Certificate.Dispose()'; New = '            this.Certificate.Dispose()' }
-        @{ Name = 'host-key-tpm-open'; File = 'HostKey.fs'; Old = 'if opened <> 0 then (if missing.Contains opened then Some false else None)'; New = 'if opened <> 0 then Some false' }
+        @{ Name = 'host-key-tpm-open'; File = 'HostKey.fs'; Old = 'if opened <> 0 then (if missing.Contains opened || opened = 0xC0000225 then Some false else None)'; New = 'if opened <> 0 then Some false' }
+        @{ Name = 'host-key-tpm-not-found'; File = 'HostKey.fs'; Old = 'missing.Contains opened || opened = 0xC0000225'; New = 'missing.Contains opened' }
+        @{ Name = 'host-key-tpm-not-found-algorithm'; File = 'HostKey.fs'; Old = 'elif missing.Contains algorithm then Some false'; New = 'elif missing.Contains algorithm || algorithm = 0xC0000225 then Some false' }
+        @{ Name = 'host-key-machine-current'; File = 'HostKey.fs'; Old = 'openWith store DateTime.UtcNow identity.User.Value runner value'; New = 'openWith store DateTime.UtcNow runner runner value' }
         @{ Name = 'host-key-tpm-missing'; File = 'HostKey.fs'; Old = 'set [ 0x80090013; 0x8009001E; 0x80090035; 0x8028400F ]'; New = 'set [ 0x80090013; 0x8009001E; 0x80090035 ]' }
         @{ Name = 'host-key-tpm-success'; File = 'HostKey.fs'; Old = 'elif algorithm = 0 then Some true'; New = 'elif algorithm = 0 then Some false' }
         @{ Name = 'host-key-tpm-bad-algorithm'; File = 'HostKey.fs'; Old = 'algorithm = 0x80090029 || algorithm = 0x80090008'; New = 'algorithm = 0x80090029' }
