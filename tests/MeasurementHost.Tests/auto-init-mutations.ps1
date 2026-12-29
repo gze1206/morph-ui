@@ -1061,7 +1061,7 @@ try {
         @{ Name = 'host-transport-reply-mode'; File = 'HostTransport.fs'; Old = 'reply.Mode = mode && '; New = '' }
         @{ Name = 'store-intent-cleanup'; File = 'FilePublication.fs'; Old = 'File.Delete(intent)'; New = '()' }
         # Item 192, remaining list item 9, decision 1: the host settings file and its hash in the host evidence record.
-        @{ Name = 'host-settings-max'; File = 'HostSettings.fs'; Old = 'if isNull bytes || bytes.Length > MaxBytes then None else'; New = 'if isNull bytes then None else' }
+        @{ Name = 'host-settings-max'; File = 'HostSettings.fs'; Old = 'if isNull bytes || bytes.Length > MaxBytes then None'; New = 'if isNull bytes then None' }
         @{ Name = 'host-settings-strict'; File = 'HostSettings.fs'; Old = 'UTF8Encoding(false, true)'; New = 'UTF8Encoding(false, false)' }
         @{ Name = 'host-settings-key-count'; File = 'HostSettings.fs'; Old = 'if properties.Length <> keys.Length then None else'; New = '' }
         @{ Name = 'host-settings-schema'; File = 'HostSettings.fs'; Old = 'if text "schema" <> Schema then None'; New = 'if false then None' }
@@ -1077,11 +1077,10 @@ try {
         @{ Name = 'host-settings-path-colon'; File = 'HostSettings.fs'; Old = "value[1] = ':' && "; New = '' }
         @{ Name = 'host-settings-path-separator'; File = 'HostSettings.fs'; Old = " && value[2] = '\\'"; New = '' }
         @{ Name = 'host-settings-name-end'; File = 'HostSettings.fs'; Old = '|?*. ]\z"'; New = '|?*]\z"' }
-        @{ Name = 'host-settings-name-chars'; File = 'HostSettings.fs'; Old = '@"\A[^\x00-\x1f<>:""/\\|?*]*'; New = '@"\A.*' }
+        @{ Name = 'host-settings-name-chars'; File = 'HostSettings.fs'; Old = 'CONOUT\$) *(?:\.|\z))[^\x00-\x1f<>:""/\\|?*]*'; New = 'CONOUT\$) *(?:\.|\z)).*' }
         @{ Name = 'host-settings-inside-equal'; File = 'HostSettings.fs'; Old = 'String.Equals(path, directory, StringComparison.OrdinalIgnoreCase) ||'; New = '' }
         @{ Name = 'host-settings-inside-case'; File = 'HostSettings.fs'; Old = 'path.StartsWith(directory.TrimEnd(''\\'') + "\\", StringComparison.OrdinalIgnoreCase)'; New = 'path.StartsWith(directory.TrimEnd(''\\'') + "\\", StringComparison.Ordinal)' }
         @{ Name = 'host-settings-inside-separator'; File = 'HostSettings.fs'; Old = 'path.StartsWith(directory.TrimEnd(''\\'') + "\\",'; New = 'path.StartsWith(directory,' }
-        @{ Name = 'host-settings-read-inside'; File = 'FormalLock.fs'; Old = '|> Option.filter (fun s -> not (MeasurementHost.HostSettings.inside s.ManagementDirectory (Path.GetFullPath path)))'; New = '' }
         @{ Name = 'host-settings-read-hash'; File = 'FormalLock.fs'; Old = 'MeasurementHost.HostSettings.hash bytes)'; New = 'MeasurementHost.HostSettings.hash [||])' }
         @{ Name = 'host-settings-source-observe'; File = 'FormalLock.fs'; Old = 'member _.Observe() = observeSettings trusted settingsPath'; New = 'member _.Observe() = observeSettings trusted settingsPath |> Option.map (fun o -> { o with HostSettings = MeasurementHost.HostSettings.hash [||] })'; Evidence = 'Assert\.\w+\(\) Failure|host evidence does not qualify this host' }
         @{ Name = 'host-settings-command-trusted'; File = 'HostQualificationTool.fs'; Old = 'commandWith MeasurementHost.WindowsAclVerification.administratorSids name args'; New = 'commandWith (MeasurementHost.WindowsAclVerification.administratorSids |> Set.add (System.Security.Principal.WindowsIdentity.GetCurrent().User.Value)) name args' }
@@ -1092,6 +1091,21 @@ try {
         @{ Name = 'host-settings-scope'; File = 'AnchorRecord.fs'; Old = 'let HostScopeVersion = "gh164-host-scope-v2"'; New = 'let HostScopeVersion = "gh164-host-scope-v1"' }
         @{ Name = 'host-settings-observe-hash'; File = 'HostQualification.fs'; Old = "elif isNull settings || settings.Length <> 64 || not (settings |> Seq.forall (fun c -> Char.IsAsciiDigit c || (c >= 'a' && c <= 'f'))) then None else"; New = 'else' }
         @{ Name = 'host-settings-observe-field'; File = 'HostQualification.fs'; Old = 'HostSettings = settings; Build = assemblyBuild ()'; New = 'HostSettings = String.replicate 64 "0"; Build = assemblyBuild ()' }
+        # Review of #318: the management directory judged by file identity, reserved device names and the explicit BOM check.
+        @{ Name = 'host-settings-read-outside-settings'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management s.HostEvidence ->' }
+        @{ Name = 'host-settings-read-outside-evidence'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management path ->' }
+        @{ Name = 'host-settings-read-identity'; File = 'FormalLock.fs'; Old = '            | Some identity -> identity <> directory'; New = '            | Some identity -> true' }
+        # A directory whose handle gives no file identity is not made by these tests; NTFS gives every directory one.
+        @{ Name = 'host-settings-read-no-identity'; File = 'FormalLock.fs'; Old = '            | None -> false)'; New = '            | None -> true)'; Equivalent = $true }
+        @{ Name = 'host-settings-read-hold'; File = 'FormalLock.fs'; Old = '            | None -> false)
+    | None -> false'; New = '            | None -> false)
+    | None -> true' }
+        @{ Name = 'host-settings-device-names'; File = 'HostSettings.fs'; Old = '@"\A(?!(?i:CON|PRN|AUX|NUL|COM[0-9\u00B9\u00B2\u00B3]|LPT[0-9\u00B9\u00B2\u00B3]|CONIN\$|CONOUT\$) *(?:\.|\z))'; New = '@"\A' }
+        @{ Name = 'host-settings-device-case'; File = 'HostSettings.fs'; Old = '(?!(?i:CON|'; New = '(?!(?:CON|' }
+        @{ Name = 'host-settings-device-extension'; File = 'HostSettings.fs'; Old = 'CONOUT\$) *(?:\.|\z))'; New = 'CONOUT\$)\z)' }
+        @{ Name = 'host-settings-device-prefix'; File = 'HostSettings.fs'; Old = 'CONOUT\$) *(?:\.|\z))'; New = 'CONOUT\$))' }
+        # The JSON reader refuses the U+FEFF a byte order mark decodes to, so no test tells this check apart.
+        @{ Name = 'host-settings-bom'; File = 'HostSettings.fs'; Old = 'elif bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then None else'; New = 'else'; Equivalent = $true }
         # Unit 15: host evidence records and the formal lock.
         @{ Name = 'host-qual-flags-passed'; File = 'AnchorRecord.fs'; Old = 'List.filter (fun i -> i.Passed && isSha256 i.Hash)'; New = 'List.filter (fun i -> isSha256 i.Hash)' }
         @{ Name = 'host-qual-flags-hash'; File = 'AnchorRecord.fs'; Old = 'List.filter (fun i -> i.Passed && isSha256 i.Hash)'; New = 'List.filter (fun i -> i.Passed)' }
