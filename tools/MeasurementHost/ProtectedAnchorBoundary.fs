@@ -183,10 +183,8 @@ type LocalCompletionPath(service: DecisionService, signer: Signer) =
         member _.Complete(bytes, signature) = if isNull (box service) then None else service.Complete(bytes, signature)
         member _.Receipt(sequence) = if isNull (box signer) then None else signer.ReadReceipt(sequence)
 
-/// The identity and keys of this runner process, and the public keys of the service and observer it checks.
-type FormalKeys = {
-    HostId: string; InstallId: string; RunnerKey: ECDsa; RunnerKeyId: string; RunnerProcess: string
-    ServiceKey: ECDsa; ServiceKeyId: string; ObserverKey: ECDsa; ObserverKeyId: string }
+/// The identity of this runner process and the key it signs its prepared records and receipts with.
+type RunnerKeys = { HostId: string; InstallId: string; RunnerKey: ECDsa; RunnerKeyId: string; RunnerProcess: string }
 
 /// The service and observer public keys the boundary checks, read from trust chain key registrations. It holds no
 /// private key: the private keys of the service and observer stay with them (and with test fixtures).
@@ -201,17 +199,33 @@ type PeerKeys =
 
 /// The peer keys of a trust chain ledger: the service key registered with role "service" and not revoked through the
 /// ledger head, and the observer key of the genesis.
-let peerKeysOf (ledger: MeasurementHost.KeyTrust.Ledger) (serviceKeyId: string) : PeerKeys option = None
+let peerKeysOf (ledger: MeasurementHost.KeyTrust.Ledger) (serviceKeyId: string) : PeerKeys option =
+    let point (hex: string) = match MeasurementHost.KeyTrust.importPoint hex with Some key -> key.Dispose(); true | None -> false
+    let present (s: string) = not (String.IsNullOrWhiteSpace s) && s = s.Trim() && s.Length <= 256
+    try
+        if isNull (box ledger) || isNull (box ledger.Head) || not (present serviceKeyId) || not (present ledger.ObserverKeyId) then None else
+        match ledger.Keys.TryFind serviceKeyId with
+        | Some key when MeasurementHost.KeyTrust.keyValidThrough ledger serviceKeyId "service" ledger.Head.Sequence &&
+                        serviceKeyId <> ledger.ObserverKeyId && key.PublicKey <> ledger.ObserverKey && point key.PublicKey && point ledger.ObserverKey ->
+            Some { Service = serviceKeyId; ServicePoint = key.PublicKey; Observer = ledger.ObserverKeyId; ObserverPoint = ledger.ObserverKey }
+        | _ -> None
+    with _ -> None
+
+// A check with the public-only key of a peer point; the key is disposed after the check.
+let private withPoint (hex: string) (check: ECDsa -> bool) =
+    match MeasurementHost.KeyTrust.importPoint hex with
+    | Some key -> (try check key finally key.Dispose())
+    | None -> false
 
 /// The real dependencies. `Prepare` writes the runner-signed prepared record of a CAS request.
 type FormalDependencies = {
     Directory: string; Qualification: IQualificationSource; Anchor: IAnchorStore
-    Prepare: CasRequest -> bool; Completion: ICompletionPath; Keys: FormalKeys }
+    Prepare: CasRequest -> bool; Completion: ICompletionPath; Runner: RunnerKeys; Peers: PeerKeys }
 
 let private stateText (state: AnchorState) = Convert.ToBase64String(encodeAnchorState state)
 
 /// The runner-signed prepared record of a request, written to the observer's prepared chain.
-let preparedBy (prepared: PreparedLog) (keys: FormalKeys) (request: CasRequest) : bool =
+let preparedBy (prepared: PreparedLog) (keys: RunnerKeys) (request: CasRequest) : bool =
     try
         if isNull (box prepared) || isNull (box keys) || isNull keys.RunnerKey || isNull (box request) then false else
         let record: PreparedRequest =
@@ -235,28 +249,28 @@ let private qualifiedAt (source: IQualificationSource) (guard: ManagementGuard o
     with _ -> false
 
 // The observer-confirmed decision is the service-signed applied decision of exactly this request.
-let private decisionOf (keys: FormalKeys) (request: CasRequest) (entry: DecisionEntry) =
+let private decisionOf (keys: RunnerKeys) (peers: PeerKeys) (request: CasRequest) (entry: DecisionEntry) =
     let r = entry.Record
     not (isNull (box r)) && r.OperationId = request.OperationId && r.HostId = keys.HostId && r.InstallId = keys.InstallId &&
-    r.KeyId = keys.ServiceKeyId && r.Decision = "applied" && r.Expected = stateText request.Expected && r.Requested = stateText request.Next &&
+    r.KeyId = peers.ServiceKeyId && r.Decision = "applied" && r.Expected = stateText request.Expected && r.Requested = stateText request.Next &&
     entry.Head.Sequence = r.Sequence && entry.Previous.Hash = r.PreviousHash &&
-    verifyForKey keys.ServiceKeyId keys.ServiceKey (encode r) entry.Signature
+    withPoint peers.ServicePublicKey (fun key -> verifyForKey peers.ServiceKeyId key (encode r) entry.Signature)
 
 // The confirmed completion is the service-signed completion of this operation in the same service generation.
-let private completionOf (keys: FormalKeys) (decision: DecisionEntry) (entry: CompletionEntry) =
+let private completionOf (keys: RunnerKeys) (peers: PeerKeys) (decision: DecisionEntry) (entry: CompletionEntry) =
     let c = entry.Completion
-    not (isNull (box c)) && c.OperationId = decision.Record.OperationId && c.HostId = keys.HostId && c.KeyId = keys.ServiceKeyId &&
+    not (isNull (box c)) && c.OperationId = decision.Record.OperationId && c.HostId = keys.HostId && c.KeyId = peers.ServiceKeyId &&
     c.ServiceGeneration = decision.Record.ServiceGeneration && entry.Head.Sequence = c.Sequence && entry.Previous.Hash = c.PreviousHash &&
-    verifyCompletionForKey keys.ServiceKeyId keys.ServiceKey (encodeCompletion c) entry.CompletionSignature
+    withPoint peers.ServicePublicKey (fun key -> verifyCompletionForKey peers.ServiceKeyId key (encodeCompletion c) entry.CompletionSignature)
 
 // The storage proof the completion cites: the observer stored exactly this receipt for this decision and signed the proof.
-let private proofOf (keys: FormalKeys) (decision: DecisionEntry) (bytes: byte array) (signature: byte array) (completion: CompletionEntry) (stored: ReceiptEntry) =
+let private proofOf (keys: RunnerKeys) (peers: PeerKeys) (decision: DecisionEntry) (bytes: byte array) (signature: byte array) (completion: CompletionEntry) (stored: ReceiptEntry) =
     let p = stored.Proof
     stored.Head = completion.Previous && stored.Receipt = bytes && stored.ReceiptSignature = signature && not (isNull (box p)) &&
     p.HostId = keys.HostId && p.OperationId = decision.Record.OperationId && p.ReceiptHash = receiptEnvelopeHash bytes signature &&
     p.Sequence = stored.Head.Sequence && p.PreviousHash = stored.Previous.Hash && p.DecisionSequence = decision.Head.Sequence &&
-    p.ServiceGeneration = decision.Record.ServiceGeneration && p.KeyId = keys.ObserverKeyId && storageProofHash p = completion.Completion.ProofHash &&
-    verifyStorageProofForKey keys.ObserverKeyId keys.ObserverKey (encodeStorageProof p) stored.ProofSignature
+    p.ServiceGeneration = decision.Record.ServiceGeneration && p.KeyId = peers.ObserverKeyId && storageProofHash p = completion.Completion.ProofHash &&
+    withPoint peers.ObserverPublicKey (fun key -> verifyStorageProofForKey peers.ObserverKeyId key (encodeStorageProof p) stored.ProofSignature)
 
 // Unit 16 (contract row 16): management directories whose boundary failed in this process. A failure blocks every
 // boundary of that directory for the life of the process, not only the failed instance. A directory is recorded under its
@@ -399,12 +413,12 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
                 let require condition = if blocked || directoryFailed blockKeys || not condition then raise (InvalidOperationException("formal boundary refused"))
                 let d = dependencies
                 require (not (isNull (box d)) && not (isNull (box request)))
-                let keys = d.Keys
-                require (not (isNull (box keys)) && not (isNull (box d.Qualification)) && not (isNull (box d.Anchor)) &&
+                let keys = d.Runner
+                let peers = d.Peers
+                require (not (isNull (box keys)) && not (isNull (box peers)) && not (isNull (box d.Qualification)) && not (isNull (box d.Anchor)) &&
                          not (isNull (box d.Prepare)) && not (isNull (box d.Completion)))
-                require (not (isNull keys.RunnerKey) && not (isNull keys.ServiceKey) && not (isNull keys.ObserverKey) &&
-                         valid keys.HostId && valid keys.InstallId && valid keys.RunnerKeyId && valid keys.RunnerProcess &&
-                         valid keys.ServiceKeyId && valid keys.ObserverKeyId)
+                require (not (isNull keys.RunnerKey) && valid keys.HostId && valid keys.InstallId && valid keys.RunnerKeyId && valid keys.RunnerProcess &&
+                         valid peers.ServiceKeyId && valid peers.ObserverKeyId)
                 require (valid request.OperationId && not (isNull (box request.Expected)) && not (isNull (box request.Next)) &&
                          request.Expected.HostId = keys.HostId && request.Expected.InstallId = keys.InstallId &&
                          request.Next.HostId = keys.HostId && request.Next.InstallId = keys.InstallId)
@@ -432,7 +446,7 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
                 require (d.Anchor.Decide request = Some Applied)
                 verify ()
                 let decision = d.Completion.Decision request.OperationId
-                require (decision |> Option.exists (fun entry -> not (isNull (box entry)) && decisionOf keys request entry))
+                require (decision |> Option.exists (fun entry -> not (isNull (box entry)) && decisionOf keys peers request entry))
                 let decision = decision.Value
                 verify ()
                 let receipt: CasReceipt =
@@ -441,11 +455,11 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
                 let bytes = encodeCasReceipt receipt
                 let signature = sign keys.RunnerKey bytes
                 let completion = d.Completion.Complete(Array.copy bytes, Array.copy signature)
-                require (completion |> Option.exists (fun entry -> not (isNull (box entry)) && completionOf keys decision entry))
+                require (completion |> Option.exists (fun entry -> not (isNull (box entry)) && completionOf keys peers decision entry))
                 let completion = completion.Value
                 verify ()
                 let stored = d.Completion.Receipt completion.Previous.Sequence
-                require (stored |> Option.exists (fun entry -> not (isNull (box entry)) && proofOf keys decision bytes signature completion entry))
+                require (stored |> Option.exists (fun entry -> not (isNull (box entry)) && proofOf keys peers decision bytes signature completion entry))
                 verify ()
                 require (d.Anchor.Read() = Some request.Next)
                 verify ()
@@ -469,4 +483,4 @@ type FormalBoundary(dependencies: FormalDependencies, session: FormalSession opt
 /// No qualification, anchor, prepared chain, completion path or keys are configured for formal execution.
 let refusingFormal () =
     FormalBoundary({ Directory = ""; Qualification = RefusingQualificationSource(); Anchor = RefusingAnchorStore(); Prepare = (fun _ -> false)
-                     Completion = RefusingCompletionPath(); Keys = Unchecked.defaultof<FormalKeys> })
+                     Completion = RefusingCompletionPath(); Runner = Unchecked.defaultof<RunnerKeys>; Peers = Unchecked.defaultof<PeerKeys> })

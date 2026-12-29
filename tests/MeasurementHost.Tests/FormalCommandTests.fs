@@ -93,11 +93,14 @@ type internal Fixture(root: string, setup: Setup) =
         let current = qualification.Read(contains) |> Option.get
         let registration: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex approver; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
         if not (qualification.Register(contains, registration, sign recovery (encodeKeyRegistration registration))) then failwith "approver registration"
+        // The service key the boundary checks is registered by the approver; the host reads only its public point.
+        let current = qualification.Read(contains) |> Option.get
+        let registration: KeyRegistration = { RegisteredKeyId = "service"; Role = "service"; PublicKey = publicKeyHex service; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "approver" }
+        if not (qualification.Register(contains, registration, sign approver (encodeKeyRegistration registration))) then failwith "service registration"
         let approval = hostQualificationApproval record
         if not (qualification.Qualify(contains, approval, sign approver (encodeHostQualificationApproval approval))) then failwith "qualification"
-    let keys: FormalKeys =
-        { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1"
-          ServiceKey = service; ServiceKeyId = "service"; ObserverKey = observer; ObserverKeyId = "observer" }
+    let keys: RunnerKeys = { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1" }
+    let peers = qualification.Read(contains) |> Option.bind (fun ledger -> peerKeysOf ledger "service") |> Option.get
     member val Reads = 0 with get, set
     /// When set, the host observation fails from this read on (an in-run change of the host).
     member val FailFrom = Int32.MaxValue with get, set
@@ -130,7 +133,7 @@ type internal Fixture(root: string, setup: Setup) =
             member _.ConfirmFinalResponse(request) = inner.ConfirmFinalResponse(request) }
     member this.Dependencies: FormalDependencies =
         { Directory = management; Qualification = this.Source; Anchor = this.Anchor
-          Prepare = preparedBy prepared keys; Completion = LocalCompletionPath(decisions, signer); Keys = keys }
+          Prepare = preparedBy prepared keys; Completion = LocalCompletionPath(decisions, signer); Runner = keys; Peers = peers }
     interface IDisposable with
         member _.Dispose() = for key in [ observer; service; runner; recovery; approver ] do key.Dispose()
 

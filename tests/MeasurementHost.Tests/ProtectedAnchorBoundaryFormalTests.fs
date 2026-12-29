@@ -59,8 +59,13 @@ type private Fixture(root: string, ?qualifyDirectory: string) =
         let current = qualification.Read(contains) |> Option.get
         let registration: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex approver; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
         if not (qualification.Register(contains, registration, sign recovery (encodeKeyRegistration registration))) then failwith "approver registration"
+        // The service key the boundary checks is registered by the approver; the host reads only its public point.
+        let current = qualification.Read(contains) |> Option.get
+        let registration: KeyRegistration = { RegisteredKeyId = "service"; Role = "service"; PublicKey = publicKeyHex service; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "approver" }
+        if not (qualification.Register(contains, registration, sign approver (encodeKeyRegistration registration))) then failwith "service registration"
         let approval = hostQualificationApproval record
         if not (qualification.Qualify(contains, approval, sign approver (encodeHostQualificationApproval approval))) then failwith "qualification"
+    let peers = qualification.Read(contains) |> Option.bind (fun ledger -> peerKeysOf ledger "service") |> Option.get
     let mutable state = initial
     member _.Management = dirs["management"]
     member _.Other = dirs["other"]
@@ -73,12 +78,14 @@ type private Fixture(root: string, ?qualifyDirectory: string) =
             member _.Record() = recordBytes, recordSignature
             member _.Trust() = qualification.Read(contains)
             member _.Observe() = observe () }
-    member _.Keys: FormalKeys =
-        { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1"
-          ServiceKey = service; ServiceKeyId = "service"; ObserverKey = observer; ObserverKeyId = "observer" }
+    member _.Runner: RunnerKeys = { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1" }
+    member _.Peers = peers
+    /// The private service and observer keys stay with the fixture, which plays the service and the observer.
+    member _.ServiceKey = service
+    member _.ObserverKey = observer
     member this.Dependencies: FormalDependencies =
         { Directory = dirs["management"]; Qualification = this.Source; Anchor = ServiceAnchorStore(decisions)
-          Prepare = preparedBy prepared this.Keys; Completion = LocalCompletionPath(decisions, signer); Keys = this.Keys }
+          Prepare = preparedBy prepared this.Runner; Completion = LocalCompletionPath(decisions, signer); Runner = this.Runner; Peers = this.Peers }
     /// The next CAS request from the current anchor value.
     member _.Next(operation: string) : CasRequest =
         let next = { state with Sequence = state.Sequence + 1L; Hash = (sprintf "%064x" (state.Sequence + 1L)) }
@@ -157,7 +164,6 @@ type private Faults() =
 let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
     let inner = fixture.Dependencies
     let source = inner.Qualification
-    let keys = fixture.Keys
     let flip (bytes: byte array) = let copy = Array.copy bytes in copy[copy.Length - 1] <- copy[copy.Length - 1] ^^^ 1uy; copy
     let text (state: AnchorState) = Convert.ToBase64String(encodeAnchorState state)
     let other (state: AnchorState) = text { state with Hash = String.replicate 64 "e" }
@@ -175,11 +181,11 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
             | "decision-requested" -> Some { r with Requested = other fixture.State }
             | _ -> None
         match changed with
-        | Some record -> faults.Hit faults.Fault |> ignore; { e with Record = record; Signature = sign keys.ServiceKey (encode record) }
+        | Some record -> faults.Hit faults.Fault |> ignore; { e with Record = record; Signature = sign fixture.ServiceKey (encode record) }
         | None -> e
     let mutable stored: ReceiptEntry option = None
     let completionFault (c: CompletionEntry) =
-        let resign (record: Completion) = { c with Completion = record; CompletionSignature = sign keys.ServiceKey (encodeCompletion record) }
+        let resign (record: Completion) = { c with Completion = record; CompletionSignature = sign fixture.ServiceKey (encodeCompletion record) }
         let proofChange (p: StorageProof) =
             match faults.Fault with
             | "proof-operation" -> Some { p with OperationId = "other" }
@@ -198,7 +204,7 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
             | Some proof ->
                 // The observer signs the changed proof and the service signs a completion citing its hash.
                 faults.Hit faults.Fault |> ignore
-                stored <- Some { entry with Proof = proof; ProofSignature = sign keys.ObserverKey (encodeStorageProof proof) }
+                stored <- Some { entry with Proof = proof; ProofSignature = sign fixture.ObserverKey (encodeStorageProof proof) }
                 resign { c.Completion with ProofHash = storageProofHash proof }
             | None ->
                 let changed =
@@ -708,7 +714,11 @@ let ``peer keys refuse a service key that is not a valid service registration`` 
           "later", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" service 3L None ]) "service")
           "observer point", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" observer 1L None ]) "service")
           "bad point", (fun () -> peerKeysOf { valid with Keys = valid.Keys.Add("service", { valid.Keys["service"] with PublicKey = "04" + String.replicate 128 "0" }) } "service")
-          "bad observer", (fun () -> peerKeysOf { valid with ObserverKey = "04" } "service") ]
+          "bad observer", (fun () -> peerKeysOf { valid with ObserverKey = "04" } "service")
+          // Ledgers the trust chain replay does not build, so each check stands on its own.
+          "observer id registered", (fun () -> peerKeysOf (peerLedger root observer [ "observer", registered "service" service 1L None ]) "observer")
+          "padded registered", (fun () -> peerKeysOf (peerLedger root observer [ " service", registered "service" service 1L None ]) " service")
+          "blank observer id", (fun () -> peerKeysOf { valid with ObserverKeyId = " " } "service") ]
     let accepted = cases |> List.filter (fun (_, read) -> (try (read ()).IsSome with _ -> true)) |> List.map fst
     Assert.Equal<string list>([], accepted)
     Assert.True((peerKeysOf valid "service").IsSome)

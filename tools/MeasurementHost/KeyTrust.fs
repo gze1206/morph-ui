@@ -80,7 +80,9 @@ let publicKeyHex (key: ECDsa) =
     let parameters = key.ExportParameters(false)
     "04" + Convert.ToHexString(parameters.Q.X).ToLowerInvariant() + Convert.ToHexString(parameters.Q.Y).ToLowerInvariant()
 
-let private importPoint (hex: string) : ECDsa option =
+/// A public-only P-256 key from an uncompressed SEC1 point in hex, or None when the point is malformed or not on the curve.
+/// The caller disposes the key.
+let importPoint (hex: string) : ECDsa option =
     try
         let raw = Convert.FromHexString hex
         if raw.Length <> 65 || raw[0] <> 4uy then None

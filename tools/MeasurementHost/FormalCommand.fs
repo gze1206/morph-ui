@@ -276,9 +276,9 @@ let private runAttempts (publish: string -> string -> byte array -> Publication)
 let private inputValid (config: Config) =
     let d = config.Dependencies
     let request = config.Request
-    not (isNull (box d) || isNull (box d.Keys) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
+    not (isNull (box d) || isNull (box d.Runner) || isNull (box d.Anchor) || isNull (box d.Qualification) || isNull (box request) ||
          isNull (box config.Boundary) || isNull (box config.Operator) || isNull (box config.After) || isNull (box config.Protection) ||
-         not (valid d.Keys.HostId && valid d.Keys.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
+         not (valid d.Runner.HostId && valid d.Runner.InstallId) || not (valid config.Home && valid config.User) || String.IsNullOrWhiteSpace config.RunRoot || not (Path.IsPathFullyQualified config.RunRoot) ||
          request.Attempt <> 0 ||
          // A request the attempt or the run directory store would refuse is refused before the run root is registered.
          not (try (requestOrder config.Lookup request).IsSome && MeasurementHost.FileAttemptStore.validRun request.RunId with _ -> false) ||
@@ -295,7 +295,7 @@ let private withChains (config: Config) (action: FormalSession -> HostChains -> 
     | None -> Refused "qualification"
     | Some session ->
     use _ = session
-    let hostId, installId = d.Keys.HostId, d.Keys.InstallId
+    let hostId, installId = d.Runner.HostId, d.Runner.InstallId
     let registryDirectory = Path.Combine(d.Directory, MeasurementHost.AutoInitialization.RegistryDirectory)
     let barrierDirectory = Path.Combine(d.Directory, MeasurementHost.AutoInitialization.BarrierDirectory)
     match (try d.Anchor.Read() with _ -> None), registryHead registryDirectory hostId installId, barrierHead barrierDirectory with
@@ -359,7 +359,7 @@ let internal executeWith (publish: string -> string -> byte array -> Publication
 /// No qualification, anchor, keys, contents protection, isolation or abort source: the command refuses.
 let refusingDependencies () : FormalDependencies =
     { Directory = ""; Qualification = MeasurementHost.FormalLock.RefusingQualificationSource(); Anchor = MeasurementHost.FormalLock.RefusingAnchorStore()
-      Prepare = (fun _ -> false); Completion = RefusingCompletionPath(); Keys = Unchecked.defaultof<FormalKeys> }
+      Prepare = (fun _ -> false); Completion = RefusingCompletionPath(); Runner = Unchecked.defaultof<RunnerKeys>; Peers = Unchecked.defaultof<PeerKeys> }
 
 let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
     { Lookup = Environment.GetEnvironmentVariable
