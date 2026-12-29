@@ -1463,6 +1463,9 @@ try {
         @{ Name = 'formal-registration-depth'; Equivalent = $true; File = 'Program.fs'; After = 'let private formalRegistrationWith'; Old = 'checkDepth input.RootElement'; New = '()' }
         @{ Name = 'formal-registration-blob-sha'; File = 'Program.fs'; Old = 'BlobSha256 = text "planId"'; New = 'BlobSha256 = text "planUrl"' }
         @{ Name = 'formal-registration-copy'; File = 'Program.fs'; After = 'let internal formalRegistrationOver'; Old = 'let bytes = if isNull bytes then null else Array.copy bytes'; New = '' }
+        @{ Name = 'formal-registration-redirect'; File = 'Program.fs'; After = 'let internal githubRegistrationHandler'; Old = 'HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)'; New = 'HttpClientHandler(AllowAutoRedirect = true, UseCookies = false)' }
+        @{ Name = 'formal-registration-cookies'; File = 'Program.fs'; After = 'let internal githubRegistrationHandler'; Old = 'HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)'; New = 'HttpClientHandler(AllowAutoRedirect = false, UseCookies = true)' }
+        @{ Name = 'formal-registration-timeout'; File = 'Program.fs'; Old = 'let internal githubRegistrationTimeoutMs = 30000'; New = 'let internal githubRegistrationTimeoutMs = 100000' }
     )
     foreach ($mutation in $publicationMutations) {
         if (($mutation.Name -eq 'registry-process-restart' -or $mutation.OptIn) -and $OnlyPublicationMutation -ne $mutation.Name) { continue }

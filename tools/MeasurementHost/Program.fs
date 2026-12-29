@@ -2457,13 +2457,19 @@ let internal formalRegistrationOver (handler: System.Net.Http.HttpMessageHandler
             with _ -> None
         finally for document in documents do document.Dispose()
 
+/// Decision 4: the time limit of one GitHub registration lookup of a formal run, in milliseconds.
+let internal githubRegistrationTimeoutMs = 30000
+
+/// Decision 4: the HTTP handler of one formal registration authentication: redirects and cookies off.
+let internal githubRegistrationHandler () = new System.Net.Http.HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
+
 /// Decision 4: the GitHub registration source of a formal run: unauthenticated REST calls to api.github.com with redirects
 /// and cookies off, a new connection and a new authentication on every call.
 let internal githubFormalRegistration (bytes: byte array) (freeze: string) (start: string) : unit -> MeasurementHost.FormalRunRecord.Registration option =
     let bytes = if isNull bytes then null else Array.copy bytes
     fun () ->
-        use handler = new System.Net.Http.HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
-        formalRegistrationOver handler 30000 bytes freeze start ()
+        use handler = githubRegistrationHandler ()
+        formalRegistrationOver handler githubRegistrationTimeoutMs bytes freeze start ()
 
 // New-series approvals never reinterpret the legacy jsCommit field.
 let private seriesApproved (mapping: JsonElement) (plan: JsonElement) planId platform hostHash browserHash =

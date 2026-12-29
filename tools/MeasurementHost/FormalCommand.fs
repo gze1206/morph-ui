@@ -179,13 +179,15 @@ type Config = {
 type Outcome =
     /// GH164_FORMAL_RUN is not 1, or the host is CI. Nothing was read.
     | Disabled
-    /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
+    /// Refused before any child started: `input` (also a registration `Authenticate` refuses, throws for or returns after
+    /// the start, decision 4), `qualification` (the host record, its trust chain or the observation does
     /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `aborted` (the operator abort source
     /// reports an abort for the run or cannot rule one out, before the run root is registered), `registry` or `run` (the root
     /// was registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not
     /// published durably; the management directory is blocked for the life of the process). `resume` also refuses with
     /// `registry` (the root is not registered for the plan, run and path, or no contents protection) and `resume` (the run
-    /// root cannot be read back, does not hold exactly the attempts the anchored barrier chain recorded as launched, recover
+    /// root cannot be read back, its run.json does not hold exactly the registration the resume authenticated, does not hold
+    /// exactly the attempts the anchored barrier chain recorded as launched, recover
     /// refuses it, or the run ended, the operator abort source reports an abort or cannot rule one out, or its series
     /// decision starts nothing).
     | Refused of string

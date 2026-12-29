@@ -139,3 +139,13 @@ let ``formal registration source authenticates against the GitHub API on every c
     let kept = MeasurementHost.Program.formalRegistrationOver copied 1000 bytes valid.Freeze valid.Start
     bytes[0] <- 0x20uy
     Assert.Equal(Some expected, kept ())
+
+[<Fact>]
+let ``GitHub registration source uses a new handler without redirects or cookies and a 30 second limit`` () =
+    // Only the settings are read; no request is sent.
+    use first = MeasurementHost.Program.githubRegistrationHandler ()
+    use second = MeasurementHost.Program.githubRegistrationHandler ()
+    Assert.False(first.AllowAutoRedirect)
+    Assert.False(first.UseCookies)
+    Assert.False(Object.ReferenceEquals(first, second))
+    Assert.Equal(30000, MeasurementHost.Program.githubRegistrationTimeoutMs)
