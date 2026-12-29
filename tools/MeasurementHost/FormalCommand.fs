@@ -156,8 +156,9 @@ type Series = { Target: int; Maximum: int; Limit: int }
 /// What one formal run needs. `Dependencies` are the unit 16 components; `RunRoot` is the run's empty output directory;
 /// `Protection` must exclude other writers of the run root while `Register` runs (the default refuses registration); the
 /// lease ends with the registration, and the run root's contents are not protected while the children run;
-/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables; `Registration` is the
-/// verified public registration of the plan that run.json records, and `Clock` gives the run's start in UTC.
+/// `Lookup` is the environment, read for the opt-in and for the children's allowed variables; `Authenticate` authenticates
+/// the public registration of the plan (item 192, decision 4) and is called once by every new run and every resume: its
+/// result is the only registration run.json records, and None or an exception refuses. `Clock` gives the run's start in UTC.
 type Config = {
     Lookup: string -> string
     Dependencies: FormalDependencies
@@ -172,19 +173,21 @@ type Config = {
     User: string
     Series: Series
     Request: AttemptRequest
-    Registration: MeasurementHost.FormalRunRecord.Registration
+    Authenticate: unit -> MeasurementHost.FormalRunRecord.Registration option
     Clock: unit -> DateTime }
 
 type Outcome =
     /// GH164_FORMAL_RUN is not 1, or the host is CI. Nothing was read.
     | Disabled
-    /// Refused before any child started: `input`, `qualification` (the host record, its trust chain or the observation does
+    /// Refused before any child started: `input` (also a registration `Authenticate` refuses, throws for or returns after
+    /// the start, decision 4), `qualification` (the host record, its trust chain or the observation does
     /// not qualify, or the lock or guard is unavailable), `chains`, `anchor`, `barrier`, `aborted` (the operator abort source
     /// reports an abort for the run or cannot rule one out, before the run root is registered), `registry` or `run` (the root
     /// was registered but the in-run re-judgement failed, the start read again could not be recorded, or run.json was not
     /// published durably; the management directory is blocked for the life of the process). `resume` also refuses with
     /// `registry` (the root is not registered for the plan, run and path, or no contents protection) and `resume` (the run
-    /// root cannot be read back, does not hold exactly the attempts the anchored barrier chain recorded as launched, recover
+    /// root cannot be read back, its run.json does not hold exactly the registration the resume authenticated, does not hold
+    /// exactly the attempts the anchored barrier chain recorded as launched, recover
     /// refuses it, or the run ended, the operator abort source reports an abort or cannot rule one out, or its series
     /// decision starts nothing).
     | Refused of string
@@ -317,18 +320,22 @@ let private withChains (config: Config) (action: FormalSession -> HostChains -> 
 let internal executeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
     if isNull (box config) || not (enabled config.Lookup) then Disabled else
     let request = config.Request
+    if not (inputValid config) then Refused "input" else
+    // Decision 4: the registration is authenticated once for the new run, before anything is registered.
+    match (try config.Authenticate() with _ -> None) with
+    | None -> Refused "input"
+    | Some registration ->
     // The run.json bytes for a start read from the clock now, truncated to milliseconds; None when run.json cannot hold them.
     let recordNow () =
         try
             let now = config.Clock()
             MeasurementHost.FormalRunRecord.bytes
-                { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = config.Registration
+                { MeasurementHost.FormalRunRecord.RunRecord.PlanId = request.PlanId; RunId = request.RunId; Registration = registration
                   StartedUtc = DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMillisecond, now.Kind) }
         with _ -> None
-    if not (inputValid config) ||
-       // The registration and a start read from the clock before registration must fit run.json, so a comment at or after
-       // the host clock is refused here and not after the run root is registered.
-       (recordNow ()).IsNone then Refused "input"
+    // The registration and a start read from the clock before registration must fit run.json, so a comment at or after
+    // the host clock is refused here and not after the run root is registered.
+    if (recordNow ()).IsNone then Refused "input"
     else
     withChains config (fun session chains barrierStore roots ->
         // Remaining list item 7: an abort for the run, or a source that cannot rule one out, refuses before the root is
@@ -367,7 +374,7 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
       RunRoot = runRoot; Protection = (fun _ -> None); Boundary = defaultBoundary (); Operator = defaultOperatorStops (); After = defaultAfter ()
       Target = { Engine = "threejs"; Workload = request.Collection.Workload; Stage = "display"; Warmup = request.Collection.Warmup; Fixed = None }
       Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request
-      Registration = { BlobUrl = ""; BlobSha256 = ""; CommentUrl = ""; CommentCreatedUtc = DateTime.MinValue }; Clock = (fun () -> DateTime.UtcNow) }
+      Authenticate = (fun () -> None); Clock = (fun () -> DateTime.UtcNow) }
 
 /// Runs a new formal run with run.json published without replacement.
 let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
@@ -400,13 +407,13 @@ let private attemptFile (name: string) =
 
 /// Remaining list item 10: what a registered run root holds for the resumed series, read back. The run root may hold only
 /// run.json, the `cold` and `warm` directories and an optional run.stopped.json. run.json must be the canonical record of
-/// the request's plan and run with the configured registration. The resumed series' directory may hold only start markers,
-/// samples and evidence; the other series' directory must be empty. A start marker must be the canonical marker of its
+/// the request's plan and run with `registration`, the registration the resume authenticated. The resumed series'
+/// directory may hold only start markers, samples and evidence; the other series' directory must be empty. A start marker must be the canonical marker of its
 /// attempt. An attempt's evidence counts only with its samples, and only when it passes the evidence contract for the
 /// attempt and the public check; recover refuses an attempt without it, unless it is the last attempt of an ended run and
 /// holds only its marker. The stop record, when present, must be a canonical v1 or v3 record; any such record ends the
 /// run, so its plan and run are not compared. None refuses.
-let internal readRun (config: Config) : ((int * Attempt) list * StopReason list) option =
+let internal readRun (config: Config) (registration: MeasurementHost.FormalRunRecord.Registration) : ((int * Attempt) list * StopReason list) option =
     try
         let request = config.Request
         let root = config.RunRoot
@@ -418,7 +425,7 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
         if caches |> List.exists (fun (_, path) -> (File.GetAttributes(path) &&& (FileAttributes.Directory ||| FileAttributes.ReparsePoint)) <> FileAttributes.Directory) then None else
         let record = MeasurementHost.FormalRunRecord.parse (readBounded MeasurementHost.FormalRunRecord.MaxBytes (Path.Combine(root, MeasurementHost.FormalRunRecord.FileName)))
         match record with
-        | Some r when r.PlanId = request.PlanId && r.RunId = request.RunId && r.Registration = config.Registration ->
+        | Some r when r.PlanId = request.PlanId && r.RunId = request.RunId && r.Registration = registration ->
             let automatic =
                 if Array.contains stopName entries then
                     match MeasurementHost.FormalPublication.parseStopRecord (readBounded (64 * 1024) (Path.Combine(root, stopName))) with
@@ -475,6 +482,10 @@ let internal readRun (config: Config) : ((int * Attempt) list * StopReason list)
 let internal resumeWith (publish: string -> string -> byte array -> Publication) (config: Config) : Outcome =
     if isNull (box config) || not (enabled config.Lookup) then Disabled else
     if not (inputValid config) then Refused "input" else
+    // Decision 4: a resume authenticates the registration again; run.json must hold exactly the authenticated registration.
+    match (try config.Authenticate() with _ -> None) with
+    | None -> Refused "input"
+    | Some registration ->
     let request = config.Request
     withChains config (fun session chains barrierStore roots ->
         // An abort source that cannot rule out an abort counts as an abort.
@@ -486,7 +497,7 @@ let internal resumeWith (publish: string -> string -> byte array -> Publication)
                     match config.Protection config.RunRoot with
                     | Some protection when not (isNull protection) ->
                         use _ = protection
-                        read <- readRun config
+                        read <- readRun config registration
                         true
                     | _ -> false)
             with _ -> false
@@ -525,11 +536,11 @@ type LocalRun = { Source: string; Node: string; Collector: string; Browser: stri
 
 /// The configuration of one series of a plan run. The plan gives the request, the series decision inputs, the collector
 /// target, the metric names and the fixed input checks (the plan's inputs, and its collector, Node, Playwright and browser
-/// hashes for the local files); `Registration` is the verified registration run.json records. Everything else (the
-/// environment, the dependencies, the contents protection, the isolation boundary, the abort source, the isolation after
+/// hashes for the local files); `authenticate` is the registration source (decision 4) whose result run.json records.
+/// Everything else (the environment, the dependencies, the contents protection, the isolation boundary, the abort source, the isolation after
 /// check, the privacy inputs and the clock) comes from `injected`. None for a cache the plan has no series for, or local
 /// paths the fixed input checks refuse.
-let planConfig (plan: PlanRun) (cache: string) (local: LocalRun) (registration: MeasurementHost.FormalRunRecord.Registration) (injected: Config) : Config option =
+let planConfig (plan: PlanRun) (cache: string) (local: LocalRun) (authenticate: unit -> MeasurementHost.FormalRunRecord.Registration option) (injected: Config) : Config option =
     try
         if isNull (box plan) || isNull (box local) || isNull (box injected) || isNull (box injected.After) then None else
         match plan.Series |> List.filter (fun s -> s.Cache = cache) with
@@ -553,6 +564,6 @@ let planConfig (plan: PlanRun) (cache: string) (local: LocalRun) (registration: 
                     Metrics = plan.Metrics
                     Series = { Target = series.ValidTarget; Maximum = series.MaxAttempts; Limit = local.Limit }
                     Request = { PlanId = plan.PlanId; RunId = plan.RunId; Cache = cache; Attempt = 0; Groups = plan.Groups; Collection = collection }
-                    Registration = registration }
+                    Authenticate = authenticate }
         | _ -> None
     with _ -> None

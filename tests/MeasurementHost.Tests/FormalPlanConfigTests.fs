@@ -124,7 +124,7 @@ let ``plan config builds one series of a plan run`` () = withFiles (fun source h
     let local = { Source = source; Node = node; Collector = collector; Browser = browser; Playwright = playwright; RunRoot = runRoot; Limit = 4 }
     let registration = { MeasurementHost.FormalCommandTests.registration with BlobSha256 = plan.PlanId }
     let baseConfig = injected (Path.GetTempPath())
-    match planConfig plan "cold" local registration baseConfig with
+    match planConfig plan "cold" local (fun () -> Some registration) baseConfig with
     | Some config ->
         Assert.Equal(runRoot, config.RunRoot)
         Assert.Equal(plan.PlanId, config.Request.PlanId)
@@ -139,7 +139,7 @@ let ``plan config builds one series of a plan run`` () = withFiles (fun source h
         Assert.Equal<MeasurementHost.FormalPublication.Target>(
             { Engine = "threejs"; Workload = "wrappers"; Stage = "display"; Warmup = 0; Fixed = Some { SourceCommit = String('b', 40); Browser = "1" } }, config.Target)
         Assert.Equal<string list>([ "frame-ms"; "prepare-ms" ], config.Metrics)
-        Assert.Equal(registration, config.Registration)
+        Assert.Equal(Some registration, config.Authenticate ())
         Assert.Equal("C:\\Users\\alice", config.Home)
         Assert.Equal("alice", config.User)
         Assert.Equal("isolation-from-injected", config.After.IsolationAfter())
@@ -172,7 +172,7 @@ let ``plan config refuses a cache without a series or unusable local paths`` () 
           "no inputs", { plan with Inputs = [] }, "cold", local
           "parent input", { plan with Inputs = [ "../input", hashes.Input ] }, "cold", local ]
     for name, plan, cache, local in cases do
-        Assert.True((planConfig plan cache local registration baseConfig).IsNone, sprintf "%s was accepted" name))
+        Assert.True((planConfig plan cache local (fun () -> Some registration) baseConfig).IsNone, sprintf "%s was accepted" name))
 
 let private approvals (entries: string) = Encoding.UTF8.GetBytes("{\"version\":1,\"entries\":[],\"fsharpSeries\":[" + entries + "]}\n")
 let private entry (planId: string) (platform: string) =
@@ -226,7 +226,7 @@ let ``plan config runs through the formal command`` () =
             let local = { Source = source; Node = node; Collector = collector; Browser = browser; Playwright = playwright; RunRoot = fixture.Run; Limit = 1 }
             let registration = { MeasurementHost.FormalCommandTests.registration with BlobSha256 = plan.PlanId }
             // One attempt: the plan's series (30 valid of at most 48) would keep a run of invalid attempts going.
-            match planConfig plan "cold" local registration injected |> Option.map (fun c -> execute { c with Series = { Target = 1; Maximum = 1; Limit = 1 } }) with
+            match planConfig plan "cold" local (fun () -> Some registration) injected |> Option.map (fun c -> execute { c with Series = { Target = 1; Maximum = 1; Limit = 1 } }) with
             | Some(Ran [ MeasurementHost.FormalRun.Stopped _ ]) ->
                 match MeasurementHost.FormalRunRecord.parse (File.ReadAllBytes(Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName))) with
                 | Some record ->
