@@ -100,6 +100,19 @@ let private fixture (test: string -> InMemoryBarrierAnchorDouble -> IBarrierLedg
         test dir anchor ledger
     finally Directory.Delete(dir, true)
 
+// Remaining list item 10: the attempt numbers with an active record are read per plan, run and series.
+[<Fact>]
+let ``active attempts are read per plan, run and series`` () =
+    fixture (fun _ _ ledger ->
+        let store = ledger :?> Store
+        Assert.Equal(Some Set.empty, store.ActiveAttempts("plan", "run", "cold"))
+        let records: Active list =
+            [ { sample with Token = "a" }; { sample with Token = "b"; Attempt = 2 }; { sample with Token = "c"; Series = "warm"; Attempt = 1 }
+              { sample with Token = "d"; RunId = "other"; Attempt = 3 }; { sample with Token = "e"; PlanId = "other"; Attempt = 4 } ]
+        for record in records do Assert.Equal(Durable, ledger.Publish(Active record))
+        Assert.Equal(Some(set [ 0; 2 ]), store.ActiveAttempts("plan", "run", "cold"))
+        Assert.Equal(Some(set [ 1 ]), store.ActiveAttempts("plan", "run", "warm")))
+
 // GH-164 AC-9: missing files, rollback and duplicate sequence names never resolve the barrier.
 [<Fact>]
 let ``file ledger detects deletion rollback and duplicate records`` () =
@@ -395,3 +408,17 @@ let ``a barrier generation closes only after confirmed writes`` () =
             Assert.False(store.Close(), sprintf "a %A closing publication closed the generation" result)
             Assert.Equal(None, (store :> IBarrierLedger).Inspect())
             Assert.Equal(Failed, (store :> IBarrierLedger).Publish(Resolved(sample.Token, IsolationEnded))))
+
+// Remaining list item 11 review: closing files and markers are read up to 16 KiB from one open stream, so a larger file is
+// refused without reading it all, also when it grows after the size was seen.
+[<Fact>]
+let ``closing files and markers are read up to 16 KiB`` () =
+    let path = Path.Combine(Path.GetTempPath(), "morph-read-small-" + Guid.NewGuid().ToString("N"))
+    try
+        File.WriteAllBytes(path, Array.create 16384 1uy)
+        Assert.Equal(16384, (readSmall path).Length)
+        File.WriteAllBytes(path, Array.create 16385 1uy)
+        Assert.Throws<exn>(fun () -> readSmall path |> ignore) |> ignore
+        File.WriteAllBytes(path, [||])
+        Assert.Empty(readSmall path)
+    finally File.Delete path

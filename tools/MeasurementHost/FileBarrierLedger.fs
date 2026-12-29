@@ -63,8 +63,17 @@ let internal closingBytes (kind: string) (generation: string) (sequence: int64) 
 
 /// Reads a marker or closing file of at most 16 KiB, the bound record files also have; a larger file refuses unread.
 let internal readSmall (path: string) =
-    if FileInfo(path).Length > 16384L then failwith "file too large"
-    File.ReadAllBytes(path)
+    // Reads at most one byte past the bound from one open stream, so a file that grows after it was opened is also refused
+    // without reading more.
+    use stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+    let buffer = Array.zeroCreate<byte> 16385
+    let mutable total = 0
+    let mutable reading = true
+    while reading && total < buffer.Length do
+        let count = stream.Read(buffer, total, buffer.Length - total)
+        if count = 0 then reading <- false else total <- total + count
+    if total > 16384 then failwith "file too large"
+    Array.sub buffer 0 total
 
 /// Whether a marker name is `<prefix><32 lowercase hex digits>`, the name a generation's marker has.
 let internal generationMarker (prefix: string) (fileName: string) =
@@ -151,6 +160,14 @@ type Store internal (directory: string, anchor: IBarrierAnchor, publish: string 
                             | _ -> blocked <- true; Uncertain
                 | _ -> Failed
             with _ -> blocked <- true; Uncertain)
+    /// Remaining list item 10: the attempt numbers of a plan, run and series that have an `active` record in the verified
+    /// chain, the anchored history of the attempts that launched children. None when the chain does not read.
+    member internal _.ActiveAttempts(planId: string, runId: string, series: string) : Set<int> option = lock gate (fun () ->
+        read () |> Option.map (fun (_, records, _) ->
+            records |> List.choose (fun r ->
+                match r.Event with
+                | Active a when a.PlanId = planId && a.RunId = runId && a.Series = series -> Some a.Attempt
+                | _ -> None) |> Set.ofList))
     /// Remaining list item 11: closes this store's process generation at the end of a run. It closes only when the store
     /// is not blocked (every write that was not durable and confirmed blocks it) and a fresh read finds the chain and the
     /// anchor head in agreement: it then publishes, without replacing anything, the closing file `<marker>.closed` naming
