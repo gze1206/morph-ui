@@ -589,7 +589,7 @@ let private shortPath (path: string) =
 let private settingsText (management: string) (evidence: string) (service: string) =
     System.Text.Json.JsonSerializer.Serialize(
         dict [ "schema", MeasurementHost.HostSettings.Schema; "managementDirectory", management; "hostEvidence", evidence
-               "serviceVersion", service; "observerVersion", "observer-1" ])
+               "serviceVersion", service; "observerVersion", "observer-1"; "hostKeyThumbprint", String.replicate 40 "A" ])
 
 let private runCommandWith (trusted: Set<string>) (name: string) (args: string array) =
     let output = new StringWriter()
