@@ -169,7 +169,7 @@ let internal configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operat
       Boundary = boundary; Operator = operator; After = MeasurementHost.FormalRunTests.AfterChecks()
       Target = MeasurementHost.FormalRunTests.target; Metrics = [ "frame-ms" ]; Home = "C:\\Users\\alice"; User = "alice"
       Series = { Target = 1; Maximum = 1; Limit = 1 }
-      Request = { request with Attempt = 0 }; Registration = registration; Clock = clock }
+      Request = { request with Attempt = 0 }; Registration = registration; Authenticate = (fun () -> Some registration); Clock = clock }
 
 let internal noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
 // Only the start of the value: an attempt result carries raw child output, and a long dump buries the failure line.
@@ -792,6 +792,46 @@ let ``formal command refuses a registration run.json cannot record before regist
                 Assert.Equal(0, fixture.Reads)
             | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
+// Item 192, decision 4: a new run authenticates the plan registration before the run root is registered. A registration
+// source that refuses or throws, or a registration run.json cannot record for this plan, is refused as input, and nothing
+// is registered or written.
+[<Fact>]
+let ``formal command authenticates the registration before registering the run root`` () =
+    let sources: (string * (unit -> MeasurementHost.FormalRunRecord.Registration option)) list =
+        [ "refused", (fun () -> None)
+          "throws", (fun () -> raise (Net.Http.HttpRequestException "offline"))
+          "other plan", (fun () -> Some { registration with BlobSha256 = String('b', 64) })
+          "after start", (fun () -> Some { registration with CommentCreatedUtc = clock().AddDays 1.0 }) ]
+    for name, source in sources do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let before = fixture.Service.Read()
+            let calls = ref 0
+            let config = { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Authenticate = fun () -> calls.Value <- calls.Value + 1; source () }
+            match execute config with
+            | Refused "input" ->
+                Assert.Equal((name, 1), (name, calls.Value))
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
+// Decision 4: run.json holds only the authenticated registration, authenticated once for the new run.
+[<Fact>]
+let ``formal command records the authenticated registration in run.json`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let authenticated = { registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1#issuecomment-3"; CommentCreatedUtc = DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc) }
+    let calls = ref 0
+    let config = { configFor fixture (Boundary(log, WindowsJob, Map.empty)) noAbort with Authenticate = fun () -> calls.Value <- calls.Value + 1; Some authenticated }
+    match execute config with
+    | Ran _ ->
+        let recorded = MeasurementHost.FormalRunRecord.parse (File.ReadAllBytes(Path.Combine(fixture.Run, MeasurementHost.FormalRunRecord.FileName)))
+        Assert.Equal(Some authenticated, recorded |> Option.map (fun r -> r.Registration))
+        Assert.Equal(1, calls.Value)
+    | other -> unexpected other)
+
 // GH-164 remaining item 9 (platform proposal: a new run publishes run.json durably before its first start marker): the
 // run root holds run.json, with the start truncated to milliseconds, before the first child starts.
 [<Fact>]
@@ -936,6 +976,40 @@ let ``formal command resumes a registered open run from its next attempt`` () = 
         | Refused "resume" -> Assert.Equal(launched + 3, (launches log).Length)
         | other -> unexpected other
     | other -> unexpected other)
+
+// Item 192, decision 4 (runner proposal: a resume checks the registration again): a resume authenticates the registration
+// again before it opens the session, and continues only when run.json holds exactly the authenticated registration. A
+// refused or throwing source is refused as input; another registration than run.json's is refused as a resume. Nothing is
+// launched or written.
+[<Fact>]
+let ``formal command resume authenticates the registration again`` () =
+    let sources: (string * (unit -> MeasurementHost.FormalRunRecord.Registration option) * string) list =
+        [ "refused", (fun () -> None), "input"
+          "throws", (fun () -> raise (Net.Http.HttpRequestException "offline")), "input"
+          "other comment", (fun () -> Some { registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1#issuecomment-3" }), "resume"
+          "other time", (fun () -> Some { registration with CommentCreatedUtc = registration.CommentCreatedUtc.AddSeconds 1.0 }), "resume" ]
+    for name, source, refusal in sources do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let config = openRun fixture log
+            let files = runFiles fixture.Run
+            let launched = (launches log).Length
+            let calls = ref 0
+            match resume { config with Authenticate = fun () -> calls.Value <- calls.Value + 1; source () } with
+            | Refused reason when reason = refusal ->
+                Assert.Equal((name, 1), (name, calls.Value))
+                Assert.Equal(launched, (launches log).Length)
+                Assert.True((runFiles fixture.Run = files), name + ": the run root changed")
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+    // The authenticated registration resumes, authenticated once.
+    withFixture normal (fun fixture ->
+        let log = Log()
+        let config = openRun fixture log
+        let calls = ref 0
+        match resume { config with Authenticate = fun () -> calls.Value <- calls.Value + 1; Some registration } with
+        | Ran [ Recorded _ ] -> Assert.Equal(1, calls.Value)
+        | other -> unexpected other)
 
 // Remaining list item 10: resume has the opt-in, input, session, anchor and barrier checks of execute, and the default
 // configuration refuses.

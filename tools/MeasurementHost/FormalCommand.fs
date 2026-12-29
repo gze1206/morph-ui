@@ -173,6 +173,7 @@ type Config = {
     Series: Series
     Request: AttemptRequest
     Registration: MeasurementHost.FormalRunRecord.Registration
+    Authenticate: unit -> MeasurementHost.FormalRunRecord.Registration option
     Clock: unit -> DateTime }
 
 type Outcome =
@@ -367,7 +368,7 @@ let defaultConfig (runRoot: string) (request: AttemptRequest) : Config =
       RunRoot = runRoot; Protection = (fun _ -> None); Boundary = defaultBoundary (); Operator = defaultOperatorStops (); After = defaultAfter ()
       Target = { Engine = "threejs"; Workload = request.Collection.Workload; Stage = "display"; Warmup = request.Collection.Warmup; Fixed = None }
       Metrics = []; Home = ""; User = ""; Series = { Target = 1; Maximum = 1; Limit = 0 }; Request = request
-      Registration = { BlobUrl = ""; BlobSha256 = ""; CommentUrl = ""; CommentCreatedUtc = DateTime.MinValue }; Clock = (fun () -> DateTime.UtcNow) }
+      Registration = { BlobUrl = ""; BlobSha256 = ""; CommentUrl = ""; CommentCreatedUtc = DateTime.MinValue }; Authenticate = (fun () -> None); Clock = (fun () -> DateTime.UtcNow) }
 
 /// Runs a new formal run with run.json published without replacement.
 let execute (config: Config) : Outcome = executeWith MeasurementHost.FilePublication.Publish config
