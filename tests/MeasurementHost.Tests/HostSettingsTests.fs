@@ -97,6 +97,14 @@ let ``host settings parse refuses paths that are not local full paths`` () =
                       @"C:\gh164\a<b"; @"C:\gh164\a>b"; @"C:\gh164\a|b"; "C:\\gh164\\a\"b"; "C:\\gh164\\a\tb"; "C:\\gh164\\a\u0001b"; @"1:\gh164"; @"CD\gh164"
                       @"C:\" + String.replicate 257 "a" ] do
             Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
+    // Review of #318: a reserved device name, in any case, before spaces or an extension, is refused in any position.
+    for device in [ "NUL"; "nul"; "CON"; "PRN"; "AUX"; "COM1"; "com9"; "COM0"; "LPT1"; "LPT9"; "COM\u00B9"; "LPT\u00B3"; "CONIN$"; "conout$"; "NUL.txt"; "con.tar.gz"; "AUX  .json" ] do
+        for path in [ @"C:\" + device; @"C:\gh164\" + device; @"C:\" + device + @"\gh164" ] do
+            Assert.Equal((path, None), (path, parseText (withValue "managementDirectory" path)))
+    // Names that only start like a device name are names.
+    for name in [ "CONSOLE"; "NULL"; "COM10"; "LPT"; "auxiliary"; "CONIN"; "nul-device"; "PRN_" ] do
+        let path = @"C:\gh164\" + name
+        Assert.Equal((path, true), (path, (parseText (withValue "managementDirectory" path)).IsSome))
     // The longest accepted path and names with dots, spaces and other characters inside.
     Assert.True((parseText (withValue "managementDirectory" (@"C:\" + String.replicate 256 "a"))).IsSome)
     Assert.True((parseText (withValue "managementDirectory" @"e:\gh 164\.management\v1.0\a~b")).IsSome)

@@ -576,6 +576,15 @@ let private protectFolder (folder: string) =
 let private trustedUser () =
     MeasurementHost.WindowsAclVerification.administratorSids |> Set.add (Security.Principal.WindowsIdentity.GetCurrent().User.Value)
 
+[<System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)>]
+extern uint32 private getShortPath(string path, Text.StringBuilder shortPath, uint32 length)
+
+// The 8.3 short form of an existing path; the path itself when the volume makes no short names.
+let private shortPath (path: string) =
+    let buffer = Text.StringBuilder(32768)
+    let length = getShortPath(path, buffer, uint32 buffer.Capacity)
+    if length = 0u || length >= uint32 buffer.Capacity then path else buffer.ToString()
+
 // A host settings file text with the given management directory, record file and service version.
 let private settingsText (management: string) (evidence: string) (service: string) =
     System.Text.Json.JsonSerializer.Serialize(
@@ -622,6 +631,22 @@ let ``host observe command prints the observation of the host settings`` () =
                 File.WriteAllText(settings, "{}")
                 Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
                 File.WriteAllText(settings, settingsText folder (Path.Combine(directory, "host-evidence.json")) "service-1")
+                Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                // Review of #318: the management directory is found by file identity, so its 8.3 short name does not
+                // hide that the settings file or the record file is inside it. A record file whose directory is missing
+                // is refused too. The short-name cases need a volume that makes short names, as this test host does.
+                let shortFolder = shortPath folder
+                let shortDirectory = shortPath directory
+                if shortFolder <> folder && shortDirectory <> directory then
+                    File.WriteAllText(settings, settingsText shortFolder (Path.Combine(directory, "host-evidence.json")) "service-1")
+                    Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                    File.WriteAllText(settings, settingsText directory (Path.Combine(shortDirectory, "host-evidence.json")) "service-1")
+                    Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                    // A record path written with a short name is refused even outside the management directory: the
+                    // directories above it are held only under their full names.
+                    File.WriteAllText(settings, settingsText directory (Path.Combine(shortFolder, "host-evidence.json")) "service-1")
+                    Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
+                File.WriteAllText(settings, settingsText directory (Path.Combine(folder, "missing", "host-evidence.json")) "service-1")
                 Assert.Equal(1, fst (runCommandWith trusted "host-observe" [| settings |]))
                 // The same management directory with the settings file outside it is observed.
                 File.WriteAllText(settings, settingsText directory evidence "service-1")
