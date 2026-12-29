@@ -2261,8 +2261,9 @@ let private validateFsharpFormalPlan (root: JsonElement) =
     let decisions = arr "series" decision |> Array.map str
     if decisions.Length = 0 || (Set.ofArray decisions).Count <> decisions.Length || (decisions |> Array.exists (caches.Contains >> not)) then fail ()
 
-// GH-164: GitHub resource retrieval is injected; this function only verifies the returned records.
-let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElement) =
+// GH-164: GitHub resource retrieval is injected; this function only verifies the returned records. `validatePlan` is the
+// plan schema the registered bytes must pass: the pilot schema, or (item 192, decision 4) the formal schema.
+let private registrationWith (validatePlan: JsonElement -> unit) (lookup: string -> JsonElement) (input: JsonElement) =
     let fail () = invalidArg "registration" "Invalid registration"
     let rec unique (v: JsonElement) =
         match v.ValueKind with
@@ -2291,7 +2292,7 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     let planText = UTF8Encoding(false, true).GetString(bytes)
     if planText.Length > 0 && planText[0] = '\uFEFF' then fail ()
     use plan = JsonDocument.Parse(planText, JsonDocumentOptions(MaxDepth = 8192))
-    validateFsharpPilotPlan plan.RootElement
+    validatePlan plan.RootElement
     let homeVariable = if OperatingSystem.IsWindows() then "USERPROFILE" else "HOME"
     let configuredHome = Environment.GetEnvironmentVariable homeVariable
     let home = if String.IsNullOrEmpty configuredHome then Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) else configuredHome
@@ -2338,6 +2339,8 @@ let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElemen
     let created = asText "created_at" comment
     if created <> asText "timestamp" freeze || asText "updated_at" comment <> created then fail ()
     "{\"planId\":" + quote planId + ",\"planUrl\":" + quote planUrl + ",\"recordUrl\":" + quote recordUrl + ",\"commit\":" + quote commit + ",\"createdAt\":" + quote created + ",\"authorAssociation\":" + quote (asText "author_association" comment) + "}\n"
+
+let private pilotRegistration (lookup: string -> JsonElement) (input: JsonElement) = registrationWith validateFsharpPilotPlan lookup input
 
 type private RegistrationFixtureStream(bytes: byte array) =
     inherit Stream()
@@ -2404,12 +2407,63 @@ let private githubRegistrationLookup (documents: ResizeArray<JsonDocument>) (cli
     with
     | :? System.Net.Http.HttpRequestException | :? IOException | :? System.Threading.Tasks.TaskCanceledException -> invalidArg "github" "Lookup failed"
 
-// Item 192, decision 4: the public registration of a formal plan, authenticated like the pilot registration.
-let internal formalRegistration (lookup: string -> string) (bytes: byte array) (freeze: string) (start: string) : MeasurementHost.FormalRunRecord.Registration option = None
+// Item 192, decision 4: the public registration of a formal plan, authenticated with the pilot registration rules and the
+// formal plan schema. `bytes` are the exact plan file; `freeze` and `start` are the JSON texts of the freeze and start
+// records. The plan blob must be at docs/benchmarks/gh-51/<name>.json of the frozen commit. The result is what run.json
+// records: the blob URL, the plan hash, the comment URL and the comment's GitHub creation time. None refuses, also when a
+// lookup fails.
+let private formalRegistrationWith (lookup: string -> JsonElement) (bytes: byte array) (freeze: string) (start: string) : MeasurementHost.FormalRunRecord.Registration option =
+    try
+        if isNull bytes || bytes.Length = 0 || bytes.Length > rawLimit || isNull freeze || isNull start then None else
+        let parse (text: string) =
+            if text.Length > 0 && text[0] = '\uFEFF' then invalidArg "registration" "BOM"
+            JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+        use freezeDocument = parse freeze
+        use startDocument = parse start
+        use input =
+            JsonDocument.Parse(
+                "{\"planBase64\":" + quote (Convert.ToBase64String bytes) + ",\"freeze\":" + freezeDocument.RootElement.GetRawText() +
+                ",\"start\":" + startDocument.RootElement.GetRawText() + "}", JsonDocumentOptions(MaxDepth = 8192))
+        checkDepth input.RootElement
+        use evidence = JsonDocument.Parse(registrationWith validateFsharpFormalPlan lookup input.RootElement)
+        let text name = (field evidence.RootElement name).GetString()
+        let formats = [| "yyyy-MM-dd'T'HH:mm:ss'Z'"; "yyyy-MM-dd'T'HH:mm:ss.fff'Z'" |]
+        let createdUtc = DateTime.ParseExact(text "createdAt", formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal)
+        Some { BlobUrl = text "planUrl"; BlobSha256 = text "planId"; CommentUrl = text "recordUrl"; CommentCreatedUtc = createdUtc }
+    with _ -> None
 
-// Decision 4: a registration source that authenticates against GitHub through `handler` on every call.
+/// Decision 4: `formalRegistrationWith` over lookups that return the JSON text of a GitHub API path.
+let internal formalRegistration (lookup: string -> string) (bytes: byte array) (freeze: string) (start: string) : MeasurementHost.FormalRunRecord.Registration option =
+    let documents = ResizeArray<JsonDocument>()
+    try
+        let read path =
+            let document = JsonDocument.Parse(lookup path, JsonDocumentOptions(MaxDepth = 8192))
+            documents.Add(document)
+            document.RootElement
+        formalRegistrationWith read bytes freeze start
+    finally for document in documents do document.Dispose()
+
+/// Decision 4: a registration source that authenticates against the GitHub API through `handler` on every call, with the
+/// bounded lookup of the pilot registration (fixed host, status 200, no pagination, size limit, timeout). It keeps its
+/// own copy of the plan bytes.
 let internal formalRegistrationOver (handler: System.Net.Http.HttpMessageHandler) (timeoutMs: int) (bytes: byte array) (freeze: string) (start: string) : unit -> MeasurementHost.FormalRunRecord.Registration option =
-    fun () -> None
+    let bytes = if isNull bytes then null else Array.copy bytes
+    fun () ->
+        let documents = ResizeArray<JsonDocument>()
+        try
+            try
+                use client = new System.Net.Http.HttpClient(handler, false)
+                formalRegistrationWith (githubRegistrationLookup documents client timeoutMs) bytes freeze start
+            with _ -> None
+        finally for document in documents do document.Dispose()
+
+/// Decision 4: the GitHub registration source of a formal run: unauthenticated REST calls to api.github.com with redirects
+/// and cookies off, a new connection and a new authentication on every call.
+let internal githubFormalRegistration (bytes: byte array) (freeze: string) (start: string) : unit -> MeasurementHost.FormalRunRecord.Registration option =
+    let bytes = if isNull bytes then null else Array.copy bytes
+    fun () ->
+        use handler = new System.Net.Http.HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
+        formalRegistrationOver handler 30000 bytes freeze start ()
 
 // New-series approvals never reinterpret the legacy jsCommit field.
 let private seriesApproved (mapping: JsonElement) (plan: JsonElement) planId platform hostHash browserHash =
