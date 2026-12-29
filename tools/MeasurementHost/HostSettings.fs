@@ -12,10 +12,21 @@ open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
 
+/// Decision 3: where the host reaches the anchor service, and what it pins there. The address is a private IP literal
+/// (no DNS name), the server name is only checked in the TLS server certificate, and the client accepts only the private
+/// certificate authority with this certificate SHA-256 and a service certificate with this public key SHA-256.
+type ServiceEndpoint = { Address: string; Port: int; ServerName: string; CaSha256: string; KeySha256: string }
+
+/// Decision 3: where the host reads the observer log, and the SHA-256 of the certificate authority certificate the read TLS
+/// is pinned to. The object store provider is not chosen yet, so the URL is only required to be present.
+type ObserverEndpoint = { ReadUrl: string; ReadCaSha256: string }
+
 /// What the host settings file holds: the management directory, the signed host evidence record file, the deployed
-/// service and observer versions the host observation reports, and (decision 2) the thumbprint of the host key certificate
-/// in the computer certificate store.
-type Settings = { ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string; HostKeyThumbprint: string }
+/// service and observer versions the host observation reports, (decision 2) the thumbprint of the host key certificate
+/// in the computer certificate store and (decision 3) the service and observer endpoints.
+type Settings = {
+    ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string; HostKeyThumbprint: string
+    Service: ServiceEndpoint; Observer: ObserverEndpoint }
 
 [<Literal>]
 let Schema = "gh164-host-settings-v1"
@@ -34,7 +45,9 @@ let defaultPath () =
 /// The SHA-256 of the exact file bytes, in lowercase hexadecimal; the host evidence record carries this value.
 let hash (bytes: byte array) = (SHA256.HashData bytes |> Convert.ToHexString).ToLowerInvariant()
 
-let private keys = [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion"; "hostKeyThumbprint" ]
+let private keys =
+    [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion"; "hostKeyThumbprint"; "serviceAddress"; "servicePort"
+      "serviceServerName"; "serviceCaSha256"; "serviceKeySha256"; "observerReadUrl"; "observerReadCaSha256" ]
 let private version = Regex(@"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\z", RegexOptions.CultureInvariant)
 let private strict = UTF8Encoding(false, true)
 
@@ -44,6 +57,42 @@ let private strict = UTF8Encoding(false, true)
 // (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9` and their superscript-digit forms, `CONIN$`, `CONOUT$`), in
 // any case and also before spaces and an extension, is not a name either.
 let private name = Regex(@"\A(?!(?i:CON|PRN|AUX|NUL|COM[0-9\u00B9\u00B2\u00B3]|LPT[0-9\u00B9\u00B2\u00B3]|CONIN\$|CONOUT\$) *(?:\.|\z))[^\x00-\x1f<>:""/\\|?*]*[^\x00-\x1f<>:""/\\|?*. ]\z", RegexOptions.CultureInvariant)
+
+// Decision 3: a decimal port from 1 to 65535 without a sign, leading zero or space.
+let private portText = Regex(@"\A[1-9][0-9]{0,4}\z", RegexOptions.CultureInvariant)
+// A lowercase host name: labels of 1 to 63 letters, digits and inner hyphens separated by single dots.
+let private hostName = Regex(@"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\z", RegexOptions.CultureInvariant)
+let private sha256Text = Regex(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant)
+
+/// The largest observer read URL in characters.
+[<Literal>]
+let MaxUrlLength = 2048
+
+/// Decision 3: whether `value` is a private IP literal in canonical form. IPv4 addresses are in 10.0.0.0/8, 172.16.0.0/12
+/// or 192.168.0.0/16 (RFC 1918) and IPv6 addresses in fc00::/7 (unique local, RFC 4193), with no scope. Canonical form is
+/// the text `IPAddress.ToString` gives back, so short IPv4 forms, leading zeros, uppercase and uncompressed IPv6 are
+/// refused; a scope name is dropped by `ToString`, and a numeric scope is refused by `ScopeId`. Loopback, link-local, shared (100.64.0.0/10), IPv4-mapped and public addresses are not private here.
+let privateAddress (value: string) =
+    let mutable parsed: Net.IPAddress = null
+    not (isNull value) && Net.IPAddress.TryParse(value, &parsed) && parsed.ToString() = value &&
+    (let bytes = parsed.GetAddressBytes()
+     match parsed.AddressFamily with
+     | Net.Sockets.AddressFamily.InterNetwork ->
+         bytes[0] = 10uy || (bytes[0] = 172uy && (bytes[1] &&& 0xF0uy) = 16uy) || (bytes[0] = 192uy && bytes[1] = 168uy)
+     | Net.Sockets.AddressFamily.InterNetworkV6 -> parsed.ScopeId = 0L && (bytes[0] &&& 0xFEuy) = 0xFCuy
+     | _ -> false)
+
+/// Decision 3: whether `value` is a TLS server name: a lowercase host name of at most 253 characters that is not an IP
+/// literal and whose last label is not all digits.
+let serverName (value: string) =
+    let mutable parsed: Net.IPAddress = null
+    not (isNull value) && value.Length <= 253 && hostName.IsMatch value && not (Net.IPAddress.TryParse(value, &parsed)) &&
+    not (value.Substring(value.LastIndexOf '.' + 1) |> Seq.forall Char.IsAsciiDigit)
+
+/// Decision 3: whether `value` can be the observer read URL. The provider is not chosen, so only presence is checked: not
+/// blank, no surrounding spaces, no control character, at most `MaxUrlLength` characters.
+let readUrl (value: string) =
+    not (String.IsNullOrWhiteSpace value) && value = value.Trim() && value.Length <= MaxUrlLength && not (value |> Seq.exists Char.IsControl)
 
 /// Whether `value` is a local drive path in full form (see above), shorter than 260 characters.
 let localPath (value: string) =
@@ -56,11 +105,12 @@ let inside (directory: string) (path: string) =
     path.StartsWith(directory.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)
 
 /// The settings of exact file bytes: BOM-free strict UTF-8 of at most `MaxBytes` bytes holding one JSON object with exactly
-/// the keys `schema`, `managementDirectory`, `hostEvidence`, `serviceVersion`, `observerVersion` and `hostKeyThumbprint` in
-/// any order and whitespace, each once and each a string. The schema is `gh164-host-settings-v1`; both paths are local drive
+/// the thirteen keys of `keys` in any order and whitespace, each once and each a string. The schema is `gh164-host-settings-v1`; both paths are local drive
 /// paths in full form and the record file is not inside the management directory; each version is 1 to 128 characters of
-/// letters, digits and `._+-`, starting with a letter or digit; the thumbprint is 40 uppercase hexadecimal digits. None
-/// refuses.
+/// letters, digits and `._+-`, starting with a letter or digit; the thumbprint is 40 uppercase hexadecimal digits. Decision 3:
+/// the service address is a private IP literal (`privateAddress`), the port a decimal string from 1 to 65535, the server
+/// name a host name (`serverName`), each pinned hash 64 lowercase hexadecimal digits, and the observer read URL present
+/// (`readUrl`). None refuses.
 let parse (bytes: byte array) : Settings option =
     try
         if isNull bytes || bytes.Length > MaxBytes then None
@@ -76,11 +126,19 @@ let parse (bytes: byte array) : Settings option =
         let text (key: string) = (properties |> List.find (fun p -> p.Name = key)).Value.GetString()
         let settings =
             { ManagementDirectory = text "managementDirectory"; HostEvidence = text "hostEvidence"
-              ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion"; HostKeyThumbprint = text "hostKeyThumbprint" }
+              ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion"; HostKeyThumbprint = text "hostKeyThumbprint"
+              Service = { Address = text "serviceAddress"; Port = 0; ServerName = text "serviceServerName"; CaSha256 = text "serviceCaSha256"; KeySha256 = text "serviceKeySha256" }
+              Observer = { ReadUrl = text "observerReadUrl"; ReadCaSha256 = text "observerReadCaSha256" } }
+        let port = text "servicePort"
         if text "schema" <> Schema then None
         elif not (localPath settings.ManagementDirectory && localPath settings.HostEvidence) then None
         elif inside settings.ManagementDirectory settings.HostEvidence then None
         elif not (version.IsMatch settings.ServiceVersion && version.IsMatch settings.ObserverVersion) then None
         elif not (MeasurementHost.HostKey.thumbprint settings.HostKeyThumbprint) then None
-        else Some settings
+        elif not (privateAddress settings.Service.Address) then None
+        elif isNull port || not (portText.IsMatch port) || Int32.Parse(port, Globalization.CultureInfo.InvariantCulture) > 65535 then None
+        elif not (serverName settings.Service.ServerName) then None
+        elif not ([ settings.Service.CaSha256; settings.Service.KeySha256; settings.Observer.ReadCaSha256 ] |> List.forall (fun h -> not (isNull h) && sha256Text.IsMatch h)) then None
+        elif not (readUrl settings.Observer.ReadUrl) then None
+        else Some { settings with Service = { settings.Service with Port = Int32.Parse(port, Globalization.CultureInfo.InvariantCulture) } }
     with _ -> None

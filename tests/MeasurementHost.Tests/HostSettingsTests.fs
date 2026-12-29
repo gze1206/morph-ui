@@ -12,11 +12,21 @@ open MeasurementHost.HostSettings
 let private valid =
     "{\n  \"schema\": \"gh164-host-settings-v1\",\n  \"managementDirectory\": \"D:\\\\gh164\\\\management\",\n" +
     "  \"hostEvidence\": \"C:\\\\ProgramData\\\\morph-ui\\\\gh164\\\\host-evidence.json\",\n  \"serviceVersion\": \"service-1.2\",\n" +
-    "  \"hostKeyThumbprint\": \"0123456789ABCDEF0123456789ABCDEF01234567\",\n  \"observerVersion\": \"observer_3+a\"\n}\n"
+    "  \"hostKeyThumbprint\": \"0123456789ABCDEF0123456789ABCDEF01234567\",\n  \"serviceAddress\": \"192.168.10.20\",\n" +
+    "  \"servicePort\": \"8443\",\n  \"serviceServerName\": \"anchor.home.arpa\",\n" +
+    "  \"serviceCaSha256\": \"" + String.replicate 8 "0123abcd" + "\",\n  \"serviceKeySha256\": \"" + String.replicate 8 "4567ef89" + "\",\n" +
+    "  \"observerReadUrl\": \"https://observer.example/gh164/log/\",\n  \"observerReadCaSha256\": \"" + String.replicate 8 "fedc9876" + "\",\n" +
+    "  \"observerVersion\": \"observer_3+a\"\n}\n"
 
 let private expected =
     { ManagementDirectory = @"D:\gh164\management"; HostEvidence = @"C:\ProgramData\morph-ui\gh164\host-evidence.json"
-      ServiceVersion = "service-1.2"; ObserverVersion = "observer_3+a"; HostKeyThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567" }
+      ServiceVersion = "service-1.2"; ObserverVersion = "observer_3+a"; HostKeyThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567"
+      Service = { Address = "192.168.10.20"; Port = 8443; ServerName = "anchor.home.arpa"; CaSha256 = String.replicate 8 "0123abcd"; KeySha256 = String.replicate 8 "4567ef89" }
+      Observer = { ReadUrl = "https://observer.example/gh164/log/"; ReadCaSha256 = String.replicate 8 "fedc9876" } }
+
+let private keyNames =
+    [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion"; "hostKeyThumbprint"; "serviceAddress"; "servicePort"
+      "serviceServerName"; "serviceCaSha256"; "serviceKeySha256"; "observerReadUrl"; "observerReadCaSha256" ]
 
 let private bytesOf (text: string) = Encoding.UTF8.GetBytes text
 let private parseText (text: string) = parse (bytesOf text)
@@ -37,12 +47,17 @@ let ``host settings live at the fixed program data path`` () =
     if OperatingSystem.IsWindows() then
         Assert.Equal(Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "morph-ui", "gh164", "host-settings.json"), defaultPath ())
 
-// Decision 1: the reader accepts the six keys in any order and with any JSON whitespace, and the hash is the SHA-256 of
-// the exact bytes.
+// Decision 1: the reader accepts the thirteen keys in any order and with any JSON whitespace, and the hash is the SHA-256
+// of the exact bytes.
 [<Fact>]
-let ``host settings parse accepts the six keys`` () =
+let ``host settings parse accepts the thirteen keys`` () =
     Assert.Equal(Some expected, parseText valid)
-    let compact = "{\"observerVersion\":\"observer_3+a\",\"serviceVersion\":\"service-1.2\",\"hostKeyThumbprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\",\"hostEvidence\":\"C:\\\\ProgramData\\\\morph-ui\\\\gh164\\\\host-evidence.json\",\"managementDirectory\":\"D:\\\\gh164\\\\management\",\"schema\":\"gh164-host-settings-v1\"}"
+    // The same members in reverse order without whitespace.
+    let compact =
+        use document = Text.Json.JsonDocument.Parse(valid)
+        let members = document.RootElement.EnumerateObject() |> Seq.map (fun p -> Text.Json.JsonSerializer.Serialize(p.Name) + ":" + p.Value.GetRawText()) |> List.ofSeq
+        Assert.Equal(keyNames.Length, members.Length)
+        "{" + String.Join(",", List.rev members) + "}"
     Assert.Equal(Some expected, parseText compact)
     // An escaped character in a value decodes to the same settings.
     Assert.Equal(Some expected, parseText (valid.Replace("service-1.2", "servic\\u0065-1.2")))
@@ -131,3 +146,65 @@ let ``host settings parse refuses malformed versions`` () =
     for key in [ "serviceVersion"; "observerVersion" ] do
         for version in [ ""; " "; "service 1"; " service"; "service "; "-service"; ".service"; "service/1"; "service\n"; "서비스"; String.replicate 129 "a" ] do
             Assert.Equal((key, version, None), (key, version, parseText (withValue key version)))
+
+// Decision 3: every key is required; removing any one of them refuses the file.
+[<Fact>]
+let ``host settings parse refuses a file without any one key`` () =
+    for key in keyNames do
+        let start = valid.IndexOf("  \"" + key + "\": ")
+        let finish = valid.IndexOf("\n", start)
+        let removed = valid.Remove(start, finish - start + 1).Replace(",\n}", "\n}")
+        Assert.Equal((key, None), (key, parseText removed))
+
+// Decision 3: the service address is a private IP literal in canonical form: IPv4 in 10.0.0.0/8, 172.16.0.0/12 or
+// 192.168.0.0/16, or IPv6 in fc00::/7, without a scope. A DNS name, a port, brackets and other ranges are refused.
+[<Fact>]
+let ``host settings parse accepts only private IP literals for the service`` () =
+    for address in [ "10.0.0.1"; "10.255.255.255"; "172.16.0.1"; "172.31.255.254"; "192.168.0.1"; "192.168.255.255"; "fd00::1"; "fc00::"; "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" ] do
+        Assert.Equal((address, Some address), (address, parseText (withValue "serviceAddress" address) |> Option.map (fun s -> s.Service.Address)))
+    for address in [ ""; " 10.0.0.1"; "10.0.0.1 "; "9.255.255.255"; "11.0.0.1"; "172.15.255.255"; "172.32.0.1"; "192.167.255.255"; "192.169.0.1"
+                     "8.8.8.8"; "127.0.0.1"; "169.254.1.1"; "100.64.0.1"; "0.0.0.0"; "255.255.255.255"; "10.1"; "10.0.1"; "010.0.0.1"; "10.0.0.01"; "0x0a.0.0.1"
+                     "::1"; "::"; "fe80::1"; "fec0::1"; "2001:db8::1"; "fe00::1"; "FD00::1"; "fd00:0:0:0:0:0:0:1"; "fd00::1%1"; "fd00::1%eth0"
+                     "::ffff:10.0.0.1"; "::ffff:192.168.0.1"; "[fd00::1]"; "10.0.0.1:8443"; "anchor.home.arpa"; "localhost" ] do
+        Assert.Equal((address, None), (address, parseText (withValue "serviceAddress" address)))
+
+// Decision 3: the port is a decimal string from 1 to 65535 without a sign, leading zero or space.
+[<Fact>]
+let ``host settings parse refuses malformed service ports`` () =
+    for port, value in [ "1", 1; "443", 443; "65535", 65535 ] do
+        Assert.Equal((port, Some value), (port, parseText (withValue "servicePort" port) |> Option.map (fun s -> s.Service.Port)))
+    for port in [ ""; "0"; "00"; "65536"; "99999"; "100000"; "08443"; "+443"; "-1"; " 443"; "443 "; "4 43"; "443.0"; "0x1bb"; "\u0661\u0662" ] do
+        Assert.Equal((port, None), (port, parseText (withValue "servicePort" port)))
+    Assert.Equal(None, parseText (valid.Replace("\"8443\"", "8443")))
+
+// Decision 3: the TLS server name is a lowercase host name of letters, digits and inner hyphens, labels of 1 to 63
+// characters and at most 253 characters in all. It is not an IP literal and does not end in an all-digit label.
+[<Fact>]
+let ``host settings parse refuses malformed service server names`` () =
+    let label = "a" + String.replicate 62 "b"
+    let longest = String.Join(".", [ label; label; label; "c" + String.replicate 60 "d" ])
+    Assert.Equal(253, longest.Length)
+    for name in [ "anchor"; "anchor.home.arpa"; "a-b.c1"; "1anchor.home"; label; longest ] do
+        Assert.Equal((name, Some name), (name, parseText (withValue "serviceServerName" name) |> Option.map (fun s -> s.Service.ServerName)))
+    for name in [ ""; " anchor"; "anchor "; "Anchor.home.arpa"; "anchor.Home.arpa"; "anchor."; ".anchor"; "anchor..home"; "-anchor"; "anchor-"; "anchor.-home"; "an_chor"; "an chor"
+                  "*.home.arpa"; "anchor/home"; "anchor:443"; "192.168.10.20"; "fd00::1"; "anchor.123"; "123"; "0x0a000001"; "0x0a.0.0.1"; label + "b"; longest + "e"; "ànchor" ] do
+        Assert.Equal((name, None), (name, parseText (withValue "serviceServerName" name)))
+
+// Decision 3: each pinned SHA-256 is 64 lowercase hexadecimal digits.
+[<Fact>]
+let ``host settings parse refuses malformed pinned hashes`` () =
+    for key in [ "serviceCaSha256"; "serviceKeySha256"; "observerReadCaSha256" ] do
+        Assert.True((parseText (withValue key (String.replicate 64 "f"))).IsSome)
+        for value in [ ""; String.replicate 64 "F"; String.replicate 63 "a"; String.replicate 65 "a"; String.replicate 63 "a" + "g"; " " + String.replicate 63 "a"; String.replicate 63 "a" + "\n" ] do
+            Assert.Equal((key, value, None), (key, value, parseText (withValue key value)))
+    let pins = parseText valid |> Option.map (fun s -> s.Service.CaSha256, s.Service.KeySha256, s.Observer.ReadCaSha256)
+    Assert.Equal(Some (String.replicate 8 "0123abcd", String.replicate 8 "4567ef89", String.replicate 8 "fedc9876"), pins)
+
+// Decision 3: the observer object store is not chosen yet, so the read URL is only required to be present: not empty or
+// blank, without surrounding spaces or control characters, and at most 2048 characters.
+[<Fact>]
+let ``host settings parse refuses an empty observer read url`` () =
+    for url in [ "https://observer.example/gh164/log/"; "x"; String.replicate 2048 "u" ] do
+        Assert.Equal((url.Length, Some url), (url.Length, parseText (withValue "observerReadUrl" url) |> Option.map (fun s -> s.Observer.ReadUrl)))
+    for url in [ ""; " "; "\t"; " https://observer.example/"; "https://observer.example/ "; "https://observer.example/\n"; "https://observer\u0000.example/"; String.replicate 2049 "u" ] do
+        Assert.Equal((url.Length, None), (url.Length, parseText (withValue "observerReadUrl" url)))

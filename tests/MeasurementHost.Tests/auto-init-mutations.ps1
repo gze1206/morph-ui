@@ -1110,6 +1110,34 @@ try {
         @{ Name = 'host-settings-bom'; File = 'HostSettings.fs'; Old = 'elif bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then None else'; New = 'else'; Equivalent = $true }
         # Item 192 decision 2: the host key rules over a fake store. The Windows store adapter is searched only for an unused thumbprint.
         @{ Name = 'host-settings-thumbprint'; File = 'HostSettings.fs'; Old = 'elif not (MeasurementHost.HostKey.thumbprint settings.HostKeyThumbprint) then None'; New = 'elif false then None' }
+        # Decision 3: the service and observer endpoints.
+        @{ Name = 'host-settings-address'; File = 'HostSettings.fs'; Old = 'elif not (privateAddress settings.Service.Address) then None'; New = 'elif false then None' }
+        @{ Name = 'host-settings-address-canonical'; File = 'HostSettings.fs'; Old = 'Net.IPAddress.TryParse(value, &parsed) && parsed.ToString() = value &&'; New = 'Net.IPAddress.TryParse(value, &parsed) &&' }
+        @{ Name = 'host-settings-address-10'; File = 'HostSettings.fs'; Old = 'bytes[0] = 10uy || '; New = '' }
+        @{ Name = 'host-settings-address-172'; File = 'HostSettings.fs'; Old = '(bytes[1] &&& 0xF0uy) = 16uy'; New = 'bytes[1] >= 16uy' }
+        @{ Name = 'host-settings-address-192'; File = 'HostSettings.fs'; Old = 'bytes[0] = 192uy && bytes[1] = 168uy'; New = 'bytes[0] = 192uy' }
+        @{ Name = 'host-settings-address-ula'; File = 'HostSettings.fs'; Old = '(bytes[0] &&& 0xFEuy) = 0xFCuy'; New = 'bytes[0] = 0xFDuy' }
+        @{ Name = 'host-settings-address-v6'; File = 'HostSettings.fs'; Old = 'parsed.ScopeId = 0L && (bytes[0] &&& 0xFEuy) = 0xFCuy'; New = 'parsed.ScopeId = 0L' }
+        @{ Name = 'host-settings-address-scope'; File = 'HostSettings.fs'; Old = 'parsed.ScopeId = 0L && '; New = '' }
+        @{ Name = 'host-settings-port'; File = 'HostSettings.fs'; Old = '|| not (portText.IsMatch port) ||'; New = '||' }
+        @{ Name = 'host-settings-port-max'; File = 'HostSettings.fs'; Old = ') > 65535 then None'; New = ') > 99999 then None' }
+        @{ Name = 'host-settings-port-value'; File = 'HostSettings.fs'; Old = 'Service = { settings.Service with Port = Int32.Parse('; New = 'Service = { settings.Service with Port = 1 + Int32.Parse(' }
+        @{ Name = 'host-settings-server-name'; File = 'HostSettings.fs'; Old = 'elif not (serverName settings.Service.ServerName) then None'; New = 'elif false then None' }
+        @{ Name = 'host-settings-server-length'; File = 'HostSettings.fs'; Old = 'value.Length <= 253 && hostName.IsMatch value'; New = 'hostName.IsMatch value' }
+        @{ Name = 'host-settings-server-label'; File = 'HostSettings.fs'; Old = '[a-z0-9-]{0,61}'; New = '[a-z0-9-]{0,62}' }
+        @{ Name = 'host-settings-server-case'; File = 'HostSettings.fs'; Old = '(?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.'; New = '(?:[a-z0-9-]{0,61}[a-z0-9])?(?i:\.' }
+        @{ Name = 'host-settings-server-ip'; File = 'HostSettings.fs'; Old = '&& not (Net.IPAddress.TryParse(value, &parsed)) &&'; New = '&&' }
+        @{ Name = 'host-settings-server-digits'; File = 'HostSettings.fs'; Old = 'not (value.Substring(value.LastIndexOf ''.'' + 1) |> Seq.forall Char.IsAsciiDigit)'; New = 'true' }
+        @{ Name = 'host-settings-hash-form'; File = 'HostSettings.fs'; Old = 'List.forall (fun h -> not (isNull h) && sha256Text.IsMatch h)'; New = 'List.forall (fun h -> not (isNull h))' }
+        @{ Name = 'host-settings-hash-service-ca'; File = 'HostSettings.fs'; Old = '[ settings.Service.CaSha256; settings.Service.KeySha256;'; New = '[ settings.Service.KeySha256;' }
+        @{ Name = 'host-settings-hash-service-key'; File = 'HostSettings.fs'; Old = 'settings.Service.CaSha256; settings.Service.KeySha256; settings.Observer.ReadCaSha256 ]'; New = 'settings.Service.CaSha256; settings.Observer.ReadCaSha256 ]' }
+        @{ Name = 'host-settings-hash-observer'; File = 'HostSettings.fs'; Old = 'settings.Service.KeySha256; settings.Observer.ReadCaSha256 ]'; New = 'settings.Service.KeySha256 ]' }
+        @{ Name = 'host-settings-hash-mapping'; File = 'HostSettings.fs'; Old = 'CaSha256 = text "serviceCaSha256"'; New = 'CaSha256 = text "serviceKeySha256"' }
+        @{ Name = 'host-settings-url'; File = 'HostSettings.fs'; Old = 'elif not (readUrl settings.Observer.ReadUrl) then None'; New = 'elif false then None' }
+        @{ Name = 'host-settings-url-blank'; File = 'HostSettings.fs'; Old = 'not (String.IsNullOrWhiteSpace value) && value = value.Trim() &&'; New = 'value = value.Trim() &&' }
+        @{ Name = 'host-settings-url-trim'; File = 'HostSettings.fs'; Old = 'value = value.Trim() && value.Length <= MaxUrlLength'; New = 'value.Length <= MaxUrlLength' }
+        @{ Name = 'host-settings-url-length'; File = 'HostSettings.fs'; Old = 'value.Length <= MaxUrlLength && '; New = '' }
+        @{ Name = 'host-settings-url-control'; File = 'HostSettings.fs'; Old = ' && not (value |> Seq.exists Char.IsControl)'; New = '' }
         @{ Name = 'host-key-thumbprint-case'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-Fa-f]{40}\z"' }
         @{ Name = 'host-key-thumbprint-length'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-F]{39,41}\z"' }
         @{ Name = 'host-key-count'; File = 'HostKey.fs'; Old = '| [ facts ] when'; New = '| facts :: _ when' }
