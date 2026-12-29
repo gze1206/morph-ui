@@ -325,6 +325,30 @@ let ``formal command refuses a private identity or an unstartable series before 
                 Assert.True(lockFree fixture)
             | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
 
+// GH-164 remaining item 9 (unit 2b review): missing runner keys or missing peer keys are input, refused before the run root
+// is registered. Missing peer keys were first refused only by the boundary, after the registry record was written.
+[<Fact>]
+let ``formal command refuses missing runner or peer keys before registering the run root`` () =
+    let changes: (string * (Config -> Config)) list =
+        [ "runner", (fun c -> { c with Dependencies = { c.Dependencies with Runner = Unchecked.defaultof<RunnerKeys> } })
+          "peers", (fun c -> { c with Dependencies = { c.Dependencies with Peers = Unchecked.defaultof<PeerKeys> } }) ]
+    for name, change in changes do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let boundary = Boundary(log, WindowsJob, Map.empty)
+            let before = fixture.Service.Read()
+            let registry = Path.Combine(fixture.Management, RegistryDirectory)
+            let entries = Directory.GetFileSystemEntries(registry) |> Array.sort
+            match execute (change (configFor fixture boundary noAbort)) with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal<string array>(entries, Directory.GetFileSystemEntries(registry) |> Array.sort)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
 // GH-164 unit 17: a host evidence record without a prior unit's test record (here unit 3, required by the lock flag) is
 // honest but does not qualify the host, so no child starts.
 [<Fact>]
