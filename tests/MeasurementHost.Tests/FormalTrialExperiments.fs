@@ -127,7 +127,7 @@ type FormalTrialExperiment(output: Xunit.Abstractions.ITestOutputHelper) =
               Target = { Engine = "threejs"; Workload = "wrappers"; Stage = "display"; Warmup = 0; Fixed = None }
               Metrics = [ "frame-ms" ]; Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); User = Environment.UserName
               Series = { Target = 1; Maximum = 1; Limit = 1 }; Request = request
-              Registration = MeasurementHost.FormalCommandTests.registration; Authenticate = (fun () -> Some MeasurementHost.FormalCommandTests.registration)
+              Authenticate = (fun () -> Some MeasurementHost.FormalCommandTests.registration)
               Clock = (fun () -> DateTime.UtcNow) }
         let registryRecords (fixture: Fixture) = Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length
         // Each refusal below runs in its own management directory: a registration consumes the directory's process generation.

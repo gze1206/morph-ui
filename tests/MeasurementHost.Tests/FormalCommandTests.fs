@@ -169,7 +169,7 @@ let internal configFor (fixture: Fixture) (boundary: IIsolationBoundary) (operat
       Boundary = boundary; Operator = operator; After = MeasurementHost.FormalRunTests.AfterChecks()
       Target = MeasurementHost.FormalRunTests.target; Metrics = [ "frame-ms" ]; Home = "C:\\Users\\alice"; User = "alice"
       Series = { Target = 1; Maximum = 1; Limit = 1 }
-      Request = { request with Attempt = 0 }; Registration = registration; Authenticate = (fun () -> Some registration); Clock = clock }
+      Request = { request with Attempt = 0 }; Authenticate = (fun () -> Some registration); Clock = clock }
 
 let internal noAbort = MeasurementHost.FormalRunTests.OperatorFlag()
 // Only the start of the value: an attempt result carries raw child output, and a long dump buries the failure line.
@@ -769,14 +769,15 @@ let ``formal command refuses an in-process restart after a lost run`` () = withF
 [<Fact>]
 let ``formal command refuses a registration run.json cannot record before registering the run root`` () =
     let changes: (string * (Config -> Config)) list =
-        [ "default", (fun c -> { c with Registration = (defaultConfig c.RunRoot c.Request).Registration })
-          "blob hash", (fun c -> { c with Registration = { c.Registration with BlobSha256 = String('b', 64) } })
-          "blob url", (fun c -> { c with Registration = { c.Registration with BlobUrl = "https://example.com/plan.json" } })
-          "comment url", (fun c -> { c with Registration = { c.Registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1" } })
-          "comment time", (fun c -> { c with Registration = { c.Registration with CommentCreatedUtc = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Local) } })
-          "null", (fun c -> { c with Registration = Unchecked.defaultof<MeasurementHost.FormalRunRecord.Registration> })
-          "clock before comment", (fun c -> { c with Clock = fun () -> c.Registration.CommentCreatedUtc.AddMilliseconds -1.0 })
-          "clock at comment", (fun c -> { c with Clock = fun () -> c.Registration.CommentCreatedUtc })
+        [ "default", (fun c -> { c with Authenticate = (defaultConfig c.RunRoot c.Request).Authenticate })
+          "blob hash", (fun c -> { c with Authenticate = fun () -> Some { registration with BlobSha256 = String('b', 64) } })
+          "blob url", (fun c -> { c with Authenticate = fun () -> Some { registration with BlobUrl = "https://example.com/plan.json" } })
+          "comment url", (fun c -> { c with Authenticate = fun () -> Some { registration with CommentUrl = "https://github.com/gze1206/morph-ui/pull/1" } })
+          "comment time", (fun c -> { c with Authenticate = fun () -> Some { registration with CommentCreatedUtc = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Local) } })
+          "null", (fun c -> { c with Authenticate = fun () -> Some Unchecked.defaultof<MeasurementHost.FormalRunRecord.Registration> })
+          "null source", (fun c -> { c with Authenticate = Unchecked.defaultof<unit -> MeasurementHost.FormalRunRecord.Registration option> })
+          "clock before comment", (fun c -> { c with Clock = fun () -> registration.CommentCreatedUtc.AddMilliseconds -1.0 })
+          "clock at comment", (fun c -> { c with Clock = fun () -> registration.CommentCreatedUtc })
           "local clock", (fun c -> { c with Clock = fun () -> DateTime(2026, 12, 27, 1, 2, 3, DateTimeKind.Local) })
           "clock throws", (fun c -> { c with Clock = fun () -> failwith "clock" }) ]
     for name, change in changes do
