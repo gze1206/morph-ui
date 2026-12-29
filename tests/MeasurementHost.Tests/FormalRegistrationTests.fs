@@ -100,6 +100,8 @@ let ``formal registration refuses records that do not authenticate`` () =
           "freeze bom", { valid with Freeze = "\uFEFF" + valid.Freeze }
           "freeze array", { valid with Freeze = "[" + valid.Freeze + "]" }
           "plan bytes", { valid with Bytes = Array.append valid.Bytes [| 0x20uy |] }
+          // A plan over the plan reader's limit, registered at GitHub with its own hash.
+          "plan size", (let big = Array.append valid.Bytes (Array.create (MeasurementHost.Program.rawLimit + 1 - valid.Bytes.Length) 0x20uy) in partsFor big planPath big)
           "no bytes", { valid with Bytes = null }
           "no freeze", { valid with Freeze = null } ]
     let accepted = cases |> List.filter (fun (_, parts) -> (try (authenticate parts).IsSome with _ -> true)) |> List.map fst

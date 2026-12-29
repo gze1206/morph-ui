@@ -2416,9 +2416,8 @@ let private formalRegistrationWith (lookup: string -> JsonElement) (bytes: byte 
     try
         // A missing argument throws below and refuses; a plan larger than the plan reader's limit is refused here.
         if bytes.Length > rawLimit then None else
-        let parse (text: string) =
-            if text.Length > 0 && text[0] = '\uFEFF' then invalidArg "registration" "BOM"
-            JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
+        // The JSON reader refuses a leading U+FEFF, so a record with a BOM is refused here.
+        let parse (text: string) = JsonDocument.Parse(text, JsonDocumentOptions(MaxDepth = 8192))
         use freezeDocument = parse freeze
         use startDocument = parse start
         use input =
