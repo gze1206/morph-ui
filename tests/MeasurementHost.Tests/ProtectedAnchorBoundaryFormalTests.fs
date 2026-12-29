@@ -59,8 +59,13 @@ type private Fixture(root: string, ?qualifyDirectory: string) =
         let current = qualification.Read(contains) |> Option.get
         let registration: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex approver; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
         if not (qualification.Register(contains, registration, sign recovery (encodeKeyRegistration registration))) then failwith "approver registration"
+        // The service key the boundary checks is registered by the approver; the host reads only its public point.
+        let current = qualification.Read(contains) |> Option.get
+        let registration: KeyRegistration = { RegisteredKeyId = "service"; Role = "service"; PublicKey = publicKeyHex service; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "approver" }
+        if not (qualification.Register(contains, registration, sign approver (encodeKeyRegistration registration))) then failwith "service registration"
         let approval = hostQualificationApproval record
         if not (qualification.Qualify(contains, approval, sign approver (encodeHostQualificationApproval approval))) then failwith "qualification"
+    let peers = qualification.Read(contains) |> Option.bind (fun ledger -> peerKeysOf ledger "service") |> Option.get
     let mutable state = initial
     member _.Management = dirs["management"]
     member _.Other = dirs["other"]
@@ -73,12 +78,20 @@ type private Fixture(root: string, ?qualifyDirectory: string) =
             member _.Record() = recordBytes, recordSignature
             member _.Trust() = qualification.Read(contains)
             member _.Observe() = observe () }
-    member _.Keys: FormalKeys =
-        { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1"
-          ServiceKey = service; ServiceKeyId = "service"; ObserverKey = observer; ObserverKeyId = "observer" }
+    member _.Runner: RunnerKeys = { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1" }
+    member _.Peers = peers
+    /// The private service and observer keys stay with the fixture, which plays the service and the observer.
+    member _.ServiceKey = service
+    member _.ObserverKey = observer
+    /// The approver revokes the service key in the qualification chain for `reason`.
+    member _.RevokeService(reason: string) =
+        let current = qualification.Read(contains) |> Option.get
+        let record: KeyRevocation = { RevokedKeyId = "service"; Reason = reason; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "approver" }
+        let through = current.Head.Sequence
+        qualification.Revoke(contains, record, sign approver (encodeTrustRevocation record through), through)
     member this.Dependencies: FormalDependencies =
         { Directory = dirs["management"]; Qualification = this.Source; Anchor = ServiceAnchorStore(decisions)
-          Prepare = preparedBy prepared this.Keys; Completion = LocalCompletionPath(decisions, signer); Keys = this.Keys }
+          Prepare = preparedBy prepared this.Runner; Completion = LocalCompletionPath(decisions, signer); Runner = this.Runner; Peers = this.Peers }
     /// The next CAS request from the current anchor value.
     member _.Next(operation: string) : CasRequest =
         let next = { state with Sequence = state.Sequence + 1L; Hash = (sprintf "%064x" (state.Sequence + 1L)) }
@@ -139,6 +152,23 @@ let ``formal boundary holds the management directory and the lock during the ope
     Directory.Move(fixture.Management, fixture.Management + "-moved")
     Directory.Move(fixture.Management + "-moved", fixture.Management))
 
+// GH-164 remaining item 9 (unit 2b review): the boundary keeps the peer keys it was built with. A service key revoked
+// during the run for compromise or loss opens a revocation fence, which the host qualification checked at every step
+// refuses. A rotation opens no fence, so the boundary still accepts the old key; this is the gap decision 5 closes. Reading
+// the peer keys again refuses all three.
+[<Fact>]
+let ``formal boundary keeps its peer keys when the service key is revoked during the run`` () =
+    for reason, expected in [ "compromise", None; "loss", None; "rotation", Some MeasurementHost.AnchorContract.Applied ] do
+        withFixture false (fun fixture ->
+            let boundary = FormalBoundary(fixture.Dependencies)
+            let first = fixture.Next "op-1"
+            Assert.Equal(Some MeasurementHost.AnchorContract.Applied, boundary.Execute first)
+            fixture.Advance first
+            Assert.True(fixture.RevokeService reason)
+            Assert.Equal((reason, expected), (reason, boundary.Execute(fixture.Next "op-2")))
+            let again = fixture.Source.Trust() |> Option.bind (fun ledger -> peerKeysOf ledger "service")
+            Assert.Equal((reason, true), (reason, again.IsNone)))
+
 // Injected failure of one real dependency: `false` returns a refusal (or a wrong value), `true` throws. `Stage` names the
 // last dependency step that returned; `VerifyAt` makes the qualification observation fail only right after that step, so
 // each re-check after a step is exercised on its own.
@@ -157,7 +187,6 @@ type private Faults() =
 let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
     let inner = fixture.Dependencies
     let source = inner.Qualification
-    let keys = fixture.Keys
     let flip (bytes: byte array) = let copy = Array.copy bytes in copy[copy.Length - 1] <- copy[copy.Length - 1] ^^^ 1uy; copy
     let text (state: AnchorState) = Convert.ToBase64String(encodeAnchorState state)
     let other (state: AnchorState) = text { state with Hash = String.replicate 64 "e" }
@@ -175,11 +204,11 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
             | "decision-requested" -> Some { r with Requested = other fixture.State }
             | _ -> None
         match changed with
-        | Some record -> faults.Hit faults.Fault |> ignore; { e with Record = record; Signature = sign keys.ServiceKey (encode record) }
+        | Some record -> faults.Hit faults.Fault |> ignore; { e with Record = record; Signature = sign fixture.ServiceKey (encode record) }
         | None -> e
     let mutable stored: ReceiptEntry option = None
     let completionFault (c: CompletionEntry) =
-        let resign (record: Completion) = { c with Completion = record; CompletionSignature = sign keys.ServiceKey (encodeCompletion record) }
+        let resign (record: Completion) = { c with Completion = record; CompletionSignature = sign fixture.ServiceKey (encodeCompletion record) }
         let proofChange (p: StorageProof) =
             match faults.Fault with
             | "proof-operation" -> Some { p with OperationId = "other" }
@@ -198,7 +227,7 @@ let private faulty (fixture: Fixture) (faults: Faults) : FormalDependencies =
             | Some proof ->
                 // The observer signs the changed proof and the service signs a completion citing its hash.
                 faults.Hit faults.Fault |> ignore
-                stored <- Some { entry with Proof = proof; ProofSignature = sign keys.ObserverKey (encodeStorageProof proof) }
+                stored <- Some { entry with Proof = proof; ProofSignature = sign fixture.ObserverKey (encodeStorageProof proof) }
                 resign { c.Completion with ProofHash = storageProofHash proof }
             | None ->
                 let changed =
@@ -663,3 +692,65 @@ let ``a failure blocks the identity of the held guard`` () =
         Assert.True((FormalBoundary({ faulty fixture faults with Directory = spelled }).Execute(fixture.Next "op-2")).IsNone, "another spelling of the guard was not refused")
         Assert.True((calls = faults.Calls), "a blocked guard called a dependency")
         Assert.Equal(Some fixture.State, fixture.Service.Read()))
+
+// GH-164 remaining item 9 (unit 2b): the service and observer public keys the boundary checks come from trust chain key
+// registrations, and the boundary holds no private key of either.
+let private peerLedger (root: ECDsa) (observer: ECDsa) (keys: (string * TrustKey) list) =
+    let genesis: LogHead = { Sequence = 0L; Hash = String.replicate 64 "b" }
+    let ledger = MeasurementHost.KeyTrust.start "root" (publicKeyHex root) "observer" (publicKeyHex observer) genesis |> Option.get
+    let head: LogHead = { Sequence = 2L; Hash = String.replicate 64 "d" }
+    { ledger with Head = head; Keys = Map.ofList keys }
+
+let private registered (role: string) (key: ECDsa) (at: int64) (revoked: int64 option) : TrustKey =
+    { Role = role; PublicKey = publicKeyHex key; RegisteredAt = at; RevokedAt = revoked }
+
+[<Fact>]
+let ``peer keys come from the registered service key and the genesis observer key`` () =
+    use root = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = peerLedger root observer [ "service", registered "service" service 1L None; "approver", registered "approver" approver 1L None ]
+    let peers = peerKeysOf ledger "service" |> Option.map (fun p -> p.ServiceKeyId, p.ServicePublicKey, p.ObserverKeyId, p.ObserverPublicKey)
+    Assert.Equal(Some ("service", publicKeyHex service, "observer", publicKeyHex observer), peers)
+    // A registration through the head is enough: registered at the head and revoked after it.
+    let atHead = peerLedger root observer [ "service", registered "service" service 2L (Some 3L) ]
+    Assert.Equal(Some "service", peerKeysOf atHead "service" |> Option.map (fun p -> p.ServiceKeyId))
+
+[<Fact>]
+let ``peer keys refuse a service key that is not a valid service registration`` () =
+    use root = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let valid = peerLedger root observer [ "service", registered "service" service 1L None; "approver", registered "approver" approver 1L None ]
+    let cases =
+        [ "unknown", (fun () -> peerKeysOf valid "other")
+          "role", (fun () -> peerKeysOf valid "approver")
+          "observer id", (fun () -> peerKeysOf valid "observer")
+          "root id", (fun () -> peerKeysOf valid "root")
+          "blank", (fun () -> peerKeysOf valid " ")
+          "padded", (fun () -> peerKeysOf valid " service")
+          "null id", (fun () -> peerKeysOf valid null)
+          "null ledger", (fun () -> peerKeysOf (Unchecked.defaultof<_>) "service")
+          "revoked", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" service 1L (Some 2L) ]) "service")
+          "later", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" service 3L None ]) "service")
+          "observer point", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" observer 1L None ]) "service")
+          "bad point", (fun () -> peerKeysOf { valid with Keys = valid.Keys.Add("service", { valid.Keys["service"] with PublicKey = "04" + String.replicate 128 "0" }) } "service")
+          "bad observer", (fun () -> peerKeysOf { valid with ObserverKey = "04" } "service")
+          // Ledgers the trust chain replay does not build, so each check stands on its own.
+          "observer id registered", (fun () -> peerKeysOf (peerLedger root observer [ "observer", registered "service" service 1L None ]) "observer")
+          "padded registered", (fun () -> peerKeysOf (peerLedger root observer [ " service", registered "service" service 1L None ]) " service")
+          "blank observer id", (fun () -> peerKeysOf { valid with ObserverKeyId = " " } "service") ]
+    let accepted = cases |> List.filter (fun (_, read) -> (try (read ()).IsSome with _ -> true)) |> List.map fst
+    Assert.Equal<string list>([], accepted)
+    Assert.True((peerKeysOf valid "service").IsSome)
+
+[<Fact>]
+let ``peer keys hold no private key`` () =
+    let flags = Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic
+    let held =
+        [ for f in typeof<PeerKeys>.GetFields(flags) -> f.Name, f.FieldType
+          for p in typeof<PeerKeys>.GetProperties(flags) -> p.Name, p.PropertyType ]
+    Assert.NotEmpty(held)
+    Assert.Equal<string list>([], held |> List.filter (fun (_, t) -> t <> typeof<string>) |> List.map fst)

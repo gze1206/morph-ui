@@ -93,11 +93,14 @@ type internal Fixture(root: string, setup: Setup) =
         let current = qualification.Read(contains) |> Option.get
         let registration: KeyRegistration = { RegisteredKeyId = "approver"; Role = "approver"; PublicKey = publicKeyHex approver; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "root" }
         if not (qualification.Register(contains, registration, sign recovery (encodeKeyRegistration registration))) then failwith "approver registration"
+        // The service key the boundary checks is registered by the approver; the host reads only its public point.
+        let current = qualification.Read(contains) |> Option.get
+        let registration: KeyRegistration = { RegisteredKeyId = "service"; Role = "service"; PublicKey = publicKeyHex service; Sequence = current.Head.Sequence + 1L; PreviousHash = current.Head.Hash; KeyId = "approver" }
+        if not (qualification.Register(contains, registration, sign approver (encodeKeyRegistration registration))) then failwith "service registration"
         let approval = hostQualificationApproval record
         if not (qualification.Qualify(contains, approval, sign approver (encodeHostQualificationApproval approval))) then failwith "qualification"
-    let keys: FormalKeys =
-        { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1"
-          ServiceKey = service; ServiceKeyId = "service"; ObserverKey = observer; ObserverKeyId = "observer" }
+    let keys: RunnerKeys = { HostId = "host"; InstallId = "install"; RunnerKey = runner; RunnerKeyId = "runner"; RunnerProcess = "process-1" }
+    let peers = qualification.Read(contains) |> Option.bind (fun ledger -> peerKeysOf ledger "service") |> Option.get
     member val Reads = 0 with get, set
     /// When set, the host observation fails from this read on (an in-run change of the host).
     member val FailFrom = Int32.MaxValue with get, set
@@ -130,7 +133,7 @@ type internal Fixture(root: string, setup: Setup) =
             member _.ConfirmFinalResponse(request) = inner.ConfirmFinalResponse(request) }
     member this.Dependencies: FormalDependencies =
         { Directory = management; Qualification = this.Source; Anchor = this.Anchor
-          Prepare = preparedBy prepared keys; Completion = LocalCompletionPath(decisions, signer); Keys = keys }
+          Prepare = preparedBy prepared keys; Completion = LocalCompletionPath(decisions, signer); Runner = keys; Peers = peers }
     interface IDisposable with
         member _.Dispose() = for key in [ observer; service; runner; recovery; approver ] do key.Dispose()
 
@@ -317,6 +320,30 @@ let ``formal command refuses a private identity or an unstartable series before 
                 Assert.Empty(launches log)
                 Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
                 Assert.Equal(1, Directory.GetFiles(Path.Combine(fixture.Management, RegistryDirectory), "*.record").Length)
+                Assert.Equal(before, fixture.Service.Read())
+                Assert.Equal(0, fixture.Reads)
+                Assert.True(lockFree fixture)
+            | other -> Assert.True(false, "unexpected result: " + name + ": " + (let text = sprintf "%A" other in if text.Length > 300 then text.Substring(0, 300) else text)))
+
+// GH-164 remaining item 9 (unit 2b review): missing runner keys or missing peer keys are input, refused before the run root
+// is registered. Missing peer keys were first refused only by the boundary, after the registry record was written.
+[<Fact>]
+let ``formal command refuses missing runner or peer keys before registering the run root`` () =
+    let changes: (string * (Config -> Config)) list =
+        [ "runner", (fun c -> { c with Dependencies = { c.Dependencies with Runner = Unchecked.defaultof<RunnerKeys> } })
+          "peers", (fun c -> { c with Dependencies = { c.Dependencies with Peers = Unchecked.defaultof<PeerKeys> } }) ]
+    for name, change in changes do
+        withFixture normal (fun fixture ->
+            let log = Log()
+            let boundary = Boundary(log, WindowsJob, Map.empty)
+            let before = fixture.Service.Read()
+            let registry = Path.Combine(fixture.Management, RegistryDirectory)
+            let entries = Directory.GetFileSystemEntries(registry) |> Array.sort
+            match execute (change (configFor fixture boundary noAbort)) with
+            | Refused "input" ->
+                Assert.Empty(launches log)
+                Assert.Empty(Directory.GetFileSystemEntries(fixture.Run))
+                Assert.Equal<string array>(entries, Directory.GetFileSystemEntries(registry) |> Array.sort)
                 Assert.Equal(before, fixture.Service.Read())
                 Assert.Equal(0, fixture.Reads)
                 Assert.True(lockFree fixture)
