@@ -589,7 +589,10 @@ let private shortPath (path: string) =
 let private settingsText (management: string) (evidence: string) (service: string) =
     System.Text.Json.JsonSerializer.Serialize(
         dict [ "schema", MeasurementHost.HostSettings.Schema; "managementDirectory", management; "hostEvidence", evidence
-               "serviceVersion", service; "observerVersion", "observer-1"; "hostKeyThumbprint", String.replicate 40 "A" ])
+               "serviceVersion", service; "observerVersion", "observer-1"; "hostKeyThumbprint", String.replicate 40 "A"
+               "serviceAddress", "192.168.10.20"; "servicePort", "8443"; "serviceServerName", "anchor.home.arpa"
+               "serviceCaSha256", String.replicate 64 "a"; "serviceKeySha256", String.replicate 64 "b"
+               "observerReadUrl", "https://observer.example/gh164/log/"; "observerReadCaSha256", String.replicate 64 "c" ])
 
 let private runCommandWith (trusted: Set<string>) (name: string) (args: string array) =
     let output = new StringWriter()

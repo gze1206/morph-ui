@@ -186,8 +186,8 @@ let ``host settings parse refuses malformed service server names`` () =
     Assert.Equal(253, longest.Length)
     for name in [ "anchor"; "anchor.home.arpa"; "a-b.c1"; "1anchor.home"; label; longest ] do
         Assert.Equal((name, Some name), (name, parseText (withValue "serviceServerName" name) |> Option.map (fun s -> s.Service.ServerName)))
-    for name in [ ""; " anchor"; "anchor "; "Anchor.home.arpa"; "anchor."; ".anchor"; "anchor..home"; "-anchor"; "anchor-"; "anchor.-home"; "an_chor"; "an chor"
-                  "*.home.arpa"; "anchor/home"; "anchor:443"; "192.168.10.20"; "fd00::1"; "anchor.123"; "123"; label + "b"; longest + "e"; "ànchor" ] do
+    for name in [ ""; " anchor"; "anchor "; "Anchor.home.arpa"; "anchor.Home.arpa"; "anchor."; ".anchor"; "anchor..home"; "-anchor"; "anchor-"; "anchor.-home"; "an_chor"; "an chor"
+                  "*.home.arpa"; "anchor/home"; "anchor:443"; "192.168.10.20"; "fd00::1"; "anchor.123"; "123"; "0x0a000001"; "0x0a.0.0.1"; label + "b"; longest + "e"; "ànchor" ] do
         Assert.Equal((name, None), (name, parseText (withValue "serviceServerName" name)))
 
 // Decision 3: each pinned SHA-256 is 64 lowercase hexadecimal digits.
