@@ -188,6 +188,21 @@ type FormalKeys = {
     HostId: string; InstallId: string; RunnerKey: ECDsa; RunnerKeyId: string; RunnerProcess: string
     ServiceKey: ECDsa; ServiceKeyId: string; ObserverKey: ECDsa; ObserverKeyId: string }
 
+/// The service and observer public keys the boundary checks, read from trust chain key registrations. It holds no
+/// private key: the private keys of the service and observer stay with them (and with test fixtures).
+type PeerKeys =
+    private { Service: string; ServicePoint: string; Observer: string; ObserverPoint: string }
+    member this.ServiceKeyId = this.Service
+    /// The uncompressed SEC1 P-256 point of the service key in lowercase hex, as its registration carries it.
+    member this.ServicePublicKey = this.ServicePoint
+    member this.ObserverKeyId = this.Observer
+    /// The uncompressed SEC1 P-256 point of the observer key in lowercase hex, as the trust chain genesis carries it.
+    member this.ObserverPublicKey = this.ObserverPoint
+
+/// The peer keys of a trust chain ledger: the service key registered with role "service" and not revoked through the
+/// ledger head, and the observer key of the genesis.
+let peerKeysOf (ledger: MeasurementHost.KeyTrust.Ledger) (serviceKeyId: string) : PeerKeys option = None
+
 /// The real dependencies. `Prepare` writes the runner-signed prepared record of a CAS request.
 type FormalDependencies = {
     Directory: string; Qualification: IQualificationSource; Anchor: IAnchorStore

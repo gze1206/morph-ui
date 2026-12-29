@@ -663,3 +663,61 @@ let ``a failure blocks the identity of the held guard`` () =
         Assert.True((FormalBoundary({ faulty fixture faults with Directory = spelled }).Execute(fixture.Next "op-2")).IsNone, "another spelling of the guard was not refused")
         Assert.True((calls = faults.Calls), "a blocked guard called a dependency")
         Assert.Equal(Some fixture.State, fixture.Service.Read()))
+
+// GH-164 remaining item 9 (unit 2b): the service and observer public keys the boundary checks come from trust chain key
+// registrations, and the boundary holds no private key of either.
+let private peerLedger (root: ECDsa) (observer: ECDsa) (keys: (string * TrustKey) list) =
+    let genesis: LogHead = { Sequence = 0L; Hash = String.replicate 64 "b" }
+    let ledger = MeasurementHost.KeyTrust.start "root" (publicKeyHex root) "observer" (publicKeyHex observer) genesis |> Option.get
+    let head: LogHead = { Sequence = 2L; Hash = String.replicate 64 "d" }
+    { ledger with Head = head; Keys = Map.ofList keys }
+
+let private registered (role: string) (key: ECDsa) (at: int64) (revoked: int64 option) : TrustKey =
+    { Role = role; PublicKey = publicKeyHex key; RegisteredAt = at; RevokedAt = revoked }
+
+[<Fact>]
+let ``peer keys come from the registered service key and the genesis observer key`` () =
+    use root = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let ledger = peerLedger root observer [ "service", registered "service" service 1L None; "approver", registered "approver" approver 1L None ]
+    let peers = peerKeysOf ledger "service" |> Option.map (fun p -> p.ServiceKeyId, p.ServicePublicKey, p.ObserverKeyId, p.ObserverPublicKey)
+    Assert.Equal(Some ("service", publicKeyHex service, "observer", publicKeyHex observer), peers)
+    // A registration through the head is enough: registered at the head and revoked after it.
+    let atHead = peerLedger root observer [ "service", registered "service" service 2L (Some 3L) ]
+    Assert.Equal(Some "service", peerKeysOf atHead "service" |> Option.map (fun p -> p.ServiceKeyId))
+
+[<Fact>]
+let ``peer keys refuse a service key that is not a valid service registration`` () =
+    use root = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use observer = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use service = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    use approver = ECDsa.Create(ECCurve.NamedCurves.nistP256)
+    let valid = peerLedger root observer [ "service", registered "service" service 1L None; "approver", registered "approver" approver 1L None ]
+    let cases =
+        [ "unknown", (fun () -> peerKeysOf valid "other")
+          "role", (fun () -> peerKeysOf valid "approver")
+          "observer id", (fun () -> peerKeysOf valid "observer")
+          "root id", (fun () -> peerKeysOf valid "root")
+          "blank", (fun () -> peerKeysOf valid " ")
+          "padded", (fun () -> peerKeysOf valid " service")
+          "null id", (fun () -> peerKeysOf valid null)
+          "null ledger", (fun () -> peerKeysOf (Unchecked.defaultof<_>) "service")
+          "revoked", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" service 1L (Some 2L) ]) "service")
+          "later", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" service 3L None ]) "service")
+          "observer point", (fun () -> peerKeysOf (peerLedger root observer [ "service", registered "service" observer 1L None ]) "service")
+          "bad point", (fun () -> peerKeysOf { valid with Keys = valid.Keys.Add("service", { valid.Keys["service"] with PublicKey = "04" + String.replicate 128 "0" }) } "service")
+          "bad observer", (fun () -> peerKeysOf { valid with ObserverKey = "04" } "service") ]
+    let accepted = cases |> List.filter (fun (_, read) -> (try (read ()).IsSome with _ -> true)) |> List.map fst
+    Assert.Equal<string list>([], accepted)
+    Assert.True((peerKeysOf valid "service").IsSome)
+
+[<Fact>]
+let ``peer keys hold no private key`` () =
+    let flags = Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic
+    let held =
+        [ for f in typeof<PeerKeys>.GetFields(flags) -> f.Name, f.FieldType
+          for p in typeof<PeerKeys>.GetProperties(flags) -> p.Name, p.PropertyType ]
+    Assert.NotEmpty(held)
+    Assert.Equal<string list>([], held |> List.filter (fun (_, t) -> t <> typeof<string>) |> List.map fst)
