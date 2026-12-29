@@ -63,7 +63,7 @@ let private administrators = set [ "S-1-5-32-544"; "S-1-5-18" ]
 // Review of #319: the rights the runner's entry may grant, an allow list. GENERIC_READ, GENERIC_EXECUTE, READ_CONTROL,
 // SYNCHRONIZE, FILE_READ_DATA, FILE_READ_EA, FILE_EXECUTE and FILE_READ_ATTRIBUTES; FILE_GENERIC_READ is made of them. Any
 // other bit, including undefined specific rights and ACCESS_SYSTEM_SECURITY, refuses.
-let private runnerRights = ~~~(0x2u ||| 0x4u ||| 0x10u ||| 0x40u ||| 0x100u ||| 0x10000u ||| 0x40000u ||| 0x80000u ||| 0x02000000u ||| 0x10000000u ||| 0x40000000u)
+let private runnerRights = 0x80000000u ||| 0x20000000u ||| 0x20000u ||| 0x100000u ||| 0x1u ||| 0x8u ||| 0x20u ||| 0x80u
 
 let private p256 = "1.2.840.10045.3.1.7"
 
@@ -82,11 +82,13 @@ let private usageOf<'T when 'T :> X509Extension> (certificate: X509Certificate2)
 // refuses the rest too; they are refused here so a bad certificate fails before any connection.
 let private certificateFits (now: DateTime) (value: string) (certificate: X509Certificate2) =
     not (isNull certificate) && certificate.Thumbprint = value && certificate.HasPrivateKey &&
-    p256Key certificate &&
+    certificate.NotBefore.ToUniversalTime() <= now && now <= certificate.NotAfter.ToUniversalTime() && p256Key certificate &&
     (match usageOf<X509EnhancedKeyUsageExtension> certificate with
      | Some usage -> usage.EnhancedKeyUsages |> Seq.cast<Oid> |> Seq.exists (fun oid -> oid.Value = ClientAuthentication)
      | None -> false) &&
-    true
+    (match usageOf<X509KeyUsageExtension> certificate with
+     | Some usage -> usage.KeyUsages.HasFlag X509KeyUsageFlags.DigitalSignature
+     | None -> true)
 
 // Decision 2 and evidence `anchor-nonadmin-key-refusal`: Administrators or SYSTEM own the key, so no other account can
 // re-grant it, and it has a DACL of plain allow and deny entries. Every allow entry that applies to the key names
@@ -127,9 +129,14 @@ let private release (facts: KeyFacts) =
 /// returned and the result does not hold is disposed. None refuses.
 let internal openWith (store: IHostKeyStore) (now: DateTime) (current: string) (runner: string) (value: string) : HostKey option =
     try
-        if isNull (box store) || not (thumbprint value) then None else
+        if isNull (box store) || String.IsNullOrEmpty runner || current <> runner || not (thumbprint value) then None else
         let found = store.Find value
         let result = try select store now runner value found with _ -> None
+        if not (isNull (box found)) then
+            for facts in found do
+                match result with
+                | Some key when not (isNull (box facts)) && Object.ReferenceEquals(facts.Key, key.Key) && Object.ReferenceEquals(facts.Certificate, key.Certificate) -> ()
+                | _ -> release facts
         result
     with _ -> None
 
@@ -140,9 +147,11 @@ let internal openWith (store: IHostKeyStore) (now: DateTime) (current: string) (
 let internal tpmSupport (opened: int) (algorithm: int) : bool option =
     // NTE_BAD_PROVIDER, NTE_PROV_DLL_NOT_FOUND, NTE_DEVICE_NOT_FOUND and TBS_E_TPM_NOT_FOUND.
     let missing = set [ 0x80090013; 0x8009001E; 0x80090035; 0x8028400F ]
-    if opened <> 0 then Some false
+    if opened <> 0 then (if missing.Contains opened then Some false else None)
     elif algorithm = 0 then Some true
-    elif algorithm = 0x80090029 then Some false
+    // NTE_NOT_SUPPORTED and NTE_BAD_ALGID.
+    elif algorithm = 0x80090029 || algorithm = 0x80090008 then Some false
+    elif missing.Contains algorithm then Some false
     else None
 
 /// Review of #319: the owner, whether a DACL is present and its entries, of a security descriptor in binary form. An entry
@@ -212,7 +221,7 @@ type WindowsHostKeyStore() =
 /// `runner`, which must be the account this process runs as. The holder disposes the result.
 let openMachine (runner: string) (value: string) : HostKey option =
     try
-        if not (OperatingSystem.IsWindows()) || not (thumbprint value) then None else
+        if not (OperatingSystem.IsWindows()) || String.IsNullOrEmpty runner || not (thumbprint value) then None else
         use identity = System.Security.Principal.WindowsIdentity.GetCurrent()
-        openWith (WindowsHostKeyStore()) DateTime.UtcNow identity.User.Value identity.User.Value value
+        openWith (WindowsHostKeyStore()) DateTime.UtcNow identity.User.Value runner value
     with _ -> None
