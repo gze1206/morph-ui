@@ -592,7 +592,10 @@ let private settingsText (management: string) (evidence: string) (service: strin
                "serviceVersion", service; "observerVersion", "observer-1"; "hostKeyThumbprint", String.replicate 40 "A"
                "serviceAddress", "192.168.10.20"; "servicePort", "8443"; "serviceServerName", "anchor.home.arpa"
                "serviceCaSha256", String.replicate 64 "a"; "serviceKeySha256", String.replicate 64 "b"
-               "observerReadUrl", "https://observer.example/gh164/log/"; "observerReadCaSha256", String.replicate 64 "c" ])
+               "observerReadUrl", "https://observer.example/gh164/log/"; "observerReadCaSha256", String.replicate 64 "c"
+               "sourceRoot", @"C:\gh164-tests\source"; "outputRoot", @"C:\gh164-tests\runs"; "nodePath", @"C:\gh164-tests\node\node.exe"
+               "collectorPath", @"C:\gh164-tests\source\collector.mjs"; "browserPath", @"C:\gh164-tests\browser\browser.exe"
+               "browserDllPath", @"C:\gh164-tests\host\MeasurementBrowser.dll"; "playwrightPath", @"C:\gh164-tests\playwright\index.mjs" ])
 
 let private runCommandWith (trusted: Set<string>) (name: string) (args: string array) =
     let output = new StringWriter()
