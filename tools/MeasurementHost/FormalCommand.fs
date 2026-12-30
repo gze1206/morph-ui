@@ -18,7 +18,8 @@ open MeasurementHost.ProtectedAnchorBoundary
 // anchored in the one real anchor value that binds both heads (unit 14, `hostChainHeadsHash`); every chain advance is one
 // CAS through the protected anchor boundary (16) over the real anchor client (6~13). The command runs only with
 // GH164_FORMAL_RUN=1 on a host that is not CI. The defaults refuse: no qualification, anchor, contents protection,
-// isolation or abort source is configured. Not wired into a CLI command or a runner; `fsharpSeries` stays empty.
+// isolation or abort source is configured. The `formal-run` and `formal-resume` commands (item 192, decision 5) call it
+// over those defaults; it is not wired into a runner, and `fsharpSeries` stays empty.
 
 /// The explicit opt-in. Any other value, or a CI host, refuses before anything is read.
 [<Literal>]

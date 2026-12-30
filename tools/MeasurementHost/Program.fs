@@ -2628,13 +2628,21 @@ let private formalAttemptCode (result: MeasurementHost.FormalRun.AttemptResult) 
     | MeasurementHost.FormalRun.AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.RunAborted
     | MeasurementHost.FormalRun.AttemptResult.Aborted _ -> Some "provenance-failed"
     | MeasurementHost.FormalRun.AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.InvalidRequest -> Some "invalid-input"
-    | _ -> Some "evidence-conflict"
+    | MeasurementHost.FormalRun.AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.MarkerUnpublished
+    | MeasurementHost.FormalRun.AttemptResult.Withheld(_, MeasurementHost.FormalRun.Withholding.EvidenceUnbuilt)
+    | MeasurementHost.FormalRun.AttemptResult.StopUnpublished _
+    | MeasurementHost.FormalRun.AttemptResult.StopWithheld _
+    | MeasurementHost.FormalRun.AttemptResult.ResultUnpublished _
+    | MeasurementHost.FormalRun.AttemptResult.NotPermitted
+    | MeasurementHost.FormalRun.AttemptResult.StopRecorded
+    | MeasurementHost.FormalRun.AttemptResult.PrivateIdentity -> Some "evidence-conflict"
 
 /// Item 192, decision 5: the approved error code of a formal command outcome; None is success (exit code 0, empty stdout).
 /// Disabled and `input` are invalid-input; the qualification, chain, anchor, registry and abort refusals are
 /// provenance-failed; `barrier` is cleanup-unconfirmed; any other refusal (`resume`, `run`), a lost qualification and an
-/// unclosed run are evidence-conflict. A run succeeds when it started no attempt or its last attempt was recorded;
-/// otherwise the last attempt gives the code (`formalAttemptCode`).
+/// unclosed run are evidence-conflict. A run succeeds only when its last attempt was recorded; otherwise the last attempt
+/// gives the code (`formalAttemptCode`). Review of #324: a run that started no attempt is evidence-conflict, because
+/// execute and resume start one unless a check inside the run failed.
 let internal formalExit (outcome: MeasurementHost.FormalCommand.Outcome) : string option =
     match outcome with
     | MeasurementHost.FormalCommand.Outcome.Disabled -> Some "invalid-input"
@@ -2646,7 +2654,7 @@ let internal formalExit (outcome: MeasurementHost.FormalCommand.Outcome) : strin
         | _ -> Some "evidence-conflict"
     | MeasurementHost.FormalCommand.Outcome.Ran results ->
         match List.tryLast results with
-        | None -> None
+        | None -> Some "evidence-conflict"
         | Some last -> formalAttemptCode last
     | MeasurementHost.FormalCommand.Outcome.QualificationLost _
     | MeasurementHost.FormalCommand.Outcome.Unclosed _ -> Some "evidence-conflict"
@@ -2694,26 +2702,29 @@ let private hostCheckout () =
         else find directory.Parent
     find (DirectoryInfo AppContext.BaseDirectory)
 
-// Decision 5: the approval of the pilot series check, for a formal plan. The mapping is read at the Git HEAD of the host
-// checkout (`warmSourceChecked`: HEAD clean, the plan commit present, no change of the host or browser sources between
-// the plan commit and HEAD); the host hash is the running assembly's and the browser DLL hash is the settings file's
-// `browserDllPath`, read without following a reparse point. Any failure refuses.
-let private formalHostApproved (bytes: byte array) (plan: MeasurementHost.FormalCommand.PlanRun) (browserDll: string) =
+/// Decision 5: the approval of the pilot series check, for a formal plan. The mapping is read at the Git HEAD of
+/// `checkout` (`warmSourceChecked`: the committed blob, HEAD clean and unchanged, the plan commit present, no change of the
+/// host or browser sources between the plan commit and HEAD); the host hash is `hostFile`'s and the browser DLL hash is the
+/// settings file's `browserDllPath`, read without following a reparse point. Any failure refuses.
+let internal formalApprovedAt (checkout: string) (hostFile: string) (bytes: byte array) (plan: MeasurementHost.FormalCommand.PlanRun) (browserDll: string) =
     try
         let mutable approved = false
         let check (mappingText: string) =
             let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else "unknown"
             let platform = os + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
             let sha (data: byte array) = Convert.ToHexString(SHA256.HashData data).ToLowerInvariant()
-            let host = sha (readBounded (Assembly.GetExecutingAssembly().Location) rawLimit)
+            let host = sha (readBounded hostFile rawLimit)
             let browser = sha (MeasurementHost.FormalCommand.readBounded rawLimit browserDll)
             approved <- formalApproved (UTF8Encoding(false, true).GetBytes mappingText) bytes platform host browser
         use input = JsonDocument.Parse("{\"planCommit\":" + quote plan.Commit + "}")
-        warmSourceChecked (hostCheckout ()) input.RootElement (Some check) false |> ignore
+        warmSourceChecked checkout input.RootElement (Some check) false |> ignore
         approved
     with _ -> false
 
-let internal formalApprovedAt (checkout: string) (hostFile: string) (bytes: byte array) (plan: MeasurementHost.FormalCommand.PlanRun) (browserDll: string) = false
+// Decision 5: `formalApprovedAt` for the checkout that holds the running host and its assembly file.
+let private formalHostApproved (bytes: byte array) (plan: MeasurementHost.FormalCommand.PlanRun) (browserDll: string) =
+    try formalApprovedAt (hostCheckout ()) (Assembly.GetExecutingAssembly().Location) bytes plan browserDll
+    with _ -> false
 
 // Decision 5: the fixed input check of the run (the plan inputs and the four executables against the source checkout at
 // the plan commit), made once before the run.
@@ -2780,7 +2791,7 @@ let internal formalCommandWith (host: FormalHost) (resume: bool) (args: string a
         // the separators), and every path must stay below 260 characters.
         let runRoot = Path.Combine(settings.Local.OutputRoot, runId)
         match formalRunPlan bytes runId with
-        | Some plan when plan.Series.Length = 1 && runRoot.Length + formalRunNameRoom < 260 ->
+        | Some plan when plan.Series.Length = 1 && MeasurementHost.HostSettings.localName runId && runRoot.Length + formalRunNameRoom < 260 ->
             let series = plan.Series.Head
             match host.Hold settingsPath settings with
             | None -> Some failure
@@ -2790,7 +2801,16 @@ let internal formalCommandWith (host: FormalHost) (resume: bool) (args: string a
             failure <- "unapproved-implementation"
             if not (host.Approved bytes plan settings.Local.BrowserDll) then Some failure else
             failure <- "registration-failed"
-            let authenticate = host.Registration bytes freeze start
+            // Every authentication, the one here and the command's own, goes through `authenticate`; a failure of either
+            // is registration-failed (review of #324), whatever the command reports for it.
+            let source = host.Registration bytes freeze start
+            let unregistered = ref false
+            let authenticate () =
+                match (try source () with _ -> None) with
+                | Some registration -> Some registration
+                | None ->
+                    unregistered.Value <- true
+                    None
             if (authenticate ()).IsNone then Some failure else
             failure <- "provenance-failed"
             let paths = settings.Local
@@ -2814,7 +2834,8 @@ let internal formalCommandWith (host: FormalHost) (resume: bool) (args: string a
             | None -> Some failure
             | Some root ->
             use _ = root
-            formalExit ((if resume then host.Resume else host.Execute) config)
+            let outcome = (if resume then host.Resume else host.Execute) config
+            if unregistered.Value then Some "registration-failed" else formalExit outcome
         | _ -> Some failure
     with _ -> Some failure
 
