@@ -93,6 +93,17 @@ let internal readHostSettings (trusted: Set<string>) (path: string) : (Measureme
         | None -> None
     with _ -> None
 
+// Follow-up review of #323: whether the directory at `path` has that name after every reparse point and drive alias is
+// resolved, so a drive letter made with subst (or another DOS device alias) for a directory below another one is refused.
+// Names that differ only in case are the same name.
+let private named (path: string) =
+    // FILE_READ_ATTRIBUTES, all sharing, backup semantics and the reparse point itself.
+    use handle = createFile(path, 0x80u, 7u, 0n, 3u, 0x02200000u, 0n)
+    not handle.IsInvalid &&
+    match MeasurementHost.WindowsPathObservation.finalPath handle with
+    | Some final -> String.Equals(final.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+    | None -> false
+
 /// Decision 5, review of #323: whether the local paths of a formal run in `s`, read from the settings file at
 /// `settingsPath`, are apart by file identity, so another spelling of a directory (an 8.3 short name, another case) does not
 /// hide an overlap the path text check of `HostSettings.parse` misses. The output root, the source checkout and the
@@ -100,12 +111,18 @@ let internal readHostSettings (trusted: Set<string>) (path: string) : (Measureme
 /// record file are not below the output root; and every executable and library (Node, collector, browser, browser DLL,
 /// Playwright) is below neither the output root nor the management directory. The directories above each path are held
 /// while they are compared, and a path written with a short name is refused because they are held only under their full
-/// names. Windows only; false on any failure. The CLI of unit 5b checks this before it uses the paths.
+/// names. Follow-up review of #323: each of the three directories, and the directory of every file path, must have its
+/// written name after every reparse point and drive alias is resolved, so a path through a subst drive is refused. Nothing
+/// stays held after the check returns: the CLI of unit 5b must hold the directories while it uses the paths, or check
+/// again where it uses them. Windows only; false on any failure.
 let internal formalPathsApart (settingsPath: string) (s: MeasurementHost.HostSettings.Settings) : bool =
     try
         let local = s.Local
         match directoryIdentity s.ManagementDirectory, directoryIdentity local.OutputRoot, directoryIdentity local.SourceRoot with
         | Some management, Some output, Some source ->
+            ([ s.ManagementDirectory; local.OutputRoot; local.SourceRoot ] @
+             ([ settingsPath; s.HostEvidence; local.Node; local.Collector; local.Browser; local.BrowserDll; local.Playwright ] |> List.map Path.GetDirectoryName)
+             |> List.forall named) &&
             management <> output && management <> source && output <> source &&
             outside output s.ManagementDirectory && outside management local.OutputRoot &&
             outside output local.SourceRoot && outside source local.OutputRoot &&

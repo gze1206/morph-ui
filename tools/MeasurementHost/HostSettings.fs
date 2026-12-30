@@ -101,10 +101,12 @@ let serverName (value: string) =
 let readUrl (value: string) =
     not (String.IsNullOrWhiteSpace value) && value = value.Trim() && value.Length <= MaxUrlLength && not (value |> Seq.exists Char.IsControl)
 
-// Review of #323: a control, format or line or paragraph separator character, which a reader of the path may not see.
-let private hidden (c: char) =
-    Char.IsControl c ||
-    (match Char.GetUnicodeCategory c with
+// Review of #323: a control, format or line or paragraph separator code point, which a reader of the path may not see.
+// Follow-up review: code points, not UTF-16 units, are classified, so a supplementary-plane format character (a tag
+// character) is found too; the Hangul fillers and the blank Braille pattern, which show as nothing, are refused as well.
+let private hidden (r: Text.Rune) =
+    Text.Rune.IsControl r || List.contains r.Value [ 0x115F; 0x1160; 0x3164; 0xFFA0; 0x2800 ] ||
+    (match Text.Rune.GetUnicodeCategory r with
      | Globalization.UnicodeCategory.Format | Globalization.UnicodeCategory.LineSeparator | Globalization.UnicodeCategory.ParagraphSeparator -> true
      | _ -> false)
 
@@ -112,7 +114,7 @@ let private hidden (c: char) =
 /// control or format character, and no name ends with a white space character such as U+00A0.
 let localPath (value: string) =
     not (isNull value) && value.Length > 3 && value.Length < 260 && Char.IsAsciiLetter value[0] && value[1] = ':' && value[2] = '\\' &&
-    not (value |> Seq.exists hidden) &&
+    not (value.EnumerateRunes() |> Seq.exists hidden) &&
     value.Substring(3).Split('\\') |> Array.forall (fun n -> name.IsMatch n && not (Char.IsWhiteSpace n[n.Length - 1]))
 
 /// Whether `path` is `directory` or inside it, ignoring case as Windows paths do.
