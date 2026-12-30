@@ -866,8 +866,9 @@ let ``formal paths are apart by file identity`` () =
                   "missing tools", settingsPath, local (fun l -> { l with Playwright = Path.Combine(root, "missing", "index.mjs") }) ]
             for name, path, s in cases do
                 Assert.Equal((name, false), (name, apart path s))
-            // 8.3 short names: the overlap is found by identity although the path text differs. The cases need a volume
-            // that makes short names, as this test host does.
+            // 8.3 short names: the path text check misses the overlap, and the directories above a path are held only under
+            // their full names, so a path written with a short name is refused. The cases need a volume that makes short
+            // names, as this test host does.
             let shortManagement = shortPath management
             let shortOutput = shortPath output
             if shortManagement <> management && shortOutput <> output then
@@ -878,5 +879,25 @@ let ``formal paths are apart by file identity`` () =
                       "short output is source", local (fun l -> { l with SourceRoot = shortOutput }) ]
                 for name, s in shortCases do
                     Assert.Equal((name, false), (name, apart settingsPath s))
+            // Follow-up review of #323: a drive letter made with subst for a directory below the output root or the
+            // management directory is refused, as is any path through such an alias: the directory a path names must be
+            // named so after every alias is resolved. The cases need a free drive letter and the subst command.
+            let free = List.rev [ 'M' .. 'Z' ] |> List.tryFind (fun letter -> not (Directory.Exists(string letter + @":\")))
+            let subst (args: string) =
+                use p = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("subst.exe", args, UseShellExecute = false, CreateNoWindow = true))
+                p.WaitForExit()
+                p.ExitCode = 0
+            match free with
+            | Some letter ->
+                let drive = string letter + ":"
+                let alias target (check: string -> MeasurementHost.HostSettings.Settings) name =
+                    if subst (drive + " \"" + target + "\"") then
+                        try Assert.Equal((name, false), (name, apart settingsPath (check (drive + @"\"))))
+                        finally subst (drive + " /D") |> ignore
+                let deep = directory @"output-directory\sub\deep"
+                alias deep (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias below the output root"
+                alias (directory @"management-directory\sub") (fun root -> local (fun l -> { l with OutputRoot = root.TrimEnd('\\') })) "output root at an alias below the management directory"
+                alias tools (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias of an apart directory"
+            | None -> ()
             // Off Windows or on any failure the check refuses.
             Assert.False(apart null settings))

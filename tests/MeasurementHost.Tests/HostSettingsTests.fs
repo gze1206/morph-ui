@@ -264,3 +264,13 @@ let ``host settings parse refuses paths with control or format characters`` () =
             Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
     // A no-break space inside a name is a name.
     Assert.True((parseText (withValue "managementDirectory" "C:\\gh164\\a\u00A0b")).IsSome)
+
+// Follow-up review of #323: characters are classified by code point, so a supplementary-plane format character (a tag
+// character) is refused too, and so are the Hangul fillers and the blank Braille pattern, which show as nothing.
+[<Fact>]
+let ``host settings parse refuses invisible code points in paths`` () =
+    for text in [ Char.ConvertFromUtf32 0xE0041; Char.ConvertFromUtf32 0xE007F; "\u115F"; "\u1160"; "\u3164"; "\uFFA0"; "\u2800" ] do
+        let path = @"C:\gh164\a" + text + "b"
+        Assert.Equal((path, None), (path, parseText (withValue "managementDirectory" path)))
+    // A supplementary-plane letter is a name.
+    Assert.True((parseText (withValue "managementDirectory" (@"C:\gh164\a" + Char.ConvertFromUtf32 0x20000 + "b"))).IsSome)
