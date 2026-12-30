@@ -2585,6 +2585,29 @@ let internal formalApproved (mapping: byte array) (bytes: byte array) (platform:
         seriesApproved mappingDocument.RootElement plan.RootElement planId platform hostSha256 browserSha256
     with _ -> false
 
+/// Item 192, decision 5: what `formal-run` and `formal-resume` take from the host.
+type internal FormalHost =
+    { Lookup: string -> string
+      Settings: unit -> (string * MeasurementHost.HostSettings.Settings) option
+      Hold: string -> MeasurementHost.HostSettings.Settings -> IDisposable option
+      Apart: string -> MeasurementHost.HostSettings.Settings -> bool
+      Approved: byte array -> MeasurementHost.FormalCommand.PlanRun -> string -> bool
+      Registration: byte array -> string -> string -> (unit -> MeasurementHost.FormalRunRecord.Registration option)
+      FixedBefore: MeasurementHost.FormalCommand.PlanRun -> MeasurementHost.FormalCommand.LocalRun -> bool
+      HoldRoot: string -> IDisposable option
+      Configure: MeasurementHost.FormalCommand.Config -> MeasurementHost.FormalCommand.Config
+      Execute: MeasurementHost.FormalCommand.Config -> MeasurementHost.FormalCommand.Outcome
+      Resume: MeasurementHost.FormalCommand.Config -> MeasurementHost.FormalCommand.Outcome }
+
+let internal formalExit (outcome: MeasurementHost.FormalCommand.Outcome) : string option = Some "invalid-input"
+
+let internal formalHost () : FormalHost =
+    { Lookup = Environment.GetEnvironmentVariable; Settings = (fun () -> None); Hold = (fun _ _ -> None); Apart = (fun _ _ -> false)
+      Approved = (fun _ _ _ -> true); Registration = (fun _ _ _ -> fun () -> None); FixedBefore = (fun _ _ -> true); HoldRoot = (fun _ -> None)
+      Configure = id; Execute = MeasurementHost.FormalCommand.execute; Resume = MeasurementHost.FormalCommand.resume }
+
+let internal formalCommandWith (host: FormalHost) (resume: bool) (args: string array) : string option = Some "invalid-input"
+
 let private seriesObservation (plan: JsonElement) (observation: JsonElement) (platform: string) =
     if observation.ValueKind <> JsonValueKind.Object then invalidArg "observation" "Expected observation"
     let entries = objectEntries observation

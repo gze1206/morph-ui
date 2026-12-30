@@ -210,7 +210,7 @@ let ``formal command runs attempts through the real components`` () = withFixtur
     let log = Log()
     let boundary = Boundary(log, WindowsJob, Map.empty)
     // Two attempts: the series decision starts the second after the first invalid one, then defers.
-    match execute { configFor fixture boundary noAbort with Series = { Target = 1; Maximum = 2; Limit = 1 } } with
+    match execute { configFor fixture boundary noAbort with Series = { Target = 1; Maximum = 2; Limit = 2 } } with
     | Ran results ->
         Assert.Equal(2, results.Length)
         for result in results do match result with Recorded _ -> () | other -> unexpected other
@@ -225,6 +225,19 @@ let ``formal command runs attempts through the real components`` () = withFixtur
         Assert.Equal(2, registry.Length)
         let state = fixture.Service.Read() |> Option.get
         Assert.Equal(1L + 1L + 12L, state.Sequence)
+        Assert.True(lockFree fixture)
+    | other -> unexpected other)
+
+// Item 192, decision 5: the limit is the number of attempts one call may start. With a limit of one the call stops after
+// the first attempt although the series decision would start another, and the run ends normally (both generations close).
+[<Fact>]
+let ``formal command starts at most the call limit of attempts`` () = withFixture normal (fun fixture ->
+    let log = Log()
+    let boundary = Boundary(log, WindowsJob, Map.empty)
+    match execute { configFor fixture boundary noAbort with Series = { Target = 1; Maximum = 2; Limit = 1 } } with
+    | Ran [ Recorded _ ] ->
+        Assert.Equal(3, (launches log).Length)
+        Assert.False(File.Exists(Path.Combine(fixture.Run, "cold", "1.start.json")))
         Assert.True(lockFree fixture)
     | other -> unexpected other)
 
