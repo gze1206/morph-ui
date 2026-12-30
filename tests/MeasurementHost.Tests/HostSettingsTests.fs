@@ -241,3 +241,26 @@ let ``host settings parse refuses local paths that overlap the written directori
     Assert.True((parseText (withValue "outputRoot" @"D:\gh164\management-runs")).IsSome)
     Assert.True((parseText (withValue "nodePath" @"E:\gh164\runs-tools\node.exe")).IsSome)
     Assert.True((parseText (withValue "sourceRoot" @"D:\gh164\management-source")).IsSome)
+
+// Review of #323: an executable or library path is not the output root, the management directory or the source root, nor a
+// directory above one of them, and the record file is not a directory above the output root.
+[<Fact>]
+let ``host settings parse refuses executable paths that hold the run directories`` () =
+    let refused (key: string) (path: string) = Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
+    for key in [ "nodePath"; "collectorPath"; "browserPath"; "browserDllPath"; "playwrightPath" ] do
+        for path in [ @"E:\gh164"; @"D:\gh164"; @"D:\gh164\source"; @"d:\GH164\SOURCE" ] do
+            refused key path
+    refused "hostEvidence" @"E:\gh164"
+
+// Review of #323: a path holds no control or format character (such as U+007F, U+0085, U+200B or U+202E), and no name ends
+// with a white space character (such as U+00A0), so the approver reads the path that is used.
+[<Fact>]
+let ``host settings parse refuses paths with control or format characters`` () =
+    for key in [ "managementDirectory"; "hostEvidence" ] @ pathKeys do
+        for ch in [ '\u007F'; '\u0085'; '\u200B'; '\u202E'; '\uFEFF'; '\u2028' ] do
+            let path = @"C:\gh164\a" + string ch + "b"
+            Assert.Equal((key, int ch, None), (key, int ch, parseText (withValue key path)))
+        for path in [ "C:\\gh164\\name\u00A0"; "C:\\gh164\\name\u3000\\sub" ] do
+            Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
+    // A no-break space inside a name is a name.
+    Assert.True((parseText (withValue "managementDirectory" "C:\\gh164\\a\u00A0b")).IsSome)
