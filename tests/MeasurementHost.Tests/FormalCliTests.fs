@@ -31,7 +31,7 @@ let private withWorkspace (bytes: byte array) (action: Workspace -> unit) =
         Directory.CreateDirectory path |> ignore
         path
     try
-        let management, output, source, tools, settings = directory "management", directory "output", directory "source", directory "tools", directory "settings"
+        let management, output, source, tools, settings, evidence = directory "management", directory "output", directory "source", directory "tools", directory "settings", directory "evidence"
         let file (name: string) (text: string) =
             let path = Path.Combine(root, name)
             File.WriteAllText(path, text)
@@ -39,7 +39,7 @@ let private withWorkspace (bytes: byte array) (action: Workspace -> unit) =
         let plan = Path.Combine(root, "plan.json")
         File.WriteAllBytes(plan, bytes)
         let value =
-            { ManagementDirectory = management; HostEvidence = Path.Combine(settings, "host-evidence.json"); ServiceVersion = "service-1"; ObserverVersion = "observer-1"
+            { ManagementDirectory = management; HostEvidence = Path.Combine(evidence, "host-evidence.json"); ServiceVersion = "service-1"; ObserverVersion = "observer-1"
               HostKeyThumbprint = String('0', 40)
               Service = { Address = "192.168.10.20"; Port = 8443; ServerName = "anchor.home.arpa"; CaSha256 = String('a', 64); KeySha256 = String('b', 64) }
               Observer = { ReadUrl = "https://observer.example/gh164/log/"; ReadCaSha256 = String('c', 64) }
@@ -169,6 +169,7 @@ let ``formal commands refuse settings, plans and records they cannot use as inva
     Assert.True((MeasurementHost.Program.formalRunPlan twoSeries "formal-a").IsSome)
     check "two series" quiet [| two; w.Freeze; w.Start; "formal-a" |]
     // A run root that leaves no room for the longest name the run writes below it; one character shorter is used.
+    Assert.Equal(("\\cold\\.pending-intent-" + Guid.NewGuid().ToString("N")).Length, MeasurementHost.Program.formalRunNameRoom)
     let room = 260 - MeasurementHost.Program.formalRunNameRoom - "\\formal-a".Length
     let output length = { w.Settings with Local = { w.Settings.Local with OutputRoot = @"C:\" + String('o', length - 3) } }
     check "long run root" { quiet with Settings = (fun () -> Some(w.SettingsPath, output room)) } (args w)
@@ -292,7 +293,7 @@ let ``the default path hold covers every configured directory and file`` () = wi
         | None -> Assert.True(false, "the paths were not held")
         | Some held ->
             try
-                for directory in [ "management"; "output"; "source"; "tools"; "settings" ] do
+                for directory in [ "management"; "output"; "source"; "tools"; "settings"; "evidence" ] do
                     let path = Path.Combine(w.Root, directory)
                     Assert.ThrowsAny<IOException>(fun () -> Directory.Move(path, path + "-moved")) |> ignore
             finally held.Dispose()
