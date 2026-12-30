@@ -21,12 +21,18 @@ type ServiceEndpoint = { Address: string; Port: int; ServerName: string; CaSha25
 /// is pinned to. The object store provider is not chosen yet, so the URL is only required to be present.
 type ObserverEndpoint = { ReadUrl: string; ReadCaSha256: string }
 
+/// Decision 5 (unit 5a): the local paths of a formal run, which the caller does not choose per call: the verified source
+/// checkout, the output root (a run's root is `<OutputRoot>\<run id>`), and the Node executable, collector, browser
+/// executable, browser DLL and JS Playwright entry the plan's provenance fields and the approval mapping check by hash.
+type LocalPaths = { SourceRoot: string; OutputRoot: string; Node: string; Collector: string; Browser: string; BrowserDll: string; Playwright: string }
+
 /// What the host settings file holds: the management directory, the signed host evidence record file, the deployed
 /// service and observer versions the host observation reports, (decision 2) the thumbprint of the host key certificate
-/// in the computer certificate store and (decision 3) the service and observer endpoints.
+/// in the computer certificate store, (decision 3) the service and observer endpoints and (decision 5) the local paths of
+/// a formal run.
 type Settings = {
     ManagementDirectory: string; HostEvidence: string; ServiceVersion: string; ObserverVersion: string; HostKeyThumbprint: string
-    Service: ServiceEndpoint; Observer: ObserverEndpoint }
+    Service: ServiceEndpoint; Observer: ObserverEndpoint; Local: LocalPaths }
 
 [<Literal>]
 let Schema = "gh164-host-settings-v1"
@@ -47,7 +53,8 @@ let hash (bytes: byte array) = (SHA256.HashData bytes |> Convert.ToHexString).To
 
 let private keys =
     [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion"; "hostKeyThumbprint"; "serviceAddress"; "servicePort"
-      "serviceServerName"; "serviceCaSha256"; "serviceKeySha256"; "observerReadUrl"; "observerReadCaSha256" ]
+      "serviceServerName"; "serviceCaSha256"; "serviceKeySha256"; "observerReadUrl"; "observerReadCaSha256"
+      "sourceRoot"; "outputRoot"; "nodePath"; "collectorPath"; "browserPath"; "browserDllPath"; "playwrightPath" ]
 let private version = Regex(@"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\z", RegexOptions.CultureInvariant)
 let private strict = UTF8Encoding(false, true)
 
@@ -105,12 +112,14 @@ let inside (directory: string) (path: string) =
     path.StartsWith(directory.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)
 
 /// The settings of exact file bytes: BOM-free strict UTF-8 of at most `MaxBytes` bytes holding one JSON object with exactly
-/// the thirteen keys of `keys` in any order and whitespace, each once and each a string. The schema is `gh164-host-settings-v1`; both paths are local drive
-/// paths in full form and the record file is not inside the management directory; each version is 1 to 128 characters of
+/// the twenty keys of `keys` in any order and whitespace, each once and each a string. The schema is `gh164-host-settings-v1`; every path is a local drive
+/// path in full form and the record file is not inside the management directory; each version is 1 to 128 characters of
 /// letters, digits and `._+-`, starting with a letter or digit; the thumbprint is 40 uppercase hexadecimal digits. Decision 3:
 /// the service address is a private IP literal (`privateAddress`), the port a decimal string from 1 to 65535, the server
 /// name a host name (`serverName`), each pinned hash 64 lowercase hexadecimal digits, and the observer read URL present
-/// (`readUrl`). None refuses.
+/// (`readUrl`). Decision 5: the output root, the source checkout and the management directory do not hold one another,
+/// the record file is not inside the output root, and the Node executable, collector, browser, browser DLL and Playwright
+/// entry are inside neither the output root nor the management directory, which the runner account writes. None refuses.
 let parse (bytes: byte array) : Settings option =
     try
         if isNull bytes || bytes.Length > MaxBytes then None
@@ -128,7 +137,13 @@ let parse (bytes: byte array) : Settings option =
             { ManagementDirectory = text "managementDirectory"; HostEvidence = text "hostEvidence"
               ServiceVersion = text "serviceVersion"; ObserverVersion = text "observerVersion"; HostKeyThumbprint = text "hostKeyThumbprint"
               Service = { Address = text "serviceAddress"; Port = 0; ServerName = text "serviceServerName"; CaSha256 = text "serviceCaSha256"; KeySha256 = text "serviceKeySha256" }
-              Observer = { ReadUrl = text "observerReadUrl"; ReadCaSha256 = text "observerReadCaSha256" } }
+              Observer = { ReadUrl = text "observerReadUrl"; ReadCaSha256 = text "observerReadCaSha256" }
+              Local =
+                  { SourceRoot = text "sourceRoot"; OutputRoot = text "outputRoot"; Node = text "nodePath"; Collector = text "collectorPath"
+                    Browser = text "browserPath"; BrowserDll = text "browserDllPath"; Playwright = text "playwrightPath" } }
+        let local = settings.Local
+        let executables = [ local.Node; local.Collector; local.Browser; local.BrowserDll; local.Playwright ]
+        let apart a b = not (inside a b) && not (inside b a)
         let port = text "servicePort"
         if text "schema" <> Schema then None
         elif not (localPath settings.ManagementDirectory && localPath settings.HostEvidence) then None
@@ -140,5 +155,9 @@ let parse (bytes: byte array) : Settings option =
         elif not (serverName settings.Service.ServerName) then None
         elif not ([ settings.Service.CaSha256; settings.Service.KeySha256; settings.Observer.ReadCaSha256 ] |> List.forall (fun h -> not (isNull h) && sha256Text.IsMatch h)) then None
         elif not (readUrl settings.Observer.ReadUrl) then None
+        elif not ([ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath) then None
+        elif not (apart local.OutputRoot settings.ManagementDirectory && apart local.SourceRoot settings.ManagementDirectory && apart local.SourceRoot local.OutputRoot) then None
+        elif inside local.OutputRoot settings.HostEvidence then None
+        elif executables |> List.exists (fun path -> inside local.OutputRoot path || inside settings.ManagementDirectory path) then None
         else Some { settings with Service = { settings.Service with Port = Int32.Parse(port, Globalization.CultureInfo.InvariantCulture) } }
     with _ -> None
