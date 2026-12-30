@@ -883,24 +883,32 @@ let ``formal paths are apart by file identity`` () =
                     Assert.Equal((name, false), (name, apart settingsPath s))
             // Follow-up review of #323: a drive letter made with subst for a directory below the output root or the
             // management directory is refused, as is any path through such an alias: the directory a path names must be
-            // named so after every alias is resolved. The cases need a free drive letter and the subst command.
-            let free = List.rev [ 'M' .. 'Z' ] |> List.tryFind (fun letter -> not (Directory.Exists(string letter + @":\")))
+            // named so after every alias is resolved. The cases need a free drive letter and the subst command. Each case
+            // tries every free letter in turn, since another process can take a letter between the check and subst; a
+            // case with no letter left is reported as skipped on the error stream (2nd review of #323), and an alias that
+            // cannot be removed fails the case.
             let subst (args: string) =
                 use p = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("subst.exe", args, UseShellExecute = false, CreateNoWindow = true))
                 p.WaitForExit()
                 p.ExitCode = 0
-            match free with
-            | Some letter ->
-                let drive = string letter + ":"
-                let alias target (check: string -> MeasurementHost.HostSettings.Settings) name =
-                    if subst (drive + " \"" + target + "\"") then
-                        try Assert.Equal((name, false), (name, apart settingsPath (check (drive + @"\"))))
-                        finally subst (drive + " /D") |> ignore
-                let deep = directory @"output-directory\sub\deep"
-                alias deep (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias below the output root"
-                directory @"management-directory\sub\runs" |> ignore
-                alias (Path.Combine(management, "sub")) (fun root -> local (fun l -> { l with OutputRoot = root + "runs" })) "output root through an alias below the management directory"
-                alias tools (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias of an apart directory"
-            | None -> ()
+            let alias target (check: string -> MeasurementHost.HostSettings.Settings) name =
+                let made =
+                    List.rev [ 'M' .. 'Z' ]
+                    |> List.map (fun letter -> string letter + ":")
+                    |> List.tryFind (fun drive -> not (Directory.Exists(drive + @"\")) && subst (drive + " \"" + target + "\""))
+                match made with
+                | Some drive ->
+                    let removed = ref false
+                    try Assert.Equal((name, false), (name, apart settingsPath (check (drive + @"\"))))
+                    finally
+                        removed.Value <- subst (drive + " /D")
+                        if not removed.Value then eprintfn "HostQualificationTests: subst alias %s for %s was not removed" drive name
+                    Assert.True(removed.Value, name + ": subst /D failed")
+                | None -> eprintfn "HostQualificationTests: SKIPPED alias case %s (no free drive letter or subst failed)" name
+            let deep = directory @"output-directory\sub\deep"
+            alias deep (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias below the output root"
+            directory @"management-directory\sub\runs" |> ignore
+            alias (Path.Combine(management, "sub")) (fun root -> local (fun l -> { l with OutputRoot = root + "runs" })) "output root through an alias below the management directory"
+            alias tools (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias of an apart directory"
             // Off Windows or on any failure the check refuses.
             Assert.False(apart null settings))
