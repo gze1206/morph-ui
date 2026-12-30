@@ -110,12 +110,17 @@ let private hidden (r: Text.Rune) =
      | Globalization.UnicodeCategory.Format | Globalization.UnicodeCategory.LineSeparator | Globalization.UnicodeCategory.ParagraphSeparator -> true
      | _ -> false)
 
+/// One name of a local drive path (`localPath`): not empty, no control character, none of `<>:"/\|?*`, no final dot or
+/// space (Windows drops them, so the name would mean another one) and no reserved device name. Review of #324: a formal run
+/// ID is checked with it before it names a run root.
+let localName (n: string) = not (isNull n) && name.IsMatch n && not (Char.IsWhiteSpace n[n.Length - 1])
+
 /// Whether `value` is a local drive path in full form (see above), shorter than 260 characters. Review of #323: it holds no
 /// control or format character, and no name ends with a white space character such as U+00A0.
 let localPath (value: string) =
     not (isNull value) && value.Length > 3 && value.Length < 260 && Char.IsAsciiLetter value[0] && value[1] = ':' && value[2] = '\\' &&
     not (value.EnumerateRunes() |> Seq.exists hidden) &&
-    value.Substring(3).Split('\\') |> Array.forall (fun n -> name.IsMatch n && not (Char.IsWhiteSpace n[n.Length - 1]))
+    value.Substring(3).Split('\\') |> Array.forall localName
 
 /// Whether `path` is `directory` or inside it, ignoring case as Windows paths do.
 let inside (directory: string) (path: string) =
