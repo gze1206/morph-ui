@@ -847,10 +847,16 @@ let ``formal paths are apart by file identity`` () =
             Assert.True(apart settingsPath settings)
             let inManagement = directory @"management-directory\runs"
             let inOutput = directory @"output-directory\sub"
+            let inSource = directory @"source-directory\sub"
             let cases =
                 [ "output in management", settingsPath, local (fun l -> { l with OutputRoot = inManagement })
                   "management in output", settingsPath, { settings with ManagementDirectory = inOutput }
-                  "output is source", settingsPath, local (fun l -> { l with OutputRoot = source })
+                  "output is source", settingsPath, local (fun l -> { l with OutputRoot = source; Collector = Path.Combine(tools, "collector.mjs") })
+                  "output is management", settingsPath, local (fun l -> { l with OutputRoot = management })
+                  "source is management", settingsPath, local (fun l -> { l with SourceRoot = management })
+                  "output in source", settingsPath, local (fun l -> { l with OutputRoot = inSource })
+                  "source in management", settingsPath, local (fun l -> { l with SourceRoot = inManagement })
+                  "management in source", settingsPath, { settings with ManagementDirectory = inSource }
                   "source in output", settingsPath, local (fun l -> { l with SourceRoot = inOutput })
                   "settings in output", Path.Combine(output, MeasurementHost.HostSettings.FileName), settings
                   "record in output", settingsPath, { settings with HostEvidence = Path.Combine(output, "host-evidence.json") }
