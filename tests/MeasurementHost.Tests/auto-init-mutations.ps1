@@ -1540,7 +1540,7 @@ try {
         @{ Name = 'formal-cli-exit-input'; File = 'Program.fs'; Old = '| "input" -> Some "invalid-input"'; New = '| "input" -> Some "evidence-conflict"' }
         @{ Name = 'formal-cli-exit-aborted'; File = 'Program.fs'; Old = '| "registry" | "aborted" -> Some "provenance-failed"'; New = '| "registry" -> Some "provenance-failed"' }
         @{ Name = 'formal-cli-exit-barrier'; File = 'Program.fs'; Old = '| "barrier" -> Some "cleanup-unconfirmed"'; New = '| "barrier" -> Some "evidence-conflict"' }
-        @{ Name = 'formal-cli-exit-empty'; File = 'Program.fs'; After = 'let internal formalExit'; Old = '| None -> None'; New = '| None -> Some "evidence-conflict"' }
+        @{ Name = 'formal-cli-exit-empty'; File = 'Program.fs'; After = 'let internal formalExit'; Old = '| None -> Some "evidence-conflict"'; New = '| None -> None' }
         @{ Name = 'formal-cli-exit-last'; File = 'Program.fs'; Old = '| Some last -> formalAttemptCode last'; New = '| Some last -> None' }
         @{ Name = 'formal-cli-exit-unclosed'; File = 'Program.fs'; Old = '| MeasurementHost.FormalCommand.Outcome.Unclosed _ -> Some "evidence-conflict"'; New = '| MeasurementHost.FormalCommand.Outcome.Unclosed _ -> None' }
         @{ Name = 'formal-cli-attempt-stop-cleanup'; File = 'Program.fs'; Old = 'if List.contains FormalRunner.StopReason.CleanupUnconfirmed reasons then'; New = 'if false then' }
@@ -1549,8 +1549,8 @@ try {
         @{ Name = 'formal-cli-attempt-held-stop'; File = 'Program.fs'; Old = '| Some(MeasurementHost.FormalAttempt.Stop.CleanupUnconfirmed _) -> true'; New = '| Some _ -> true' }
         @{ Name = 'formal-cli-attempt-timeout'; File = 'Program.fs'; Old = 'o.Status = "timeout"'; New = 'o.Status = "time-out"' }
         @{ Name = 'formal-cli-attempt-after'; File = 'Program.fs'; Old = 'Withholding.AfterCheckFailed) -> Some "provenance-failed"'; New = 'Withholding.AfterCheckFailed) -> Some "evidence-conflict"' }
-        @{ Name = 'formal-cli-attempt-job'; File = 'Program.fs'; Old = 'Refusal.BarrierUnresolved | MeasurementHost.FormalAttempt.Refusal.JobHandleUnsupported)'; New = 'Refusal.BarrierUnresolved)' }
-        @{ Name = 'formal-cli-attempt-run-aborted'; File = 'Program.fs'; After = 'let private formalAttemptCode'; Old = 'Refusal.RunAborted'; New = 'Refusal.MarkerUnpublished' }
+        @{ Name = 'formal-cli-attempt-job'; File = 'Program.fs'; Old = ' | MeasurementHost.FormalAttempt.Refusal.JobHandleUnsupported) ->'; New = ') ->'; Old2 = 'Refused MeasurementHost.FormalAttempt.Refusal.MarkerUnpublished'; New2 = 'Refused(MeasurementHost.FormalAttempt.Refusal.MarkerUnpublished | MeasurementHost.FormalAttempt.Refusal.JobHandleUnsupported)' }
+        @{ Name = 'formal-cli-attempt-run-aborted'; File = 'Program.fs'; After = 'let private formalAttemptCode'; Old = 'AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.RunAborted'; New = 'AttemptResult.Aborted _'; Old2 = 'MeasurementHost.FormalRun.AttemptResult.StopUnpublished _'; New2 = 'MeasurementHost.FormalRun.AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.RunAborted | MeasurementHost.FormalRun.AttemptResult.StopUnpublished _' }
         @{ Name = 'formal-cli-attempt-aborted'; File = 'Program.fs'; Old = '| MeasurementHost.FormalRun.AttemptResult.Aborted _ -> Some "provenance-failed"'; New = '| MeasurementHost.FormalRun.AttemptResult.Aborted _ -> Some "evidence-conflict"' }
         @{ Name = 'formal-cli-attempt-invalid'; File = 'Program.fs'; Old = 'Refusal.InvalidRequest -> Some "invalid-input"'; New = 'Refusal.InvalidRequest -> Some "evidence-conflict"' }
         @{ Name = 'formal-cli-hold-directories'; File = 'Program.fs'; Old = '[ s.ManagementDirectory; local.OutputRoot; local.SourceRoot ]'; New = '[ s.ManagementDirectory; local.SourceRoot ]' }
@@ -1559,6 +1559,18 @@ try {
         @{ Name = 'formal-cli-hold-missing'; Evidence = 'Assert\.\w+\(\) Failure|a missing run root was held|a missing directory was held'; File = 'Program.fs'; After = 'let private formalHoldAll'; Old = '| None -> false)'; New = '| None -> true)' }
         @{ Name = 'formal-cli-hold-root-path'; File = 'Program.fs'; Old = 'formalHoldAll [ Path.Combine(runRoot, MeasurementHost.FormalRunRecord.FileName) ]'; New = 'formalHoldAll [ runRoot ]' }
         @{ Name = 'formal-cli-fixed-before'; File = 'Program.fs'; Old = 'checks.FixedAfter() = Some { Source = "clean"; Inputs = "unchanged"; External = "unchanged" }'; New = 'true' }
+        @{ Name = 'formal-cli-run-id'; File = 'Program.fs'; Old = ' && MeasurementHost.HostSettings.localName runId'; New = '' }
+        @{ Name = 'formal-cli-second-auth'; File = 'Program.fs'; Old = 'if unregistered.Value then Some "registration-failed" else formalExit outcome'; New = 'formalExit outcome' }
+        @{ Name = 'formal-cli-auth-tracked'; File = 'Program.fs'; Old = 'unregistered.Value <- true'; New = '()' }
+        @{ Name = 'formal-cli-auth-catch'; File = 'Program.fs'; Old = 'match (try source () with _ -> None) with'; New = 'match source () with' }
+        @{ Name = 'formal-cli-approved-source'; File = 'Program.fs'; Old = 'warmSourceChecked checkout input.RootElement (Some check) false |> ignore'; New = 'check (File.ReadAllText(Path.Combine(checkout, "tools", "measurement-host-approvals.json")))'; Evidence = 'Assert\.\w+\(\) Failure|approved|did not approve' }
+        @{ Name = 'formal-cli-approved-host'; File = 'Program.fs'; Old = 'let host = sha (readBounded hostFile rawLimit)'; New = 'let host = sha (readBounded browserDll rawLimit)'; Evidence = 'Assert\.\w+\(\) Failure|approved|did not approve' }
+        @{ Name = 'formal-cli-approved-browser'; File = 'Program.fs'; Old = 'let browser = sha (MeasurementHost.FormalCommand.readBounded rawLimit browserDll)'; New = 'let browser = sha (MeasurementHost.FormalCommand.readBounded rawLimit hostFile)'; Evidence = 'Assert\.\w+\(\) Failure|approved|did not approve' }
+        @{ Name = 'formal-cli-hold-node'; File = 'Program.fs'; Old = 's.HostEvidence; local.Node; local.Collector;'; New = 's.HostEvidence; local.Collector;' }
+        @{ Name = 'formal-cli-hold-collector'; File = 'Program.fs'; Old = 'local.Node; local.Collector; local.Browser; local.BrowserDll'; New = 'local.Node; local.Browser; local.BrowserDll' }
+        @{ Name = 'formal-cli-hold-browser'; File = 'Program.fs'; Old = 'local.Collector; local.Browser; local.BrowserDll; local.Playwright ]'; New = 'local.Collector; local.BrowserDll; local.Playwright ]' }
+        @{ Name = 'formal-cli-hold-browser-dll'; File = 'Program.fs'; Old = 'local.Browser; local.BrowserDll; local.Playwright ]'; New = 'local.Browser; local.Playwright ]' }
+        @{ Name = 'formal-cli-hold-playwright'; File = 'Program.fs'; Old = 'local.Browser; local.BrowserDll; local.Playwright ]'; New = 'local.Browser; local.BrowserDll ]' }
         @{ Name = 'formal-command-call-limit'; File = 'FormalCommand.fs'; Old = '(max 0 (config.Series.Limit - results.Length))'; New = 'config.Series.Limit' }
     )
     foreach ($mutation in $publicationMutations) {

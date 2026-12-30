@@ -602,13 +602,13 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
   | 1 | `GH164_FORMAL_RUN=1`이고 `CI`, `GITHUB_ACTIONS`, `TF_BUILD`가 비어 있다. 아무것도 읽기 전에 본다 | `invalid-input` |
   | 2 | 인자 개수와 시도 상한 형식 | `invalid-input` |
   | 3 | 호스트 설정 파일(관리자 소유 판독, `readHostSettings`) | `invalid-input` |
-  | 4 | 계획 파일과 두 기록 파일 읽기, 정식 스키마와 실행 ID(`formalRunPlan`), 계열 하나, 실행 루트 길이 | `invalid-input` |
+  | 4 | 계획 파일과 두 기록 파일 읽기, 정식 스키마와 실행 ID(`formalRunPlan`), 계열 하나, 실행 ID의 경로 이름 규칙(`HostSettings.localName`), 실행 루트 길이 | `invalid-input` |
   | 5 | 설정 경로 잡기와 파일 식별자 겹침(`formalPathsApart`) | `invalid-input` |
   | 6 | 승인 매핑(`formalApproved`, 호스트 DLL과 `browserDllPath`의 해시) | `unapproved-implementation` |
   | 7 | 공개 등록 인증(GitHub, 한 번) | `registration-failed` |
   | 8 | 실행 전 고정 입력 검사, 계획 한 계열의 설정(`planConfig`) | `provenance-failed` |
   | 9 | 실행 루트: 새 실행은 이때 만들고, 재개는 있어야 한다. 그다음 잡는다 | 새 실행 `provenance-failed`, 재개 `evidence-conflict` |
-  | 10 | `FormalCommand.execute` 또는 `resume`(명령 안에서 등록을 한 번 더 인증한다) | 아래 결과 대응표 |
+  | 10 | `FormalCommand.execute` 또는 `resume`(명령 안에서 등록을 한 번 더 인증한다) | 두 번째 인증이 실패하거나 예외를 내면 명령 결과와 상관없이 `registration-failed`. 그 밖은 아래 결과 대응표 |
 
   오류 우선순위는 실행기 제안의 계획 형식, 승인 매핑, 등록, 출처, 증거 복구, 실행 순서를 따른다. 설정과 경로 형식은 계획 형식과 같은 입력 단계로 본다.
 - 결과 대응표(`formalExit`, 조정자 승인):
@@ -620,14 +620,17 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
   | `Refused "barrier"` | `cleanup-unconfirmed` |
   | 그 밖의 `Refused`(`resume`, `run`) | `evidence-conflict` |
   | `QualificationLost`, `Unclosed` | `evidence-conflict` |
-  | `Ran`: 시도가 없거나 마지막 시도가 `Recorded` | 성공(종료 코드 0). 시간 초과로 무효가 된 시도도 `Recorded`면 증거에 남고 성공이다 |
+  | `Ran`: 마지막 시도가 `Recorded` | 성공(종료 코드 0). 성공은 이 경우뿐이다. 시간 초과로 무효가 된 시도도 `Recorded`면 증거에 남고 성공이다 |
+  | `Ran`: 시도가 없음 | `evidence-conflict`(#324 검수 뒤). 이 호출이 시도를 하나도 남기지 않았으므로 증거가 이 호출의 성공을 보여 주지 못한다. 승인된 여덟 코드 가운데 증거와 실행 순서의 불일치를 뜻하는 코드를 골랐다. 새 실행은 등록 전 결정 검사가 시작할 수 없는 계열을 거부하므로, 이 경우는 주로 이미 끝났거나 결정이 미루는 계열의 재개다 |
   | `Ran`: 마지막 시도가 `Stopped` | 사유에 `cleanup-unconfirmed`가 있으면 `cleanup-unconfirmed`, `fixed-input-changed`가 있으면 `provenance-failed`, 그 밖은 `evidence-conflict` |
   | `Ran`: 마지막 시도가 `Held` | 정리 미확인으로 멈췄으면 `cleanup-unconfirmed`, 그 밖은 `evidence-conflict` |
   | `Ran`: 마지막 시도가 `Withheld` | `OutputUnchecked`는 어느 군이든 `timeout`이면 `collector-timeout`, 아니면 `collector-failed`. `AfterCheckFailed`는 `provenance-failed`, `EvidenceUnbuilt`는 `evidence-conflict` |
-  | `Ran`: 마지막 시도가 `Refused` | `BarrierUnresolved`, `JobHandleUnsupported`는 `cleanup-unconfirmed`, `RunAborted`는 `provenance-failed`, `InvalidRequest`는 `invalid-input`, `MarkerUnpublished`는 `evidence-conflict` |
+  | `Ran`: 마지막 시도가 `Refused` | `BarrierUnresolved`, `JobHandleUnsupported`는 `cleanup-unconfirmed`, `RunAborted`는 `provenance-failed`, `InvalidRequest`는 `invalid-input`, `MarkerUnpublished`는 `evidence-conflict`. 코드는 거부 사유를 모두 나열하고 기본 갈래를 두지 않는다 |
   | `Ran`: 마지막 시도가 `Aborted` | `provenance-failed` |
   | `Ran`: 마지막 시도가 `StopUnpublished`, `StopWithheld`, `ResultUnpublished`, `NotPermitted`, `StopRecorded`, `PrivateIdentity` | `evidence-conflict` |
 - 계열(조정자 승인): 인자에 cache가 없다. `FormalCommand`는 설정 하나에 계열 하나를 돌린다. 재개(`readRun`)는 다른 계열 디렉터리가 비어 있기를 요구한다. 그래서 계열이 하나인 계획만 실행하고, 계열이 둘인 계획은 `invalid-input`으로 거부한다.
+- 실행 ID(#324 검수 뒤): 실행 루트 이름이 되므로 `localName`으로 본다. 빈 이름, 제어 문자, `<>:"/\|?*`(구분자 포함), 끝의 마침표·공백·공백 문자, 예약 장치 이름(`CON`, `NUL`, `COM1` 등)을 거부한다. Windows는 끝의 마침표를 지우므로 `formal-a.`는 `formal-a`의 실행 루트를 가리킨다. 이런 실행 ID는 계획에 있어도 아무것도 쓰기 전에 `invalid-input`으로 거부한다.
+- 두 번째 인증(#324 검수 뒤): 명령 안의 인증이 실패하면 명령은 그 실패를 `Refused "input"`처럼 다른 결과로 돌려줄 수 있다. CLI는 인증 함수를 감싸 실패나 예외를 기억하고, 그런 호출은 결과 대응표 대신 `registration-failed`로 끝낸다.
 - 승인 매핑(조정자 승인): 실행 중인 호스트가 든 체크아웃(호스트 디렉터리에서 위로 찾는다)의 Git HEAD에서 `tools/measurement-host-approvals.json`을 읽는다. 파일럿 계열 검사의 선례이고 검사도 같다(`warmSourceChecked`). HEAD가 깨끗해야 하고, 계획 커밋이 있어야 하고, 계획 커밋과 HEAD 사이에 `tools/MeasurementHost`, `tools/MeasurementBrowser` 변경이 없어야 한다. `sourceRoot`에서 읽지 않는 이유가 있다. 고정 입력 검사는 그 HEAD가 계획 커밋이기를 요구하는데, 계획 커밋에는 그 계획 ID의 매핑 항목이 있을 수 없다. 호스트 해시는 실행 중인 어셈블리 파일로, 브라우저 DLL 해시는 `browserDllPath` 파일로 계산한다. DLL은 재분석 지점이 아닌 파일만 읽는다. 어느 실패든 `unapproved-implementation`이다.
 - 5a 선행 조건의 이행:
   - 핸들 유지: 단계 5에서 관리 디렉터리, 출력 루트, 원본 루트를 잡는다. 설정 파일, 기록 파일, 실행 파일 다섯 개는 그 디렉터리를 잡는다. 모두 드라이브 루트부터 잡고(`WindowsPathObservation.holdAncestors`, 삭제 공유 없음, 재분석 지점 거부), 잡은 채로 `formalPathsApart`를 부른다. 잡은 디렉터리는 명령이 끝날 때까지 이름을 바꾸거나 지울 수 없다. 그래서 식별자 비교와 사용 사이에 경로가 다른 디렉터리를 가리키지 못한다. 단계 9에서는 실행 루트와 그 위 디렉터리를 같은 방식으로 잡는다. 시도가 끝날 때까지 실행 루트를 놓지 않는다.
@@ -638,15 +641,20 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
 - 호출당 시도 상한: 지금까지 `FormalCommand`의 `Limit`은 0인지만 보았다. 0이 아니면 계열 결정이 끝날 때까지 시도를 이었다. 이제 이 호출이 시작한 시도 수를 빼고 `mayStart`에 넘긴다. 상한에 닿은 호출은 정상 종료처럼 두 세대를 닫고 `Ran`으로 끝난다. 다음 재개가 이어 간다. 기존의 두 시도 시험은 `Limit = 2`로 바꿨다.
 - 시험: `tests/MeasurementHost.Tests/FormalCliTests.fs`는 호스트의 각 단계를 바꿔 넣고 기록한다. 확인하는 것은 다음과 같다.
   - 단계 순서와 명령에 넘기는 설정: 실행 루트, 계열, 시도 상한, 요청, 환경, 두 번째 인증.
-  - 재개, 활성화·CI 거부, 인자 거부, 설정·계획·기록·계열·길이 거부, 단계별 코드, 결과 대응표 전부.
-  - 기본 호스트: 실행 루트와 설정 경로를 잡는지, 저장소 매핑을 거부하는지, 계획 커밋이 아닌 원본을 거부하는지, 거부 의존성에서 `Refused "input"`인지.
+  - 재개, 활성화·CI 거부, 인자 거부, 설정·계획·기록·계열·길이 거부, 마침표로 끝나는 실행 ID, 단계별 코드, 결과 대응표 전부(시도 없음 포함).
+  - 두 번째 인증의 실패와 예외가 실행과 재개 모두 `registration-failed`인지. 인증이 성공한 입력 거부는 `invalid-input`으로 남는지.
+  - 기본 호스트: 실행 루트와 설정의 모든 경로(관리, 출력, 원본, 설정 파일, 호스트 증거, 실행 파일 다섯 개를 각각 다른 디렉터리에 둔다)를 잡는지, 저장소 매핑을 거부하는지, 계획 커밋이 아닌 원본을 거부하는지, 거부 의존성에서 `Refused "input"`인지.
+  - 기본 승인(`formalApprovedAt`): 임시 Git 저장소에서 커밋한 매핑만 받고, 커밋하지 않은 매핑, 추적하지 않는 매핑, 다른 DLL·호스트 해시, 계획 커밋 뒤의 호스트 원본 변경을 거부하는지.
   `FormalCommandTests`는 상한 1에서 시도 하나로 멈추는지 본다.
-- 변이: `formal-cli-*` 50개와 `formal-command-call-limit`. 결과는 PR 본문에 적는다. 기본 승인(`formalHostApproved`)의 내부는 변이로 확인하지 못한다. 시험 환경의 체크아웃 상태(더러운 작업 트리, 변이 사본에는 Git이 없다)에 따라 어느 쪽이든 거부되기 때문이다.
+- 변이: `formal-cli-*` 62개와 `formal-command-call-limit`. #324 검수 뒤 `formal-cli-exit-empty`를 시도 없는 성공으로 되돌리는 변이로 바꾸고, `-run-id`, `-second-auth`, `-auth-tracked`, `-auth-catch`, `-approved-source`, `-approved-host`, `-approved-browser`, `-hold-node`, `-hold-collector`, `-hold-browser`, `-hold-browser-dll`, `-hold-playwright`를 더했다. `formalAttemptCode`가 모든 거부 사유를 나열하게 되어, 사례 하나를 지우던 `-attempt-job`, `-attempt-run-aborted`는 그 사례를 `evidence-conflict` 갈래로 옮기는 변이로 바꿨다(사례를 지우면 시험 전에 일치 실패 예외가 난다). 결과는 PR 본문에 적는다. 체크아웃을 찾는 `hostCheckout`는 변이로 확인하지 않는다. 변이 사본에는 Git이 없어 어느 쪽이든 거부되기 때문이다. 승인 검사 자체는 체크아웃을 인자로 받는 `formalApprovedAt`로 시험한다.
 - 남는 것:
   - 계열이 둘인 계획을 한 실행에서 차례로 돌리는 것(`readRun`의 다른 계열 규칙과 실행·재개 흐름 변경). 운영자 결정을 기다린다.
   - 러너 연결(실제 접속, 실제 키 저장소, 서비스 호출, 실제 자격·앵커·중단 원천). 기본 의존성은 거부하므로 `formal-run`은 승인 단계를 통과해도 `invalid-input`으로 끝난다.
   - 잡은 핸들은 디렉터리의 이름과 위치만 고정한다. 디렉터리 안의 파일 내용은 해시 검사가 맡는다. 실행 파일 네 개와 입력은 시도 전후에 보고, 브라우저 DLL은 승인 단계에서만 본다. 실행 루트 내용 보호(남은 일 8)는 소유자 결정 목록에 그대로 있다.
   - Windows가 아닌 호스트는 경로를 잡지 못하므로 `invalid-input`이다.
+  - 종료 코드 0은 계열이 끝난 것, 호출당 시도 상한에 닿은 것, 계열의 시도를 다 쓴 것을 구별하지 않는다(#324 검수 nit 3). 운영자는 `run.json`과 증거(시도 수와 결정)로 구별하고, 다음 재개 여부를 정한다.
+  - 승인 매핑은 로컬 체크아웃의 HEAD를 믿는다(#324 검수 nit 4). 그 체크아웃에 커밋할 수 있는 계정은 매핑을 바꿀 수 있다. 원격 기준(예: `origin/main`에 있는 커밋인지)과의 대조는 하지 않는다. 체크아웃 권한은 호스트 자격의 일부로 남는다.
+  - 설정 단계는 `readHostSettings`가 돌려주는 설정 바이트의 해시를 버린다(#324 검수 nit 5). 그래서 CLI가 읽은 설정과 자격 기록(`HostEvidence`)의 설정 해시를 이 단계에서 묶지 않는다. 러너를 연결할 때 CLI가 읽은 바이트의 해시를 자격 판정에 넘겨 묶는다.
 
 ## 남은 일 7 기록 배치
 
