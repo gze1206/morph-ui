@@ -1138,6 +1138,23 @@ try {
         @{ Name = 'host-settings-url-trim'; File = 'HostSettings.fs'; Old = 'value = value.Trim() && value.Length <= MaxUrlLength'; New = 'value.Length <= MaxUrlLength' }
         @{ Name = 'host-settings-url-length'; File = 'HostSettings.fs'; Old = 'value.Length <= MaxUrlLength && '; New = '' }
         @{ Name = 'host-settings-url-control'; File = 'HostSettings.fs'; Old = ' && not (value |> Seq.exists Char.IsControl)'; New = '' }
+        @{ Name = 'host-settings-local-source'; File = 'HostSettings.fs'; Old = '[ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath'; New = '[ local.OutputRoot ] @ executables |> List.forall localPath' }
+        @{ Name = 'host-settings-local-output'; File = 'HostSettings.fs'; Old = '[ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath'; New = '[ local.SourceRoot ] @ executables |> List.forall localPath' }
+        @{ Name = 'host-settings-local-executables'; File = 'HostSettings.fs'; Old = '[ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath'; New = '[ local.SourceRoot; local.OutputRoot ] |> List.forall localPath' }
+        @{ Name = 'host-settings-local-node'; File = 'HostSettings.fs'; Old = 'let executables = [ local.Node; '; New = 'let executables = [ ' }
+        @{ Name = 'host-settings-local-collector'; File = 'HostSettings.fs'; Old = 'local.Collector; local.Browser;'; New = 'local.Browser;' }
+        @{ Name = 'host-settings-local-browser'; File = 'HostSettings.fs'; Old = 'local.Collector; local.Browser; local.BrowserDll;'; New = 'local.Collector; local.BrowserDll;' }
+        @{ Name = 'host-settings-local-browser-dll'; File = 'HostSettings.fs'; Old = 'local.BrowserDll; local.Playwright ]'; New = 'local.Playwright ]' }
+        @{ Name = 'host-settings-local-playwright'; File = 'HostSettings.fs'; Old = 'local.BrowserDll; local.Playwright ]'; New = 'local.BrowserDll ]' }
+        @{ Name = 'host-settings-local-mapping'; File = 'HostSettings.fs'; Old = 'Browser = text "browserPath"'; New = 'Browser = text "browserDllPath"' }
+        @{ Name = 'host-settings-apart-output-management'; File = 'HostSettings.fs'; Old = 'not (apart local.OutputRoot settings.ManagementDirectory && '; New = 'not (' }
+        @{ Name = 'host-settings-apart-source-management'; File = 'HostSettings.fs'; Old = '&& apart local.SourceRoot settings.ManagementDirectory && '; New = '&& ' }
+        @{ Name = 'host-settings-apart-source-output'; File = 'HostSettings.fs'; Old = ' && apart local.SourceRoot local.OutputRoot) then None'; New = ') then None' }
+        @{ Name = 'host-settings-apart-inner'; File = 'HostSettings.fs'; Old = 'not (inside a b) && not (inside b a)'; New = 'not (inside a b)' }
+        @{ Name = 'host-settings-apart-outer'; File = 'HostSettings.fs'; Old = 'not (inside a b) && not (inside b a)'; New = 'not (inside b a)' }
+        @{ Name = 'host-settings-evidence-output'; File = 'HostSettings.fs'; Old = 'elif inside local.OutputRoot settings.HostEvidence then None'; New = 'elif false then None' }
+        @{ Name = 'host-settings-executable-output'; File = 'HostSettings.fs'; Old = 'inside local.OutputRoot path || '; New = '' }
+        @{ Name = 'host-settings-executable-management'; File = 'HostSettings.fs'; Old = ' || inside settings.ManagementDirectory path) then None'; New = ') then None' }
         @{ Name = 'host-key-thumbprint-case'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-Fa-f]{40}\z"' }
         @{ Name = 'host-key-thumbprint-length'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-F]{39,41}\z"' }
         @{ Name = 'host-key-count'; File = 'HostKey.fs'; Old = '| [ facts ] when'; New = '| facts :: _ when' }
