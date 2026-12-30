@@ -1156,10 +1156,10 @@ try {
         @{ Name = 'host-settings-executable-output'; File = 'HostSettings.fs'; Old = 'not (apart local.OutputRoot path) || '; New = '' }
         @{ Name = 'host-settings-executable-management'; File = 'HostSettings.fs'; Old = ' || not (apart settings.ManagementDirectory path) ||'; New = ' ||' }
         @{ Name = 'host-settings-executable-source'; File = 'HostSettings.fs'; Old = ' || inside path local.SourceRoot) then None'; New = ') then None' }
-        @{ Name = 'host-settings-path-hidden'; File = 'HostSettings.fs'; Old = 'not (value |> Seq.exists hidden) &&'; New = '' }
+        @{ Name = 'host-settings-path-hidden'; File = 'HostSettings.fs'; Old = 'not (value.EnumerateRunes() |> Seq.exists hidden) &&'; New = '' }
         @{ Name = 'host-settings-hidden-format'; File = 'HostSettings.fs'; Old = '| Globalization.UnicodeCategory.Format | '; New = '| ' }
         @{ Name = 'host-settings-hidden-separator'; File = 'HostSettings.fs'; Old = ' | Globalization.UnicodeCategory.LineSeparator | Globalization.UnicodeCategory.ParagraphSeparator'; New = '' }
-        @{ Name = 'host-settings-hidden-control'; File = 'HostSettings.fs'; Old = '    Char.IsControl c ||'; New = '    false ||' }
+        @{ Name = 'host-settings-hidden-control'; File = 'HostSettings.fs'; Old = '    Text.Rune.IsControl r ||'; New = '    false ||' }
         @{ Name = 'host-settings-name-trailing-space'; File = 'HostSettings.fs'; Old = ' && not (Char.IsWhiteSpace n[n.Length - 1])'; New = '' }
         @{ Name = 'host-settings-read-output'; File = 'FormalLock.fs'; Old = 'not (MeasurementHost.HostSettings.inside s.Local.OutputRoot (Path.GetFullPath path))'; New = 'true' }
         @{ Name = 'host-settings-id-output-management'; File = 'FormalLock.fs'; Old = 'management <> output && management <> source'; New = 'management <> source' }
@@ -1175,6 +1175,12 @@ try {
         @{ Name = 'host-settings-id-record-in-output'; File = 'FormalLock.fs'; Old = '&& outside output s.HostEvidence &&'; New = '&&' }
         @{ Name = 'host-settings-id-executable-output'; File = 'FormalLock.fs'; Old = 'List.forall (fun path -> outside output path && outside management path)'; New = 'List.forall (fun path -> outside management path)' }
         @{ Name = 'host-settings-id-executable-management'; File = 'FormalLock.fs'; Old = 'List.forall (fun path -> outside output path && outside management path)'; New = 'List.forall (fun path -> outside output path)' }
+        @{ Name = 'host-settings-hidden-fillers'; File = 'HostSettings.fs'; Old = ' || List.contains r.Value [ 0x115F; 0x1160; 0x3164; 0xFFA0; 0x2800 ]'; New = '' }
+        @{ Name = 'host-settings-id-named'; File = 'FormalLock.fs'; Old = '|> List.forall named) &&'; New = '|> List.forall (fun _ -> true)) &&' }
+        @{ Name = 'host-settings-id-named-dirs'; File = 'FormalLock.fs'; Old = '([ s.ManagementDirectory; local.OutputRoot; local.SourceRoot ] @'; New = '([] @' }
+        @{ Name = 'host-settings-id-named-files'; File = 'FormalLock.fs'; Old = '|> List.map Path.GetDirectoryName)'; New = '|> List.map Path.GetDirectoryName |> List.filter (fun _ -> false))' }
+        @{ Name = 'host-settings-id-named-case'; File = 'FormalLock.fs'; Old = 'String.Equals(final.TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.OrdinalIgnoreCase)'; New = 'String.Equals(final.TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.Ordinal)' }
+        @{ Name = 'host-settings-id-named-final'; File = 'FormalLock.fs'; Old = '| Some final -> String.Equals('; New = '| Some final -> true || String.Equals(' }
         @{ Name = 'host-key-thumbprint-case'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-Fa-f]{40}\z"' }
         @{ Name = 'host-key-thumbprint-length'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-F]{39,41}\z"' }
         @{ Name = 'host-key-count'; File = 'HostKey.fs'; Old = '| [ facts ] when'; New = '| facts :: _ when' }

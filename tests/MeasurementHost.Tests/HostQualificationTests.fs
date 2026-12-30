@@ -845,6 +845,8 @@ let ``formal paths are apart by file identity`` () =
             let apart path (s: MeasurementHost.HostSettings.Settings) = MeasurementHost.FormalLock.formalPathsApart path s
             let local (change: MeasurementHost.HostSettings.LocalPaths -> MeasurementHost.HostSettings.LocalPaths) = { settings with Local = change settings.Local }
             Assert.True(apart settingsPath settings)
+            // Names that differ only in case are the same directories.
+            Assert.True(apart settingsPath { settings with ManagementDirectory = management.ToUpperInvariant() })
             let inManagement = directory @"management-directory\runs"
             let inOutput = directory @"output-directory\sub"
             let inSource = directory @"source-directory\sub"
@@ -896,7 +898,8 @@ let ``formal paths are apart by file identity`` () =
                         finally subst (drive + " /D") |> ignore
                 let deep = directory @"output-directory\sub\deep"
                 alias deep (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias below the output root"
-                alias (directory @"management-directory\sub") (fun root -> local (fun l -> { l with OutputRoot = root.TrimEnd('\\') })) "output root at an alias below the management directory"
+                directory @"management-directory\sub\runs" |> ignore
+                alias (Path.Combine(management, "sub")) (fun root -> local (fun l -> { l with OutputRoot = root + "runs" })) "output root through an alias below the management directory"
                 alias tools (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias of an apart directory"
             | None -> ()
             // Off Windows or on any failure the check refuses.
