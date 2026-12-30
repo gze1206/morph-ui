@@ -2585,7 +2585,15 @@ let internal formalApproved (mapping: byte array) (bytes: byte array) (platform:
         seriesApproved mappingDocument.RootElement plan.RootElement planId platform hostSha256 browserSha256
     with _ -> false
 
-/// Item 192, decision 5: what `formal-run` and `formal-resume` take from the host.
+/// Item 192, decision 5: what `formal-run` and `formal-resume` take from the host. `formalHost` gives the deployed values;
+/// tests replace them. `Settings` is the host settings file path and its settings; `Hold` holds the configured directories
+/// and the directories of the configured files until disposed, so none of them can be renamed; `Apart` is the file
+/// identity overlap check (`FormalLock.formalPathsApart`); `Approved` is the approval mapping check for the plan bytes,
+/// the plan and the browser DLL path; `Registration` is the registration source for the plan bytes and the freeze and
+/// start texts; `FixedBefore` is the fixed input check before the run; `HoldRoot` holds an existing run root and the
+/// directories above it; `Configure` gives the injected part of the command configuration (the dependencies, the contents
+/// protection, the isolation boundary, the abort source, the isolation after check, the privacy inputs and the clock);
+/// `Execute` and `Resume` are the commands.
 type internal FormalHost =
     { Lookup: string -> string
       Settings: unit -> (string * MeasurementHost.HostSettings.Settings) option
@@ -2599,14 +2607,214 @@ type internal FormalHost =
       Execute: MeasurementHost.FormalCommand.Config -> MeasurementHost.FormalCommand.Outcome
       Resume: MeasurementHost.FormalCommand.Config -> MeasurementHost.FormalCommand.Outcome }
 
-let internal formalExit (outcome: MeasurementHost.FormalCommand.Outcome) : string option = Some "invalid-input"
+// Item 192, decision 5: the error code of the last attempt of a run that did not end with a recorded attempt.
+let private formalAttemptCode (result: MeasurementHost.FormalRun.AttemptResult) : string option =
+    let cleanup (attempt: MeasurementHost.FormalAttempt.AttemptRun) =
+        match attempt.Stop with
+        | Some(MeasurementHost.FormalAttempt.Stop.CleanupUnconfirmed _) -> true
+        | _ -> false
+    match result with
+    | MeasurementHost.FormalRun.AttemptResult.Recorded _ -> None
+    | MeasurementHost.FormalRun.AttemptResult.Stopped(_, reasons) ->
+        if List.contains FormalRunner.StopReason.CleanupUnconfirmed reasons then Some "cleanup-unconfirmed"
+        elif List.contains FormalRunner.StopReason.FixedInputChanged reasons then Some "provenance-failed"
+        else Some "evidence-conflict"
+    | MeasurementHost.FormalRun.AttemptResult.Held attempt -> Some(if cleanup attempt then "cleanup-unconfirmed" else "evidence-conflict")
+    | MeasurementHost.FormalRun.AttemptResult.Withheld(attempt, MeasurementHost.FormalRun.Withholding.OutputUnchecked) ->
+        Some(if attempt.Outcomes |> List.exists (fun o -> o.Status = "timeout") then "collector-timeout" else "collector-failed")
+    | MeasurementHost.FormalRun.AttemptResult.Withheld(_, MeasurementHost.FormalRun.Withholding.AfterCheckFailed) -> Some "provenance-failed"
+    | MeasurementHost.FormalRun.AttemptResult.Refused(MeasurementHost.FormalAttempt.Refusal.BarrierUnresolved | MeasurementHost.FormalAttempt.Refusal.JobHandleUnsupported) ->
+        Some "cleanup-unconfirmed"
+    | MeasurementHost.FormalRun.AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.RunAborted
+    | MeasurementHost.FormalRun.AttemptResult.Aborted _ -> Some "provenance-failed"
+    | MeasurementHost.FormalRun.AttemptResult.Refused MeasurementHost.FormalAttempt.Refusal.InvalidRequest -> Some "invalid-input"
+    | _ -> Some "evidence-conflict"
 
+/// Item 192, decision 5: the approved error code of a formal command outcome; None is success (exit code 0, empty stdout).
+/// Disabled and `input` are invalid-input; the qualification, chain, anchor, registry and abort refusals are
+/// provenance-failed; `barrier` is cleanup-unconfirmed; any other refusal (`resume`, `run`), a lost qualification and an
+/// unclosed run are evidence-conflict. A run succeeds when it started no attempt or its last attempt was recorded;
+/// otherwise the last attempt gives the code (`formalAttemptCode`).
+let internal formalExit (outcome: MeasurementHost.FormalCommand.Outcome) : string option =
+    match outcome with
+    | MeasurementHost.FormalCommand.Outcome.Disabled -> Some "invalid-input"
+    | MeasurementHost.FormalCommand.Outcome.Refused reason ->
+        match reason with
+        | "input" -> Some "invalid-input"
+        | "qualification" | "chains" | "anchor" | "registry" | "aborted" -> Some "provenance-failed"
+        | "barrier" -> Some "cleanup-unconfirmed"
+        | _ -> Some "evidence-conflict"
+    | MeasurementHost.FormalCommand.Outcome.Ran results ->
+        match List.tryLast results with
+        | None -> None
+        | Some last -> formalAttemptCode last
+    | MeasurementHost.FormalCommand.Outcome.QualificationLost _
+    | MeasurementHost.FormalCommand.Outcome.Unclosed _ -> Some "evidence-conflict"
+
+// Holds every path's directories from the drive root down to its parent (`holdAncestors`); None, with nothing held, when
+// one cannot be held.
+let private formalHoldAll (paths: string list) : IDisposable option =
+    let held = ResizeArray<IDisposable>()
+    let release () = for i in held.Count - 1 .. -1 .. 0 do (try held[i].Dispose() with _ -> ())
+    try
+        let all =
+            paths |> List.forall (fun path ->
+                match MeasurementHost.WindowsPathObservation.holdAncestors path with
+                | Some h -> held.Add h; true
+                | None -> false)
+        if all then Some { new IDisposable with member _.Dispose() = release () }
+        else
+            release ()
+            None
+    with _ ->
+        release ()
+        None
+
+// Decision 5: the management directory, the output root and the source root are held themselves (through a name below
+// them), the settings file, the host evidence record and the five executables through their directories.
+let private formalHold (settingsPath: string) (s: MeasurementHost.HostSettings.Settings) =
+    let local = s.Local
+    formalHoldAll
+        ([ s.ManagementDirectory; local.OutputRoot; local.SourceRoot ] |> List.map (fun directory -> Path.Combine(directory, "held")))
+    |> Option.bind (fun directories ->
+        match formalHoldAll [ settingsPath; s.HostEvidence; local.Node; local.Collector; local.Browser; local.BrowserDll; local.Playwright ] with
+        | Some files -> Some { new IDisposable with member _.Dispose() = files.Dispose(); directories.Dispose() }
+        | None ->
+            directories.Dispose()
+            None)
+
+// Decision 5: the run root and every directory above it.
+let private formalHoldRoot (runRoot: string) = formalHoldAll [ Path.Combine(runRoot, MeasurementHost.FormalRunRecord.FileName) ]
+
+// Decision 5: the checkout that holds the running host, found upward from its directory as the pilot series check does.
+let private hostCheckout () =
+    let rec find (directory: DirectoryInfo) =
+        if isNull directory then invalidArg "source" "No source checkout"
+        elif File.Exists(Path.Combine(directory.FullName, "tools", "MeasurementHost", "MeasurementHost.fsproj")) then directory.FullName
+        else find directory.Parent
+    find (DirectoryInfo AppContext.BaseDirectory)
+
+// Decision 5: the approval of the pilot series check, for a formal plan. The mapping is read at the Git HEAD of the host
+// checkout (`warmSourceChecked`: HEAD clean, the plan commit present, no change of the host or browser sources between
+// the plan commit and HEAD); the host hash is the running assembly's and the browser DLL hash is the settings file's
+// `browserDllPath`, read without following a reparse point. Any failure refuses.
+let private formalHostApproved (bytes: byte array) (plan: MeasurementHost.FormalCommand.PlanRun) (browserDll: string) =
+    try
+        let mutable approved = false
+        let check (mappingText: string) =
+            let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else "unknown"
+            let platform = os + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+            let sha (data: byte array) = Convert.ToHexString(SHA256.HashData data).ToLowerInvariant()
+            let host = sha (readBounded (Assembly.GetExecutingAssembly().Location) rawLimit)
+            let browser = sha (MeasurementHost.FormalCommand.readBounded rawLimit browserDll)
+            approved <- formalApproved (UTF8Encoding(false, true).GetBytes mappingText) bytes platform host browser
+        use input = JsonDocument.Parse("{\"planCommit\":" + quote plan.Commit + "}")
+        warmSourceChecked (hostCheckout ()) input.RootElement (Some check) false |> ignore
+        approved
+    with _ -> false
+
+// Decision 5: the fixed input check of the run (the plan inputs and the four executables against the source checkout at
+// the plan commit), made once before the run.
+let private formalFixedBefore (plan: MeasurementHost.FormalCommand.PlanRun) (local: MeasurementHost.FormalCommand.LocalRun) =
+    try
+        let checks = MeasurementHost.FormalCommand.fixedInputChecks plan local
+        checks.FixedAfter() = Some { Source = "clean"; Inputs = "unchanged"; External = "unchanged" }
+    with _ -> false
+
+/// Item 192, decision 5: the deployed host: the fixed host settings file read as an administrator-owned file, the held
+/// paths, the file identity overlap check, the approval of the host checkout, the GitHub registration, the fixed input
+/// check, and the formal commands over the refusing dependencies (`FormalCommand.defaultConfig`).
 let internal formalHost () : FormalHost =
-    { Lookup = Environment.GetEnvironmentVariable; Settings = (fun () -> None); Hold = (fun _ _ -> None); Apart = (fun _ _ -> false)
-      Approved = (fun _ _ _ -> true); Registration = (fun _ _ _ -> fun () -> None); FixedBefore = (fun _ _ -> true); HoldRoot = (fun _ -> None)
+    { Lookup = Environment.GetEnvironmentVariable
+      Settings =
+          (fun () ->
+              let path = MeasurementHost.HostSettings.defaultPath ()
+              MeasurementHost.FormalLock.readHostSettings MeasurementHost.WindowsAclVerification.administratorSids path
+              |> Option.map (fun (settings, _) -> path, settings))
+      Hold = formalHold; Apart = MeasurementHost.FormalLock.formalPathsApart; Approved = formalHostApproved
+      Registration = githubFormalRegistration; FixedBefore = formalFixedBefore; HoldRoot = formalHoldRoot
       Configure = id; Execute = MeasurementHost.FormalCommand.execute; Resume = MeasurementHost.FormalCommand.resume }
 
-let internal formalCommandWith (host: FormalHost) (resume: bool) (args: string array) : string option = Some "invalid-input"
+/// Decision 5: the room a run root leaves for the longest path the run writes below it, `\cold\.pending-intent-` and 32
+/// hexadecimal digits (a publication's intent file).
+let internal formalRunNameRoom = 54
+
+// Decision 5: the four arguments and the optional attempt limit of the call, a decimal integer from 1 to 10000.
+let private formalArguments (args: string array) =
+    let limit (text: string) =
+        match Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
+        | true, value when value >= 1 && value <= 10000 && string value = text -> Some value
+        | _ -> None
+    match args with
+    | [| plan; freeze; start; run |] -> Some(plan, freeze, start, run, None)
+    | [| plan; freeze; start; run; count |] -> limit count |> Option.map (fun n -> plan, freeze, start, run, Some n)
+    | _ -> None
+
+/// Item 192, decision 5: `formal-run` (resume false) and `formal-resume` (resume true) with
+/// `<plan> <freeze> <start> <run-id> [<max-attempts>]`. None is success; otherwise the approved error code. In order:
+/// GH164_FORMAL_RUN=1 on a host that is not CI, before anything is read; the arguments; the host settings; the plan file,
+/// the freeze and start records, the run ID among the plan's runs and a plan of one series (two series wait for an owner
+/// decision), and a run root that leaves `formalRunNameRoom` characters below 260: invalid-input. The configured paths are held until the command ends and must be apart by file identity:
+/// invalid-input. The approval mapping with the browser DLL: unapproved-implementation. The registration, authenticated
+/// once here: registration-failed. The fixed inputs before the run and the plan configuration: provenance-failed. A new run
+/// creates its run root `<outputRoot>\<run id>` only then; a resume needs it. The run root is held while the command runs
+/// (provenance-failed for a new run, evidence-conflict for a resume), and the command authenticates the registration again.
+/// The limit defaults to the series' maximum attempts.
+let internal formalCommandWith (host: FormalHost) (resume: bool) (args: string array) : string option =
+    // The code of the stage being judged; an exception ends the command with it.
+    let mutable failure = "invalid-input"
+    try
+        if isNull (box host) || not (MeasurementHost.FormalCommand.enabled host.Lookup) then Some failure else
+        match formalArguments args with
+        | None -> Some failure
+        | Some(planPath, freezePath, startPath, runId, limit) ->
+        match host.Settings() with
+        | None -> Some failure
+        | Some(settingsPath, settings) ->
+        let bytes = MeasurementHost.FormalCommand.readBounded rawLimit planPath
+        let record path = UTF8Encoding(false, true).GetString(MeasurementHost.FormalCommand.readBounded rawLimit path)
+        let freeze, start = record freezePath, record startPath
+        // The longest name the run writes below its root is `cold\.pending-intent-<32 hex digits>` (54 characters with
+        // the separators), and every path must stay below 260 characters.
+        let runRoot = Path.Combine(settings.Local.OutputRoot, runId)
+        match formalRunPlan bytes runId with
+        | Some plan when plan.Series.Length = 1 && runRoot.Length + formalRunNameRoom < 260 ->
+            let series = plan.Series.Head
+            match host.Hold settingsPath settings with
+            | None -> Some failure
+            | Some held ->
+            use _ = held
+            if not (host.Apart settingsPath settings) then Some failure else
+            failure <- "unapproved-implementation"
+            if not (host.Approved bytes plan settings.Local.BrowserDll) then Some failure else
+            failure <- "registration-failed"
+            let authenticate = host.Registration bytes freeze start
+            if (authenticate ()).IsNone then Some failure else
+            failure <- "provenance-failed"
+            let paths = settings.Local
+            let local: MeasurementHost.FormalCommand.LocalRun =
+                { Source = paths.SourceRoot; Node = paths.Node; Collector = paths.Collector; Browser = paths.Browser; Playwright = paths.Playwright
+                  RunRoot = runRoot; Limit = defaultArg limit series.MaxAttempts }
+            if not (host.FixedBefore plan local) then Some failure else
+            let request: MeasurementHost.FormalAttempt.AttemptRequest =
+                { PlanId = plan.PlanId; RunId = runId; Cache = series.Cache; Attempt = 0; Groups = plan.Groups
+                  Collection =
+                      { Node = local.Node; Collector = local.Collector; Browser = local.Browser; Playwright = local.Playwright; Workload = plan.Workload
+                        Warmup = series.Warmup; WorkingDirectory = local.Source; TimeoutMs = plan.TimeoutMs } }
+            let injected = host.Configure { MeasurementHost.FormalCommand.defaultConfig runRoot request with Lookup = host.Lookup }
+            match MeasurementHost.FormalCommand.planConfig plan series.Cache local authenticate injected with
+            | None -> Some failure
+            | Some config ->
+            if resume then failure <- "evidence-conflict"
+            if resume && not (Directory.Exists runRoot) then Some failure else
+            if not resume then Directory.CreateDirectory runRoot |> ignore
+            match host.HoldRoot runRoot with
+            | None -> Some failure
+            | Some root ->
+            use _ = root
+            formalExit ((if resume then host.Resume else host.Execute) config)
+        | _ -> Some failure
+    with _ -> Some failure
 
 let private seriesObservation (plan: JsonElement) (observation: JsonElement) (platform: string) =
     if observation.ValueKind <> JsonValueKind.Object then invalidArg "observation" "Expected observation"
@@ -4047,6 +4255,12 @@ let run args =
             else number values[int (Math.Ceiling(p * float values.Length)) - 1]
         printf "{\"n\":%d,\"p50\":%s,\"p95\":%s}" values.Length (at 0.5) (at 0.95)
         0
+    | arguments when arguments.Length > 0 && (arguments[0] = "formal-run" || arguments[0] = "formal-resume") ->
+        match formalCommandWith (formalHost ()) (arguments[0] = "formal-resume") arguments[1..] with
+        | None -> 0
+        | Some code ->
+            Console.Error.Write(code + "\n")
+            1
     | _ ->
         Console.Error.Write("invalid-operation\n")
         1

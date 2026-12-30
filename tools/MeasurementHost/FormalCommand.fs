@@ -257,7 +257,8 @@ let private runAttempts (publish: string -> string -> byte array -> Publication)
         match recover request.PlanId request.RunId request.Cache attempts None false false false false with
         | Error _ -> ended results
         | Ok recovered ->
-            match mayStart config.Series.Target config.Series.Maximum config.Series.Limit recovered with
+            // The limit counts the attempts this call starts (item 192, decision 5).
+            match mayStart config.Series.Target config.Series.Maximum (max 0 (config.Series.Limit - results.Length)) recovered with
             | None -> ended results
             | Some permit ->
                 let next = { request with Attempt = recovered.NextAttempt }
@@ -534,6 +535,14 @@ type PlanRun = {
 /// runtimes, the run root, and the number of attempts this call may start.
 type LocalRun = { Source: string; Node: string; Collector: string; Browser: string; Playwright: string; RunRoot: string; Limit: int }
 
+/// The fixed input checks of a plan run: the plan's inputs, relative to the source checkout at the plan commit, and its
+/// collector, Node, Playwright and browser hashes for the local files. The browser DLL is not among them; the approval
+/// mapping checks it (item 192, decision 5). Throws for local paths or plan values the checks refuse.
+let internal fixedInputChecks (plan: PlanRun) (local: LocalRun) : IAfterChecks =
+    let external =
+        [| local.Collector, plan.CollectorSha256; local.Node, plan.NodeSha256; local.Playwright, plan.PlaywrightSha256; local.Browser, plan.BrowserSha256 |]
+    MeasurementHost.FixedInputChecks.FixedInputChecks(local.Source, plan.Commit, Array.ofList plan.Inputs, external, [||]) :> IAfterChecks
+
 /// The configuration of one series of a plan run. The plan gives the request, the series decision inputs, the collector
 /// target, the metric names and the fixed input checks (the plan's inputs, and its collector, Node, Playwright and browser
 /// hashes for the local files); `authenticate` is the registration source (decision 4) whose result run.json records.
@@ -545,9 +554,7 @@ let planConfig (plan: PlanRun) (cache: string) (local: LocalRun) (authenticate: 
         if isNull (box plan) || isNull (box local) || isNull (box injected) || isNull (box injected.After) then None else
         match plan.Series |> List.filter (fun s -> s.Cache = cache) with
         | [ series ] ->
-            let external =
-                [| local.Collector, plan.CollectorSha256; local.Node, plan.NodeSha256; local.Playwright, plan.PlaywrightSha256; local.Browser, plan.BrowserSha256 |]
-            let fixedChecks = MeasurementHost.FixedInputChecks.FixedInputChecks(local.Source, plan.Commit, Array.ofList plan.Inputs, external, [||]) :> IAfterChecks
+            let fixedChecks = fixedInputChecks plan local
             let isolation = injected.After
             let after =
                 { new IAfterChecks with

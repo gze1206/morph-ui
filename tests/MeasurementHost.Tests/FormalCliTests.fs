@@ -167,7 +167,15 @@ let ``formal commands refuse settings, plans and records they cannot use as inva
     let two = Path.Combine(w.Root, "two.json")
     File.WriteAllBytes(two, twoSeries)
     Assert.True((MeasurementHost.Program.formalRunPlan twoSeries "formal-a").IsSome)
-    check "two series" quiet [| two; w.Freeze; w.Start; "formal-a" |])
+    check "two series" quiet [| two; w.Freeze; w.Start; "formal-a" |]
+    // A run root that leaves no room for the longest name the run writes below it; one character shorter is used.
+    let room = 260 - MeasurementHost.Program.formalRunNameRoom - "\\formal-a".Length
+    let output length = { w.Settings with Local = { w.Settings.Local with OutputRoot = @"C:\" + String('o', length - 3) } }
+    check "long run root" { quiet with Settings = (fun () -> Some(w.SettingsPath, output room)) } (args w)
+    let log = ResizeArray<string>()
+    let shorter = { hostFor w log with Settings = (fun () -> Some(w.SettingsPath, output (room - 1))); Hold = (fun _ _ -> log.Add "hold"; None) }
+    Assert.Equal(Some "invalid-input", MeasurementHost.Program.formalCommandWith shorter false (args w))
+    Assert.Contains("hold", log))
 
 // Item 192, decision 5: each later stage ends with its own code, and nothing after it runs: paths not held or not apart
 // (invalid-input), the approval (unapproved-implementation), the registration (registration-failed), the fixed inputs and
