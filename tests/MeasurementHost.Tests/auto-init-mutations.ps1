@@ -1092,10 +1092,10 @@ try {
         @{ Name = 'host-settings-observe-hash'; File = 'HostQualification.fs'; Old = "elif isNull settings || settings.Length <> 64 || not (settings |> Seq.forall (fun c -> Char.IsAsciiDigit c || (c >= 'a' && c <= 'f'))) then None else"; New = 'else' }
         @{ Name = 'host-settings-observe-field'; File = 'HostQualification.fs'; Old = 'HostSettings = settings; Build = assemblyBuild ()'; New = 'HostSettings = String.replicate 64 "0"; Build = assemblyBuild ()' }
         # Review of #318: the management directory judged by file identity, reserved device names and the explicit BOM check.
-        @{ Name = 'host-settings-read-outside-settings'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management s.HostEvidence ->' }
-        @{ Name = 'host-settings-read-outside-evidence'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management path ->' }
+        @{ Name = 'host-settings-read-outside-settings'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence &&'; New = '| Some management when outside management s.HostEvidence &&' }
+        @{ Name = 'host-settings-read-outside-evidence'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence &&'; New = '| Some management when outside management path &&' }
         # Delta review of #318: the record file side of the identity comparison, kept only by holding its ancestors.
-        @{ Name = 'host-settings-read-evidence-identity'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence ->'; New = '| Some management when outside management path && (match MeasurementHost.WindowsPathObservation.holdAncestors s.HostEvidence with Some held -> (held :> IDisposable).Dispose(); true | None -> false) ->' }
+        @{ Name = 'host-settings-read-evidence-identity'; File = 'FormalLock.fs'; Old = '| Some management when outside management path && outside management s.HostEvidence &&'; New = '| Some management when outside management path && (match MeasurementHost.WindowsPathObservation.holdAncestors s.HostEvidence with Some held -> (held :> IDisposable).Dispose(); true | None -> false) &&' }
         @{ Name = 'host-settings-read-identity'; File = 'FormalLock.fs'; Old = '            | Some identity -> identity <> directory'; New = '            | Some identity -> true' }
         # A directory whose handle gives no file identity is not made by these tests; NTFS gives every directory one.
         @{ Name = 'host-settings-read-no-identity'; File = 'FormalLock.fs'; Old = '            | None -> false)'; New = '            | None -> true)'; Equivalent = $true }
@@ -1138,6 +1138,49 @@ try {
         @{ Name = 'host-settings-url-trim'; File = 'HostSettings.fs'; Old = 'value = value.Trim() && value.Length <= MaxUrlLength'; New = 'value.Length <= MaxUrlLength' }
         @{ Name = 'host-settings-url-length'; File = 'HostSettings.fs'; Old = 'value.Length <= MaxUrlLength && '; New = '' }
         @{ Name = 'host-settings-url-control'; File = 'HostSettings.fs'; Old = ' && not (value |> Seq.exists Char.IsControl)'; New = '' }
+        @{ Name = 'host-settings-local-source'; File = 'HostSettings.fs'; Old = '[ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath'; New = '[ local.OutputRoot ] @ executables |> List.forall localPath' }
+        @{ Name = 'host-settings-local-output'; File = 'HostSettings.fs'; Old = '[ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath'; New = '[ local.SourceRoot ] @ executables |> List.forall localPath' }
+        @{ Name = 'host-settings-local-executables'; File = 'HostSettings.fs'; Old = '[ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath'; New = '[ local.SourceRoot; local.OutputRoot ] |> List.forall localPath' }
+        @{ Name = 'host-settings-local-node'; File = 'HostSettings.fs'; Old = 'let executables = [ local.Node; '; New = 'let executables = [ ' }
+        @{ Name = 'host-settings-local-collector'; File = 'HostSettings.fs'; Old = 'local.Collector; local.Browser;'; New = 'local.Browser;' }
+        @{ Name = 'host-settings-local-browser'; File = 'HostSettings.fs'; Old = 'local.Collector; local.Browser; local.BrowserDll;'; New = 'local.Collector; local.BrowserDll;' }
+        @{ Name = 'host-settings-local-browser-dll'; File = 'HostSettings.fs'; Old = 'local.BrowserDll; local.Playwright ]'; New = 'local.Playwright ]' }
+        @{ Name = 'host-settings-local-playwright'; File = 'HostSettings.fs'; Old = 'local.BrowserDll; local.Playwright ]'; New = 'local.BrowserDll ]' }
+        @{ Name = 'host-settings-local-mapping'; File = 'HostSettings.fs'; Old = 'Browser = text "browserPath"'; New = 'Browser = text "browserDllPath"' }
+        @{ Name = 'host-settings-apart-output-management'; File = 'HostSettings.fs'; Old = 'not (apart local.OutputRoot settings.ManagementDirectory && '; New = 'not (' }
+        @{ Name = 'host-settings-apart-source-management'; File = 'HostSettings.fs'; Old = '&& apart local.SourceRoot settings.ManagementDirectory && '; New = '&& ' }
+        @{ Name = 'host-settings-apart-source-output'; File = 'HostSettings.fs'; Old = ' && apart local.SourceRoot local.OutputRoot) then None'; New = ') then None' }
+        @{ Name = 'host-settings-apart-inner'; File = 'HostSettings.fs'; Old = 'not (inside a b) && not (inside b a)'; New = 'not (inside a b)' }
+        @{ Name = 'host-settings-apart-outer'; File = 'HostSettings.fs'; Old = 'not (inside a b) && not (inside b a)'; New = 'not (inside b a)' }
+        @{ Name = 'host-settings-evidence-output'; File = 'HostSettings.fs'; Old = 'elif not (apart local.OutputRoot settings.HostEvidence) then None'; New = 'elif false then None' }
+        @{ Name = 'host-settings-executable-output'; File = 'HostSettings.fs'; Old = 'not (apart local.OutputRoot path) || '; New = '' }
+        @{ Name = 'host-settings-executable-management'; File = 'HostSettings.fs'; Old = ' || not (apart settings.ManagementDirectory path) ||'; New = ' ||' }
+        @{ Name = 'host-settings-executable-source'; File = 'HostSettings.fs'; Old = ' || inside path local.SourceRoot) then None'; New = ') then None' }
+        @{ Name = 'host-settings-path-hidden'; File = 'HostSettings.fs'; Old = 'not (value.EnumerateRunes() |> Seq.exists hidden) &&'; New = '' }
+        @{ Name = 'host-settings-hidden-format'; File = 'HostSettings.fs'; Old = '| Globalization.UnicodeCategory.Format | '; New = '| ' }
+        @{ Name = 'host-settings-hidden-separator'; File = 'HostSettings.fs'; Old = ' | Globalization.UnicodeCategory.LineSeparator | Globalization.UnicodeCategory.ParagraphSeparator'; New = '' }
+        @{ Name = 'host-settings-hidden-control'; File = 'HostSettings.fs'; Old = '    Text.Rune.IsControl r ||'; New = '    false ||' }
+        @{ Name = 'host-settings-name-trailing-space'; File = 'HostSettings.fs'; Old = ' && not (Char.IsWhiteSpace n[n.Length - 1])'; New = '' }
+        @{ Name = 'host-settings-read-output'; File = 'FormalLock.fs'; Old = 'not (MeasurementHost.HostSettings.inside s.Local.OutputRoot (Path.GetFullPath path))'; New = 'true' }
+        @{ Name = 'host-settings-id-output-management'; File = 'FormalLock.fs'; Old = 'management <> output && management <> source'; New = 'management <> source' }
+        @{ Name = 'host-settings-id-source-management'; File = 'FormalLock.fs'; Old = 'management <> output && management <> source && output <> source'; New = 'management <> output && output <> source' }
+        @{ Name = 'host-settings-id-output-source'; File = 'FormalLock.fs'; Old = 'management <> source && output <> source &&'; New = 'management <> source &&' }
+        @{ Name = 'host-settings-id-management-in-output'; File = 'FormalLock.fs'; Old = 'outside output s.ManagementDirectory && '; New = '' }
+        @{ Name = 'host-settings-id-output-in-management'; File = 'FormalLock.fs'; Old = '&& outside management local.OutputRoot &&'; New = '&&' }
+        @{ Name = 'host-settings-id-source-in-output'; File = 'FormalLock.fs'; Old = 'outside output local.SourceRoot && '; New = '' }
+        @{ Name = 'host-settings-id-output-in-source'; File = 'FormalLock.fs'; Old = '&& outside source local.OutputRoot &&'; New = '&&' }
+        @{ Name = 'host-settings-id-source-in-management'; File = 'FormalLock.fs'; Old = 'outside management local.SourceRoot && '; New = '' }
+        @{ Name = 'host-settings-id-management-in-source'; File = 'FormalLock.fs'; Old = '&& outside source s.ManagementDirectory &&'; New = '&&' }
+        @{ Name = 'host-settings-id-settings-in-output'; File = 'FormalLock.fs'; Old = 'outside output settingsPath && '; New = '' }
+        @{ Name = 'host-settings-id-record-in-output'; File = 'FormalLock.fs'; Old = '&& outside output s.HostEvidence &&'; New = '&&' }
+        @{ Name = 'host-settings-id-executable-output'; File = 'FormalLock.fs'; Old = 'List.forall (fun path -> outside output path && outside management path)'; New = 'List.forall (fun path -> outside management path)' }
+        @{ Name = 'host-settings-id-executable-management'; File = 'FormalLock.fs'; Old = 'List.forall (fun path -> outside output path && outside management path)'; New = 'List.forall (fun path -> outside output path)' }
+        @{ Name = 'host-settings-hidden-fillers'; File = 'HostSettings.fs'; Old = ' || List.contains r.Value [ 0x115F; 0x1160; 0x3164; 0xFFA0; 0x2800 ]'; New = '' }
+        @{ Name = 'host-settings-id-named'; File = 'FormalLock.fs'; Old = '|> List.forall named) &&'; New = '|> List.forall (fun _ -> true)) &&' }
+        @{ Name = 'host-settings-id-named-dirs'; File = 'FormalLock.fs'; Old = '([ s.ManagementDirectory; local.OutputRoot; local.SourceRoot ] @'; New = '([] @' }
+        @{ Name = 'host-settings-id-named-files'; File = 'FormalLock.fs'; Old = '|> List.map Path.GetDirectoryName)'; New = '|> List.map Path.GetDirectoryName |> List.filter (fun _ -> false))' }
+        @{ Name = 'host-settings-id-named-case'; File = 'FormalLock.fs'; Old = 'String.Equals(final.TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.OrdinalIgnoreCase)'; New = 'String.Equals(final.TrimEnd(''\\''), path.TrimEnd(''\\''), StringComparison.Ordinal)' }
+        @{ Name = 'host-settings-id-named-final'; File = 'FormalLock.fs'; Old = '| Some final -> String.Equals('; New = '| Some final -> true || String.Equals(' }
         @{ Name = 'host-key-thumbprint-case'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-Fa-f]{40}\z"' }
         @{ Name = 'host-key-thumbprint-length'; File = 'HostKey.fs'; Old = '@"\A[0-9A-F]{40}\z"'; New = '@"\A[0-9A-F]{39,41}\z"' }
         @{ Name = 'host-key-count'; File = 'HostKey.fs'; Old = '| [ facts ] when'; New = '| facts :: _ when' }

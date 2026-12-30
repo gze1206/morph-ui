@@ -185,7 +185,7 @@ Windows에서 `tests/MeasurementHost.Tests/auto-init-mutations.ps1`을 실행하
 
 `FormalLock.fs`의 정식 잠금 획득(`acquireFormal`)은 단위 15의 호스트 자격 원천이 이 호스트를 자격 있다고 판정할 때만 OS 잠금을 잡고, 잡은 뒤 다시 판정해 거짓이면 핸들을 놓는다. 기본 원천은 거부하며 실행기에는 연결하지 않았다. 보호된 앵커 확인은 이 계층이 하지 않는다. 내부 시험용 조합은 주입된 정책을 잠금 획득 전후에 확인하고, 잠금을 보유한 상태에서 앵커를 확인하며, 확인 실패나 예외 시 핸들을 닫는다. 주입된 검사는 실제 접근 제어, 경로와 파일 식별자, 파일 시스템 허용 목록 또는 앵커의 신뢰성을 증명하지 않는다. 이 계층은 파일을 생성하거나 flush하지 않는다.
 
-호스트 자격 판정(`HostQualification.qualified`)은 승인자가 서명한 `host-evidence` 기록이 범위 버전 `gh164-host-scope-v2`의 다섯 플래그를 모두 주장하고, 각 플래그의 필수 증거와 선행 단위 통과 기록이 모두 `passed`이고, 신뢰 사슬의 `host-qualification` 항목이 같은 키 ID로 그 기록의 해시를 승인했고, 승인자 키가 현재 신뢰 머리까지 폐기되지 않았고, 폐기 펜스가 없고, 현재 호스트의 관측(OS 빌드, 파일 시스템, 볼륨, 저장 장치, 런타임, 관리 경로, ACL, 서비스와 관찰자 버전, 호스트 설정 파일 바이트의 SHA-256, 측정 호스트 어셈블리의 SHA-256)이 기록과 모두 같을 때만 참이다. 기록은 원본 커밋과 항목별 TRX 시험 실행 ID도 담는다. 호스트 설정 파일(`host-settings.json`, 스키마 `gh164-host-settings-v1`)은 고정 위치 `%ProgramData%\morph-ui\gh164\host-settings.json`에 두는 관리자 소유 설정이다. 관리 디렉터리, 서명된 기록 파일 경로, 서비스와 관찰자 버전, 측정 호스트 키 인증서의 지문(40자 대문자 16진수)을 담는다. 서비스 주소는 사설 IP 리터럴(IPv4 RFC 1918, IPv6 fc00::/7, 정규 표기)과 포트, TLS 서버 이름, 개인 인증 기관 인증서의 SHA-256, 서비스 인증서 공개 키의 SHA-256으로 적는다. 관찰자는 읽기 URL(제공자가 정해지지 않아 지금은 빈 값, 앞뒤 공백, 제어 문자, 2048자 초과만 거부한다)과 읽기 TLS를 고정할 인증 기관 인증서의 SHA-256으로 적는다. 판독만 하며 접속하지 않는다. 설정 파일과 기록 파일은 관리 디렉터리 밖에 있어야 하며, 이 조건은 파일 식별자로 판정한다. 배포 조건(관리자가 `morph-ui`·`gh164`를 만들고 상속을 끊은 보호 DACL을 건다)은 측정 흐름 문서에 있다. 예:
+호스트 자격 판정(`HostQualification.qualified`)은 승인자가 서명한 `host-evidence` 기록이 범위 버전 `gh164-host-scope-v2`의 다섯 플래그를 모두 주장하고, 각 플래그의 필수 증거와 선행 단위 통과 기록이 모두 `passed`이고, 신뢰 사슬의 `host-qualification` 항목이 같은 키 ID로 그 기록의 해시를 승인했고, 승인자 키가 현재 신뢰 머리까지 폐기되지 않았고, 폐기 펜스가 없고, 현재 호스트의 관측(OS 빌드, 파일 시스템, 볼륨, 저장 장치, 런타임, 관리 경로, ACL, 서비스와 관찰자 버전, 호스트 설정 파일 바이트의 SHA-256, 측정 호스트 어셈블리의 SHA-256)이 기록과 모두 같을 때만 참이다. 기록은 원본 커밋과 항목별 TRX 시험 실행 ID도 담는다. 호스트 설정 파일(`host-settings.json`, 스키마 `gh164-host-settings-v1`)은 고정 위치 `%ProgramData%\morph-ui\gh164\host-settings.json`에 두는 관리자 소유 설정이다. 관리 디렉터리, 서명된 기록 파일 경로, 서비스와 관찰자 버전, 측정 호스트 키 인증서의 지문(40자 대문자 16진수)을 담는다. 서비스 주소는 사설 IP 리터럴(IPv4 RFC 1918, IPv6 fc00::/7, 정규 표기)과 포트, TLS 서버 이름, 개인 인증 기관 인증서의 SHA-256, 서비스 인증서 공개 키의 SHA-256으로 적는다. 관찰자는 읽기 URL(제공자가 정해지지 않아 지금은 빈 값, 앞뒤 공백, 제어 문자, 2048자 초과만 거부한다)과 읽기 TLS를 고정할 인증 기관 인증서의 SHA-256으로 적는다. 정식 실행의 로컬 경로(결정 5: 원본 체크아웃, 출력 루트, Node, 수집기, 브라우저, 브라우저 DLL, JS Playwright 진입점)도 로컬 완전 경로로 적는다. 출력 루트, 원본, 관리 디렉터리는 서로를 품지 않고, 기록 파일은 출력 루트 밖에, 실행 파일과 라이브러리는 출력 루트와 관리 디렉터리 밖에 있어야 한다. 실행 파일은 실행 디렉터리를 품지도 않아야 하고, 모든 경로는 제어·서식 문자와 공백으로 끝나는 이름을 거부한다. 판독은 경로 문자열만 본다. 8.3 짧은 이름 같은 다른 표기의 겹침은 `FormalLock.formalPathsApart`가 디렉터리 식별자로 판정하며, 5b CLI가 경로를 쓰기 전에 부른다. `readHostSettings`는 설정 파일을 품는 출력 루트도 거부한다. 판독만 하며 접속하지 않고 경로도 아직 쓰지 않는다. 설정 파일과 기록 파일은 관리 디렉터리 밖에 있어야 하며, 이 조건은 파일 식별자로 판정한다. 배포 조건(관리자가 `morph-ui`·`gh164`를 만들고 상속을 끊은 보호 DACL을 건다)은 측정 흐름 문서에 있다. 예:
 
 ```json
 {
@@ -201,7 +201,14 @@ Windows에서 `tests/MeasurementHost.Tests/auto-init-mutations.ps1`을 실행하
   "serviceCaSha256": "0123abcd0123abcd0123abcd0123abcd0123abcd0123abcd0123abcd0123abcd",
   "serviceKeySha256": "4567ef894567ef894567ef894567ef894567ef894567ef894567ef894567ef89",
   "observerReadUrl": "https://observer.example/gh164/log/",
-  "observerReadCaSha256": "fedc9876fedc9876fedc9876fedc9876fedc9876fedc9876fedc9876fedc9876"
+  "observerReadCaSha256": "fedc9876fedc9876fedc9876fedc9876fedc9876fedc9876fedc9876fedc9876",
+  "sourceRoot": "D:\\gh164\\source",
+  "outputRoot": "E:\\gh164\\runs",
+  "nodePath": "C:\\Program Files\\nodejs\\node.exe",
+  "collectorPath": "D:\\gh164\\source\\runtimes\\threejs\\gh51-browser-runner.mjs",
+  "browserPath": "C:\\gh164\\browser\\chrome-headless-shell.exe",
+  "browserDllPath": "C:\\gh164\\host\\MeasurementBrowser.dll",
+  "playwrightPath": "C:\\gh164\\playwright\\index.mjs"
 }
 ```
 

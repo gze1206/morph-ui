@@ -16,17 +16,31 @@ let private valid =
     "  \"servicePort\": \"8443\",\n  \"serviceServerName\": \"anchor.home.arpa\",\n" +
     "  \"serviceCaSha256\": \"" + String.replicate 8 "0123abcd" + "\",\n  \"serviceKeySha256\": \"" + String.replicate 8 "4567ef89" + "\",\n" +
     "  \"observerReadUrl\": \"https://observer.example/gh164/log/\",\n  \"observerReadCaSha256\": \"" + String.replicate 8 "fedc9876" + "\",\n" +
+    "  \"sourceRoot\": \"D:\\\\gh164\\\\source\",\n  \"outputRoot\": \"E:\\\\gh164\\\\runs\",\n" +
+    "  \"nodePath\": \"C:\\\\Program Files\\\\nodejs\\\\node.exe\",\n" +
+    "  \"collectorPath\": \"D:\\\\gh164\\\\source\\\\runtimes\\\\threejs\\\\gh51-browser-runner.mjs\",\n" +
+    "  \"browserPath\": \"C:\\\\gh164\\\\browser\\\\chrome-headless-shell.exe\",\n" +
+    "  \"browserDllPath\": \"C:\\\\gh164\\\\host\\\\MeasurementBrowser.dll\",\n" +
+    "  \"playwrightPath\": \"C:\\\\gh164\\\\playwright\\\\index.mjs\",\n" +
     "  \"observerVersion\": \"observer_3+a\"\n}\n"
 
 let private expected =
     { ManagementDirectory = @"D:\gh164\management"; HostEvidence = @"C:\ProgramData\morph-ui\gh164\host-evidence.json"
       ServiceVersion = "service-1.2"; ObserverVersion = "observer_3+a"; HostKeyThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567"
       Service = { Address = "192.168.10.20"; Port = 8443; ServerName = "anchor.home.arpa"; CaSha256 = String.replicate 8 "0123abcd"; KeySha256 = String.replicate 8 "4567ef89" }
-      Observer = { ReadUrl = "https://observer.example/gh164/log/"; ReadCaSha256 = String.replicate 8 "fedc9876" } }
+      Observer = { ReadUrl = "https://observer.example/gh164/log/"; ReadCaSha256 = String.replicate 8 "fedc9876" }
+      Local =
+          { SourceRoot = @"D:\gh164\source"; OutputRoot = @"E:\gh164\runs"; Node = @"C:\Program Files\nodejs\node.exe"
+            Collector = @"D:\gh164\source\runtimes\threejs\gh51-browser-runner.mjs"; Browser = @"C:\gh164\browser\chrome-headless-shell.exe"
+            BrowserDll = @"C:\gh164\host\MeasurementBrowser.dll"; Playwright = @"C:\gh164\playwright\index.mjs" } }
 
 let private keyNames =
     [ "schema"; "managementDirectory"; "hostEvidence"; "serviceVersion"; "observerVersion"; "hostKeyThumbprint"; "serviceAddress"; "servicePort"
-      "serviceServerName"; "serviceCaSha256"; "serviceKeySha256"; "observerReadUrl"; "observerReadCaSha256" ]
+      "serviceServerName"; "serviceCaSha256"; "serviceKeySha256"; "observerReadUrl"; "observerReadCaSha256"
+      "sourceRoot"; "outputRoot"; "nodePath"; "collectorPath"; "browserPath"; "browserDllPath"; "playwrightPath" ]
+
+// Unit 5a: the local path keys of a formal run.
+let private pathKeys = [ "sourceRoot"; "outputRoot"; "nodePath"; "collectorPath"; "browserPath"; "browserDllPath"; "playwrightPath" ]
 
 let private bytesOf (text: string) = Encoding.UTF8.GetBytes text
 let private parseText (text: string) = parse (bytesOf text)
@@ -47,10 +61,10 @@ let ``host settings live at the fixed program data path`` () =
     if OperatingSystem.IsWindows() then
         Assert.Equal(Path.Combine(Environment.GetEnvironmentVariable("ProgramData"), "morph-ui", "gh164", "host-settings.json"), defaultPath ())
 
-// Decision 1: the reader accepts the thirteen keys in any order and with any JSON whitespace, and the hash is the SHA-256
+// Decision 1: the reader accepts the twenty keys in any order and with any JSON whitespace, and the hash is the SHA-256
 // of the exact bytes.
 [<Fact>]
-let ``host settings parse accepts the thirteen keys`` () =
+let ``host settings parse accepts the twenty keys`` () =
     Assert.Equal(Some expected, parseText valid)
     // The same members in reverse order without whitespace.
     let compact =
@@ -106,7 +120,7 @@ let ``host settings parse refuses malformed files`` () =
 // Decision 1: both paths are local drive paths in full form, and the record file is not in the management directory.
 [<Fact>]
 let ``host settings parse refuses paths that are not local full paths`` () =
-    for key in [ "managementDirectory"; "hostEvidence" ] do
+    for key in [ "managementDirectory"; "hostEvidence" ] @ pathKeys do
         for path in [ ""; "C:"; @"C:\"; @"C:\gh164\"; "gh164"; @"\gh164"; @"C:gh164"; "C:/gh164"; @"C:\gh164/management"; @"C:\gh164\\management"
                       @"\\server\share\gh164"; @"\\?\C:\gh164"; @"\\.\C:\gh164"; @"C:\gh164\..\management"; @"C:\gh164\.\management"
                       @"C:\gh164\management."; @"C:\gh164\management "; @"C:\gh164\a:b"; @"C:\gh164\a*b"; @"C:\gh164\a?b"
@@ -208,3 +222,55 @@ let ``host settings parse refuses an empty observer read url`` () =
         Assert.Equal((url.Length, Some url), (url.Length, parseText (withValue "observerReadUrl" url) |> Option.map (fun s -> s.Observer.ReadUrl)))
     for url in [ ""; " "; "\t"; " https://observer.example/"; "https://observer.example/ "; "https://observer.example/\n"; "https://observer\u0000.example/"; String.replicate 2049 "u" ] do
         Assert.Equal((url.Length, None), (url.Length, parseText (withValue "observerReadUrl" url)))
+
+// Unit 5a (decision 5): the output root, the source checkout and the management directory do not hold one another, the
+// record file is not under the output root, and no executable or library of the run is under the output root or the
+// management directory, which the runner account writes.
+[<Fact>]
+let ``host settings parse refuses local paths that overlap the written directories`` () =
+    let refused (key: string) (path: string) = Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
+    for output in [ @"D:\gh164\management"; @"D:\gh164\management\runs"; @"D:\gh164"; @"d:\GH164\Management\runs"; @"D:\gh164\source"; @"D:\gh164\source\runs" ] do
+        refused "outputRoot" output
+    for source in [ @"D:\gh164\management"; @"D:\gh164\management\source"; @"D:\gh164"; @"E:\gh164\runs"; @"E:\gh164\runs\source"; @"E:\gh164" ] do
+        refused "sourceRoot" source
+    refused "hostEvidence" @"E:\gh164\runs\host-evidence.json"
+    for key in [ "nodePath"; "collectorPath"; "browserPath"; "browserDllPath"; "playwrightPath" ] do
+        for path in [ @"E:\gh164\runs\tool.exe"; @"e:\GH164\RUNS\sub\tool.exe"; @"D:\gh164\management\tool.exe"; @"E:\gh164\runs"; @"D:\gh164\management" ] do
+            refused key path
+    // Siblings whose names only start like the written directories are outside them.
+    Assert.True((parseText (withValue "outputRoot" @"D:\gh164\management-runs")).IsSome)
+    Assert.True((parseText (withValue "nodePath" @"E:\gh164\runs-tools\node.exe")).IsSome)
+    Assert.True((parseText (withValue "sourceRoot" @"D:\gh164\management-source")).IsSome)
+
+// Review of #323: an executable or library path is not the output root, the management directory or the source root, nor a
+// directory above one of them, and the record file is not a directory above the output root.
+[<Fact>]
+let ``host settings parse refuses executable paths that hold the run directories`` () =
+    let refused (key: string) (path: string) = Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
+    for key in [ "nodePath"; "collectorPath"; "browserPath"; "browserDllPath"; "playwrightPath" ] do
+        for path in [ @"E:\gh164"; @"D:\gh164"; @"D:\gh164\source"; @"d:\GH164\SOURCE" ] do
+            refused key path
+    refused "hostEvidence" @"E:\gh164"
+
+// Review of #323: a path holds no control or format character (such as U+007F, U+0085, U+200B or U+202E), and no name ends
+// with a white space character (such as U+00A0), so the approver reads the path that is used.
+[<Fact>]
+let ``host settings parse refuses paths with control or format characters`` () =
+    for key in [ "managementDirectory"; "hostEvidence" ] @ pathKeys do
+        for ch in [ '\u007F'; '\u0085'; '\u200B'; '\u202E'; '\uFEFF'; '\u2028' ] do
+            let path = @"C:\gh164\a" + string ch + "b"
+            Assert.Equal((key, int ch, None), (key, int ch, parseText (withValue key path)))
+        for path in [ "C:\\gh164\\name\u00A0"; "C:\\gh164\\name\u3000\\sub" ] do
+            Assert.Equal((key, path, None), (key, path, parseText (withValue key path)))
+    // A no-break space inside a name is a name.
+    Assert.True((parseText (withValue "managementDirectory" "C:\\gh164\\a\u00A0b")).IsSome)
+
+// Follow-up review of #323: characters are classified by code point, so a supplementary-plane format character (a tag
+// character) is refused too, and so are the Hangul fillers and the blank Braille pattern, which show as nothing.
+[<Fact>]
+let ``host settings parse refuses invisible code points in paths`` () =
+    for text in [ Char.ConvertFromUtf32 0xE0041; Char.ConvertFromUtf32 0xE007F; "\u115F"; "\u1160"; "\u3164"; "\uFFA0"; "\u2800" ] do
+        let path = @"C:\gh164\a" + text + "b"
+        Assert.Equal((path, None), (path, parseText (withValue "managementDirectory" path)))
+    // A supplementary-plane letter is a name.
+    Assert.True((parseText (withValue "managementDirectory" (@"C:\gh164\a" + Char.ConvertFromUtf32 0x20000 + "b"))).IsSome)

@@ -585,14 +585,22 @@ let private shortPath (path: string) =
     let length = getShortPath(path, buffer, uint32 buffer.Capacity)
     if length = 0u || length >= uint32 buffer.Capacity then path else buffer.ToString()
 
-// A host settings file text with the given management directory, record file and service version.
-let private settingsText (management: string) (evidence: string) (service: string) =
-    System.Text.Json.JsonSerializer.Serialize(
-        dict [ "schema", MeasurementHost.HostSettings.Schema; "managementDirectory", management; "hostEvidence", evidence
-               "serviceVersion", service; "observerVersion", "observer-1"; "hostKeyThumbprint", String.replicate 40 "A"
-               "serviceAddress", "192.168.10.20"; "servicePort", "8443"; "serviceServerName", "anchor.home.arpa"
-               "serviceCaSha256", String.replicate 64 "a"; "serviceKeySha256", String.replicate 64 "b"
-               "observerReadUrl", "https://observer.example/gh164/log/"; "observerReadCaSha256", String.replicate 64 "c" ])
+// A host settings file text with the given management directory, record file and service version, and `overrides` in
+// place of the default values of other keys.
+let private settingsTextWith (overrides: (string * string) list) (management: string) (evidence: string) (service: string) =
+    let values =
+        [ "schema", MeasurementHost.HostSettings.Schema; "managementDirectory", management; "hostEvidence", evidence
+          "serviceVersion", service; "observerVersion", "observer-1"; "hostKeyThumbprint", String.replicate 40 "A"
+          "serviceAddress", "192.168.10.20"; "servicePort", "8443"; "serviceServerName", "anchor.home.arpa"
+          "serviceCaSha256", String.replicate 64 "a"; "serviceKeySha256", String.replicate 64 "b"
+          "observerReadUrl", "https://observer.example/gh164/log/"; "observerReadCaSha256", String.replicate 64 "c"
+          "sourceRoot", @"C:\gh164-tests\source"; "outputRoot", @"C:\gh164-tests\runs"; "nodePath", @"C:\gh164-tests\node\node.exe"
+          "collectorPath", @"C:\gh164-tests\source\collector.mjs"; "browserPath", @"C:\gh164-tests\browser\browser.exe"
+          "browserDllPath", @"C:\gh164-tests\host\MeasurementBrowser.dll"; "playwrightPath", @"C:\gh164-tests\playwright\index.mjs" ]
+        |> List.map (fun (key, value) -> key, (match List.tryFind (fun (k, _) -> k = key) overrides with Some (_, v) -> v | None -> value))
+    System.Text.Json.JsonSerializer.Serialize(dict values)
+
+let private settingsText (management: string) (evidence: string) (service: string) = settingsTextWith [] management evidence service
 
 let private runCommandWith (trusted: Set<string>) (name: string) (args: string array) =
     let output = new StringWriter()
@@ -799,3 +807,108 @@ let ``file qualification source exposes only the administrator constructor`` () 
     Assert.Equal(1, constructors.Length)
     Assert.Equal<Type list>([ typeof<string>; typeof<unit -> Ledger option> ],
                             constructors[0].GetParameters() |> Array.map (fun p -> p.ParameterType) |> List.ofArray)
+
+// Review of #323: the output root, which the runner account writes, may not hold the host settings file it is read from.
+[<Fact>]
+let ``host settings read refuses an output root that holds the settings file`` () =
+    if OperatingSystem.IsWindows() then
+        let trusted = trustedUser ()
+        withDirectory (fun directory ->
+            withDirectory (fun folder ->
+                withDirectory (fun records ->
+                    protectFolder folder
+                    let settings = Path.Combine(folder, MeasurementHost.HostSettings.FileName)
+                    let evidence = Path.Combine(records, "host-evidence.json")
+                    let read output =
+                        File.WriteAllText(settings, settingsTextWith [ "outputRoot", output ] directory evidence "service-1")
+                        (MeasurementHost.FormalLock.readHostSettings trusted settings).IsSome
+                    Assert.True(read (Path.Combine(folder, "runs")))
+                    Assert.False(read folder)
+                    Assert.False(read (folder.ToUpperInvariant()))
+                    Assert.False(read (Path.GetDirectoryName folder)))))
+
+// Review of #323: the local paths of a formal run are apart by file identity. The output root, the source checkout and the
+// management directory are distinct directories, none holds another, the settings and record files are not in the output
+// root, and no executable or library is in the output root or the management directory, so an 8.3 short name or another
+// case does not hide an overlap the path text check misses. Every directory must exist.
+[<Fact>]
+let ``formal paths are apart by file identity`` () =
+    if OperatingSystem.IsWindows() then
+        withDirectory (fun root ->
+            let directory name = Directory.CreateDirectory(Path.Combine(root, name)).FullName
+            let management, output, source, tools, records = directory "management-directory", directory "output-directory", directory "source-directory", directory "tools-directory", directory "settings-directory"
+            let settingsPath = Path.Combine(records, MeasurementHost.HostSettings.FileName)
+            let overrides =
+                [ "sourceRoot", source; "outputRoot", output; "nodePath", Path.Combine(tools, "node.exe"); "collectorPath", Path.Combine(source, "collector.mjs")
+                  "browserPath", Path.Combine(tools, "browser.exe"); "browserDllPath", Path.Combine(tools, "MeasurementBrowser.dll"); "playwrightPath", Path.Combine(tools, "index.mjs") ]
+            let settings = (MeasurementHost.HostSettings.parse (Text.Encoding.UTF8.GetBytes(settingsTextWith overrides management (Path.Combine(records, "host-evidence.json")) "service-1"))).Value
+            let apart path (s: MeasurementHost.HostSettings.Settings) = MeasurementHost.FormalLock.formalPathsApart path s
+            let local (change: MeasurementHost.HostSettings.LocalPaths -> MeasurementHost.HostSettings.LocalPaths) = { settings with Local = change settings.Local }
+            Assert.True(apart settingsPath settings)
+            // Names that differ only in case are the same directories.
+            Assert.True(apart settingsPath { settings with ManagementDirectory = management.ToUpperInvariant() })
+            let inManagement = directory @"management-directory\runs"
+            let inOutput = directory @"output-directory\sub"
+            let inSource = directory @"source-directory\sub"
+            let cases =
+                [ "output in management", settingsPath, local (fun l -> { l with OutputRoot = inManagement })
+                  "management in output", settingsPath, { settings with ManagementDirectory = inOutput }
+                  "output is source", settingsPath, local (fun l -> { l with OutputRoot = source; Collector = Path.Combine(tools, "collector.mjs") })
+                  "output is management", settingsPath, local (fun l -> { l with OutputRoot = management })
+                  "source is management", settingsPath, local (fun l -> { l with SourceRoot = management })
+                  "output in source", settingsPath, local (fun l -> { l with OutputRoot = inSource })
+                  "source in management", settingsPath, local (fun l -> { l with SourceRoot = inManagement })
+                  "management in source", settingsPath, { settings with ManagementDirectory = inSource }
+                  "source in output", settingsPath, local (fun l -> { l with SourceRoot = inOutput })
+                  "settings in output", Path.Combine(output, MeasurementHost.HostSettings.FileName), settings
+                  "record in output", settingsPath, { settings with HostEvidence = Path.Combine(output, "host-evidence.json") }
+                  "node in output", settingsPath, local (fun l -> { l with Node = Path.Combine(inOutput, "node.exe") })
+                  "browser in management", settingsPath, local (fun l -> { l with Browser = Path.Combine(management, "browser.exe") })
+                  "missing output", settingsPath, local (fun l -> { l with OutputRoot = Path.Combine(root, "missing") })
+                  "missing tools", settingsPath, local (fun l -> { l with Playwright = Path.Combine(root, "missing", "index.mjs") }) ]
+            for name, path, s in cases do
+                Assert.Equal((name, false), (name, apart path s))
+            // 8.3 short names: the path text check misses the overlap, and the directories above a path are held only under
+            // their full names, so a path written with a short name is refused. The cases need a volume that makes short
+            // names, as this test host does.
+            let shortManagement = shortPath management
+            let shortOutput = shortPath output
+            if shortManagement <> management && shortOutput <> output then
+                let shortCases =
+                    [ "output in short management", local (fun l -> { l with OutputRoot = Path.Combine(shortManagement, "runs") })
+                      "node in short output", local (fun l -> { l with Node = Path.Combine(shortOutput, "node.exe") })
+                      "dll in short management", local (fun l -> { l with BrowserDll = Path.Combine(shortManagement, "MeasurementBrowser.dll") })
+                      "short output is source", local (fun l -> { l with SourceRoot = shortOutput }) ]
+                for name, s in shortCases do
+                    Assert.Equal((name, false), (name, apart settingsPath s))
+            // Follow-up review of #323: a drive letter made with subst for a directory below the output root or the
+            // management directory is refused, as is any path through such an alias: the directory a path names must be
+            // named so after every alias is resolved. The cases need a free drive letter and the subst command. Each case
+            // tries every free letter in turn, since another process can take a letter between the check and subst; a
+            // case with no letter left is reported as skipped on the error stream (2nd review of #323), and an alias that
+            // cannot be removed fails the case.
+            let subst (args: string) =
+                use p = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo("subst.exe", args, UseShellExecute = false, CreateNoWindow = true))
+                p.WaitForExit()
+                p.ExitCode = 0
+            let alias target (check: string -> MeasurementHost.HostSettings.Settings) name =
+                let made =
+                    List.rev [ 'M' .. 'Z' ]
+                    |> List.map (fun letter -> string letter + ":")
+                    |> List.tryFind (fun drive -> not (Directory.Exists(drive + @"\")) && subst (drive + " \"" + target + "\""))
+                match made with
+                | Some drive ->
+                    let removed = ref false
+                    try Assert.Equal((name, false), (name, apart settingsPath (check (drive + @"\"))))
+                    finally
+                        removed.Value <- subst (drive + " /D")
+                        if not removed.Value then eprintfn "HostQualificationTests: subst alias %s for %s was not removed" drive name
+                    Assert.True(removed.Value, name + ": subst /D failed")
+                | None -> eprintfn "HostQualificationTests: SKIPPED alias case %s (no free drive letter or subst failed)" name
+            let deep = directory @"output-directory\sub\deep"
+            alias deep (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias below the output root"
+            directory @"management-directory\sub\runs" |> ignore
+            alias (Path.Combine(management, "sub")) (fun root -> local (fun l -> { l with OutputRoot = root + "runs" })) "output root through an alias below the management directory"
+            alias tools (fun root -> local (fun l -> { l with Node = root + "node.exe" })) "node through an alias of an apart directory"
+            // Off Windows or on any failure the check refuses.
+            Assert.False(apart null settings))
