@@ -2713,6 +2713,8 @@ let private formalHostApproved (bytes: byte array) (plan: MeasurementHost.Formal
         approved
     with _ -> false
 
+let internal formalApprovedAt (checkout: string) (hostFile: string) (bytes: byte array) (plan: MeasurementHost.FormalCommand.PlanRun) (browserDll: string) = false
+
 // Decision 5: the fixed input check of the run (the plan inputs and the four executables against the source checkout at
 // the plan commit), made once before the run.
 let private formalFixedBefore (plan: MeasurementHost.FormalCommand.PlanRun) (local: MeasurementHost.FormalCommand.LocalRun) =

@@ -31,7 +31,7 @@ let private withWorkspace (bytes: byte array) (action: Workspace -> unit) =
         Directory.CreateDirectory path |> ignore
         path
     try
-        let management, output, source, tools, settings, evidence = directory "management", directory "output", directory "source", directory "tools", directory "settings", directory "evidence"
+        let management, output, source, settings, evidence = directory "management", directory "output", directory "source", directory "settings", directory "evidence"
         let file (name: string) (text: string) =
             let path = Path.Combine(root, name)
             File.WriteAllText(path, text)
@@ -44,17 +44,22 @@ let private withWorkspace (bytes: byte array) (action: Workspace -> unit) =
               Service = { Address = "192.168.10.20"; Port = 8443; ServerName = "anchor.home.arpa"; CaSha256 = String('a', 64); KeySha256 = String('b', 64) }
               Observer = { ReadUrl = "https://observer.example/gh164/log/"; ReadCaSha256 = String('c', 64) }
               Local =
-                  { SourceRoot = source; OutputRoot = output; Node = Path.Combine(tools, "node.exe"); Collector = Path.Combine(tools, "collector.mjs")
-                    Browser = Path.Combine(tools, "browser.exe"); BrowserDll = Path.Combine(tools, "MeasurementBrowser.dll"); Playwright = Path.Combine(tools, "index.mjs") } }
+                  { SourceRoot = source; OutputRoot = output; Node = Path.Combine(directory "node", "node.exe"); Collector = Path.Combine(directory "collector", "collector.mjs")
+                    Browser = Path.Combine(directory "browser", "browser.exe"); BrowserDll = Path.Combine(directory "dll", "MeasurementBrowser.dll")
+                    Playwright = Path.Combine(directory "playwright", "index.mjs") } }
         action { Root = root; Plan = plan; Freeze = file "freeze.json" "{\"freeze\":1}"; Start = file "start.json" "{\"start\":1}"
                  SettingsPath = Path.Combine(settings, FileName); Settings = value }
     finally try Directory.Delete(root, true) with _ -> ()
 
 let private enabledLookup (name: string) = if name = EnableVariable then "1" else null
+let private run (outcomes: MeasurementHost.CollectionAdapter.Outcome list) (stop: Stop option) : AttemptRun = { Outcomes = outcomes; Stop = stop; Method = WindowsJob }
+let private outcome status : MeasurementHost.CollectionAdapter.Outcome = { Group = "pass-on"; Status = status; TreeCleanup = "confirmed"; Stdout = None; Streams = NoStreams }
+let private evidence: Evidence = { Validity = Valid; Stop = None; Consistent = true }
+let private recorded = Recorded(run [ outcome "ok" ] None, evidence)
 
 let private released (log: ResizeArray<string>) (name: string) = { new IDisposable with member _.Dispose() = log.Add name }
 
-// A host whose every stage succeeds and is logged; the command runs report `Ran []`.
+// A host whose every stage succeeds and is logged; the command runs report one recorded attempt.
 let private hostFor (w: Workspace) (log: ResizeArray<string>) : MeasurementHost.Program.FormalHost =
     { Lookup = enabledLookup
       Settings = (fun () -> log.Add "settings"; Some(w.SettingsPath, w.Settings))
@@ -65,8 +70,8 @@ let private hostFor (w: Workspace) (log: ResizeArray<string>) : MeasurementHost.
       FixedBefore = (fun _ local -> log.Add("fixed " + local.RunRoot); true)
       HoldRoot = (fun root -> log.Add("root " + root); Some(released log "root released"))
       Configure = id
-      Execute = (fun _ -> log.Add "execute"; Ran [])
-      Resume = (fun _ -> log.Add "resume"; Ran []) }
+      Execute = (fun _ -> log.Add "execute"; Ran [ recorded ])
+      Resume = (fun _ -> log.Add "resume"; Ran [ recorded ]) }
 
 let private args (w: Workspace) = [| w.Plan; w.Freeze; w.Start; "formal-a" |]
 
@@ -77,7 +82,7 @@ let private args (w: Workspace) = [| w.Plan; w.Freeze; w.Start; "formal-a" |]
 let ``formal run checks every stage in order and runs the command over the plan and host settings`` () = withWorkspace planBytes (fun w ->
     let log = ResizeArray<string>()
     let mutable seen = None
-    let host = { hostFor w log with Execute = (fun config -> log.Add "execute"; seen <- Some config; Ran []) }
+    let host = { hostFor w log with Execute = (fun config -> log.Add "execute"; seen <- Some config; Ran [ recorded ]) }
     let runRoot = Path.Combine(w.Settings.Local.OutputRoot, "formal-a")
     Assert.Equal(None, MeasurementHost.Program.formalCommandWith host false (args w))
     Assert.Equal<string list>(
@@ -118,6 +123,26 @@ let ``formal resume holds the existing run root and resumes the command`` () = w
     Assert.Equal(None, MeasurementHost.Program.formalCommandWith host true (args w))
     Assert.Equal<string list>([ "root " + runRoot; "resume"; "root released"; "release" ], log |> Seq.skip 7 |> List.ofSeq)
     Assert.DoesNotContain("execute", log))
+
+// Review of #324: the command authenticates the registration again; a failure there (None or an exception) is the
+// registration stage's code, not the command's input refusal.
+[<Fact>]
+let ``a failed second registration authentication is registration-failed`` () = withWorkspace planBytes (fun w ->
+    for name, second in [ "none", (fun () -> None); "exception", (fun () -> failwith "github") ] do
+        for resume in [ false; true ] do
+            let runRoot = Path.Combine(w.Settings.Local.OutputRoot, "formal-a")
+            Directory.CreateDirectory runRoot |> ignore
+            let calls = ref 0
+            let source () =
+                calls.Value <- calls.Value + 1
+                if calls.Value = 1 then Some registration else second ()
+            let command (config: Config) = match (try config.Authenticate() with _ -> None) with Some _ -> Ran [ recorded ] | None -> FormalCommand.Outcome.Refused "input"
+            let host = { hostFor w (ResizeArray()) with Registration = (fun _ _ _ -> source); Execute = command; Resume = command }
+            Assert.Equal((name, resume, Some "registration-failed"), (name, resume, MeasurementHost.Program.formalCommandWith host resume (args w)))
+            Assert.Equal(2, calls.Value)
+    // A command input refusal with both authentications succeeding stays invalid-input.
+    let host = { hostFor w (ResizeArray()) with Execute = (fun config -> config.Authenticate() |> ignore; FormalCommand.Outcome.Refused "input") }
+    Assert.Equal(Some "invalid-input", MeasurementHost.Program.formalCommandWith host false (args w)))
 
 // Item 192, decision 5: GH164_FORMAL_RUN=1 and a host that is not CI are checked before anything is read.
 [<Fact>]
@@ -168,6 +193,15 @@ let ``formal commands refuse settings, plans and records they cannot use as inva
     File.WriteAllBytes(two, twoSeries)
     Assert.True((MeasurementHost.Program.formalRunPlan twoSeries "formal-a").IsSome)
     check "two series" quiet [| two; w.Freeze; w.Start; "formal-a" |]
+    // Review of #324: the schema accepts a run ID ending with a dot, which Windows drops from a directory name, so it would
+    // name another run's directory. Such an ID is refused before anything is created.
+    for id in [ "formal-a."; "formal-a.." ] do
+        let dotted = Path.Combine(w.Root, "dotted.json")
+        let bytes = Encoding.UTF8.GetBytes((Encoding.UTF8.GetString planBytes).Replace("\"formal-b\"", "\"" + id + "\""))
+        File.WriteAllBytes(dotted, bytes)
+        Assert.True((MeasurementHost.Program.formalRunPlan bytes id).IsSome, id + ": the plan reader refused the ID")
+        check id quiet [| dotted; w.Freeze; w.Start; id |]
+    Assert.Empty(Directory.GetFileSystemEntries w.Settings.Local.OutputRoot)
     // A run root that leaves no room for the longest name the run writes below it; one character shorter is used.
     Assert.Equal(("\\cold\\.pending-intent-" + Guid.NewGuid().ToString("N")).Length, MeasurementHost.Program.formalRunNameRoom)
     let room = 260 - MeasurementHost.Program.formalRunNameRoom - "\\formal-a".Length
@@ -209,10 +243,6 @@ let ``formal commands end at the first stage that refuses with its error code`` 
         // Whatever was held is released.
         Assert.Equal(log |> Seq.filter (fun entry -> entry.StartsWith "hold") |> Seq.length, log |> Seq.filter ((=) "release") |> Seq.length))
 
-let private run (outcomes: MeasurementHost.CollectionAdapter.Outcome list) (stop: Stop option) : AttemptRun = { Outcomes = outcomes; Stop = stop; Method = WindowsJob }
-let private outcome status : MeasurementHost.CollectionAdapter.Outcome = { Group = "pass-on"; Status = status; TreeCleanup = "confirmed"; Stdout = None; Streams = NoStreams }
-let private evidence: Evidence = { Validity = Valid; Stop = None; Consistent = true }
-let private recorded = Recorded(run [ outcome "ok" ] None, evidence)
 
 // Item 192, decision 5: the approved error mapping of the command outcomes, and of the last attempt of a run.
 [<Fact>]
@@ -231,7 +261,8 @@ let ``formal command outcomes map to the approved error codes`` () =
           "run", FormalCommand.Outcome.Refused "run", Some "evidence-conflict"
           "qualification lost", QualificationLost [ recorded ], Some "evidence-conflict"
           "unclosed", Unclosed [ recorded ], Some "evidence-conflict"
-          "no attempt", Ran [], None
+          // Review of #324: no attempt is not success; the run started nothing it should have.
+          "no attempt", Ran [], Some "evidence-conflict"
           "recorded", Ran [ recorded; recorded ], None
           "stopped cleanup", Ran [ recorded; Stopped(attempt, [ FixedInputChanged; StopReason.CleanupUnconfirmed ]) ], Some "cleanup-unconfirmed"
           "stopped fixed", Ran [ Stopped(attempt, [ FixedInputChanged ]) ], Some "provenance-failed"
@@ -293,11 +324,11 @@ let ``the default path hold covers every configured directory and file`` () = wi
         | None -> Assert.True(false, "the paths were not held")
         | Some held ->
             try
-                for directory in [ "management"; "output"; "source"; "tools"; "settings"; "evidence" ] do
+                for directory in [ "management"; "output"; "source"; "settings"; "evidence"; "node"; "collector"; "browser"; "dll"; "playwright" ] do
                     let path = Path.Combine(w.Root, directory)
                     Assert.ThrowsAny<IOException>(fun () -> Directory.Move(path, path + "-moved")) |> ignore
             finally held.Dispose()
-            Directory.Move(Path.Combine(w.Root, "tools"), Path.Combine(w.Root, "tools-moved"))
+            Directory.Move(Path.Combine(w.Root, "playwright"), Path.Combine(w.Root, "playwright-moved"))
             Assert.True((host.Hold w.SettingsPath w.Settings).IsNone, "a missing directory was held"))
 
 // Item 192, decision 5: the default approval reads the mapping at the Git HEAD of the checkout that holds the host; the
@@ -310,6 +341,67 @@ let ``the default approval refuses with the repository mapping`` () = withWorksp
     Assert.False(host.Approved planBytes plan dll)
     File.WriteAllText(dll, "dll")
     Assert.False(host.Approved planBytes plan dll))
+
+// Runs git in `root` with a fixed test identity and no GIT_ variables; the trimmed output, or an exception.
+let private git (root: string) (arguments: string list) =
+    let info = Diagnostics.ProcessStartInfo("git", WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true)
+    for name in info.Environment.Keys |> Seq.toArray do
+        if name.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) then info.Environment.Remove name |> ignore
+    for argument in [ "-c"; "user.name=gh164-test"; "-c"; "user.email=gh164-test@example.invalid"; "-c"; "commit.gpgsign=false"; "-c"; "core.autocrlf=false" ] @ arguments do
+        info.ArgumentList.Add argument
+    use child = Diagnostics.Process.Start info
+    let output = child.StandardOutput.ReadToEndAsync()
+    child.StandardError.ReadToEnd() |> ignore
+    child.WaitForExit()
+    if child.ExitCode <> 0 then failwithf "git %s failed" (String.Join(" ", arguments))
+    output.Result.Trim()
+
+// Review of #324: the default approval reads the committed mapping at the Git HEAD of a clean host checkout whose host
+// and browser sources did not change after the plan commit, and compares the host file and browser DLL hashes. A
+// temporary repository stands for the host checkout; its mapping is a test entry.
+[<Fact>]
+let ``the default approval needs the committed mapping of a clean host checkout`` () = withWorkspace planBytes (fun w ->
+    let repo = Path.Combine(w.Root, "checkout")
+    let hostSources = Path.Combine(repo, "tools", "MeasurementHost")
+    Directory.CreateDirectory hostSources |> ignore
+    git repo [ "init"; "-q" ] |> ignore
+    File.WriteAllText(Path.Combine(hostSources, "MeasurementHost.fsproj"), "<Project />")
+    let commitAll message =
+        git repo [ "add"; "-A" ] |> ignore
+        git repo [ "commit"; "-q"; "-m"; message ] |> ignore
+    commitAll "plan commit"
+    let commit = git repo [ "rev-parse"; "HEAD" ]
+    let os = if OperatingSystem.IsWindows() then "win32" elif OperatingSystem.IsLinux() then "linux" else "unknown"
+    let platform = os + "-" + Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+    let text = MeasurementHost.FormalPlanConfigTests.planText MeasurementHost.FormalPlanConfigTests.fillers platform
+    let bytes = Encoding.UTF8.GetBytes(text.Replace(String('b', 40), commit))
+    let plan = (MeasurementHost.Program.formalRunPlan bytes "formal-a").Value
+    let hostFile = Path.Combine(w.Root, "MeasurementHost.dll")
+    File.WriteAllText(hostFile, "host")
+    let dll = w.Settings.Local.BrowserDll
+    File.WriteAllText(dll, "browser")
+    let sha path = MeasurementHost.FormalPlanConfigTests.hex (File.ReadAllBytes path)
+    let mapping =
+        "{\"version\":1,\"entries\":[],\"fsharpSeries\":[{\"planId\":\"" + MeasurementHost.FormalPlanConfigTests.hex bytes + "\",\"sourceCommit\":\"" + commit +
+        "\",\"platforms\":{\"" + platform + "\":{\"measurementHost\":\"" + sha hostFile + "\",\"measurementBrowser\":\"" + sha dll + "\"}}}]}\n"
+    let approved () = MeasurementHost.Program.formalApprovedAt repo hostFile bytes plan dll
+    File.WriteAllText(Path.Combine(repo, "tools", "measurement-host-approvals.json"), mapping)
+    Assert.False(approved (), "a mapping only in the working tree approved")
+    commitAll "approval"
+    Assert.True(approved (), "the committed mapping did not approve")
+    let untracked = Path.Combine(repo, "untracked.txt")
+    File.WriteAllText(untracked, "x")
+    Assert.False(approved (), "a dirty checkout approved")
+    File.Delete untracked
+    for path in [ dll; hostFile ] do
+        let original = File.ReadAllText path
+        File.WriteAllText(path, original + "!")
+        Assert.False(approved (), Path.GetFileName path + ": other bytes approved")
+        File.WriteAllText(path, original)
+    Assert.True(approved (), "the restored files did not approve")
+    File.WriteAllText(Path.Combine(hostSources, "Changed.fs"), "changed")
+    commitAll "host change"
+    Assert.False(approved (), "a host change after the plan commit approved"))
 
 // Item 192, decision 5: the default fixed input check before the run needs a clean source at the plan commit and the
 // plan's input and executable hashes; a temporary directory is not a checkout of the plan commit.
