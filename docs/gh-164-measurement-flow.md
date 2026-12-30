@@ -621,7 +621,7 @@ MeasurementHost의 JSON 표준 입력은 최대 8 MiB로 제한하며 원시 JSO
   | 그 밖의 `Refused`(`resume`, `run`) | `evidence-conflict` |
   | `QualificationLost`, `Unclosed` | `evidence-conflict` |
   | `Ran`: 마지막 시도가 `Recorded` | 성공(종료 코드 0). 성공은 이 경우뿐이다. 시간 초과로 무효가 된 시도도 `Recorded`면 증거에 남고 성공이다 |
-  | `Ran`: 시도가 없음 | `evidence-conflict`(#324 검수 뒤). 이 호출이 시도를 하나도 남기지 않았으므로 증거가 이 호출의 성공을 보여 주지 못한다. 승인된 여덟 코드 가운데 증거와 실행 순서의 불일치를 뜻하는 코드를 골랐다. 새 실행은 등록 전 결정 검사가 시작할 수 없는 계열을 거부하므로, 이 경우는 주로 이미 끝났거나 결정이 미루는 계열의 재개다 |
+  | `Ran`: 시도가 없음 | `evidence-conflict`(#324 검수 뒤). 이 호출이 시도를 하나도 남기지 않았으므로 증거가 이 호출의 성공을 보여 주지 못한다. 승인된 여덟 코드 가운데 증거와 실행 순서의 불일치를 뜻하는 코드를 골랐다. 시작할 수 없는 계열은 새 실행이면 등록 전 결정 검사가 `Refused "input"`으로, 재개면 `resume`의 `mayStart` 선확인이 `Refused "resume"`으로 먼저 거부한다(#324 후속 검수). 그래서 정상 흐름에서는 `Ran []`가 나오지 않고, 이 대응은 실행 중 검사가 어긋난 경우의 방어다 |
   | `Ran`: 마지막 시도가 `Stopped` | 사유에 `cleanup-unconfirmed`가 있으면 `cleanup-unconfirmed`, `fixed-input-changed`가 있으면 `provenance-failed`, 그 밖은 `evidence-conflict` |
   | `Ran`: 마지막 시도가 `Held` | 정리 미확인으로 멈췄으면 `cleanup-unconfirmed`, 그 밖은 `evidence-conflict` |
   | `Ran`: 마지막 시도가 `Withheld` | `OutputUnchecked`는 어느 군이든 `timeout`이면 `collector-timeout`, 아니면 `collector-failed`. `AfterCheckFailed`는 `provenance-failed`, `EvidenceUnbuilt`는 `evidence-conflict` |
