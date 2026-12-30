@@ -75,7 +75,9 @@ let private outside (directory: MeasurementHost.RootObservation.RootIdentity) (p
 /// (`readAdministratorFile`), its settings and the SHA-256 of the bytes read. Neither the settings file nor the record file
 /// it names may be inside the management directory, which the runner account writes. Review of #318: that is judged by the
 /// file identity of the management directory against every directory above each file, not by the path text alone, so the
-/// management directory must exist and the record file's directory too. None refuses.
+/// management directory must exist and the record file's directory too. Review of #323: the output root of a formal run may
+/// not hold the settings file either; this is judged by the path text here, because the output root need not exist for
+/// the host to qualify, and by file identity in `formalPathsApart` before the paths are used. None refuses.
 let internal readHostSettings (trusted: Set<string>) (path: string) : (MeasurementHost.HostSettings.Settings * string) option =
     try
         match readAdministratorFile trusted MeasurementHost.HostSettings.MaxBytes path with
@@ -83,11 +85,35 @@ let internal readHostSettings (trusted: Set<string>) (path: string) : (Measureme
             match MeasurementHost.HostSettings.parse bytes with
             | Some s ->
                 match directoryIdentity s.ManagementDirectory with
-                | Some management when outside management path && outside management s.HostEvidence -> Some (s, MeasurementHost.HostSettings.hash bytes)
+                | Some management when outside management path && outside management s.HostEvidence &&
+                                       not (MeasurementHost.HostSettings.inside s.Local.OutputRoot (Path.GetFullPath path)) ->
+                    Some (s, MeasurementHost.HostSettings.hash bytes)
                 | _ -> None
             | None -> None
         | None -> None
     with _ -> None
+
+/// Decision 5, review of #323: whether the local paths of a formal run in `s`, read from the settings file at
+/// `settingsPath`, are apart by file identity, so another spelling of a directory (an 8.3 short name, another case) does not
+/// hide an overlap the path text check of `HostSettings.parse` misses. The output root, the source checkout and the
+/// management directory must exist and be three distinct directories, none above another; the settings file and the
+/// record file are not below the output root; and every executable and library (Node, collector, browser, browser DLL,
+/// Playwright) is below neither the output root nor the management directory. The directories above each path are held
+/// while they are compared, and a path written with a short name is refused because they are held only under their full
+/// names. Windows only; false on any failure. The CLI of unit 5b checks this before it uses the paths.
+let internal formalPathsApart (settingsPath: string) (s: MeasurementHost.HostSettings.Settings) : bool =
+    try
+        let local = s.Local
+        match directoryIdentity s.ManagementDirectory, directoryIdentity local.OutputRoot, directoryIdentity local.SourceRoot with
+        | Some management, Some output, Some source ->
+            management <> output && management <> source && output <> source &&
+            outside output s.ManagementDirectory && outside management local.OutputRoot &&
+            outside output local.SourceRoot && outside source local.OutputRoot &&
+            outside management local.SourceRoot && outside source s.ManagementDirectory &&
+            outside output settingsPath && outside output s.HostEvidence &&
+            [ local.Node; local.Collector; local.Browser; local.BrowserDll; local.Playwright ] |> List.forall (fun path -> outside output path && outside management path)
+        | _ -> false
+    with _ -> false
 
 /// The Windows host observation of the management directory and versions of the host settings file at `path`, with the
 /// hash of the bytes they were read from. None refuses.

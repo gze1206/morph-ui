@@ -101,10 +101,19 @@ let serverName (value: string) =
 let readUrl (value: string) =
     not (String.IsNullOrWhiteSpace value) && value = value.Trim() && value.Length <= MaxUrlLength && not (value |> Seq.exists Char.IsControl)
 
-/// Whether `value` is a local drive path in full form (see above), shorter than 260 characters.
+// Review of #323: a control, format or line or paragraph separator character, which a reader of the path may not see.
+let private hidden (c: char) =
+    Char.IsControl c ||
+    (match Char.GetUnicodeCategory c with
+     | Globalization.UnicodeCategory.Format | Globalization.UnicodeCategory.LineSeparator | Globalization.UnicodeCategory.ParagraphSeparator -> true
+     | _ -> false)
+
+/// Whether `value` is a local drive path in full form (see above), shorter than 260 characters. Review of #323: it holds no
+/// control or format character, and no name ends with a white space character such as U+00A0.
 let localPath (value: string) =
     not (isNull value) && value.Length > 3 && value.Length < 260 && Char.IsAsciiLetter value[0] && value[1] = ':' && value[2] = '\\' &&
-    value.Substring(3).Split('\\') |> Array.forall name.IsMatch
+    not (value |> Seq.exists hidden) &&
+    value.Substring(3).Split('\\') |> Array.forall (fun n -> name.IsMatch n && not (Char.IsWhiteSpace n[n.Length - 1]))
 
 /// Whether `path` is `directory` or inside it, ignoring case as Windows paths do.
 let inside (directory: string) (path: string) =
@@ -157,7 +166,9 @@ let parse (bytes: byte array) : Settings option =
         elif not (readUrl settings.Observer.ReadUrl) then None
         elif not ([ local.SourceRoot; local.OutputRoot ] @ executables |> List.forall localPath) then None
         elif not (apart local.OutputRoot settings.ManagementDirectory && apart local.SourceRoot settings.ManagementDirectory && apart local.SourceRoot local.OutputRoot) then None
-        elif inside local.OutputRoot settings.HostEvidence then None
-        elif executables |> List.exists (fun path -> inside local.OutputRoot path || inside settings.ManagementDirectory path) then None
+        elif not (apart local.OutputRoot settings.HostEvidence) then None
+        // Review of #323: an executable is not a run directory or a directory above one either; the collector may be in
+        // the source checkout, but not hold it.
+        elif executables |> List.exists (fun path -> not (apart local.OutputRoot path) || not (apart settings.ManagementDirectory path) || inside path local.SourceRoot) then None
         else Some { settings with Service = { settings.Service with Port = Int32.Parse(port, Globalization.CultureInfo.InvariantCulture) } }
     with _ -> None
